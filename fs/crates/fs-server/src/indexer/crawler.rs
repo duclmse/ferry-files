@@ -381,7 +381,7 @@ pub async fn crawl_roots(
             // Metrics are incremented here (not in the walker) so that
             // `total_files` reflects rows actually committed to SQLite - tests
             // and the REST /stats endpoint use it as a crawl-completion signal.
-            // Benchmarked (scripts/bench.sh) against a 615k-file / 88k-dir tree:
+            // Benchmarked (scripts/fs/bench.sh) against a 615k-file / 88k-dir tree:
             // 500 -> ~40s, 4000 -> ~21s, 10000 -> ~18s, 25000+ -> ~16s (plateau,
             // walker/stat-syscall-bound). 10000 captures most of the win while
             // keeping the per-crash replay window (unwritten buffered rows) small.

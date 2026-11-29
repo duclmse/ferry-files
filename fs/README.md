@@ -63,7 +63,7 @@ archiveof:/path/a.zip # all entries inside a specific archive
 ```
 
 Every component is covered, with commands and examples, in the
-[usage guide](docs/USAGE.md).
+[usage guide](../docs/fs/USAGE.md).
 
 ### Quick start
 

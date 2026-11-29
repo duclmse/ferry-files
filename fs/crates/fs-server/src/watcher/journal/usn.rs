@@ -1,5 +1,5 @@
 //! Catch-up by NTFS USN journal replay, for Windows
-//! (docs/plans/everything-borrowing.md, phase 5 follow-up).
+//! (docs/fs/plans/everything-borrowing.md, phase 5 follow-up).
 //!
 //! Every NTFS volume keeps a change journal: one record per change, holding
 //! the file's and its parent directory's file reference numbers (FRN), the

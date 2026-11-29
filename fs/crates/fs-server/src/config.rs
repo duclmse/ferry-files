@@ -1218,7 +1218,7 @@ log_dir     = "{dir}/logs"
             root.join("config.toml"),
             root.join("../../config.windows.toml"),
             root.join("../../config.macos.toml"),
-            root.join("../../scripts/config.default.toml"),
+            root.join("../../../scripts/fs/config.default.toml"),
         ] {
             let text = std::fs::read_to_string(&file).unwrap();
             let mut cfg: Config =
@@ -1233,7 +1233,8 @@ log_dir     = "{dir}/logs"
     /// change it too.
     #[test]
     fn the_default_config_holds_the_defaults() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/config.default.toml");
+        let file =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/fs/config.default.toml");
         let cfg: Config = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let same = |file: String, default: String| assert_eq!(file, default);
         same(

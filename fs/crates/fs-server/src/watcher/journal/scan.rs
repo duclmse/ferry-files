@@ -1,5 +1,5 @@
 //! Catch-up by timestamp scan, for Linux and Windows
-//! (docs/plans/everything-borrowing.md, phase 5).
+//! (docs/fs/plans/everything-borrowing.md, phase 5).
 //!
 //! inotify keeps no history, so there is no log to replay; Windows replays
 //! the USN journal (`usn.rs`) and comes here only when that is not possible

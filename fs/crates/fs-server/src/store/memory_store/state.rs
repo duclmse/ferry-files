@@ -19,7 +19,7 @@ use super::{FileRecord, RecordView, SortKey};
 // Full paths are rebuilt by walking parents; names are slices of the tail.
 // The path index holds entry numbers only. A removed entry that live entries
 // still extend stays as a dead "ghost" so their paths keep resolving, until
-// compaction drops it. See docs/plans/everything-borrowing.md, phase 3.
+// compaction drops it. See docs/fs/plans/everything-borrowing.md, phase 3.
 // ---------------------------------------------------------------------------
 
 const F_DIR: u8 = 1;

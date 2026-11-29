@@ -24,10 +24,10 @@ log_dir = "/var/log/fs"
 # data_dir holds only an index.db from before it was the default. Over all of
 # C: the memory store answered substring, parent: and dupe: searches 3-10x
 # faster than SQLite and used 78 MB on disk against 933 MB; SQLite keeps less
-# in process memory. See docs/plans/performance-assessment.md.
+# in process memory. See docs/fs/plans/performance-assessment.md.
 mode = "auto"
 # Optional SQLite indexes (sqlite mode). Each one makes queries on its column
-# fast and slows every write; see docs/plans/everything-borrowing.md, phase 7.
+# fast and slows every write; see docs/fs/plans/everything-borrowing.md, phase 7.
 # Changes apply on restart: missing indexes are built, unlisted ones dropped.
 indexes = ["name", "extension", "mtime", "size", "attrib"]
 # Memory mode: seconds between index.bin saves while files change, so a crash
@@ -177,7 +177,7 @@ event_batch_size = 100
 # or "usn" (the NTFS change journal, as Everything reads it;
 # needs administrator rights, so the service; other roots use "native").
 # Whenever changes are lost, a timestamp scan finds them.
-# scripts/bench-live.py compares them.
+# scripts/fs/bench-live.py compares them.
 backend = "native"
 # Changes are collected this long and applied together.
 debounce_ms = 500

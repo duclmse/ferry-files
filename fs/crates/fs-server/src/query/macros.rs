@@ -36,7 +36,7 @@ const EXECUTABLE_EXTS: &[&str] = &["bat", "cmd", "exe", "msi", "ps1", "sh"];
 pub fn expand_type_macro(m: TypeMacro) -> Vec<String> {
     let exts: &[&str] = match m {
         // The first six are Everything's built-in filters
-        // (docs/reference/query-language.md §1.5), except that `pic:` also has
+        // (docs/fs/reference/query-language.md §1.5), except that `pic:` also has
         // what phones and cameras save now (HEIC, AVIF, JPEG XL, raw) and SVG,
         // which Everything's list predates. `source:` and `font:` are fs
         // extensions.
@@ -84,7 +84,7 @@ mod tests {
     fn spec_macros_match_everything_filters() {
         let spec = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/reference/query-language.md"
+            "/../../../docs/fs/reference/query-language.md"
         ))
         .unwrap();
         for kw in ["audio", "zip", "doc", "exe", "pic", "video"] {

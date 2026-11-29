@@ -135,7 +135,8 @@ cargo run --example epub_smoke [-- adb|mtp]
   sftpd extensions. Its crates are members of this workspace (one `Cargo.lock`, one
   `target/`); `cargo fs-build`, `fs-test` and `fs-clippy` build, test and lint them alone.
   Ferry uses only `fs-protocol`, to talk to fsd. [fs/README.md](fs/README.md) and
-  [fs/CLAUDE.md](fs/CLAUDE.md) say more.
+  [fs/CLAUDE.md](fs/CLAUDE.md) say more. fs's docs are in [docs/fs/](docs/fs/) and its
+  scripts (build, install, start, benchmarks) in `scripts/fs/`.
 
 ## EPUB editor limits
 

@@ -1,4 +1,4 @@
-//! Full-crawl reconciliation over 1M rows (docs/plans/performance-memory-update.md).
+//! Full-crawl reconciliation over 1M rows (docs/fs/plans/performance-memory-update.md).
 //!
 //! Setup writes 1,000,000 synthetic rows for one watch root into an on-disk
 //! SQLite store, as a first crawl would. Each iteration is a later crawl

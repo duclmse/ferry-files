@@ -154,7 +154,7 @@ fn glob_match_wildcards() {
 }
 
 // ---------------------------------------------------------------------------
-// Compact layout (docs/plans/everything-borrowing.md, phases 1 and 3)
+// Compact layout (docs/fs/plans/everything-borrowing.md, phases 1 and 3)
 // ---------------------------------------------------------------------------
 
 /// `FileRecord` has no `PartialEq`; its `Debug` output covers every field.

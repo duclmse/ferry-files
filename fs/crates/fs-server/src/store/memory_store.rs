@@ -1,6 +1,6 @@
 //! In-memory file-metadata store with binary snapshot persistence.
 //!
-//! Layout follows `docs/plans/everything-borrowing.md` (phase 3): entries are
+//! Layout follows `docs/fs/plans/everything-borrowing.md` (phase 3): entries are
 //! fixed-size records holding a parent entry number and the path's tail (the
 //! last component, stored once in a shared string arena), so a full path is
 //! rebuilt by walking the parent chain. Names are slices of the tail, and the

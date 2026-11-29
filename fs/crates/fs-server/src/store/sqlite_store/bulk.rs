@@ -1,4 +1,4 @@
-//! Initial-crawl bulk load (docs/plans/everything-borrowing.md, phase 4).
+//! Initial-crawl bulk load (docs/fs/plans/everything-borrowing.md, phase 4).
 //!
 //! Maintaining five secondary B-trees row by row, in random key order, made
 //! the first crawl write-bound. Dropping them while an empty database is
