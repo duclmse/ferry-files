@@ -42,7 +42,7 @@ log_dir = "/Users/<you>/Library/Logs/fs"
 # data_dir holds only an index.db from before it was the default. The memory
 # store answers substring, parent: and dupe: searches several times faster
 # and is a fraction of the size on disk; SQLite keeps less in process memory.
-# See docs/fs/plans/performance-assessment.md.
+# docs/fs/BENCHMARKS.md has the numbers.
 mode = "auto"
 # Optional SQLite indexes (sqlite mode only). Each one makes queries on its
 # column fast and slows every write.

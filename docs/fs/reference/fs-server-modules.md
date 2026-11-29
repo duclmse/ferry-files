@@ -620,8 +620,7 @@ Truncate decoded string at `max_bytes` at nearest UTF-8 char boundary.
 
 ## 10. indexer/archive.rs [tested]
 
-> See also: [Phase 3 doc §3.7](../phases/03-indexer-and-watcher.md) and
-> [ZIP inner streaming ref](zip-inner-streaming.md).
+> See also: [ZIP inner streaming ref](zip-inner-streaming.md), sections 4–5.
 
 ```rust
 pub struct ArchiveCrawler<'cfg> {

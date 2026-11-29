@@ -1,5 +1,4 @@
-//! Catch-up for changes made while the daemon was stopped
-//! (docs/fs/plans/everything-borrowing.md, phase 5).
+//! Catch-up for changes made while the daemon was stopped.
 //!
 //! The live watcher only sees changes from the moment it starts. Like
 //! Everything's USN journal replay, a position in the OS change log is stored

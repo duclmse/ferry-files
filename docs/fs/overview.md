@@ -2,8 +2,8 @@
 
 ## What This Is
 
-Three crates in a single Cargo workspace, plus a future archive service layer
-built inside `fs` (Phases 8–13):
+Crates in one Cargo workspace, plus an archive service layer built inside
+`fs-server`:
 
 | Crate        | Purpose                                                   |
 | ------------ | --------------------------------------------------------- |
@@ -13,7 +13,7 @@ built inside `fs` (Phases 8–13):
 | `fs-protocol` | IPC wire format and client |
 | `fs-ext-rar2zip` | Extension executable: watch → convert archives → SFTP transfer |
 
-The **archive service** (Phases 8–13) extends `fs` with a network-backed
+The **archive service** extends `fs` with a network-backed
 virtual filesystem over ZIP. It adds:
 
 - **`.zidx` binary index** - mmap-friendly inode tree built once per ZIP;
@@ -128,5 +128,4 @@ zipfs/
 | Q2  | `exact.rs`, `fuzzy.rs`, `regex_search.rs` do **not** exist; logic is internal to `evaluator.rs`; `fuzzy:` is a first-class function |
 | Q3  | Latest stable crate versions; deviations recorded in `VERSIONS.md`                                                                  |
 | Q4  | `Strategy::Stream` = source archive piped directly into SFTP - no zip on disk                                                       |
-| Q5  | `crates/common` first, then both other crates in parallel phases                                                                    |
 | Q6  | `multipart_timeout_hours` config field (default 24h); periodic expiry check in `app.rs`                                             |

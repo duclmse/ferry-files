@@ -8,7 +8,7 @@
 //! [String Pool - string_bytes bytes, UTF-8]
 //! ```
 //!
-//! All integers are little-endian on disk.  Version 1 (40-byte nodes with
+//! All integers are little-endian on disk (`docs/fs/reference/archive-formats.md`).  Version 1 (40-byte nodes with
 //! u32 sizes) is rejected at open time; rebuild with the current builder.
 
 pub mod builder;

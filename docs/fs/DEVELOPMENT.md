@@ -118,7 +118,7 @@ cargo test -p fs-ext-rar2zip --test sftpd  # rar2zip transfer against a real sft
 
 ## 6. Before you push
 
-Exactly what CI (`.github/workflows/ci.yml`) runs on Ubuntu, macOS and Windows:
+Exactly what CI (`.github/workflows/fs.yml`) runs on Ubuntu, macOS and Windows:
 
 ```sh
 cargo fmt --all -- --check
@@ -229,6 +229,7 @@ kill and the memory store never writes `index.bin`. Latest numbers are in
 
 ## 10. Docs
 
-`docs/fs/reference/` is authoritative; `phases/`, `plans/` and `research/` are
-history. When behaviour changes, update the reference doc in the same commit,
-and the status table in [docs/fs/README.md](README.md) when a feature lands.
+The docs describe how fs works now; plans and history stay out of them (git
+keeps the history). When behaviour changes, update the reference doc in
+`docs/fs/reference/` and [USAGE.md](USAGE.md) in the same commit, and the
+feature table in [docs/fs/README.md](README.md) when a feature lands.
