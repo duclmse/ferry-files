@@ -41,6 +41,7 @@ impl Driver for Sqlite {
                 label: "File",
                 kind: "file",
                 default: "",
+                choices: vec![],
             }],
         }
     }

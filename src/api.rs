@@ -648,6 +648,28 @@ pub struct Listing {
 
 // ----- Databases view (src-tauri/src/db.rs) -----
 
+/// A database driver and its connection form (`db_drivers`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbDriver {
+    pub name: String,
+    pub title: String,
+    pub fields: Vec<DbField>,
+}
+
+/// A field of a driver's connection form.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbField {
+    pub key: String,
+    pub label: String,
+    /// "text", "number", "file", "secret" or "choice". A secret is saved in the keychain and
+    /// never comes back.
+    pub kind: String,
+    pub default: String,
+    /// A choice's values and what each is called.
+    #[serde(default)]
+    pub choices: Vec<(String, String)>,
+}
+
 /// A session just opened (`db_connect`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct DbConnected {

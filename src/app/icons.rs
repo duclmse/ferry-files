@@ -91,6 +91,8 @@ pub(crate) enum Icon {
     PlayAll,
     /// A pin: keep it in the list.
     Pin,
+    /// Two stacked units: a database server to connect to.
+    Server,
 }
 
 impl Icon {
@@ -222,6 +224,9 @@ impl Icon {
             }
             Icon::PlayAll => r#"<path d="M2.5 3.5v9l5-4.5zM8.5 3.5v9l5-4.5z"/>"#,
             Icon::Pin => r#"<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5v4"/>"#,
+            Icon::Server => {
+                r#"<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 4.75h.5M5 11.25h.5M8 4.75h3M8 11.25h3"/>"#
+            }
             Icon::Info => r#"<circle cx="8" cy="8" r="6"/><path d="M8 7.5v4M8 5v.5"/>"#,
             Icon::LineNumbers => {
                 r#"<path d="M2.5 3.5l1-.75V6.5M2 9.5h2l-2 3h2M7 4h7M7 8h7M7 12h7"/>"#

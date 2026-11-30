@@ -517,6 +517,59 @@ Done: the backend (`db.rs`, `db/sqlite.rs`) with its tests, and the frontend
   until then quoted identifiers are coloured as strings. Saved connections keep
   no open tabs across launches.
 
+## Phase 2 notes
+
+Done: `db/postgres.rs` with its tests (`db/postgres/tests.rs`), and the
+connection dialog (`app/db/conn.rs`).
+
+- **Crates:** tokio-postgres 0.7 (no default features but `runtime`),
+  tokio-postgres-rustls 0.13, rustls 0.23 with `ring`, and `bytes`; tokio gains
+  `net`, `time` and `sync`. Still one rustls, and no OpenSSL or aws-lc-rs.
+- **A session is a task** on Tauri's async runtime, which owns the `Client` and
+  does the session's work in turn; `Session`'s calls wait for it with
+  `blocking_recv`, inside `blocking()` like SQLite's.
+- **Read-only** three ways: the session's default is `READ ONLY`
+  (`SET SESSION CHARACTERISTICS`), every request runs in `BEGIN READ ONLY` and is
+  rolled back, and SQL that starts or ends a transaction (`BEGIN`, `COMMIT`,
+  `ROLLBACK`, `END`, `ABORT`, savepoints, two-phase commit) is refused before
+  it's sent, so the read-only one can't be left. Writes are then refused by the
+  server (tested). This doesn't stop everything: `dblink` or a function that opens its own
+  connection can still write. The real boundary is a role that may only read;
+  the dialog says so.
+- **Typed SQL is read from a portal**, a page at a time. The read-only
+  transaction stays open while a portal is part-read, with a savepoint per
+  request so an error doesn't end it. Portals unread for ten minutes are let go
+  of (checked every 30 s), as a long transaction holds back vacuum.
+- **Tables page by primary key, else by `ctid`**, else (a view, or a sort column)
+  by `OFFSET`. Key values go back to the server as the bytes it sent, so any
+  key type pages exactly.
+- **Values** are decoded from the binary format by type: integers, numeric (in
+  full), floats, text, bytea, bool, date/time/timestamp(tz)/interval (with BC
+  dates and infinity), uuid, inet/cidr, json/jsonb, arrays and records; any
+  other type shows as the server's text for it. Cut values are kept up to 64 MB
+  for `db_cell`.
+- **Cancel** is `CancelToken::cancel_query` over the same TLS settings.
+- **TLS:** "auto" (the default) is "when offered" on this computer and
+  "certificate checked" elsewhere; then "checked", "required, not checked",
+  "when offered" and "off". "Checked" trusts the usual authorities plus the CA
+  certificate file when one is given. A server with a self-signed certificate
+  needs "required, not checked", and the error says so; the signatures of the
+  handshake are still checked.
+- **Passwords** are typed in the dialog and kept in the keychain
+  (`secret_set`, id `db:<key>`). The frontend sends only that id
+  (`db_connect`'s `secret`); the backend reads the password itself. Removing
+  the connection clears it.
+- **The dialog** is built from `db_drivers`' fields (text, number, secret,
+  choice and file), so a driver needs no frontend code. It opens with the
+  server button beside + in the sidebar, or a connection's edit button. Saving
+  connects; a connection that fails is kept, to be fixed.
+- **Tests:** the decoding and SQL-reading tests always run. The server tests
+  need `FERRY_TEST_PG`, a connection string for a role that may create
+  databases (`host=localhost port=5432 user=postgres`); each test makes its own
+  database and drops it. With `FERRY_TEST_PG_CA` (a PEM file) the "checked"
+  mode is tested against a server whose certificate that CA signed. Run on
+  PostgreSQL 17 with TLS on.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

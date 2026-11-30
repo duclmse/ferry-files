@@ -465,3 +465,27 @@
 .db-result.failed {
   color: var(--danger);
 }
+
+/* Connecting to a server (src/app/db/conn.rs): the settings' form, without its own box. */
+.dialog.db-connect .conn-form {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.dialog.db-connect h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.dialog.db-connect .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dialog.db-connect .row2 > .btn {
+  flex: none;
+}

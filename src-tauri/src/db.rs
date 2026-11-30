@@ -1,8 +1,9 @@
 //! The Databases view's backend (docs/DB_BROWSER_PLAN.md): drivers, the sessions open on them,
 //! and the commands the view calls. Each driver is a `Driver`; what it opens is a `Session`, so
-//! the commands never ask which database they're talking to. Only SQLite exists so far, and it
-//! opens read-only.
+//! the commands never ask which database they're talking to. There are SQLite (a file) and
+//! PostgreSQL (a server); both open read-only so far.
 
+mod postgres;
 mod sqlite;
 #[cfg(test)]
 pub(crate) mod testdb;
@@ -34,9 +35,13 @@ pub(crate) struct DriverInfo {
 pub(crate) struct Field {
     pub key: &'static str,
     pub label: &'static str,
-    /// "text", "number", "file" or "secret".
+    /// "text", "number", "file", "secret" or "choice". A secret is never sent back to the
+    /// view: it's kept in the keychain and `db_connect` reads it from there.
     pub kind: &'static str,
     pub default: &'static str,
+    /// A choice's values and what each is called.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<(&'static str, &'static str)>,
 }
 
 pub(crate) trait Driver: Send + Sync {
@@ -306,7 +311,7 @@ pub(crate) struct Opened {
 
 /// The built-in drivers.
 fn drivers() -> Vec<Box<dyn Driver>> {
-    vec![Box::new(sqlite::Sqlite)]
+    vec![Box::new(sqlite::Sqlite), Box::new(postgres::Postgres)]
 }
 
 /// The open sessions, by id. Each is behind an `Arc`, so a slow call doesn't hold the table and
@@ -354,15 +359,24 @@ pub(crate) struct Connected {
     pub copy: bool,
 }
 
-/// Asks for a database file on the computer, as an app path; None when cancelled.
+/// Asks for a database file on the computer (with `certificate`, a CA certificate's file), as an
+/// app path; None when cancelled.
 #[tauri::command(rename_all = "snake_case")]
-pub(crate) async fn db_pick(app: tauri::AppHandle) -> Result<Option<String>> {
+pub(crate) async fn db_pick(
+    app: tauri::AppHandle,
+    certificate: Option<bool>,
+) -> Result<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
+    let (what, exts): (&str, &[&str]) = if certificate.unwrap_or(false) {
+        ("Certificates", &["pem", "crt", "cer"])
+    } else {
+        ("SQLite databases", &["sqlite", "sqlite3", "db", "db3"])
+    };
     blocking(move || {
         Ok(app
             .dialog()
             .file()
-            .add_filter("SQLite databases", &["sqlite", "sqlite3", "db", "db3"])
+            .add_filter(what, exts)
             .add_filter("All files", &["*"])
             .blocking_pick_file()
             .and_then(|f| f.into_path().ok())
@@ -377,13 +391,15 @@ pub(crate) fn db_drivers() -> Vec<DriverInfo> {
 }
 
 /// Opens a session. With `src` other than "mac", a "file" field names a file there: it's copied
-/// to the computer first, and the copy is browsed.
+/// to the computer first, and the copy is browsed. `secret` names the keychain entry holding the
+/// "secret" field (the password), which the view never sends.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn db_connect(
     state: State<'_, AppState>,
     driver: String,
     mut fields: HashMap<String, String>,
     src: Option<String>,
+    secret: Option<String>,
 ) -> Result<Connected> {
     let d = drivers()
         .into_iter()
@@ -391,16 +407,30 @@ pub(crate) async fn db_connect(
         .ok_or_else(|| format!("Ferry has no driver called “{driver}”."))?;
     let mac = src.as_deref().is_none_or(|s| s == "mac");
     let dev = state.source(Some(src.as_deref().unwrap_or("mac")))?;
-    let files: Vec<&'static str> = d
-        .info()
+    let info = d.info();
+    let files: Vec<&'static str> = info
         .fields
         .iter()
         .filter(|f| f.kind == "file")
         .map(|f| f.key)
         .collect();
+    let secrets: Vec<&'static str> = info
+        .fields
+        .iter()
+        .filter(|f| f.kind == "secret")
+        .map(|f| f.key)
+        .collect();
     let session = blocking(move || {
+        for key in secrets {
+            fields.remove(key);
+            if let Some(id) = &secret {
+                if let Some(s) = crate::servers::secrets::get(id) {
+                    fields.insert(key.to_string(), s);
+                }
+            }
+        }
         for key in files {
-            if let Some(path) = fields.get_mut(key) {
+            if let Some(path) = fields.get_mut(key).filter(|p| !p.trim().is_empty()) {
                 let local = crate::files::local_copy(&dev, mac, path)?;
                 *path = crate::platform::app_path(&local);
             }

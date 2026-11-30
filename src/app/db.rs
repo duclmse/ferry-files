@@ -1,15 +1,18 @@
 //! The Databases view (docs/DB_BROWSER_PLAN.md): a sidebar of connections, each with a tree of
 //! what's in it, and tabs of tables and queries. The backend is src-tauri/src/db.rs; everything
-//! here is read-only so far.
+//! here is read-only so far. SQLite files are opened from the files or with +; database servers
+//! are added in a dialog (`conn.rs`).
 
 use super::*;
-use crate::api::{DbConnected, DbNode, DbStructure};
+use crate::api::{DbConnected, DbDriver, DbNode, DbStructure};
 use serde::{Deserialize, Serialize};
 
+mod conn;
 mod grid;
 mod query;
 mod split;
 
+use conn::ConnDialog;
 use grid::{Grid, GridView};
 use query::{QueryTab, QueryView};
 
@@ -31,6 +34,9 @@ pub(super) struct DbConn {
     /// Where a file field's file is: "mac", or a connected device's id (it's copied first).
     pub src: String,
     pub saved: bool,
+    /// Its password is in the keychain, as `conn::secret_id(key)`.
+    #[serde(default)]
+    pub secret: bool,
 }
 
 /// A table or view, as the backend names it.
@@ -98,6 +104,10 @@ pub(super) struct Db {
     next: StoredValue<u32>,
     /// The app's owner: tabs are made in event handlers, which have none.
     owner: StoredValue<Owner>,
+    /// The connection being added (key 0) or changed in the dialog.
+    editing: RwSignal<Option<DbConn>>,
+    /// The drivers and the fields each asks for, once read.
+    drivers: RwSignal<Option<Result<Vec<DbDriver>, String>>>,
 }
 
 impl Db {
@@ -115,6 +125,8 @@ impl Db {
             shown: RwSignal::new(None),
             next: StoredValue::new(next),
             owner: StoredValue::new(Owner::current().unwrap_or_default()),
+            editing: RwSignal::new(None),
+            drivers: RwSignal::new(None),
         }
     }
 
@@ -153,6 +165,7 @@ impl Db {
                     fields: HashMap::from([("path".to_string(), path)]),
                     src,
                     saved,
+                    secret: false,
                 })
             });
             self.save();
@@ -163,13 +176,20 @@ impl Db {
 
     /// Opens the connection's session, if it isn't open.
     fn connect(self, key: u32) {
+        spawn_local(async move {
+            let _ = self.open_session(key).await;
+        });
+    }
+
+    /// Opens the connection's session, if it isn't open or opening; why not, when it can't.
+    async fn open_session(self, key: u32) -> Result<(), String> {
         if self.live.with_untracked(|l| l.contains_key(&key))
             || self.opening.with_untracked(|o| o.contains(&key))
         {
-            return;
+            return Ok(());
         }
         let Some(c) = self.conn(key) else {
-            return;
+            return Ok(());
         };
         self.opening.update(|o| {
             o.insert(key);
@@ -177,24 +197,29 @@ impl Db {
         self.errors.update(|e| {
             e.remove(&key);
         });
-        spawn_local(async move {
-            let got = call::<DbConnected>(
-                "db_connect",
-                json!({ "driver": c.driver, "fields": c.fields, "src": c.src }),
-            )
-            .await;
-            self.opening.update(|o| {
-                o.remove(&key);
-            });
-            match got {
-                Ok(s) => self.live.update(|l| {
-                    l.insert(key, s);
-                }),
-                Err(e) => self.errors.update(|m| {
-                    m.insert(key, e);
-                }),
-            }
+        let secret = c.secret.then(|| conn::secret_id(key));
+        let got = call::<DbConnected>(
+            "db_connect",
+            json!({ "driver": c.driver, "fields": c.fields, "src": c.src, "secret": secret }),
+        )
+        .await;
+        self.opening.update(|o| {
+            o.remove(&key);
         });
+        match got {
+            Ok(s) => {
+                self.live.update(|l| {
+                    l.insert(key, s);
+                });
+                Ok(())
+            }
+            Err(e) => {
+                self.errors.update(|m| {
+                    m.insert(key, e.clone());
+                });
+                Err(e)
+            }
+        }
     }
 
     /// Closes the connection's session and its tabs.
@@ -215,6 +240,11 @@ impl Db {
     /// Takes the connection out of the list.
     fn forget(self, key: u32) {
         self.disconnect(key);
+        if self.conn(key).is_some_and(|c| c.secret) {
+            spawn_local(async move {
+                let _ = call::<()>("secret_clear", json!({ "id": conn::secret_id(key) })).await;
+            });
+        }
         self.conns.update(|cs| cs.retain(|c| c.key != key));
         self.errors.update(|e| {
             e.remove(&key);
@@ -372,13 +402,21 @@ pub(super) fn DbSidebar() -> impl IntoView {
                         >
                             {ico(Icon::Plus)}
                         </button>
+                        <button
+                            class="refresh"
+                            title="Connect to a database server"
+                            aria-label="Connect to a database server"
+                            on:click=move |_| db.add_server()
+                        >
+                            {ico(Icon::Server)}
+                        </button>
                     </h2>
                     {move || {
                         let conns = db.conns.get();
                         if conns.is_empty() {
                             return view! {
                                 <p class="db-none">
-                                    "No databases yet. Open an SQLite file with +, or pick one in the files and open it."
+                                    "No databases yet. Open an SQLite file with +, or pick one in the files and open it. Connect to a PostgreSQL server with the button beside it."
                                 </p>
                             }
                                 .into_any();
@@ -391,6 +429,7 @@ pub(super) fn DbSidebar() -> impl IntoView {
                     }}
                 </div>
             </div>
+            {move || db.editing.with(Option::is_some).then(|| view! { <ConnDialog /> })}
         </nav>
     }
 }
@@ -418,11 +457,31 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
             db.connect(key);
         }
     };
+    let field = |k: &str| {
+        conn.fields
+            .get(k)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+    };
     let tip = match conn.fields.get("path") {
         Some(p) if conn.src == "mac" => p.clone(),
         Some(p) => format!("{p}, copied from {} to browse", conn.src),
-        None => conn.title.clone(),
+        None => {
+            let user = field("user").unwrap_or_default();
+            let host = field("host").unwrap_or("localhost");
+            let port = field("port").map(|p| format!(":{p}")).unwrap_or_default();
+            let at = if user.is_empty() {
+                String::new()
+            } else {
+                format!("{user}@")
+            };
+            let database = field("database")
+                .map(|d| format!("/{d}"))
+                .unwrap_or_default();
+            format!("{at}{host}{port}{database}")
+        }
     };
+    let server = !conn.fields.contains_key("path");
     let saved = conn.saved;
     view! {
         <div class="tree-row db-conn" style="--depth: 0">
@@ -468,6 +527,19 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
                         }
                     })
             }}
+            {server
+                .then(|| {
+                    view! {
+                        <button
+                            class="row-btn"
+                            title="Change the connection"
+                            aria-label="Change the connection"
+                            on:click=move |_| db.edit(key)
+                        >
+                            {ico(Icon::Edit)}
+                        </button>
+                    }
+                })}
             {(!saved)
                 .then(|| {
                     view! {
