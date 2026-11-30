@@ -260,6 +260,9 @@ pub struct FsdSettings {
     /// Whether it reads the text of text files, for finding the words in them.
     #[serde(default)]
     pub text: bool,
+    /// Everything file lists (.efu) whose files it finds too, app paths.
+    #[serde(default)]
+    pub lists: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

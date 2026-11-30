@@ -173,6 +173,7 @@ fn FsdForm(svc: Service) -> impl IntoView {
     let skip = RwSignal::new(String::new());
     let hidden = RwSignal::new(false);
     let text = RwSignal::new(false);
+    let lists = RwSignal::new(Vec::<String>::new());
     let loaded = RwSignal::new(None::<Result<FsdSettings, String>>);
     let saving = RwSignal::new(false);
     let note = RwSignal::new(None::<String>);
@@ -184,6 +185,7 @@ fn FsdForm(svc: Service) -> impl IntoView {
         let _ = skip.try_set(lines(&s.skip));
         let _ = hidden.try_set(s.hidden);
         let _ = text.try_set(s.text);
+        let _ = lists.try_set(s.lists.clone());
         let _ = loaded.try_set(Some(Ok(s)));
     };
     let load = move || {
@@ -211,6 +213,7 @@ fn FsdForm(svc: Service) -> impl IntoView {
         }),
         hidden: hidden.get(),
         text: text.get(),
+        lists: lists.get(),
     };
     let changed = Memo::new(move |_| match loaded.get() {
         Some(Ok(was)) => now() != was,
@@ -223,6 +226,20 @@ fn FsdForm(svc: Service) -> impl IntoView {
                     f.extend(
                         got.into_iter()
                             .filter(|g| !f.contains(g))
+                            .collect::<Vec<_>>(),
+                    )
+                }),
+                Err(e) => error.set(Some(e)),
+            }
+        })
+    };
+    let add_list = move || {
+        spawn_local(async move {
+            match call::<Vec<String>>("fsd_pick_lists", json!({})).await {
+                Ok(got) => lists.update(|l| {
+                    l.extend(
+                        got.into_iter()
+                            .filter(|g| !l.contains(g))
                             .collect::<Vec<_>>(),
                     )
                 }),
@@ -296,6 +313,48 @@ fn FsdForm(svc: Service) -> impl IntoView {
                                                 aria-label="Stop indexing this folder"
                                                 on:click=move |_| {
                                                     folders.update(|all| all.retain(|p| *p != gone))
+                                                }
+                                            >
+                                                {ico(Icon::Close)}
+                                            </button>
+                                        </div>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </div>
+                    <div class="section-head">
+                        <h4>"Everything file lists"</h4>
+                        <button
+                            class="btn icon-only"
+                            title="Add an Everything file list (.efu), so fsd finds its files too…"
+                            aria-label="Add a file list"
+                            on:click=move |_| add_list()
+                        >
+                            {ico(Icon::FilePlus)}
+                        </button>
+                    </div>
+                    <p class="hint">
+                        "Files listed in .efu files are found as if they were here: catalogues of other drives and computers. A list is read again when it changes."
+                    </p>
+                    <div class="script-places">
+                        {move || {
+                            lists
+                                .get()
+                                .into_iter()
+                                .map(|f| {
+                                    let gone = f.clone();
+                                    view! {
+                                        <div class="script-place">
+                                            <span class="path" title=shown(&f)>
+                                                {shown(&f)}
+                                            </span>
+                                            <button
+                                                class="btn icon-only"
+                                                title="Stop finding this list's files"
+                                                aria-label="Remove this file list"
+                                                on:click=move |_| {
+                                                    lists.update(|all| all.retain(|p| *p != gone))
                                                 }
                                             >
                                                 {ico(Icon::Close)}

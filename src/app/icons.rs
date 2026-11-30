@@ -99,6 +99,8 @@ pub(crate) enum Icon {
     Null,
     /// An arrow up out of a tray: write the rows out to a file.
     Export,
+    /// A page with a + on it: add a file.
+    FilePlus,
     /// A row with a + by it: add a row.
     RowPlus,
     /// A plug: connect.
@@ -242,6 +244,9 @@ impl Icon {
             }
             Icon::Null => r#"<circle cx="8" cy="8" r="4.5"/><path d="M3.5 12.5l9-9"/>"#,
             Icon::Export => r#"<path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 10.5v3h11v-3"/>"#,
+            Icon::FilePlus => {
+                r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7.5v5M5.5 10h5"/>"#
+            }
             Icon::RowPlus => {
                 r#"<rect x="1.5" y="3.5" width="9" height="4" rx="1"/><path d="M1.5 11.5h6M12.5 9v5M10 11.5h5"/>"#
             }

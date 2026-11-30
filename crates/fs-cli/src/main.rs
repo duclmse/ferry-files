@@ -401,7 +401,8 @@ async fn export_efu(
         }
         let got = sr.hits.len() as u32;
         written += got;
-        if got < want || u64::from(offset + written) >= sr.total_hits {
+        // total_hits counts only as far as the page asked for, so it can't say there are more.
+        if got < want {
             break;
         }
     }

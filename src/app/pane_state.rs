@@ -29,6 +29,7 @@ impl Pane {
             sort: RwSignal::new(Sort::stored(id)),
             group: RwSignal::new(Group::stored(id)),
             found: RwSignal::new(None),
+            fsd_query: StoredValue::new(None),
             search_kind: RwSignal::new(0),
             search_size: RwSignal::new(0),
             search_time: RwSignal::new(0),

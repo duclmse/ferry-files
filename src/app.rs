@@ -664,6 +664,8 @@ struct Pane {
     /// Set while the pane shows what an Everything server's index found under the folder instead
     /// of the folder: the search and whether it found everything.
     found: RwSignal<Option<(String, bool)>>,
+    /// The search of fsd's index of the computer the pane shows, if that's what it shows.
+    fsd_query: StoredValue<Option<String>>,
     /// The filter's kind, size and modified time (`SEARCH_KINDS`, `SEARCH_SIZES`,
     /// `SEARCH_TIMES` indexes), and whether the filter pane shows.
     search_kind: RwSignal<usize>,

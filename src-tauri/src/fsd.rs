@@ -373,6 +373,75 @@ pub fn reload() -> Result<Option<Vec<String>>, String> {
     })
 }
 
+/// Writes everything fsd finds for `text` (its search syntax) to `file` as an Everything file
+/// list (.efu), which Everything and fsd's `[file_lists]` read; gives how many it wrote.
+pub fn save_efu(text: &str, file: &Path) -> Result<u64, String> {
+    use fs_protocol::{attrib, efu};
+    use std::io::Write;
+    const PAGE: u32 = 1000;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let new = file.with_extension("efu.part");
+    let wrote = rt.block_on(async {
+        let mut fsd = Client::connect()
+            .await
+            .map_err(|_| "fsd isn't running. Start it in Settings > Search.".to_string())?;
+        let out = std::fs::File::create(&new)
+            .map_err(|e| format!("Can't write {}: {e}", new.display()))?;
+        let mut out = std::io::BufWriter::new(out);
+        let fail = |e: std::io::Error| format!("Can't write {}: {e}", new.display());
+        out.write_all(efu::HEADER.as_bytes()).map_err(fail)?;
+        let (mut offset, mut line) = (0u32, String::new());
+        loop {
+            // The total fsd gives is only as far as the page it was asked for, so the end is the
+            // first page that comes back short.
+            let (hits, _) = tokio::time::timeout(TIME, page(&mut fsd, text, offset, PAGE))
+                .await
+                .map_err(|_| "fsd took too long to answer.".to_string())??;
+            for h in &hits {
+                line.clear();
+                let folder = if h.is_dir {
+                    attrib::WINDOWS_DIRECTORY
+                } else {
+                    0
+                };
+                efu::write_entry(
+                    &mut line,
+                    &efu::Entry {
+                        path: h.path.clone(),
+                        // Folders have no size of their own in the index, and 0 is its "unknown" time.
+                        size: (!h.is_dir).then_some(h.size_bytes),
+                        mtime: (h.mtime > 0).then_some(h.mtime),
+                        ctime: (h.ctime > 0).then_some(h.ctime),
+                        attributes: Some(attrib::to_windows(h.attrib_bitmask) | folder),
+                    },
+                );
+                out.write_all(line.as_bytes()).map_err(fail)?;
+            }
+            offset += hits.len() as u32;
+            if hits.len() < PAGE as usize {
+                break;
+            }
+        }
+        out.flush().map_err(fail)?;
+        Ok::<u64, String>(u64::from(offset))
+    });
+    let wrote = match wrote {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+    };
+    std::fs::rename(&new, file).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("Can't write {}: {e}", file.display())
+    })?;
+    Ok(wrote)
+}
+
 async fn page(
     fsd: &mut Client,
     query: &str,
@@ -596,6 +665,22 @@ mod tests {
         };
         let _ = std::fs::remove_dir_all(&scratch);
         assert_eq!(names, ["a.txt", "b.txt"]);
+    }
+
+    /// Saving a search as a file list against a running fsd, then reading the list back:
+    /// FERRY_FSD_TEXT=<part of a name> cargo test --lib --features fsd fsd::tests::save_efu_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn save_efu_live() {
+        let text = std::env::var("FERRY_FSD_TEXT").unwrap_or_else(|_| "readme".into());
+        let file = std::env::temp_dir().join(format!("ferry-efu-{}.efu", std::process::id()));
+        let n = save_efu(&text, &file).unwrap();
+        let list = fs_protocol::efu::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&file);
+        println!("{n} written, {} read back", list.entries.len());
+        assert_eq!(list.entries.len() as u64, n);
+        assert_eq!(list.skipped, 0);
+        assert!(!file.with_extension("efu.part").exists());
     }
 
     /// The palette's `:` against a running fsd:

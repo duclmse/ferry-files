@@ -301,6 +301,10 @@ pub(super) struct FsdSettings {
     /// (`content.extension_limits` not empty).
     #[serde(default)]
     text: bool,
+    /// Everything file lists (.efu) whose files it finds too, though they aren't here:
+    /// catalogues of other drives and computers (`file_lists.paths`), app paths.
+    #[serde(default)]
+    lists: Vec<String>,
 }
 
 /// The files whose text fsd reads when told to (Find the words inside text files), and how much
@@ -403,6 +407,10 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(|c| c.get("extension_limits"))
             .and_then(Item::as_table_like)
             .is_some_and(|t| t.iter().any(|(_, v)| v.as_integer().is_some_and(|n| n > 0))),
+        lists: strings(doc.get("file_lists").and_then(|l| l.get("paths")))
+            .iter()
+            .map(|p| app_path(Path::new(p)))
+            .collect(),
     })
 }
 
@@ -416,6 +424,24 @@ fn listed(items: &[String]) -> toml_edit::Array {
         a.set_trailing("\n");
     }
     a
+}
+
+/// The file lists of `s` as the computer's paths, without repeats.
+fn tidy_lists(s: &FsdSettings) -> Result<Vec<String>, String> {
+    let mut lists: Vec<String> = Vec::new();
+    for l in &s.lists {
+        let native = crate::platform::native(l);
+        if !native.is_absolute() {
+            return Err(format!(
+                "{l} isn't a full path. Pick the file with Add a file list."
+            ));
+        }
+        let native = native.to_string_lossy().into_owned();
+        if !lists.contains(&native) {
+            lists.push(native);
+        }
+    }
+    Ok(lists)
 }
 
 /// Checks `s` and gives it tidied: folders as the computer's paths, no blank or repeated lines.
@@ -460,6 +486,18 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
     }
     ex["path_patterns"] = value(listed(&skip));
     ex["exclude_hidden"] = value(s.hidden);
+    // Written only when there are lists or were, so a file without the table keeps none.
+    let lists = tidy_lists(s)?;
+    let fl = &mut doc["file_lists"];
+    if !lists.is_empty() || !fl.is_none() {
+        if fl.is_none() {
+            *fl = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if !fl.is_table_like() {
+            return Err("fsd's settings file has file_lists as something other than a table. Fix it in the file.".into());
+        }
+        fl["paths"] = value(listed(&lists));
+    }
     // The text setting: the usual limits when turned on (a table of the user's own stays), none
     // when turned off.
     let was = settings_in(&doc.to_string())?.text;
@@ -559,6 +597,26 @@ fn apply() -> String {
     };
     #[cfg(not(feature = "fsd"))]
     "Saved. Install fsd again to restart it with them.".into()
+}
+
+/// Asks for Everything file lists (.efu) for Settings > Search, as app paths; none when
+/// cancelled.
+#[tauri::command(rename_all = "snake_case")]
+pub(super) async fn fsd_pick_lists(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .add_filter("Everything file lists", &["efu"])
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.into_path().ok())
+            .map(|p| app_path(&p))
+            .collect())
+    })
+    .await
 }
 
 /// fsd's settings from Ferry's file for it, or the ones Install would write.
@@ -810,6 +868,7 @@ mod tests {
             ],
             hidden: true,
             text: false,
+            lists: vec![],
         };
         let out = with_settings(&text, &changed).unwrap();
         assert_eq!(
@@ -819,6 +878,7 @@ mod tests {
                 skip: vec!["**/build/**".into()],
                 hidden: true,
                 text: false,
+                lists: vec![],
             }
         );
         // Comments and the other settings keep their place.
@@ -858,6 +918,29 @@ mod tests {
     }
 
     #[test]
+    fn file_lists_are_added_and_taken_out() {
+        let text = config_text(&[std::env::temp_dir()], Path::new("/tmp/f"));
+        let mut s = settings_in(&text).unwrap();
+        assert!(s.lists.is_empty());
+        assert!(!with_settings(&text, &s).unwrap().contains("file_lists"));
+        let list = app_path(&std::env::temp_dir().join("Old drive.efu"));
+        s.lists = vec![list.clone(), list.clone()];
+        let with = with_settings(&text, &s).unwrap();
+        assert_eq!(settings_in(&with).unwrap().lists, [list]);
+        let cfg: toml::Value = toml::from_str(&with).unwrap();
+        let native = std::env::temp_dir().join("Old drive.efu");
+        assert_eq!(
+            cfg["file_lists"]["paths"][0].as_str(),
+            Some(native.to_string_lossy().as_ref())
+        );
+        s.lists.clear();
+        let without = with_settings(&with, &s).unwrap();
+        assert!(settings_in(&without).unwrap().lists.is_empty());
+        s.lists = vec!["lists/a.efu".into()];
+        assert!(with_settings(&text, &s).unwrap_err().contains("full path"));
+    }
+
+    #[test]
     fn fsd_objections_fit_in_a_line() {
         let unread = "Failed to load config: Config error: TOML parse error at line 1, column 15\n  |\n1 | watch_paths = 3\n  |               ^\ninvalid type: integer `3`, expected a sequence\n\n";
         assert_eq!(
@@ -878,6 +961,7 @@ mod tests {
             skip: vec![],
             hidden: false,
             text: false,
+            lists: vec![],
         };
         assert!(with_settings("", &s(&[]))
             .unwrap_err()

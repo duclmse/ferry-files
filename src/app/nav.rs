@@ -175,6 +175,7 @@ impl Ctx {
                         self.stop_compare();
                     }
                     p.found.set(None);
+                    p.fsd_query.set_value(None);
                     if moved {
                         self.note_recent(src, &path);
                         self.pane_moved(p);
@@ -272,6 +273,7 @@ impl Ctx {
                 {
                     p.all.set(m.entries);
                     p.more.set(false);
+                    p.fsd_query.set_value(None);
                     p.found.set(Some((label, m.complete)));
                     p.select_only(None);
                     p.arrange();
@@ -321,6 +323,8 @@ impl Ctx {
                 {
                     p.all.set(entries);
                     p.more.set(false);
+                    p.fsd_query
+                        .set_value((src == Src::Mac).then(|| query.clone()));
                     p.found.set(Some((format!("“{query}”"), all)));
                     p.select_only(None);
                     p.arrange();

@@ -39,6 +39,39 @@ pub(crate) async fn find_files(
     }
 }
 
+/// Asks where to save, then writes everything fsd finds for `text` there as an Everything file
+/// list (.efu). None when cancelled; otherwise the file (app path) and how many it holds.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn find_files_efu(
+    app: tauri::AppHandle,
+    text: String,
+) -> Result<Option<(String, u64)>, String> {
+    #[cfg(feature = "fsd")]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        blocking(move || {
+            let Some(file) = app
+                .dialog()
+                .file()
+                .add_filter("Everything file lists", &["efu"])
+                .set_file_name("Found.efu")
+                .blocking_save_file()
+                .and_then(|f| f.into_path().ok())
+            else {
+                return Ok(None);
+            };
+            let n = crate::fsd::save_efu(&text, &file)?;
+            Ok(Some((crate::platform::app_path(&file), n)))
+        })
+        .await
+    }
+    #[cfg(not(feature = "fsd"))]
+    {
+        let _ = (app, text);
+        Err("This build of the app has no fsd searches.".into())
+    }
+}
+
 /// Shows a file or folder on this computer in its folder, in Finder (File Explorer, Files).
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn reveal(path: String) -> Result<(), String> {

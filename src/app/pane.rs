@@ -1187,6 +1187,23 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
             .map(|i| format!("{} · {}", i.label, i.transport))
             .unwrap_or_default(),
     };
+    // Everything fsd found, not only the first ones shown, written as an Everything file list.
+    let save_list = move || {
+        let Some(text) = p.fsd_query.get_value() else {
+            return;
+        };
+        p.notice.set(Notice::Ok("Saving the file list…".into()));
+        spawn_local(async move {
+            match call::<Option<(String, u64)>>("find_files_efu", json!({ "text": text })).await {
+                Ok(Some((file, n))) => p.notice.set(Notice::Ok(format!(
+                    "Saved {n} files and folders to {}",
+                    crate::os::native_path(&file)
+                ))),
+                Ok(None) => p.notice.set(Notice::None),
+                Err(e) => p.error(e),
+            }
+        });
+    };
     let search = move || {
         p.found.get().map(|(q, complete)| {
             let n = p.all.with(|a| a.len());
@@ -1197,6 +1214,21 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
             };
             view! {
                 <span class="search">{format!("{n} found for {q}{more}")}</span>
+                {p
+                    .fsd_query
+                    .with_value(Option::is_some)
+                    .then(|| {
+                        view! {
+                            <button
+                                class="btn small"
+                                title="Save everything found as an Everything file list (.efu)…"
+                                aria-label="Save as a file list"
+                                on:click=move |_| save_list()
+                            >
+                                {ico(Icon::Export)}
+                            </button>
+                        }
+                    })}
                 <button
                     class="btn small back"
                     title="Back to folder"

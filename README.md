@@ -33,7 +33,8 @@ with tools for EPUB books.
   (`case:`, `ww:`, `regex:`, `ext:`, `size:`, `dm:`, `|`, `!` …), with match case, whole word
   and regular expression buttons, 100 at a time, or the words inside text files (when
   Settings > Search reads them). The app carries fsd, and Settings > Search installs it as a
-  service, shows its index, and changes what it indexes.
+  service, shows its index, and changes what it indexes. Everything file lists (.efu) added
+  there are searched too, and what a search of the computer finds can be saved as one.
 - **Scripts**: Lua 5.4 scripts run on the files picked (right-click, Run script). They can read
   and change files only through the app, so what they replace or delete is backed up.
   [docs/scripting.md](docs/scripting.md) is the guide.
