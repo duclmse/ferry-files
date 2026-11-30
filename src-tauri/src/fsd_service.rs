@@ -55,8 +55,6 @@ fn fsd_exe() -> Option<PathBuf> {
         found.push(d.join(bundled_name()));
         found.push(d.join("ferry-fsd").join(exe_name()));
     }
-    // Where `lasting_exe` copies it out of an AppImage.
-    found.push(fsd_dir().join(bundled_name()));
     let mut dirs: Vec<PathBuf> = Vec::new();
     // target/<profile> when run from the workspace: `cargo tauri dev` builds fsd there first.
     // On macOS it runs the app from target/<profile>/Ferry Files.app/Contents/MacOS, so look
@@ -81,6 +79,9 @@ fn fsd_exe() -> Option<PathBuf> {
     }
     let exe = exe_name();
     found.extend(dirs.into_iter().map(|d| d.join(&exe)));
+    // Last, the copy the service runs (`lasting_exe`): installing again copies a newer build
+    // over it, so one found anywhere else comes first.
+    found.push(fsd_dir().join(bundled_name()));
     found.into_iter().find(|p| p.is_file())
 }
 
@@ -595,9 +596,14 @@ pub(super) async fn fsd_set_settings(settings: FsdSettings) -> Result<FsdSaved, 
 
 fn status() -> FsdStatus {
     let reg = registered();
+    // On macOS Ferry's service runs its own copy, which is what Full Disk Access is given to.
+    let running = reg
+        .as_ref()
+        .filter(|r| cfg!(target_os = "macos") && ours(r))
+        .and_then(|r| service_program(&r.text));
     #[cfg_attr(not(feature = "fsd"), allow(unused_mut))]
     let mut s = FsdStatus {
-        exe: fsd_exe().map(|e| app_path(&e)),
+        exe: running.or_else(fsd_exe).map(|e| app_path(&e)),
         service: reg.as_ref().map(|r| r.place.clone()),
         ours: reg.as_ref().is_some_and(ours),
         config: app_path(&config_path()),

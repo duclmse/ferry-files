@@ -138,37 +138,57 @@ pub fn protected_dirs() -> Vec<PathBuf> {
         .into()
 }
 
-/// A place a service can start `exe` from each time, since it's registered by its path. An
-/// AppImage's programs are only there while it runs, so on Linux one from inside it is copied
-/// to `fsd_dir()` (installing again copies it again). A Mac app opened from a disk image, or
-/// moved aside by macOS because it came from the internet, isn't kept either: it has to be
-/// moved to Applications first.
+/// A place a service can start `exe` from each time, since it's registered by its path.
+///
+/// On macOS that's Ferry's own copy in `fsd_dir()`, which only installing again replaces. macOS
+/// lets a program into folders by its exact build (fsd isn't signed with a certificate), so the
+/// service can't run fsd from where it's built or updated: each `cargo tauri dev`, or an update
+/// of the app, would have macOS ask about every folder again and forget its Full Disk Access.
+/// A Mac app opened from a disk image, or moved aside by macOS because it came from the
+/// internet, has to be moved to Applications first, since that's where it would be updated.
+///
+/// An AppImage's programs are only there while it runs, so on Linux one from inside it is
+/// copied too.
 pub fn lasting_exe(exe: &Path) -> Result<PathBuf, String> {
     if cfg!(target_os = "macos") {
         let s = exe.to_string_lossy();
         if s.starts_with("/Volumes/") || s.contains("/AppTranslocation/") {
             return Err("Ferry Files is running from a disk image or a temporary folder, where a service can't find fsd later. Move it to Applications, open it from there and install again.".into());
         }
+        return copy_for_service(exe);
     }
     if cfg!(target_os = "linux") {
         if let Some(mount) =
             std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some())
         {
             if exe.starts_with(&mount) {
-                let dir = fsd_dir();
-                let to = dir.join(exe.file_name().unwrap_or(OsStr::new("ferry-fsd")));
-                std::fs::create_dir_all(&dir)
-                    .map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
-                // Into a new file and then over the old one, which a running fsd may be using.
-                let new = to.with_extension("new");
-                std::fs::copy(exe, &new)
-                    .and_then(|_| std::fs::rename(&new, &to))
-                    .map_err(|e| format!("Can't copy fsd to {}: {e}", dir.display()))?;
-                return Ok(to);
+                return copy_for_service(exe);
             }
         }
     }
     Ok(exe.to_path_buf())
+}
+
+/// `exe` copied to `fsd_dir()` as ferry-fsd, unless the copy there is the same already: a copy
+/// of the same build keeps what macOS has let it into.
+fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
+    let dir = fsd_dir();
+    let to = dir.join(format!("ferry-fsd{}", std::env::consts::EXE_SUFFIX));
+    if exe == to {
+        return Ok(to);
+    }
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display()));
+    let new_bytes = read(exe)?;
+    if to.is_file() && read(&to)? == new_bytes {
+        return Ok(to);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    // Into a new file and then over the old one, which a running fsd may be using.
+    let new = to.with_extension("new");
+    std::fs::copy(exe, &new)
+        .and_then(|_| std::fs::rename(&new, &to))
+        .map_err(|e| format!("Can't copy fsd to {}: {e}", dir.display()))?;
+    Ok(to)
 }
 
 /// Runs a program that changes the system's services, and gives what it wrote to stderr when it
