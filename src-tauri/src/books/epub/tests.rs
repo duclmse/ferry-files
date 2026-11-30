@@ -679,3 +679,147 @@ fn an_unlisted_table_of_contents_is_named() {
     );
     assert_eq!(meta::unlisted_label("OEBPS/ch1.xhtml", ""), "ch1.xhtml");
 }
+
+/// The sample with an NCX beside the nav, and chapter one in two parts, the second listed.
+fn with_ncx_and_a_section() -> Book {
+    let mut b = sample();
+    let ncx = r#"<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><head><meta name="dtb:depth" content="1"/></head><navMap>
+  <navPoint id="n1" playOrder="1"><navLabel><text>One</text></navLabel><content src="text/ch%201.xhtml"/></navPoint>
+  <navPoint id="n2" playOrder="2"><navLabel><text>Two</text></navLabel><content src="text/ch2.xhtml"/></navPoint>
+</navMap></ncx>"#;
+    b.set_file("OEBPS/toc.ncx", ncx.as_bytes().to_vec());
+    let opf = b
+        .text("OEBPS/content.opf")
+        .unwrap()
+        .replace("</manifest>", "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n  </manifest>");
+    b.set_file("OEBPS/content.opf", opf.into_bytes());
+    let nav = b
+        .text("OEBPS/nav.xhtml")
+        .unwrap()
+        .replace("text/ch2.xhtml#s", "text/ch2.xhtml");
+    b.set_file("OEBPS/nav.xhtml", nav.into_bytes());
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    b.set_source(
+        c1,
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><h1>One</h1><h2 id="a">A part of it</h2></body></html>"#,
+    )
+    .unwrap();
+    b.add_toc(c1, Cut::Block(1), None, "", Level::Subsection)
+        .unwrap();
+    b
+}
+
+fn outline(b: &Book) -> Vec<(String, usize)> {
+    b.toc()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.label, e.depth))
+        .collect()
+}
+
+fn ncx_outline(b: &Book) -> Vec<(String, usize)> {
+    b.ncx_outline()
+}
+
+fn pairs(v: &[(&str, usize)]) -> Vec<(String, usize)> {
+    v.iter().map(|(l, d)| (l.to_string(), *d)).collect()
+}
+
+#[test]
+fn contents_entries_move_in_and_out() {
+    let mut b = with_ncx_and_a_section();
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Chapter One", 1), ("A part of it", 2), ("Two", 1)])
+    );
+    // Two goes under chapter one, beside its part.
+    b.shift_toc(2, true).unwrap();
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Chapter One", 1), ("A part of it", 2), ("Two", 2)])
+    );
+    assert_eq!(
+        ncx_outline(&b),
+        pairs(&[("One", 1), ("A part of it", 2), ("Two", 2)])
+    );
+    // Under the part, then not again: it's under the entry before it already.
+    b.shift_toc(2, true).unwrap();
+    assert_eq!(outline(&b)[2].1, 3);
+    assert!(b.shift_toc(2, true).unwrap_err().contains("already under"));
+    // The first entry can't go in; going out takes what's under it along.
+    assert!(b.shift_toc(0, true).unwrap_err().contains("first entry"));
+    b.shift_toc(1, false).unwrap();
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Chapter One", 1), ("A part of it", 1), ("Two", 2)])
+    );
+    assert!(b.shift_toc(0, false).unwrap_err().contains("outer level"));
+    let ncx = b.text("OEBPS/toc.ncx").unwrap();
+    assert!(ncx.contains(r#"content="2""#), "{ncx}");
+    xml::check(&ncx).unwrap();
+    xml::check(&b.text("OEBPS/nav.xhtml").unwrap()).unwrap();
+}
+
+#[test]
+fn contents_entries_are_renamed_in_the_nav_and_the_ncx() {
+    let mut b = with_ncx_and_a_section();
+    b.rename_toc(1, "  Part & parcel ").unwrap();
+    assert_eq!(b.toc().unwrap()[1].label, "Part & parcel");
+    let nav = b.text("OEBPS/nav.xhtml").unwrap();
+    assert!(
+        nav.contains(r#"<a href="text/ch%201.xhtml#a">Part &amp; parcel</a>"#),
+        "{nav}"
+    );
+    assert!(nav.contains(r#"<a href="text/ch%201.xhtml">Chapter <b>One</b></a>"#));
+    assert!(b
+        .text("OEBPS/toc.ncx")
+        .unwrap()
+        .contains("<text>Part &amp; parcel</text>"));
+    assert!(b.rename_toc(1, " ").is_err());
+    assert!(b.rename_toc(9, "x").is_err());
+}
+
+#[test]
+fn chapters_move_with_their_contents_entries() {
+    let mut b = with_ncx_and_a_section();
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    b.move_chapter(c1, true).unwrap();
+    assert_eq!(
+        b.chapters()
+            .unwrap()
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        ["OEBPS/text/ch2.xhtml", c1]
+    );
+    let opf = b.text("OEBPS/content.opf").unwrap();
+    assert!(
+        opf.contains("<itemref idref=\"c2\"/>\n<itemref idref=\"c1\"/>"),
+        "{opf}"
+    );
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Two", 1), ("Chapter One", 1), ("A part of it", 2)])
+    );
+    assert_eq!(
+        ncx_outline(&b),
+        pairs(&[("Two", 1), ("One", 1), ("A part of it", 2)])
+    );
+    assert!(b
+        .text("OEBPS/toc.ncx")
+        .unwrap()
+        .contains(r#"<navPoint id="n2" playOrder="1">"#));
+    assert!(b
+        .move_chapter(c1, true)
+        .unwrap_err()
+        .contains("last chapter"));
+    b.move_chapter(c1, false).unwrap();
+    assert_eq!(
+        outline(&b),
+        pairs(&[("Chapter One", 1), ("A part of it", 2), ("Two", 1)])
+    );
+    assert!(b
+        .move_chapter(c1, false)
+        .unwrap_err()
+        .contains("first chapter"));
+}

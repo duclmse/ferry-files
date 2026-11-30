@@ -730,10 +730,23 @@ pub fn EditBody() -> impl IntoView {
         view! {
             {item(View::Info, "Book info".into())}
             <div class="epub-outline-rule"></div>
-            {chapters
-                .into_iter()
-                .map(|c| view! { <OutlineChapter path=c.path label=c.label /> })
-                .collect_view()}
+            {
+                let n = chapters.len();
+                chapters
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, c)| {
+                        view! {
+                            <OutlineChapter
+                                path=c.path
+                                label=c.label
+                                first=k == 0
+                                last=k + 1 == n
+                            />
+                        }
+                    })
+                    .collect_view()
+            }
         }
     };
     view! {

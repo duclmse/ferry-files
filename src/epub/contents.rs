@@ -75,6 +75,73 @@ impl Ep {
         });
     }
 
+    /// Moves an entry of the contents, with what's under it, a level in or out.
+    pub(super) fn toc_shift(self, index: usize, inward: bool) {
+        self.act(move || async move {
+            let b = call::<Book>(
+                "epub_toc_shift",
+                json!({ "id": self.id(), "index": index, "inward": inward }),
+            )
+            .await?;
+            self.book.set(Some(b));
+            self.say(
+                format!(
+                    "Moved a level {}. Save to write the book to {}.",
+                    if inward { "in" } else { "out" },
+                    self.place()
+                ),
+                "ok",
+            );
+            Ok(())
+        });
+    }
+
+    /// Gives an entry of the contents a new name.
+    pub(super) fn toc_rename(self, index: usize, label: String) {
+        let same = self.book.with_untracked(|b| {
+            b.as_ref()
+                .and_then(|b| b.toc.get(index))
+                .is_some_and(|e| e.label == label.trim())
+        });
+        if same {
+            return;
+        }
+        self.act(move || async move {
+            let b = call::<Book>(
+                "epub_toc_rename",
+                json!({ "id": self.id(), "index": index, "label": label }),
+            )
+            .await?;
+            self.book.set(Some(b));
+            self.say(
+                format!("Entry renamed. Save to write the book to {}.", self.place()),
+                "ok",
+            );
+            Ok(())
+        });
+    }
+
+    /// Moves a chapter one place earlier or later in reading order, with its contents entries.
+    pub(super) fn move_chapter(self, path: String, later: bool) {
+        self.act(move || async move {
+            let b = call::<Book>(
+                "epub_move_chapter",
+                json!({ "id": self.id(), "path": path, "later": later }),
+            )
+            .await?;
+            self.book.set(Some(b));
+            self.say(
+                format!(
+                    "Chapter moved {}. Save to write the book to {}.",
+                    if later { "down" } else { "up" },
+                    self.place()
+                ),
+                "ok",
+            );
+            Ok(())
+        });
+    }
+
     pub(super) fn toc_remove(self, index: usize) {
         self.act(move || async move {
             let label = self.book.with_untracked(|b| {
@@ -134,6 +201,8 @@ pub(super) fn ContentsView() -> impl IntoView {
     let here = move |path: &str, frag: &Option<String>| {
         ep.view.with(|v| matches!(v, View::Chapter(p) if p == path)) && frag.is_none()
     };
+    // The entry whose name is being changed.
+    let editing = RwSignal::new(None::<usize>);
     view! {
         <div class="toc-view">
             <form
@@ -208,19 +277,99 @@ pub(super) fn ContentsView() -> impl IntoView {
                             .map(|(k, e)| {
                                 let (path, frag) = (e.path.clone(), e.fragment.clone());
                                 let (p2, f2) = (e.path.clone(), e.fragment.clone());
+                                let depth = e.depth;
+                                let first = k == 0;
+                                let name = e.label.clone();
+                                let head = move || {
+                                    if editing.get() == Some(k) {
+                                        let input = NodeRef::<html::Input>::new();
+                                        input
+                                            .on_load(move |el| {
+                                                request_animation_frame(move || {
+                                                    let _ = el.focus();
+                                                    el.select();
+                                                });
+                                            });
+                                        let done = move |keep: bool| {
+                                            if editing.get_untracked() != Some(k) {
+                                                return;
+                                            }
+                                            editing.set(None);
+                                            if let Some(el) = input.get_untracked().filter(|_| keep) {
+                                                ep.toc_rename(k, el.value());
+                                            }
+                                        };
+                                        view! {
+                                            <input
+                                                class="ch-name"
+                                                node_ref=input
+                                                type="text"
+                                                aria-label="Entry name"
+                                                prop:value=name.clone()
+                                                on:keydown=move |e| {
+                                                    e.stop_propagation();
+                                                    match e.key().as_str() {
+                                                        "Enter" => done(true),
+                                                        "Escape" => done(false),
+                                                        _ => {}
+                                                    }
+                                                }
+                                                on:blur=move |_| done(true)
+                                            />
+                                        }
+                                            .into_any()
+                                    } else {
+                                        let (path, frag) = (path.clone(), frag.clone());
+                                        let (p2, f2) = (p2.clone(), f2.clone());
+                                        view! {
+                                            <button
+                                                class="pdf-head"
+                                                class:here=move || here(&p2, &f2)
+                                                title=name.clone()
+                                                on:click=move |_| {
+                                                    ep.open_entry(path.clone(), frag.clone())
+                                                }
+                                                on:dblclick=move |_| editing.set(Some(k))
+                                            >
+                                                <span class="name">{name.clone()}</span>
+                                            </button>
+                                        }
+                                            .into_any()
+                                    }
+                                };
                                 view! {
                                     <li
                                         role="treeitem"
                                         class="toc-entry"
                                         style=format!("--depth: {}", e.depth - 1)
                                     >
+                                        {head}
                                         <button
-                                            class="pdf-head"
-                                            class:here=move || here(&p2, &f2)
-                                            title=e.label.clone()
-                                            on:click=move |_| ep.open_entry(path.clone(), frag.clone())
+                                            class="ch-rename"
+                                            title="Rename this entry"
+                                            aria-label="Rename this entry"
+                                            disabled=move || ep.busy.get()
+                                            on:click=move |_| editing.set(Some(k))
                                         >
-                                            <span class="name">{e.label.clone()}</span>
+                                            {ico(Icon::Rename)}
+                                        </button>
+                                        <button
+                                            class="ch-rename"
+                                            title="Move a level out, with the entries under it"
+                                            aria-label="Move a level out"
+                                            disabled=move || depth == 1 || ep.busy.get()
+                                            on:click=move |_| ep.toc_shift(k, false)
+                                        >
+                                            {ico(Icon::Outdent)}
+                                        </button>
+                                        <button
+                                            class="ch-rename"
+                                            title="Move a level in, under the entry before it"
+                                            aria-label="Move a level in"
+                                            disabled=move || first || ep.busy.get()
+                                            on:click=move |_| ep.toc_shift(k, true)
+                                        >
+                                            {ico(Icon::Indent)}
                                         </button>
                                         <button
                                             class="ch-rename"
@@ -245,7 +394,13 @@ pub(super) fn ContentsView() -> impl IntoView {
 /// A chapter in the outline beside the editor: opens it, and its name can be changed there
 /// (double-click, or the pencil).
 #[component]
-pub(super) fn OutlineChapter(path: String, label: String) -> impl IntoView {
+pub(super) fn OutlineChapter(
+    path: String,
+    label: String,
+    /// It's the first or the last chapter, so it can't move up, or down.
+    first: bool,
+    last: bool,
+) -> impl IntoView {
     let ep = expect_context::<Ep>();
     let path = StoredValue::new(path);
     let label = StoredValue::new(label);
@@ -315,6 +470,24 @@ pub(super) fn OutlineChapter(path: String, label: String) -> impl IntoView {
                         on:click=move |_| ep.start_rename(path.get_value())
                     >
                         {ico(Icon::Rename)}
+                    </button>
+                    <button
+                        class="ch-rename"
+                        title="Move this chapter up, before the one above it"
+                        aria-label="Move this chapter up"
+                        disabled=move || first || ep.busy.get()
+                        on:click=move |_| ep.move_chapter(path.get_value(), false)
+                    >
+                        {ico(Icon::Up)}
+                    </button>
+                    <button
+                        class="ch-rename"
+                        title="Move this chapter down, after the one below it"
+                        aria-label="Move this chapter down"
+                        disabled=move || last || ep.busy.get()
+                        on:click=move |_| ep.move_chapter(path.get_value(), true)
+                    >
+                        {ico(Icon::Down)}
                     </button>
                 </div>
             }

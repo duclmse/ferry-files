@@ -101,6 +101,12 @@ pub(crate) enum Icon {
     Export,
     /// A page with a + on it: add a file.
     FilePlus,
+    /// An arrow down: move down, later.
+    Down,
+    /// Lines with an arrow pointing in: a level in.
+    Indent,
+    /// Lines with an arrow pointing out: a level out.
+    Outdent,
     /// A row with a + by it: add a row.
     RowPlus,
     /// A plug: connect.
@@ -244,6 +250,9 @@ impl Icon {
             }
             Icon::Null => r#"<circle cx="8" cy="8" r="4.5"/><path d="M3.5 12.5l9-9"/>"#,
             Icon::Export => r#"<path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 10.5v3h11v-3"/>"#,
+            Icon::Down => r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#,
+            Icon::Indent => r#"<path d="M7 3.5h7M7 8h7M7 12.5h7M2 5.5 4.5 8 2 10.5"/>"#,
+            Icon::Outdent => r#"<path d="M7 3.5h7M7 8h7M7 12.5h7M4.5 5.5 2 8l2.5 2.5"/>"#,
             Icon::FilePlus => {
                 r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7.5v5M5.5 10h5"/>"#
             }

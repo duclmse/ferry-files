@@ -768,3 +768,30 @@
 .epub-outline .toc-entry .ch-rename:focus-visible {
   visibility: visible;
 }
+
+/* A row's buttons (rename, move, level, take out) take room only while it's pointed at or
+   in use, so the names keep the width otherwise. */
+.epub-outline .epub-ch:not(:hover):not(:focus-within) .ch-rename,
+.epub-outline .toc-entry:not(:hover):not(:focus-within) .ch-rename {
+  display: none;
+}
+
+.epub-outline .epub-ch .ch-rename,
+.epub-outline .toc-entry .ch-rename {
+  margin-right: 1px;
+}
+
+.epub-outline .ch-rename:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.epub-outline .toc-entry .ch-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.epub-outline .epub-ch:focus-within .ch-rename,
+.epub-outline .toc-entry:focus-within .ch-rename {
+  visibility: visible;
+}

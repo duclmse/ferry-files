@@ -177,6 +177,41 @@ pub(crate) fn epub_toc_remove(
     Ok(with_book(&state, id, |b| b.remove_toc(index))?.1)
 }
 
+/// Moves entry `index` of the table of contents, with the entries under it, a level in (under
+/// the entry before it), or with `inward` false a level out.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) fn epub_toc_shift(
+    state: State<'_, AppState>,
+    id: u32,
+    index: usize,
+    inward: bool,
+) -> Result<BookView, String> {
+    Ok(with_book(&state, id, |b| b.shift_toc(index, inward))?.1)
+}
+
+/// Gives entry `index` of the table of contents a new name.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) fn epub_toc_rename(
+    state: State<'_, AppState>,
+    id: u32,
+    index: usize,
+    label: String,
+) -> Result<BookView, String> {
+    Ok(with_book(&state, id, |b| b.rename_toc(index, &label))?.1)
+}
+
+/// Moves chapter `path` one place earlier in reading order (`later`: one place later), with its
+/// entries in the table of contents.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) fn epub_move_chapter(
+    state: State<'_, AppState>,
+    id: u32,
+    path: String,
+    later: bool,
+) -> Result<BookView, String> {
+    Ok(with_book(&state, id, |b| b.move_chapter(&path, later))?.1)
+}
+
 /// Renames a chapter in the table of contents.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) fn epub_rename_chapter(

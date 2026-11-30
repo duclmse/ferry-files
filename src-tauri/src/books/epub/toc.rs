@@ -392,6 +392,17 @@ impl Book {
         Ok(lists)
     }
 
+    /// The NCX's entries, as labels and depths.
+    #[cfg(test)]
+    pub(super) fn ncx_outline(&self) -> Vec<(String, usize)> {
+        self.toc_lists()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.ncx)
+            .map(|l| l.nodes.into_iter().map(|n| (n.label, n.depth)).collect())
+            .unwrap_or_default()
+    }
+
     /// The table of contents, in order: the nav's, else the NCX's.
     pub fn toc(&self) -> Result<Vec<TocEntry>> {
         Ok(self
@@ -647,6 +658,217 @@ impl Book {
             written.push((l.file.clone(), l.written()?));
         }
         for (f, t) in written {
+            self.set_file(&f, t.into_bytes());
+        }
+        Ok(())
+    }
+}
+
+impl Node {
+    /// Its body with the label `label`: the nav's `<a>`/`<span>` keeps its start tag, and the
+    /// NCX's `<text>` its own; only what's inside changes.
+    fn relabeled(&self, ncx: bool, label: &str) -> Result<String> {
+        let toks = xml::tokenize(&self.body)?;
+        let open = toks
+            .iter()
+            .position(|t| t.kind == Kind::Open && (!ncx || t.local() == "text"))
+            .ok_or("This entry has no label to change. Change it in Source.")?;
+        let close =
+            xml::matching_close(&toks, open).ok_or("This entry's label is never closed.")?;
+        Ok(xml::splice(
+            &self.body,
+            vec![(toks[open].end, toks[close].start, xml::escape_text(label))],
+        ))
+    }
+}
+
+/// The entries from `k` on that sit under entry `k` (deeper than it, until one isn't), and it.
+fn subtree(nodes: &[Node], k: usize) -> std::ops::Range<usize> {
+    let d = nodes[k].depth;
+    let n = nodes[k + 1..].iter().take_while(|n| n.depth > d).count();
+    k..k + 1 + n
+}
+
+impl Book {
+    /// The list entry that opens the place `entry` opens, in each list (nav, NCX), with the list.
+    fn lists_with(&self, entry: &TocEntry) -> Result<Vec<(List, usize)>> {
+        Ok(self
+            .toc_lists()?
+            .into_iter()
+            .filter_map(|l| {
+                let k = l
+                    .nodes
+                    .iter()
+                    .position(|n| n.path == entry.path && n.fragment == entry.fragment)?;
+                Some((l, k))
+            })
+            .collect())
+    }
+
+    fn toc_entry(&self, index: usize) -> Result<TocEntry> {
+        Ok(self
+            .toc()?
+            .into_iter()
+            .nth(index)
+            .ok_or("That entry is no longer in the contents.")?)
+    }
+
+    fn write_lists(&mut self, lists: Vec<List>) -> Result<()> {
+        let mut written = vec![];
+        for mut l in lists {
+            normalize(&mut l.nodes);
+            written.push((l.file.clone(), l.written()?));
+        }
+        for (f, t) in written {
+            self.set_file(&f, t.into_bytes());
+        }
+        Ok(())
+    }
+
+    /// Moves the contents' entry `index`, with the entries under it, a level in (under the
+    /// entry before it) or, with `inward` false, a level out. Moving out, the entries after it
+    /// at its old level come under it, as in an outline.
+    pub fn shift_toc(&mut self, index: usize, inward: bool) -> Result<()> {
+        let entry = self.toc_entry(index)?;
+        let mut lists = vec![];
+        for (mut l, k) in self.lists_with(&entry)? {
+            let d = l.nodes[k].depth;
+            if inward {
+                let Some(before) = k.checked_sub(1).map(|b| l.nodes[b].depth) else {
+                    return Err(format!(
+                        "“{}” is the first entry, so there's nothing to put it under.",
+                        entry.label
+                    ));
+                };
+                if before < d {
+                    return Err(format!(
+                        "“{}” is already under the entry before it.",
+                        entry.label
+                    ));
+                }
+                let under = subtree(&l.nodes, k);
+                for n in &mut l.nodes[under] {
+                    n.depth += 1;
+                }
+            } else {
+                if d == 1 {
+                    return Err(format!("“{}” is at the outer level already.", entry.label));
+                }
+                let under = subtree(&l.nodes, k);
+                for n in &mut l.nodes[under] {
+                    n.depth -= 1;
+                }
+            }
+            lists.push(l);
+        }
+        self.write_lists(lists)
+    }
+
+    /// Gives the contents' entry `index` the label `label`, in the nav and the NCX.
+    pub fn rename_toc(&mut self, index: usize, label: &str) -> Result<()> {
+        let label = squash(label);
+        if label.is_empty() {
+            return Err("Type a name for the entry.".into());
+        }
+        let entry = self.toc_entry(index)?;
+        let mut lists = vec![];
+        for (mut l, k) in self.lists_with(&entry)? {
+            let body = l.nodes[k].relabeled(l.ncx, &label)?;
+            l.nodes[k].body = body;
+            l.nodes[k].label = label.clone();
+            lists.push(l);
+        }
+        self.write_lists(lists)
+    }
+
+    /// Moves chapter `path` one place earlier in reading order (`later`: one place later), past
+    /// the chapter beside it, in the spine; its entries in the contents move with it.
+    pub fn move_chapter(&mut self, path: &str, later: bool) -> Result<()> {
+        let spine = self.chapters()?;
+        let at = spine
+            .iter()
+            .position(|c| c.path == path)
+            .ok_or_else(|| format!("{} isn't one of the book's chapters.", file_name(path)))?;
+        let other = if later {
+            at + 1
+        } else {
+            at.checked_sub(1)
+                .ok_or("This is the first chapter already.")?
+        };
+        let Some(other) = spine.get(other) else {
+            return Err("This is the last chapter already.".into());
+        };
+
+        // The spine: the two <itemref> tags change places, each keeping its own bytes.
+        let p = self.package()?;
+        let id_of = |path: &str| {
+            p.items
+                .iter()
+                .find(|i| i.path == path)
+                .map(|i| i.id.clone())
+        };
+        let (a, b) = (id_of(path), id_of(&other.path));
+        let toks = xml::tokenize(&p.text)?;
+        let mut in_spine = false;
+        let mut refs: HashMap<String, (usize, usize)> = HashMap::new();
+        for t in &toks {
+            match (t.kind, t.local()) {
+                (Kind::Open, "spine") => in_spine = true,
+                (Kind::Close, "spine") => in_spine = false,
+                (Kind::Open | Kind::Empty, "itemref") if in_spine => {
+                    if let Some(id) = t.attr("idref") {
+                        refs.entry(id.to_string()).or_insert((t.start, t.end));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (Some(ra), Some(rb)) = (
+            a.and_then(|a| refs.get(&a).copied()),
+            b.and_then(|b| refs.get(&b).copied()),
+        ) else {
+            return Err("The chapter isn't in the book's reading order (its spine).".into());
+        };
+        let tag = |r: (usize, usize)| p.text[r.0..r.1].to_string();
+        let opf = xml::splice(&p.text, vec![(ra.0, ra.1, tag(rb)), (rb.0, rb.1, tag(ra))]);
+        xml::check(&opf)
+            .map_err(|e| format!("Moving the chapter would break the package file: {e}"))?;
+
+        // The contents: the chapter's entries come out and go back after the last entry before
+        // its new place in reading order, so they follow it. Entries for files outside the
+        // reading order stay where they are.
+        let mut order = spine.clone();
+        order.swap(at, if later { at + 1 } else { at - 1 });
+        let mut ids = HashMap::new();
+        let mut lists = vec![];
+        for mut l in self.toc_lists()? {
+            if !l.nodes.iter().any(|n| n.path == path) {
+                continue;
+            }
+            let (mine, mut nodes): (Vec<Node>, Vec<Node>) =
+                l.nodes.into_iter().partition(|n| n.path == path);
+            let first = self.reading_key(&order, &mut ids, path, None);
+            let keys: Vec<(usize, usize)> = nodes
+                .iter()
+                .map(|n| self.reading_key(&order, &mut ids, &n.path, n.fragment.as_deref()))
+                .collect();
+            let at = keys
+                .iter()
+                .rposition(|k| k.0 != usize::MAX && *k < first)
+                .map_or_else(
+                    || keys.iter().position(|k| k.0 != usize::MAX).unwrap_or(0),
+                    |k| k + 1,
+                );
+            let tail = nodes.split_off(at);
+            nodes.extend(mine);
+            nodes.extend(tail);
+            l.nodes = nodes;
+            normalize(&mut l.nodes);
+            lists.push((l.file.clone(), l.written()?));
+        }
+        let opf_path = self.opf.clone();
+        self.set_file(&opf_path, opf.into_bytes());
+        for (f, t) in lists {
             self.set_file(&f, t.into_bytes());
         }
         Ok(())
