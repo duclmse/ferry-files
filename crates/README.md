@@ -68,7 +68,7 @@ Every component is covered, with commands and examples, in the
 ### Quick start
 
 A minimal `config.toml`; every other setting has a default.
-`fs/config.windows.toml`, `fs/config.macos.toml` and
+`scripts/fs/config.windows.toml`, `scripts/fs/config.macos.toml` and
 `crates/fs-server/config.toml` (Linux) are commented, complete examples.
 
 ```toml
@@ -132,7 +132,7 @@ clients, which would otherwise run as LocalSystem or root, and takes
 `fs watch add` / `remove` only from an administrator (an elevated prompt on
 Windows; root or `api.admin_group` elsewhere). A user service
 serves only its user. On macOS, read the notes at the top of
-`config.macos.toml` first (Full Disk Access).
+`scripts/fs/config.macos.toml` first (Full Disk Access).
 
 ### Everything file lists (.efu)
 

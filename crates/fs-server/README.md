@@ -56,7 +56,7 @@ The binary is placed at `target/release/fsd` (Linux/macOS) or
 ## 3. Configuration
 
 Create `config.toml`. Fully annotated examples: `crates/fs-server/config.toml`
-(Linux), `config.windows.toml` and `config.macos.toml` at the repository root.
+(Linux), `scripts/fs/config.windows.toml` and `scripts/fs/config.macos.toml`.
 The macOS one covers Full Disk Access and stopping cleanly under launchd.
 A minimal one:
 

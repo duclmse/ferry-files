@@ -1216,8 +1216,8 @@ log_dir     = "{dir}/logs"
         let watch = tempfile::TempDir::new().unwrap();
         for file in [
             root.join("config.toml"),
-            root.join("../../fs/config.windows.toml"),
-            root.join("../../fs/config.macos.toml"),
+            root.join("../../scripts/fs/config.windows.toml"),
+            root.join("../../scripts/fs/config.macos.toml"),
             root.join("../../scripts/fs/config.default.toml"),
         ] {
             let text = std::fs::read_to_string(&file).unwrap();
