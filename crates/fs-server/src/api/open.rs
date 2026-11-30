@@ -1,7 +1,21 @@
 //! Opening an indexed file with the system's default app, for the REST and
 //! IPC `open` requests. A file inside a ZIP is extracted to a temp file first.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SKIP_OS_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Makes `open` requests stop short of launching an app, for tests that run
+/// the daemon in-process: otherwise every run pops files up on the desktop.
+#[doc(hidden)]
+pub fn skip_os_open() {
+    SKIP_OS_OPEN.store(true, Ordering::Relaxed);
+}
+
 pub(crate) async fn open_with_os(path: &str) -> Result<(), String> {
+    if SKIP_OS_OPEN.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let (prog, args) =
         os_open_command(path).ok_or_else(|| "open not supported on this platform".to_owned())?;
     tokio::process::Command::new(prog)

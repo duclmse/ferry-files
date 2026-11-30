@@ -123,6 +123,7 @@ impl TestDaemon {
     async fn start(watch_dir: &Path, dir: TempDir) -> Self {
         // Serialize daemon startups: acquire before spawning threads.
         let _permit = test_gate().acquire_owned().await.unwrap();
+        fs_server::api::open::skip_os_open();
 
         let id = next_id();
         let rest_port = free_port();
@@ -1146,10 +1147,13 @@ async fn test_zip_inner_file_search() {
         inner_hit.path
     );
     let open_body = open_resp.json::<OpenResponse>().await.unwrap();
-    assert!(
-        open_body.temp_path.is_some(),
-        "temp_path must be set when opening an inner-archive entry"
-    );
+    let temp_path = open_body
+        .temp_path
+        .expect("temp_path must be set when opening an inner-archive entry");
+    let extracted = std::fs::read(&temp_path).unwrap();
+    // The daemon's own 30 s cleanup dies with it, before the test ends.
+    std::fs::remove_file(&temp_path).unwrap();
+    assert_eq!(extracted, b"// TODO: implement\nfn main() {}");
 
     // ── step 8: delete ZIP → inner entries disappear ─────────────────────
     let events_before = daemon.stats().await.events_processed;
