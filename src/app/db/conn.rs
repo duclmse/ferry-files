@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::api::{DbDriver, DbField};
+use crate::app::servers::ConnKind;
 
 /// The keychain entry for connection `key`'s password.
 pub(super) fn secret_id(key: u32) -> String {
@@ -47,6 +48,7 @@ impl Db {
             saved: true,
             secret: false,
             allow_changes: false,
+            ssh: String::new(),
         }));
     }
 
@@ -119,7 +121,8 @@ impl Db {
 /// The dialog, shown while `Db::editing` holds a connection.
 #[component]
 pub(super) fn ConnDialog() -> impl IntoView {
-    let db = expect_context::<Ctx>().db;
+    let ctx = expect_context::<Ctx>();
+    let db = ctx.db;
     db.load_drivers();
     let editing = db.editing;
     let password = RwSignal::new(String::new());
@@ -163,6 +166,50 @@ pub(super) fn ConnDialog() -> impl IntoView {
         }
     });
     let allow = Memo::new(move |_| editing.with(|e| e.as_ref().is_some_and(|c| c.allow_changes)));
+    let ssh =
+        Memo::new(move |_| editing.with(|e| e.as_ref().map(|c| c.ssh.clone()).unwrap_or_default()));
+    // A server behind another can be reached through an SFTP connection's ssh.
+    let through = move || {
+        let hops = ctx.conns_of(ConnKind::Sftp);
+        let chosen = ssh.get_untracked();
+        let gone = !chosen.is_empty() && !hops.iter().any(|h| h.id == chosen);
+        view! {
+            <label class="field">
+                <span>"Through SSH"</span>
+                <select
+                    prop:value=move || ssh.get()
+                    on:change=move |e| {
+                        let v = event_target_value(&e);
+                        editing
+                            .update(|x| {
+                                if let Some(c) = x {
+                                    c.ssh = v;
+                                }
+                            })
+                    }
+                >
+                    <option value="">"Directly"</option>
+                    {hops
+                        .into_iter()
+                        .map(|h| view! { <option value=h.id.clone()>{h.name()}</option> })
+                        .collect_view()}
+                    {gone
+                        .then(|| {
+                            view! { <option value=chosen.clone()>"A removed connection"</option> }
+                        })}
+                </select>
+            </label>
+            <p class="hint">
+                {move || {
+                    if ssh.get().is_empty() {
+                        "To reach a server only another computer can, add that computer in Settings > Connections as SFTP, and choose it here."
+                    } else {
+                        "The server's name and port are as that computer sees them: localhost is the SSH server itself."
+                    }
+                }}
+            </p>
+        }
+    };
     let close = move || editing.set(None);
     let save = move || {
         let Some(c) = editing.get_untracked() else {
@@ -346,6 +393,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
                     .into_any();
             };
             let chosen = d.name.clone();
+            let networked = d.fields.iter().any(|f| f.key == "host");
             let mut fields = d.fields.clone().into_iter().peekable();
             let mut rows = Vec::new();
             while let Some(f) = fields.next() {
@@ -384,6 +432,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
                         }
                     })}
                 {rows}
+                {networked.then(through)}
                 <label class="field">
                     <span>"Name"</span>
                     <input

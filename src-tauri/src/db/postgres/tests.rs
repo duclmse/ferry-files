@@ -210,6 +210,7 @@ impl Scratch {
                 .unwrap_or_default(),
             tls: Tls::Off,
             ca: None,
+            via: None,
         };
         let admin = tauri::async_runtime::block_on(async {
             let (c, conn) = cfg.connect(tokio_postgres::NoTls).await.expect("connect");

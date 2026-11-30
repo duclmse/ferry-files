@@ -43,6 +43,10 @@ pub(super) struct DbConn {
     /// Ferry may change it. Never for a copy from a phone or server.
     #[serde(default)]
     pub allow_changes: bool,
+    /// A server reached through an SSH tunnel: the SFTP connection's id (Settings >
+    /// Connections). Empty: connected to directly.
+    #[serde(default)]
+    pub ssh: String,
 }
 
 /// A table or view, as the backend names it.
@@ -175,6 +179,7 @@ impl Db {
                     saved,
                     secret: false,
                     allow_changes: false,
+                    ssh: String::new(),
                 })
             });
             self.save();
@@ -207,6 +212,28 @@ impl Db {
             e.remove(&key);
         });
         let secret = c.secret.then(|| conn::secret_id(key));
+        let ssh = if c.ssh.is_empty() {
+            None
+        } else {
+            match super::servers::stored_conns()
+                .into_iter()
+                .find(|s| s.id == c.ssh)
+            {
+                Some(s) => s.ssh_args(),
+                None => {
+                    self.opening.update(|o| {
+                        o.remove(&key);
+                    });
+                    let e = "Its SSH connection was removed from Settings > Connections. Choose \
+                             another, or connect directly."
+                        .to_string();
+                    self.errors.update(|m| {
+                        m.insert(key, e.clone());
+                    });
+                    return Err(e);
+                }
+            }
+        };
         let got = call::<DbConnected>(
             "db_connect",
             json!({
@@ -215,6 +242,7 @@ impl Db {
                 "src": c.src,
                 "secret": secret,
                 "allow": c.allow_changes,
+                "ssh": ssh,
             }),
         )
         .await;

@@ -234,6 +234,12 @@ impl Conn {
         (self.saved && self.auth != Auth::System).then_some(self.id.as_str())
     }
 
+    /// For an SFTP connection: what a database connection needs to tunnel through it
+    /// (`db_connect`'s `ssh`), the same as `sftp_connect` is given.
+    pub(super) fn ssh_args(&self) -> Option<serde_json::Value> {
+        (self.kind == ConnKind::Sftp).then(|| self.connect_call().1)
+    }
+
     /// The command that connects it, and its arguments.
     fn connect_call(&self) -> (&'static str, serde_json::Value) {
         let user =

@@ -665,6 +665,34 @@ Done: the `ferry-db-protocol` crate (types, wire format, client, SDK),
 - **The example** is a CSV folder driver, not DuckDB or MySQL: it needs no
   native library or server, so it builds and tests everywhere. It only reads.
 
+## Phase 5 notes
+
+### SSH tunnels
+
+Done: a server connection can go "Through SSH", through one of the SFTP
+connections in Settings > Connections (`db/tunnel.rs`).
+
+- **ssh:** the computer's `ssh -N -L 127.0.0.1:<port>:<host:port>`, made by
+  `sftp::Address::forward` with the SFTP connection's options, key and
+  askpass, so the password comes from the keychain as for SFTP. The forward
+  runs on its own connection (`ControlMaster=no`, `ControlPath=none`): one
+  shared with SFTP would keep the forward after this `ssh` ends. The tunnel
+  lasts as long as the session; disconnecting kills `ssh`.
+- **The port** is one nobody listened on a moment before. Another program could
+  take it in between; then `ssh` stops (`ExitOnForwardFailure`) and that's
+  said. Ready means the port can't be bound any more, so the database never
+  sees an empty connection. `ssh` gets 20 seconds.
+- **The host and port** are as the SSH server sees them. Postgres connects to
+  the tunnel with `hostaddr`, keeping `host` for checking the certificate, so
+  TLS checks the real name. An extension's "host" and "port" fields are
+  replaced by the tunnel's end, so its TLS (if any) sees 127.0.0.1.
+- **Errors:** an sshd that won't forward is named (`AllowTcpForwarding`); a
+  tunnel that closes later turns the next error into "The SSH tunnel closed."
+- **Tested:** the target and port checks, and `ssh` failing to reach a server.
+  `a_tunnel_forwards` (ignored) needs an SSH server, `FERRY_TEST_SSH` and
+  `FERRY_TEST_SSH_KEY`; it hasn't been run, nor has a Postgres reached through
+  a tunnel.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

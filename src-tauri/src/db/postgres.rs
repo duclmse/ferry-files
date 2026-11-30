@@ -85,7 +85,8 @@ impl Driver for Postgres {
     }
 
     fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>> {
-        let s = Settings::from_fields(fields)?;
+        let mut s = Settings::from_fields(fields)?;
+        s.via = opts.via;
         Ok(Box::new(tauri::async_runtime::block_on(
             PgSession::open_with(s, opts.allow),
         )?))
@@ -113,6 +114,9 @@ pub(crate) struct Settings {
     password: String,
     tls: Tls,
     ca: Option<String>,
+    /// Where to connect instead of host and port (an SSH tunnel's end). TLS still checks the
+    /// certificate against `host`.
+    via: Option<std::net::SocketAddr>,
 }
 
 impl Settings {
@@ -151,6 +155,7 @@ impl Settings {
             password: f.get("password").cloned().unwrap_or_default(),
             tls,
             ca: Some(get("ca")).filter(|c| !c.is_empty()),
+            via: None,
         })
     }
 }
@@ -215,7 +220,7 @@ impl PgSession {
     pub(crate) async fn open_with(s: Settings, allow: bool) -> Result<PgSession> {
         let mut cfg = tokio_postgres::Config::new();
         cfg.host(&s.host)
-            .port(s.port)
+            .port(s.via.map_or(s.port, |v| v.port()))
             .user(&s.user)
             .application_name("Ferry Files")
             .connect_timeout(Duration::from_secs(15))
@@ -224,6 +229,9 @@ impl PgSession {
                 Tls::Prefer => tokio_postgres::config::SslMode::Prefer,
                 Tls::Off => tokio_postgres::config::SslMode::Disable,
             });
+        if let Some(v) = s.via {
+            cfg.hostaddr(v.ip());
+        }
         if !s.database.is_empty() {
             cfg.dbname(&s.database);
         }

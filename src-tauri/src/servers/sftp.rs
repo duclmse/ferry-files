@@ -105,7 +105,48 @@ impl Address {
         self.ssh_with(crate::platform::command("ssh"), &[])
     }
 
-    /// `ssh` set up as `ssh`, with `options` before the server.
+    /// `ssh` forwarding `local` on this computer to `to` (as "host:port", seen from the
+    /// server), and doing nothing else. It has its own connection, not the shared one: a shared
+    /// one would keep the forward after this `ssh` ends.
+    pub(crate) fn forward(&self, local: u16, to: &str) -> std::process::Command {
+        let spec = format!("127.0.0.1:{local}:{to}");
+        let opts = [
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-L",
+            &spec,
+        ];
+        self.ssh_with(crate::platform::command("ssh"), &opts)
+    }
+
+    /// From what the connection is saved with (as for `sftp_connect`).
+    pub(crate) fn with_login(
+        server: &str,
+        key_file: Option<String>,
+        secret: Option<String>,
+    ) -> std::result::Result<Address, String> {
+        let mut addr = Address::parse(server)?;
+        addr.key = key_file
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+        addr.secret = secret.filter(|s| !s.is_empty());
+        if let Some(k) = &addr.key {
+            let path = crate::platform::native(&expand_home(k));
+            if !path.is_file() {
+                return Err(format!("There's no key file at {k}."));
+            }
+            addr.key = Some(path.display().to_string());
+        }
+        Ok(addr)
+    }
+
+    /// `ssh` set up as `ssh`, with `options` before the server. (`ssh` keeps the first value
+    /// given for an option, so these win over the ones added here.)
     fn ssh_with(&self, mut c: std::process::Command, options: &[&str]) -> std::process::Command {
         c.args(options);
         c.args([
@@ -147,7 +188,7 @@ impl Address {
 }
 
 /// What `ssh` said when it gave up, in words that say what to do.
-fn ssh_failed(addr: &Address, said: &str) -> String {
+pub(crate) fn ssh_failed(addr: &Address, said: &str) -> String {
     let said = said.trim();
     let host = addr.text();
     if said.contains("Permission denied") && addr.secret.is_some() {
@@ -938,18 +979,7 @@ pub(crate) async fn sftp_connect(
     key_file: Option<String>,
     secret: Option<String>,
 ) -> std::result::Result<connect::Info, String> {
-    let mut addr = Address::parse(&server)?;
-    addr.key = key_file
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty());
-    addr.secret = secret.filter(|s| !s.is_empty());
-    if let Some(k) = &addr.key {
-        let path = crate::platform::native(&expand_home(k));
-        if !path.is_file() {
-            return Err(format!("There's no key file at {k}."));
-        }
-        addr.key = Some(path.display().to_string());
-    }
+    let addr = Address::with_login(&server, key_file, secret)?;
     let s = blocking(move || Sftp::open(addr)).await?;
     let usb = Some(format!("sftp:{}", s.address().text()));
     if state.devs().values().any(|c| c.usb == usb) {

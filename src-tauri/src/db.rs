@@ -10,6 +10,7 @@ mod postgres;
 mod sqlite;
 #[cfg(test)]
 pub(crate) mod testdb;
+mod tunnel;
 
 use crate::{blocking, AppState};
 use serde::Serialize;
@@ -37,6 +38,8 @@ pub(crate) struct Opts {
     pub allow: bool,
     /// For a file on the computer: how to back it up before it's changed.
     pub backup: Option<Backup>,
+    /// For a server: connect here instead of its host and port (an SSH tunnel's end).
+    pub via: Option<std::net::SocketAddr>,
 }
 
 pub(crate) trait Driver: Send + Sync {
@@ -160,6 +163,14 @@ impl Sessions {
     }
 }
 
+/// The SFTP connection a server is reached through, as `sftp_connect` takes it.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub(crate) struct Ssh {
+    server: String,
+    key_file: Option<String>,
+    secret: Option<String>,
+}
+
 /// A session just opened.
 #[derive(Serialize, Clone, Debug)]
 pub(crate) struct Connected {
@@ -218,6 +229,7 @@ pub(crate) async fn db_connect(
     src: Option<String>,
     secret: Option<String>,
     allow: Option<bool>,
+    ssh: Option<Ssh>,
 ) -> Result<Connected> {
     // An extension's checks read its file, and its form is asked of it.
     let d = blocking(move || find_driver(&driver)).await?;
@@ -240,6 +252,7 @@ pub(crate) async fn db_connect(
             );
             b
         }),
+        via: None,
     };
     let info = d.info();
     let keys = |kind: &str| -> Vec<String> {
@@ -265,7 +278,41 @@ pub(crate) async fn db_connect(
                 *path = crate::platform::app_path(&local);
             }
         }
-        d.connect(&fields, opts)
+        let Some(ssh) = ssh else {
+            return d.connect(&fields, opts);
+        };
+        // The database's host and port, as the SSH server sees them.
+        let field = |k: &str| {
+            let typed = fields.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+            let default = info
+                .fields
+                .iter()
+                .find(|f| f.key == k)
+                .map(|f| f.default.as_str());
+            typed.or(default).map(str::to_string)
+        };
+        let (Some(host), Some(port)) = (field("host"), field("port")) else {
+            return Err(format!("“{}” can't connect through SSH.", info.title));
+        };
+        let port = port
+            .parse::<u16>()
+            .map_err(|_| "The port is a number from 1 to 65535.".to_string())?;
+        let via = crate::servers::sftp::Address::with_login(&ssh.server, ssh.key_file, ssh.secret)?;
+        let t = tunnel::Tunnel::open(&via, &host, port)?;
+        // An extension is told the tunnel's end in its fields; Postgres keeps its host for TLS.
+        if ext::is_ext(&info.name) {
+            fields.insert("host".into(), t.local.ip().to_string());
+            fields.insert("port".into(), t.local.port().to_string());
+        }
+        let opts = Opts {
+            via: Some(t.local),
+            ..opts
+        };
+        let s = d.connect(&fields, opts)?;
+        Ok(Box::new(tunnel::Tunneled {
+            s,
+            t: Mutex::new(t),
+        }) as Box<dyn Session>)
     })
     .await?;
     let id = state.dbs.add(session, allow);
