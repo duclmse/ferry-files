@@ -617,6 +617,54 @@ SQL that destroys data, SQLite's backups and version check, and exporting rows.
   read transaction, which in a database without WAL keeps other programs from
   writing until they're let go of (`IDLE`).
 
+## Phase 4 notes
+
+Done: the `ferry-db-protocol` crate (types, wire format, client, SDK),
+`db/ext.rs`, Settings > Databases, the trust checks, and the example driver
+`ferry-db-csv`.
+
+- **The crate** now holds the types the view and the drivers share (moved from
+  `db.rs`, with `&'static str` made `String` so they can be read back) and
+  `export.rs`, so a driver writes exports with the same `Writer`. `db.rs`
+  keeps its own `Driver` and `Session` traits, which take Ferry's `Opts`
+  (the backup); `ext.rs` adapts an extension to them.
+- **The wire format** differs from the plan above in three ways. There are no
+  `Event`s: rows come a page at a time from `Fetch`, as from the built-in
+  drivers, so nothing streams. `Hello` is answered with `{version, info}` in
+  one reply (no separate `Info`), sent even when the versions differ, so Ferry
+  can say which side to update; a driver refuses every other request until a
+  `hello` in its own version. `Cancel` has no id: one process serves one
+  session, so it stops whatever is running, and is sent with id 0, unanswered.
+  There's no `Close`: closing stdin ends the driver, and Ferry kills it if it
+  hasn't ended a second later. `Count`, `Cell` and `Export` were added to match
+  the `Session` trait.
+- **The SDK** reads stdin on one thread and runs each request on its own, so
+  `Cancel` reaches a running call. Its tests run a test driver over pipes: a
+  round trip, cancel mid-query, both version mismatches, a driver that stops.
+  The CSV driver is tested as its own process (`tests/csv_driver.rs`), and
+  through `db/ext.rs` by an ignored test (`ext_runs_the_csv_driver`), which
+  needs `cargo build -p ferry-db-protocol` first.
+- **Names:** a driver is named after its file (`ferry-db-csv`), whatever it
+  says, so it can't pass for a built-in. A field kind Ferry doesn't know is
+  shown as text. The connection dialog lists drivers with a field other than a
+  file, so a driver for database files only isn't offered anywhere yet.
+- **Turning on** checks trust and asks the driver its form; then its name is
+  kept with its file's size and time in `ferry-files/db-drivers.json` (beside
+  the folder, not in it). A file that changed since counts as off, and Settings
+  says so. The checks run again before each start.
+- **Trust, on macOS and Linux:** the file and every folder above it must be
+  yours or root's, not writable by group or others (a sticky folder such as
+  `/tmp` is allowed above the drivers folder), not a link, and executable.
+  **On Windows** only "a file, not a link" is checked: ACLs aren't read. The
+  folder is in the user's AppData, which others can't write to unless changed.
+- **Backups:** an extension's "file" fields are files on the computer. When
+  changes are allowed, the first SQL run or edits saved copy them first, with
+  `Device::backup_with` and a plain file copy. The driver may have the file open
+  (an SQLite-style database with WAL), so the copy isn't guaranteed to match;
+  a driver for a server has no backup, as with Postgres.
+- **The example** is a CSV folder driver, not DuckDB or MySQL: it needs no
+  native library or server, so it builds and tests everywhere. It only reads.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

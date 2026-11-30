@@ -12,7 +12,7 @@ pub(crate) const NOTES: i64 = 1234;
 /// Rows in `tags`, one per note. Its key is (name, note_id) and only ten names are used, so keyset
 /// paging has to go by both columns.
 pub(crate) const TAGS: i64 = NOTES;
-use super::CUT;
+use ferry_db_protocol::CUT;
 /// The note whose body is longer than `CUT`: "a" and then "é"s, so a cut at `CUT` bytes falls
 /// inside a character.
 pub(crate) const LONG_TEXT: i64 = 1;

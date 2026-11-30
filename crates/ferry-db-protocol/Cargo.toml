@@ -1,0 +1,20 @@
+[package]
+name = "ferry-db-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Ferry's database drivers: the values they give, the protocol an extension driver speaks over stdin and stdout, and a small SDK for writing one"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Bytes in exported files and whole cells.
+base64 = "0.23"
+
+# The example driver: a folder of CSV files, browsed as tables. Built with the crate, so the
+# tests can run it as Ferry does (`CARGO_BIN_EXE_ferry-db-csv`).
+[[bin]]
+name = "ferry-db-csv"
+path = "src/bin/ferry-db-csv.rs"
+
+[dev-dependencies]
+tempfile = "3"

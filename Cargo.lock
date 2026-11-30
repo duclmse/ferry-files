@@ -2561,6 +2561,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferry-db-protocol"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ferry-files"
 version = "0.1.0"
 dependencies = [
@@ -2569,12 +2579,14 @@ dependencies = [
  "bytes",
  "chrono",
  "dirs",
+ "ferry-db-protocol",
  "fs-protocol",
  "hex",
  "hmac 0.13.0",
  "idevice",
  "image",
  "keyring",
+ "libc",
  "libloading 0.9.1",
  "lopdf",
  "md5 0.8.1",

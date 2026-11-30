@@ -300,6 +300,8 @@ pub fn run() {
             books::editor::epub_export,
             books::editor::epub_close,
             db::db_drivers,
+            db::ext::db_ext_list,
+            db::ext::db_ext_set,
             db::db_connect,
             db::db_disconnect,
             db::db_tree,

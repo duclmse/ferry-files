@@ -9,11 +9,13 @@ use crate::api::{DbApplied, DbConnected, DbDriver, DbExported, DbNode, DbStructu
 use serde::{Deserialize, Serialize};
 
 mod conn;
+mod drivers;
 mod grid;
 mod query;
 mod split;
 
 use conn::ConnDialog;
+pub(super) use drivers::DriverSettings;
 use grid::{Grid, GridView};
 use query::{QueryTab, QueryView};
 

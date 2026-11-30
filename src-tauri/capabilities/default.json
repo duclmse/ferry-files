@@ -116,6 +116,8 @@
     "allow-epub-export",
     "allow-epub-close",
     "allow-db-drivers",
+    "allow-db-ext-list",
+    "allow-db-ext-set",
     "allow-db-connect",
     "allow-db-disconnect",
     "allow-db-tree",

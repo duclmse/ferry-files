@@ -1,22 +1,22 @@
-//! Writing rows out as CSV, JSON or SQL `INSERT` statements, for `db_export`. Each driver reads
-//! the rows whole (nothing cut) and hands them here one at a time, so a big table isn't held in
-//! memory.
+//! Writing rows out as CSV, JSON or SQL `INSERT` statements, for exporting a table or a query.
+//! A driver reads the rows whole (nothing cut) and hands them here one at a time, so a big table
+//! isn't held in memory.
 
-use super::Result;
+use crate::Result;
 use base64::Engine;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Format {
+pub enum Format {
     Csv,
     Json,
     Sql,
 }
 
 impl Format {
-    pub(crate) fn ext(self) -> &'static str {
+    pub fn ext(self) -> &'static str {
         match self {
             Format::Csv => "csv",
             Format::Json => "json",
@@ -27,14 +27,14 @@ impl Format {
 
 /// How SQL writes bytes: SQLite's X'00ff', Postgres's '\x00ff'.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Dialect {
+pub enum Dialect {
     Sqlite,
     Postgres,
 }
 
 /// A whole value.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Val {
+pub enum Val {
     Null,
     /// A number as the database writes it.
     Num(String),
@@ -42,7 +42,7 @@ pub(crate) enum Val {
     Bytes(Vec<u8>),
 }
 
-pub(crate) struct Writer<W: Write> {
+pub struct Writer<W: Write> {
     w: W,
     format: Format,
     dialect: Dialect,
@@ -88,7 +88,7 @@ fn json_number(s: &str) -> bool {
 impl<W: Write> Writer<W> {
     /// Starts the file: CSV's header, JSON's opening bracket. `table` names the INSERTs' table
     /// (its schema and name).
-    pub(crate) fn new(
+    pub fn new(
         mut w: W,
         format: Format,
         dialect: Dialect,
@@ -117,7 +117,7 @@ impl<W: Write> Writer<W> {
         })
     }
 
-    pub(crate) fn row(&mut self, vals: &[Val]) -> Result<()> {
+    pub fn row(&mut self, vals: &[Val]) -> Result<()> {
         let line = match self.format {
             Format::Csv => {
                 let f: Vec<String> = vals
@@ -166,7 +166,7 @@ impl<W: Write> Writer<W> {
     }
 
     /// Ends the file; returns how many rows went in.
-    pub(crate) fn finish(mut self) -> Result<u64> {
+    pub fn finish(mut self) -> Result<u64> {
         if self.format == Format::Json {
             self.w
                 .write_all(if self.rows == 0 { b"]\n" } else { b"\n]\n" })
@@ -178,7 +178,7 @@ impl<W: Write> Writer<W> {
 }
 
 /// A value written as SQL.
-pub(crate) fn literal(v: &Val, dialect: Dialect) -> String {
+pub fn literal(v: &Val, dialect: Dialect) -> String {
     match v {
         Val::Null => "NULL".into(),
         Val::Num(s) if json_number(s) => s.clone(),

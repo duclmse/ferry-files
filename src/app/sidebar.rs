@@ -1610,7 +1610,7 @@ pub(super) fn Settings() -> impl IntoView {
         .into_any()
     };
     let storage_name = format!("On {}", crate::os::this_computer());
-    let sections: [(&'static str, String); 10] = [
+    let sections: [(&'static str, String); 11] = [
         ("general", "General".into()),
         ("sidebar", "Sidebar".into()),
         ("connections", "Connections".into()),
@@ -1620,6 +1620,7 @@ pub(super) fn Settings() -> impl IntoView {
         ("video", "Video".into()),
         ("keys", "Keyboard".into()),
         ("scripts", "Scripts".into()),
+        ("databases", "Databases".into()),
         ("storage", storage_name),
     ];
     let names = StoredValue::new(sections.clone());
@@ -1673,6 +1674,7 @@ pub(super) fn Settings() -> impl IntoView {
                             "video" => video(),
                             "keys" => view! { <ShortcutsEditor /> }.into_any(),
                             "scripts" => view! { <super::scripts::ScriptSettings /> }.into_any(),
+                            "databases" => view! { <super::db::DriverSettings /> }.into_any(),
                             "storage" => storage(),
                             _ => general(),
                         }}

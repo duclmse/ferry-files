@@ -656,6 +656,18 @@ pub struct DbDriver {
     pub fields: Vec<DbField>,
 }
 
+/// An extension driver in the drivers folder (`db_ext_list`, Settings > Databases).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbExt {
+    pub name: String,
+    pub path: String,
+    pub on: bool,
+    /// What it calls itself, when it's on.
+    pub title: Option<String>,
+    /// Why it's off though turned on, or why it can't be turned on.
+    pub problem: Option<String>,
+}
+
 /// A field of a driver's connection form.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct DbField {

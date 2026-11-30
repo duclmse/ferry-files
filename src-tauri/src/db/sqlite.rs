@@ -39,15 +39,9 @@ pub(crate) struct Sqlite;
 impl Driver for Sqlite {
     fn info(&self) -> DriverInfo {
         DriverInfo {
-            name: "sqlite",
-            title: "SQLite",
-            fields: vec![Field {
-                key: "path",
-                label: "File",
-                kind: "file",
-                default: "",
-                choices: vec![],
-            }],
+            name: "sqlite".into(),
+            title: "SQLite".into(),
+            fields: vec![Field::new("path", "File", "file", "")],
         }
     }
 
@@ -470,7 +464,7 @@ impl<'c> Worker<'c> {
                     .into_iter()
                     .map(|name| Node {
                         name,
-                        kind: "schema",
+                        kind: "schema".into(),
                         detail: String::new(),
                         leaf: false,
                     })
@@ -492,7 +486,7 @@ impl<'c> Worker<'c> {
                     .into_iter()
                     .map(|(name, kind)| Node {
                         name,
-                        kind: if kind == "view" { "view" } else { "table" },
+                        kind: if kind == "view" { "view" } else { "table" }.into(),
                         detail: String::new(),
                         leaf: false,
                     })
@@ -515,7 +509,7 @@ impl<'c> Worker<'c> {
                         }
                         Node {
                             name: c.name,
-                            kind: "column",
+                            kind: "column".into(),
                             detail,
                             leaf: true,
                         }
@@ -523,7 +517,7 @@ impl<'c> Worker<'c> {
                     .collect();
                 nodes.extend(self.indexes(&t)?.into_iter().map(|i| Node {
                     name: i.name,
-                    kind: "index",
+                    kind: "index".into(),
                     detail: i.columns.join(", "),
                     leaf: true,
                 }));
@@ -539,7 +533,7 @@ impl<'c> Worker<'c> {
                     .map_err(plain)?;
                 nodes.extend(triggers.into_iter().map(|name| Node {
                     name,
-                    kind: "trigger",
+                    kind: "trigger".into(),
                     detail: String::new(),
                     leaf: true,
                 }));
@@ -686,7 +680,7 @@ impl<'c> Worker<'c> {
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(plain)?;
         Ok(Structure {
-            kind,
+            kind: kind.into(),
             columns,
             indexes,
             foreign: foreign.into_iter().map(|(_, fk)| fk).collect(),
@@ -811,7 +805,7 @@ impl<'c> Worker<'c> {
         };
         let (page, columns) = c.fetch(self.conn, n)?;
         c.names = columns.iter().map(|c| c.name.clone()).collect();
-        let paging = Some(if c.plan.by_key() { "key" } else { "offset" });
+        let paging = Some(if c.plan.by_key() { "key" } else { "offset" }.to_string());
         let cursor = self.add(Cursor::Table(c));
         Ok(Opened {
             cursor: Some(cursor),
@@ -1323,8 +1317,8 @@ fn plain_in(e: rusqlite::Error, sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::testdb::{self, LONG_BLOB, LONG_TEXT, NOTES, PNG, TAGS};
-    use super::super::CUT;
     use super::*;
+    use ferry_db_protocol::CUT;
 
     fn session(t: &testdb::TestDb) -> SqliteSession {
         SqliteSession::open(&t.path).unwrap()
@@ -1398,7 +1392,10 @@ mod tests {
             ["main"]
         );
         let main = s.tree(&["main".into()]).unwrap();
-        let names: Vec<_> = main.iter().map(|n| (n.name.as_str(), n.kind)).collect();
+        let names: Vec<_> = main
+            .iter()
+            .map(|n| (n.name.as_str(), n.kind.as_str()))
+            .collect();
         assert_eq!(
             names,
             [("notes", "table"), ("tags", "table"), ("titled", "view")]
@@ -1406,7 +1403,7 @@ mod tests {
         let cols = s.tree(&["main".into(), "notes".into()]).unwrap();
         let id = &cols[0];
         assert_eq!(
-            (id.name.as_str(), id.kind, id.detail.as_str()),
+            (id.name.as_str(), id.kind.as_str(), id.detail.as_str()),
             ("id", "column", "INTEGER · key")
         );
         assert!(cols
@@ -1445,7 +1442,7 @@ mod tests {
         let t = testdb::sample();
         let s = session(&t);
         let o = s.open(table(notes()), 500).unwrap();
-        assert_eq!(o.paging, Some("key"));
+        assert_eq!(o.paging.as_deref(), Some("key"));
         assert_eq!(
             o.columns
                 .iter()
@@ -1471,7 +1468,7 @@ mod tests {
         let t = testdb::sample();
         let s = session(&t);
         let o = s.open(table(tags()), 100).unwrap();
-        assert_eq!(o.paging, Some("key"));
+        assert_eq!(o.paging.as_deref(), Some("key"));
         assert_eq!(o.columns.len(), 2, "the key isn't shown twice");
         let (rows, pages) = drain(&s, o, 100);
         assert_eq!(rows.len() as i64, TAGS);
@@ -1503,7 +1500,7 @@ mod tests {
                 300,
             )
             .unwrap();
-        assert_eq!(o.paging, Some("offset"));
+        assert_eq!(o.paging.as_deref(), Some("offset"));
         let (rows, _) = drain(&s, o, 300);
         let want = (1..=NOTES).filter(|id| id % 5 != 0).count();
         assert_eq!(rows.len(), want);
@@ -1515,7 +1512,7 @@ mod tests {
             name: "titled".into(),
         };
         let o = s.open(table(view), 400).unwrap();
-        assert_eq!(o.paging, Some("offset"));
+        assert_eq!(o.paging.as_deref(), Some("offset"));
         let (rows, _) = drain(&s, o, 400);
         assert_eq!(rows.len(), (1..=NOTES).filter(|id| id % 7 != 0).count());
 
@@ -1581,7 +1578,7 @@ mod tests {
             o.page.rows[png as usize][4],
             Cell::Bytes {
                 len: testdb::png().len(),
-                mime: Some("image/png")
+                mime: Some("image/png".into())
             }
         );
         use base64::Engine;

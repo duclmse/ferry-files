@@ -120,6 +120,8 @@ fn main() {
             "epub_export",
             "epub_close",
             "db_drivers",
+            "db_ext_list",
+            "db_ext_set",
             "db_connect",
             "db_disconnect",
             "db_tree",

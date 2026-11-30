@@ -57,16 +57,10 @@ pub(crate) struct Postgres;
 
 impl Driver for Postgres {
     fn info(&self) -> DriverInfo {
-        let f = |key, label, kind, default| Field {
-            key,
-            label,
-            kind,
-            default,
-            choices: vec![],
-        };
+        let f = Field::new;
         DriverInfo {
-            name: "postgres",
-            title: "PostgreSQL",
+            name: "postgres".into(),
+            title: "PostgreSQL".into(),
             fields: vec![
                 f("host", "Server", "text", "localhost"),
                 f("port", "Port", "number", "5432"),
@@ -74,17 +68,16 @@ impl Driver for Postgres {
                 f("user", "User", "text", "postgres"),
                 f("password", "Password", "secret", ""),
                 Field {
-                    key: "tls",
-                    label: "TLS",
-                    kind: "choice",
-                    default: "auto",
-                    choices: vec![
+                    choices: [
                         ("auto", "Checked, except on this computer"),
                         ("verify", "Required, certificate checked"),
                         ("require", "Required, certificate not checked"),
                         ("prefer", "When the server offers it"),
                         ("off", "Off"),
-                    ],
+                    ]
+                    .map(|(v, t)| (v.to_string(), t.to_string()))
+                    .into(),
+                    ..f("tls", "TLS", "choice", "auto")
                 },
                 f("ca", "CA certificate", "file", ""),
             ],
@@ -795,7 +788,7 @@ impl State {
                     .iter()
                     .map(|r| Node {
                         name: r.get(0),
-                        kind: "schema",
+                        kind: "schema".into(),
                         detail: String::new(),
                         leaf: false,
                     })
@@ -822,7 +815,8 @@ impl State {
                                 "view"
                             } else {
                                 "table"
-                            },
+                            }
+                            .into(),
                             detail: match kind {
                                 b'm' => "materialized",
                                 b'f' => "foreign",
@@ -846,7 +840,7 @@ impl State {
                     .into_iter()
                     .map(|c| Node {
                         name: c.name,
-                        kind: "column",
+                        kind: "column".into(),
                         detail: if c.pk > 0 {
                             format!("{} · key", c.decl)
                         } else {
@@ -857,7 +851,7 @@ impl State {
                     .collect();
                 nodes.extend(indexes(tx, oid).await?.into_iter().map(|i| Node {
                     name: i.name,
-                    kind: "index",
+                    kind: "index".into(),
                     detail: i.columns.join(", "),
                     leaf: true,
                 }));
@@ -870,7 +864,7 @@ impl State {
                     .map_err(|e| plain(&e))?;
                 nodes.extend(rows.iter().map(|r| Node {
                     name: r.get(0),
-                    kind: "trigger",
+                    kind: "trigger".into(),
                     detail: String::new(),
                     leaf: true,
                 }));
@@ -999,7 +993,7 @@ impl State {
             kept: Kept::default(),
         };
         let (page, columns) = c.fetch(tx, n).await?;
-        let paging = Some(if c.plan.by_key() { "key" } else { "offset" });
+        let paging = Some(if c.plan.by_key() { "key" } else { "offset" }.to_string());
         let cursor = self.add(Cursor::Table(c));
         Ok(Opened {
             cursor: Some(cursor),
@@ -1595,7 +1589,7 @@ async fn structure(tx: &Transaction<'_>, t: &TableRef) -> Result<Structure> {
         .map_err(err)?;
     create.extend(triggers.iter().map(|r| r.get::<_, String>(0)));
     Ok(Structure {
-        kind: if view { "view" } else { "table" },
+        kind: if view { "view" } else { "table" }.into(),
         columns,
         indexes,
         foreign,

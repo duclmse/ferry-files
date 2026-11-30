@@ -338,7 +338,7 @@ fn tables_page_by_key_and_offset() {
         filter: None,
     };
     let o = s.open(q, 500).unwrap();
-    assert_eq!(o.paging, Some("key"));
+    assert_eq!(o.paging.as_deref(), Some("key"));
     assert_eq!(o.columns.len(), 2);
     let mut all = texts(&o.page.rows);
     let c = o.cursor.unwrap();
@@ -364,7 +364,7 @@ fn tables_page_by_key_and_offset() {
         filter: Some("id <= 600".into()),
     };
     let o = s.open(q, 500).unwrap();
-    assert_eq!(o.paging, Some("offset"));
+    assert_eq!(o.paging.as_deref(), Some("offset"));
     assert_eq!(texts(&o.page.rows)[0][0], "600");
     let p = s.fetch(o.cursor.unwrap(), 500).unwrap();
     assert_eq!(p.rows.len(), 100);
@@ -376,7 +376,7 @@ fn tables_page_by_key_and_offset() {
         filter: None,
     };
     let o = s.open(q, 20).unwrap();
-    assert_eq!(o.paging, Some("key"));
+    assert_eq!(o.paging.as_deref(), Some("key"));
     assert_eq!(o.columns.len(), 1);
     assert_eq!(s.fetch(o.cursor.unwrap(), 20).unwrap().rows.len(), 10);
     // The long body is cut, and given whole by `cell`, by its key.

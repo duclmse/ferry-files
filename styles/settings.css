@@ -825,3 +825,9 @@
   flex: 1;
   margin: 0;
 }
+
+/* Settings > Databases: why a driver is off, said in full. */
+.script-place .path .about.error {
+  display: inline-block;
+  white-space: normal;
+}

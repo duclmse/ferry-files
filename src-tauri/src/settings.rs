@@ -18,6 +18,7 @@ pub(super) fn app_folder(which: &str) -> Result<std::path::PathBuf, String> {
         "thumbs" => Ok(preview::thumbs::cache_dir()),
         "opened" => Ok(opened_dir()),
         "scripts" => Ok(crate::platform::scripts_dir()),
+        "db-drivers" => Ok(crate::platform::db_ext_dir()),
         // The fsd service's settings, index and logs (Settings > Search).
         "fsd" => Ok(crate::platform::fsd_dir()),
         other => Err(format!("Unknown folder {other:?}.")),
@@ -48,7 +49,7 @@ pub(super) fn folder_size(dir: &std::path::Path) -> (u64, u64) {
 pub(super) async fn app_folders() -> Result<HashMap<String, Folder>, String> {
     blocking(|| {
         let mut out = HashMap::new();
-        for which in ["backups", "thumbs", "opened", "scripts"] {
+        for which in ["backups", "thumbs", "opened", "scripts", "db-drivers"] {
             let dir = app_folder(which)?;
             let (files, bytes) = folder_size(&dir);
             out.insert(

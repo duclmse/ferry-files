@@ -87,6 +87,8 @@ tokio-postgres = { version = "0.7", default-features = false, features = ["runti
 tokio-postgres-rustls = "0.13"
 bytes = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The Databases view's values, and the protocol extension drivers speak (crates/ in this repo).
+ferry-db-protocol = { path = "../crates/ferry-db-protocol" }
 # fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
 fs-protocol = { path = "../fs/crates/fs-protocol", optional = true }
 plist = "1.8"
@@ -101,6 +103,8 @@ rusqlite = { workspace = true, features = ["column_decltype", "backup"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
+# The user's id, for checking who owns a database driver before running it.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # WebView2's settings (its own shortcuts off; see platform::webview_ready). The version wry uses.
