@@ -103,7 +103,15 @@ pub(super) fn type_icon(e: &Entry) -> AnyView {
         _ => String::new(),
     };
     let svg = format!("{page}{mark}{label}");
-    view! { <svg class=format!("ft ft-{class}") viewBox="0 0 48 48" aria-hidden="true" inner_html=svg></svg> }.into_any()
+    view! {
+        <svg
+            class=format!("ft ft-{class}")
+            viewBox="0 0 48 48"
+            aria-hidden="true"
+            inner_html=svg
+        ></svg>
+    }
+    .into_any()
 }
 
 #[cfg(test)]

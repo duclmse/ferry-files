@@ -150,24 +150,85 @@ pub(super) fn CompareBar(pane: Pane) -> impl IntoView {
             let there = base(&ctx.other(p).cwd.get());
             view! {
                 <div class="compare-bar">
-                    <span class="summary" title="Blue: only here. Green: newer here. Orange: older here. Red: different. Faded: the same.">{move || if ctx.comparing.get() { "Comparing…".to_string() } else { summary.clone() }}</span>
+                    <span
+                        class="summary"
+                        title="Blue: only here. Green: newer here. Orange: older here. Red: different. Faded: the same."
+                    >
+                        {move || {
+                            if ctx.comparing.get() {
+                                "Comparing…".to_string()
+                            } else {
+                                summary.clone()
+                            }
+                        }}
+                    </span>
                     <label class="row" title="Hide the items that are the same on both sides">
-                        <input type="checkbox" prop:checked=move || p.diff_only.get()
-                            on:change=move |e| { p.diff_only.set(event_target_checked(&e)); p.arrange(); }/>"Differences only"</label>
-                    <label class="row" title="Compare files of the same size byte by byte too (slower)">
-                        <input type="checkbox" prop:checked=move || ctx.cmp_content.get()
-                            on:change=move |e| { ctx.cmp_content.set(event_target_checked(&e)); ctx.compare_marks(p); }/>"By content"</label>
+                        <input
+                            type="checkbox"
+                            prop:checked=move || p.diff_only.get()
+                            on:change=move |e| {
+                                p.diff_only.set(event_target_checked(&e));
+                                p.arrange();
+                            }
+                        />
+                        "Differences only"
+                    </label>
+                    <label
+                        class="row"
+                        title="Compare files of the same size byte by byte too (slower)"
+                    >
+                        <input
+                            type="checkbox"
+                            prop:checked=move || ctx.cmp_content.get()
+                            on:change=move |e| {
+                                ctx.cmp_content.set(event_target_checked(&e));
+                                ctx.compare_marks(p);
+                            }
+                        />
+                        "By content"
+                    </label>
                     <span class="grow"></span>
-                    {(only > 0).then(|| view! {
-                        <button class="btn small" title=format!("Copy what's only here into {there}") on:click=move |_| ctx.copy_only_here(p)>
-                            {format!("Copy {only} to {there}")}</button>
-                    })}
-                    {(replace_n > 0).then(|| view! {
-                        <button class="btn small" title=format!("Write the newer files here over the older ones in {there}. Those are backed up first.")
-                            on:click=move |_| ctx.replace_older(p)>{format!("Replace {replace_n} older in {there}")}</button>
-                    })}
-                    <button class="btn small" title="Compare again" disabled=move || ctx.comparing.get() on:click=move |_| ctx.compare_marks(p)>"Again"</button>
-                    <button class="btn small" title="Stop comparing" on:click=move |_| ctx.stop_compare()>"Done"</button>
+                    {(only > 0)
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn small"
+                                    title=format!("Copy what's only here into {there}")
+                                    on:click=move |_| ctx.copy_only_here(p)
+                                >
+                                    {format!("Copy {only} to {there}")}
+                                </button>
+                            }
+                        })}
+                    {(replace_n > 0)
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn small"
+                                    title=format!(
+                                        "Write the newer files here over the older ones in {there}. Those are backed up first.",
+                                    )
+                                    on:click=move |_| ctx.replace_older(p)
+                                >
+                                    {format!("Replace {replace_n} older in {there}")}
+                                </button>
+                            }
+                        })}
+                    <button
+                        class="btn small"
+                        title="Compare again"
+                        disabled=move || ctx.comparing.get()
+                        on:click=move |_| ctx.compare_marks(p)
+                    >
+                        "Again"
+                    </button>
+                    <button
+                        class="btn small"
+                        title="Stop comparing"
+                        on:click=move |_| ctx.stop_compare()
+                    >
+                        "Done"
+                    </button>
                 </div>
             }
         })

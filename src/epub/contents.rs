@@ -136,46 +136,107 @@ pub(super) fn ContentsView() -> impl IntoView {
     };
     view! {
         <div class="toc-view">
-            <form class="toc-add" on:submit=move |e| { e.prevent_default(); add(); }>
-                <input type="text" class="toc-label" aria-label="Name of the new entry" spellcheck="false"
+            <form
+                class="toc-add"
+                on:submit=move |e| {
+                    e.prevent_default();
+                    add();
+                }
+            >
+                <input
+                    type="text"
+                    class="toc-label"
+                    aria-label="Name of the new entry"
+                    spellcheck="false"
                     placeholder="New entry: the paragraph's text, or a name"
-                    prop:value=move || label.get() on:input=move |e| label.set(event_target_value(&e))
-                    on:keydown=|e| e.stop_propagation()/>
+                    prop:value=move || label.get()
+                    on:input=move |e| label.set(event_target_value(&e))
+                    on:keydown=|e| e.stop_propagation()
+                />
                 <div class="toc-add-row">
                     <div class="seg toc-levels" role="radiogroup" aria-label="Level">
-                        {levels.into_iter().map(|(v, name, tip)| view! {
-                            <button type="button" role="radio" class:active=move || level.get() == v aria-checked=move || (level.get() == v).to_string()
-                                title=tip on:click=move |_| level.set(v)>{name}</button>
-                        }).collect_view()}
+                        {levels
+                            .into_iter()
+                            .map(|(v, name, tip)| {
+                                view! {
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        class:active=move || level.get() == v
+                                        aria-checked=move || (level.get() == v).to_string()
+                                        title=tip
+                                        on:click=move |_| level.set(v)
+                                    >
+                                        {name}
+                                    </button>
+                                }
+                            })
+                            .collect_view()}
                     </div>
-                    <button type="submit" class="btn icon-only" disabled=move || !in_chapter()
-                        title=move || if in_chapter() { "Add the cursor's place to the contents" } else { "Open a chapter and click where the entry should go" }
-                        aria-label="Add to the contents">{ico(Icon::Plus)}</button>
+                    <button
+                        type="submit"
+                        class="btn icon-only"
+                        disabled=move || !in_chapter()
+                        title=move || {
+                            if in_chapter() {
+                                "Add the cursor's place to the contents"
+                            } else {
+                                "Open a chapter and click where the entry should go"
+                            }
+                        }
+                        aria-label="Add to the contents"
+                    >
+                        {ico(Icon::Plus)}
+                    </button>
                 </div>
             </form>
             {move || {
                 let list = entries();
                 if list.is_empty() {
-                    return view! { <p class="hint">"The contents are empty. Click in a chapter where an entry should go, then Add."</p> }.into_any();
+                    return view! {
+                        <p class="hint">
+                            "The contents are empty. Click in a chapter where an entry should go, then Add."
+                        </p>
+                    }
+                        .into_any();
                 }
                 view! {
                     <ul class="toc-tree" role="tree">
-                        {list.into_iter().enumerate().map(|(k, e)| {
-                            let (path, frag) = (e.path.clone(), e.fragment.clone());
-                            let (p2, f2) = (e.path.clone(), e.fragment.clone());
-                            view! {
-                                <li role="treeitem" class="toc-entry" style=format!("--depth: {}", e.depth - 1)>
-                                    <button class="pdf-head" class:here=move || here(&p2, &f2) title=e.label.clone()
-                                        on:click=move |_| ep.open_entry(path.clone(), frag.clone())>
-                                        <span class="name">{e.label.clone()}</span>
-                                    </button>
-                                    <button class="ch-rename" title="Take this entry out of the contents" aria-label="Take out of the contents"
-                                        on:click=move |_| ep.toc_remove(k)>{ico(Icon::Close)}</button>
-                                </li>
-                            }
-                        }).collect_view()}
+                        {list
+                            .into_iter()
+                            .enumerate()
+                            .map(|(k, e)| {
+                                let (path, frag) = (e.path.clone(), e.fragment.clone());
+                                let (p2, f2) = (e.path.clone(), e.fragment.clone());
+                                view! {
+                                    <li
+                                        role="treeitem"
+                                        class="toc-entry"
+                                        style=format!("--depth: {}", e.depth - 1)
+                                    >
+                                        <button
+                                            class="pdf-head"
+                                            class:here=move || here(&p2, &f2)
+                                            title=e.label.clone()
+                                            on:click=move |_| ep.open_entry(path.clone(), frag.clone())
+                                        >
+                                            <span class="name">{e.label.clone()}</span>
+                                        </button>
+                                        <button
+                                            class="ch-rename"
+                                            title="Take this entry out of the contents"
+                                            aria-label="Take out of the contents"
+                                            on:click=move |_| ep.toc_remove(k)
+                                        >
+                                            {ico(Icon::Close)}
+                                        </button>
+                                    </li>
+                                }
+                            })
+                            .collect_view()}
                     </ul>
-                }.into_any()
+                }
+                    .into_any()
             }}
         </div>
     }
@@ -215,7 +276,12 @@ pub(super) fn OutlineChapter(path: String, label: String) -> impl IntoView {
                 }
             };
             view! {
-                <input class="ch-name" node_ref=input type="text" aria-label="Chapter name" prop:value=label.get_value()
+                <input
+                    class="ch-name"
+                    node_ref=input
+                    type="text"
+                    aria-label="Chapter name"
+                    prop:value=label.get_value()
                     on:keydown=move |e| {
                         e.stop_propagation();
                         match e.key().as_str() {
@@ -224,19 +290,32 @@ pub(super) fn OutlineChapter(path: String, label: String) -> impl IntoView {
                             _ => {}
                         }
                     }
-                    on:blur=move |_| done(true)/>
+                    on:blur=move |_| done(true)
+                />
             }
             .into_any()
         } else {
             let name = label.get_value();
             view! {
                 <div class="epub-ch" class:here=here>
-                    <button class="pdf-head" class:here=here title=name.clone() on:click=move |_| ep.go(View::Chapter(path.get_value()))
-                        on:dblclick=move |_| ep.start_rename(path.get_value())>
+                    <button
+                        class="pdf-head"
+                        class:here=here
+                        title=name.clone()
+                        on:click=move |_| ep.go(View::Chapter(path.get_value()))
+                        on:dblclick=move |_| ep.start_rename(path.get_value())
+                    >
                         <span class="name">{name.clone()}</span>
                     </button>
-                    <button class="ch-rename" title="Rename this chapter" aria-label="Rename this chapter" disabled=move || ep.busy.get()
-                        on:click=move |_| ep.start_rename(path.get_value())>{ico(Icon::Rename)}</button>
+                    <button
+                        class="ch-rename"
+                        title="Rename this chapter"
+                        aria-label="Rename this chapter"
+                        disabled=move || ep.busy.get()
+                        on:click=move |_| ep.start_rename(path.get_value())
+                    >
+                        {ico(Icon::Rename)}
+                    </button>
                 </div>
             }
             .into_any()

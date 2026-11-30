@@ -23,7 +23,7 @@ The bundle carries fsd as `ferry-fsd`, built by the bundle step (`beforeBundleCo
 
 Ferry talks to fsd with the `fs-protocol` crate's client (`src-tauri/src/fsd.rs`), and depends on no other fs crate. Anything under `fs/` follows `fs/CLAUDE.md`. A change to fs's `ipc_protocol.rs` bumps its `PROTOCOL_VERSION` and must keep Ferry building and its `--features fsd` tests passing in the same change. An fsd installed separately can speak another version, so `fsd.rs` keeps its plain message for that ("update the older one").
 
-Rust code is formatted with rustfmt (`rustfmt.toml`, for both crates): run `cargo fmt` in the root and in `src-tauri`. The pre-commit hook in `.githooks/` formats the staged Rust files; turn it on once per clone with `git config core.hooksPath .githooks`.
+Rust code is formatted with rustfmt (`rustfmt.toml`, for both crates): run `cargo fmt` in the root and in `src-tauri`. rustfmt leaves the markup in `view!` macros alone, so the frontend also goes through leptosfmt (`leptosfmt.toml`, `cargo install leptosfmt`). `scripts/fmt-stdin.sh` runs both on one file (`scripts/fmt-stdin.sh < f.rs`), twice, since one pass isn't always final; the pre-commit hook in `.githooks/` uses it on the staged Rust files. Turn the hook on once per clone with `git config core.hooksPath .githooks`. leptosfmt deletes comments inside Rust code within `view!` (closures in attributes, match arms in `{…}` blocks): put such comments above the `view!` or between the tags, and check that a reformat kept them.
 
 Keep builds free of warnings. If an `rtk` hook filters command output, use `rtk proxy cargo …` to see the raw compiler output.
 

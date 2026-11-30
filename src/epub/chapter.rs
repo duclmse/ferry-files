@@ -271,7 +271,13 @@ const MORE: &[Format] = &[
 fn fmt_buttons(ep: Ep, which: &'static [Format]) -> impl IntoView {
     which
         .iter()
-        .map(|&(cmd, arg, text, title)| view! { <button title=title aria-label=title on:click=move |_| ep.exec(cmd, arg)>{text}</button> })
+        .map(|&(cmd, arg, text, title)| {
+            view! {
+                <button title=title aria-label=title on:click=move |_| ep.exec(cmd, arg)>
+                    {text}
+                </button>
+            }
+        })
         .collect_view()
 }
 
@@ -294,21 +300,43 @@ pub(super) fn BlockMenu() -> impl IntoView {
     on_cleanup(move || away.remove());
     view! {
         <span class="fmt-block-menu" node_ref=menu>
-            <button class:active=open title="Heading, paragraph or quote" aria-label="Heading, paragraph or quote" aria-haspopup="menu"
-                aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>"H ▾"</button>
-            {move || open.get().then(|| view! {
-                <span class="fmt-popup" role="menu">
-                    {BLOCKS.iter().map(|&(cmd, arg, text, title)| view! {
-                        <button role="menuitem" title=title on:click=move |_| {
-                            open.set(false);
-                            ep.exec(cmd, arg);
-                        }>
-                            <span class="mark">{text}</span>
-                            {title}
-                        </button>
-                    }).collect_view()}
-                </span>
-            })}
+            <button
+                class:active=open
+                title="Heading, paragraph or quote"
+                aria-label="Heading, paragraph or quote"
+                aria-haspopup="menu"
+                aria-expanded=move || open.get().to_string()
+                on:click=move |_| open.update(|o| *o = !*o)
+            >
+                "H ▾"
+            </button>
+            {move || {
+                open.get()
+                    .then(|| {
+                        view! {
+                            <span class="fmt-popup" role="menu">
+                                {BLOCKS
+                                    .iter()
+                                    .map(|&(cmd, arg, text, title)| {
+                                        view! {
+                                            <button
+                                                role="menuitem"
+                                                title=title
+                                                on:click=move |_| {
+                                                    open.set(false);
+                                                    ep.exec(cmd, arg);
+                                                }
+                                            >
+                                                <span class="mark">{text}</span>
+                                                {title}
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </span>
+                        }
+                    })
+            }}
         </span>
     }
 }
@@ -403,60 +431,150 @@ pub(super) fn ChapterView() -> impl IntoView {
     });
     view! {
         // mousedown is kept from the bar, so clicking it leaves the focus and the cursor in the page.
-        <div class="viewer-bar tools" class:compact=compact node_ref=bar on:mousedown=|e| e.prevent_default()>
+        <div
+            class="viewer-bar tools"
+            class:compact=compact
+            node_ref=bar
+            on:mousedown=|e| e.prevent_default()
+        >
             <div class="seg">
-                <button class:active=move || ep.mode.get() == Mode::Visual title="Visual" aria-label="Visual"
-                    on:click=move |_| ep.set_mode(Mode::Visual)>{ico(Icon::Eye)}</button>
-                <button class:active=move || ep.mode.get() == Mode::Source title="Source" aria-label="Source"
-                    on:click=move |_| ep.set_mode(Mode::Source)>{ico(Icon::Code)}</button>
+                <button
+                    class:active=move || ep.mode.get() == Mode::Visual
+                    title="Visual"
+                    aria-label="Visual"
+                    on:click=move |_| ep.set_mode(Mode::Visual)
+                >
+                    {ico(Icon::Eye)}
+                </button>
+                <button
+                    class:active=move || ep.mode.get() == Mode::Source
+                    title="Source"
+                    aria-label="Source"
+                    on:click=move |_| ep.set_mode(Mode::Source)
+                >
+                    {ico(Icon::Code)}
+                </button>
             </div>
-            <button class="btn tools-more" class:active=more title="Editing tools" aria-label="Editing tools"
-                aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>{ico(Icon::Menu)}</button>
+            <button
+                class="btn tools-more"
+                class:active=more
+                title="Editing tools"
+                aria-label="Editing tools"
+                aria-expanded=move || more.get().to_string()
+                on:click=move |_| more.update(|m| *m = !*m)
+            >
+                {ico(Icon::Menu)}
+            </button>
             <div class="tools-rest" class:open=more>
-            <span class="btn-group" role="group">
-                <button class="btn" title="Move to the end of the previous chapter: what's before the cursor's paragraph, or up to the end of the selection"
-                    aria-label="Move to the previous chapter" disabled=move || here.get().is_none_or(|k| k == 0)
-                    on:mousedown=|e| e.prevent_default() on:click=move |_| ep.move_part(false)>{ico(Icon::ToPrevPart)}</button>
-                <button class="btn" title="Move to the start of the next chapter: the cursor's paragraph (or the selection's first) and what follows"
-                    aria-label="Move to the next chapter" disabled=move || here.get().is_none_or(|k| k + 1 >= count())
-                    on:mousedown=|e| e.prevent_default() on:click=move |_| ep.move_part(true)>{ico(Icon::ToNextPart)}</button>
-            </span>
-            {move || (ep.mode.get() == Mode::Source).then(|| view! {
-                <button class="btn" class:active=move || ep.colours.get() title="Colours" aria-label="Colours"
-                    on:click=move |_| {
-                        let on = !ep.colours.get_untracked();
-                        ep.colours.set(on);
-                        crate::app::store(COLOURS_KEY, if on { "1" } else { "0" });
-                    }>{ico(Icon::Highlight)}</button>
-            })}
-            {move || (ep.mode.get() == Mode::Visual && visual_ok()).then(|| view! {
-                <div class="fmt">
-                    {fmt_buttons(ep, INLINE)}
-                    <span class="fmt-blocks">{fmt_buttons(ep, BLOCKS)}</span>
-                    <BlockMenu/>
-                    {fmt_buttons(ep, MORE)}
-                </div>
-            })}
+                <span class="btn-group" role="group">
+                    <button
+                        class="btn"
+                        title="Move to the end of the previous chapter: what's before the cursor's paragraph, or up to the end of the selection"
+                        aria-label="Move to the previous chapter"
+                        disabled=move || here.get().is_none_or(|k| k == 0)
+                        on:mousedown=|e| e.prevent_default()
+                        on:click=move |_| ep.move_part(false)
+                    >
+                        {ico(Icon::ToPrevPart)}
+                    </button>
+                    <button
+                        class="btn"
+                        title="Move to the start of the next chapter: the cursor's paragraph (or the selection's first) and what follows"
+                        aria-label="Move to the next chapter"
+                        disabled=move || here.get().is_none_or(|k| k + 1 >= count())
+                        on:mousedown=|e| e.prevent_default()
+                        on:click=move |_| ep.move_part(true)
+                    >
+                        {ico(Icon::ToNextPart)}
+                    </button>
+                </span>
+                {move || {
+                    (ep.mode.get() == Mode::Source)
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn"
+                                    class:active=move || ep.colours.get()
+                                    title="Colours"
+                                    aria-label="Colours"
+                                    on:click=move |_| {
+                                        let on = !ep.colours.get_untracked();
+                                        ep.colours.set(on);
+                                        crate::app::store(COLOURS_KEY, if on { "1" } else { "0" });
+                                    }
+                                >
+                                    {ico(Icon::Highlight)}
+                                </button>
+                            }
+                        })
+                }}
+                {move || {
+                    (ep.mode.get() == Mode::Visual && visual_ok())
+                        .then(|| {
+                            view! {
+                                <div class="fmt">
+                                    {fmt_buttons(ep, INLINE)}
+                                    <span class="fmt-blocks">{fmt_buttons(ep, BLOCKS)}</span>
+                                    <BlockMenu /> {fmt_buttons(ep, MORE)}
+                                </div>
+                            }
+                        })
+                }}
             </div>
         </div>
         {move || match kind.get() {
-            (_, 0, _) => view! { <div class="empty"><span class="spin"></span></div> }.into_any(),
+            (_, 0, _) => {
+                view! {
+                    <div class="empty">
+                        <span class="spin"></span>
+                    </div>
+                }
+                    .into_any()
+            }
             (Mode::Visual, 1, _) => {
-                let page = move || ep.doc.with(|d| d.as_ref().and_then(|d| d.html.as_deref()).map(|h| crate::app::editor_page(h, ep.zoom.get_untracked())).unwrap_or_default());
+                let page = move || {
+                    ep.doc
+                        .with(|d| {
+                            d.as_ref()
+                                .and_then(|d| d.html.as_deref())
+                                .map(|h| crate::app::editor_page(h, ep.zoom.get_untracked()))
+                                .unwrap_or_default()
+                        })
+                };
                 view! {
                     // No allow-scripts: a book's scripts must never run next to the app's commands.
-                    <iframe class="page" sandbox="allow-same-origin" node_ref=ep.frame srcdoc=page
-                        on:load=move |_| ep.frame_loaded()></iframe>
-                }.into_any()
+                    <iframe
+                        class="page"
+                        sandbox="allow-same-origin"
+                        node_ref=ep.frame
+                        srcdoc=page
+                        on:load=move |_| ep.frame_loaded()
+                    ></iframe>
+                }
+                    .into_any()
             }
-            (Mode::Visual, _, _) => view! {
-                <div class="notice error">
-                    <span class="text">"This chapter isn't well-formed XHTML, so it can't be shown visually. "
-                        {move || ep.doc.with(|d| d.as_ref().and_then(|d| d.problem.clone()).unwrap_or_default())}</span>
-                    <button class="btn" on:click=move |_| ep.set_mode(Mode::Source)>"Fix it in Source"</button>
-                </div>
-            }.into_any(),
-            (Mode::Source, _, path) => view! { <SourceEdit path/> }.into_any(),
+            (Mode::Visual, _, _) => {
+                view! {
+                    <div class="notice error">
+                        <span class="text">
+                            "This chapter isn't well-formed XHTML, so it can't be shown visually. "
+                            {move || {
+                                ep.doc
+                                    .with(|d| {
+                                        d.as_ref()
+                                            .and_then(|d| d.problem.clone())
+                                            .unwrap_or_default()
+                                    })
+                            }}
+                        </span>
+                        <button class="btn" on:click=move |_| ep.set_mode(Mode::Source)>
+                            "Fix it in Source"
+                        </button>
+                    </div>
+                }
+                    .into_any()
+            }
+            (Mode::Source, _, path) => view! { <SourceEdit path /> }.into_any(),
         }}
     }
 }
@@ -549,12 +667,26 @@ pub(super) fn SourceEdit(path: String) -> impl IntoView {
         }
     };
     view! {
-        <div class="code-edit source" class:layered=layered style=move || format!("--zoom: {}", ep.zoom.get() as f64 / 100.0)>
+        <div
+            class="code-edit source"
+            class:layered=layered
+            style=move || format!("--zoom: {}", ep.zoom.get() as f64 / 100.0)
+        >
             <pre class="code-layer" node_ref=layer aria-hidden="true"></pre>
-            <textarea class="code-input" node_ref=ta spellcheck="false" autocomplete="off" autocapitalize="off"
-                aria-label="Chapter source" prop:value=move || ep.source.get()
-                on:input=move |ev| { ep.source.set(event_target_value(&ev)); ep.chapter_dirty.set(true); }
-                on:scroll=scrolled></textarea>
+            <textarea
+                class="code-input"
+                node_ref=ta
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                aria-label="Chapter source"
+                prop:value=move || ep.source.get()
+                on:input=move |ev| {
+                    ep.source.set(event_target_value(&ev));
+                    ep.chapter_dirty.set(true);
+                }
+                on:scroll=scrolled
+            ></textarea>
         </div>
     }
 }

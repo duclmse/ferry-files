@@ -184,19 +184,26 @@ pub(super) fn Sidebar() -> impl IntoView {
         let heading = move || {
             let storage_key = storage_key.clone();
             view! {
-            <h2 data-grip on:pointerdown=reorder.press(key)>
-            <button class="fold" aria-expanded=move || open.get().to_string()
-                on:click=move |_| {
-                    if reorder.just_moved() {
-                        return;
-                    }
-                    let now = !open.get_untracked();
-                    open.set(now);
-                    store(&storage_key, if now { "0" } else { "1" });
-                }>
-                {chev(open.into())}{title}
-            </button>
-            <span class="head-buttons" data-no-grip>{buttons.as_ref().map(|b| b.run())}</span></h2>
+                <h2 data-grip on:pointerdown=reorder.press(key)>
+                    <button
+                        class="fold"
+                        aria-expanded=move || open.get().to_string()
+                        on:click=move |_| {
+                            if reorder.just_moved() {
+                                return;
+                            }
+                            let now = !open.get_untracked();
+                            open.set(now);
+                            store(&storage_key, if now { "0" } else { "1" });
+                        }
+                    >
+                        {chev(open.into())}
+                        {title}
+                    </button>
+                    <span class="head-buttons" data-no-grip>
+                        {buttons.as_ref().map(|b| b.run())}
+                    </span>
+                </h2>
             }
         };
         (heading, open)
@@ -209,12 +216,25 @@ pub(super) fn Sidebar() -> impl IntoView {
     let (mac_heading, mac_open) = section("mac", crate::os::computer(), None);
     let dev_buttons = ViewFn::from(move || {
         view! {
-            <button class="refresh" title="Connect a phone over Wi-Fi (adb Wireless debugging)" aria-label="Connect over Wi-Fi"
-                on:click=move |_| ctx.wifi.set(true)>{ico(Icon::Wifi)}</button>
-            <button class="refresh" class:turning=move || ctx.looking.get()
-                title="Look for devices and disks again" aria-label="Look for devices again"
-                on:click=move |_| ctx.refresh_devices()>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v3h-3"/></svg>
+            <button
+                class="refresh"
+                title="Connect a phone over Wi-Fi (adb Wireless debugging)"
+                aria-label="Connect over Wi-Fi"
+                on:click=move |_| ctx.wifi.set(true)
+            >
+                {ico(Icon::Wifi)}
+            </button>
+            <button
+                class="refresh"
+                class:turning=move || ctx.looking.get()
+                title="Look for devices and disks again"
+                aria-label="Look for devices again"
+                on:click=move |_| ctx.refresh_devices()
+            >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M13 8a5 5 0 1 1-1.5-3.6" />
+                    <path d="M13 2.5v3h-3" />
+                </svg>
             </button>
         }
     });
@@ -225,8 +245,14 @@ pub(super) fn Sidebar() -> impl IntoView {
     };
     let srv_buttons = ViewFn::from(move || {
         view! {
-            <button class="refresh" title="Add a server: SFTP, SMB share or Everything" aria-label="Add a server"
-                on:click=move |_| open_conns()>{ico(Icon::Plus)}</button>
+            <button
+                class="refresh"
+                title="Add a server: SFTP, SMB share or Everything"
+                aria-label="Add a server"
+                on:click=move |_| open_conns()
+            >
+                {ico(Icon::Plus)}
+            </button>
         }
     });
     let (srv_heading, srv_open) = section("servers", "Servers", Some(srv_buttons));
@@ -281,194 +307,463 @@ pub(super) fn Sidebar() -> impl IntoView {
         let (drag_over, drop) = place_drop_events(ctx, src, "/".into());
         let key = place_key(src, "/");
         view! {
-            <div class="device" class:drop=move || ctx.drop_at.with(|d| d.as_deref() == Some(key.as_str()))
-                on:dragover=drag_over on:drop=drop>
-                <button class="fold" class:none=!foldable disabled=!foldable title=fold_tip aria-label=fold_tip
+            <div
+                class="device"
+                class:drop=move || ctx.drop_at.with(|d| d.as_deref() == Some(key.as_str()))
+                on:dragover=drag_over
+                on:drop=drop
+            >
+                <button
+                    class="fold"
+                    class:none=!foldable
+                    disabled=!foldable
+                    title=fold_tip
+                    aria-label=fold_tip
                     aria-expanded=move || open.get().to_string()
                     on:click=move |_| {
                         let now = !open.get_untracked();
                         open.set(now);
                         store(&fold_key, if now { "0" } else { "1" });
-                    }>
+                    }
+                >
                     {chev(open.into())}
                 </button>
                 // The device's name shows all its storage ("/").
-                <button class="name" title=format!("All storage on {}", i.label)
+                <button
+                    class="name"
+                    title=format!("All storage on {}", i.label)
                     class:active=move || {
                         let pane = ctx.panes[ctx.active.get()];
                         pane.src.get() == src && pane.cwd.get() == "/"
                     }
                     on:click=move |_| ctx.open_place(src, "/".into())
-                    on:mousedown=middle_down on:mouseup=move |ev| if ev.button() == 1 { ev.prevent_default(); ctx.new_tab(ctx.act(), src, "/".into()) }
-                    on:contextmenu=move |ev| ctx.show_place_menu(&ev, src, "/".into())>
+                    on:mousedown=middle_down
+                    on:mouseup=move |ev| {
+                        if ev.button() == 1 {
+                            ev.prevent_default();
+                            ctx.new_tab(ctx.act(), src, "/".into())
+                        }
+                    }
+                    on:contextmenu=move |ev| ctx.show_place_menu(&ev, src, "/".into())
+                >
                     <b>{i.label.clone()}</b>
                 </button>
-                {matches!(i.transport.as_str(), "adb" | "mtp").then(|| {
-                    // The badge says how an Android phone is connected; when the same phone is also found the
-                    // other way, clicking it reconnects that way.
-                    let wireless = i.wireless();
-                    let now = if wireless { "Wi-Fi" } else if i.transport == "adb" { "adb" } else { "MTP" };
-                    let label = i.label.clone();
-                    let serial = i.serial.clone();
-                    let other = Memo::new(move |_| {
-                        let serial = serial.clone()?;
-                        ctx.devices.with(|d| d.as_ref()?.found.iter().find(|f| f.serial.as_deref() == Some(serial.as_str())).cloned())
-                    });
-                    let to = move || other.with(|o| o.as_ref().map(|o| if o.transport == "adb" { "adb" } else { "MTP" }));
-                    let title = move || match to() {
-                        Some(to) => format!("Connected with {now}. Click to connect with {to} instead."),
-                        None if now == "MTP" => format!("Connected with MTP. To use adb, turn on USB debugging on {label} and allow {}.", crate::os::this_computer()),
-                        None if wireless => "Connected with adb over Wi-Fi.".to_string(),
-                        None => "Connected with adb.".to_string(),
-                    };
-                    view! {
-                        <button class="kind" class:can=move || to().is_some() title=title
-                            disabled=move || to().is_none() || ctx.busy.get()
-                            on:click=move |_| if let Some(o) = other.get_untracked() { ctx.switch(src, o) }>
-                            {now}
-                            {move || to().map(|_| view! { <span class="swap" aria-hidden="true">"⇄"</span> })}
-                        </button>
-                    }
-                })}
+                {matches!(i.transport.as_str(), "adb" | "mtp")
+                    .then(|| {
+                        let wireless = i.wireless();
+                        let now = if wireless {
+                            "Wi-Fi"
+                        } else if i.transport == "adb" {
+                            "adb"
+                        } else {
+                            "MTP"
+                        };
+                        let label = i.label.clone();
+                        let serial = i.serial.clone();
+                        let other = Memo::new(move |_| {
+                            let serial = serial.clone()?;
+                            ctx.devices
+                                .with(|d| {
+                                    d.as_ref()?
+                                        .found
+                                        .iter()
+                                        .find(|f| f.serial.as_deref() == Some(serial.as_str()))
+                                        .cloned()
+                                })
+                        });
+                        let to = move || {
+                            other
+                                .with(|o| {
+                                    o.as_ref()
+                                        .map(|o| if o.transport == "adb" { "adb" } else { "MTP" })
+                                })
+                        };
+                        let title = move || match to() {
+                            Some(to) => {
+                                format!("Connected with {now}. Click to connect with {to} instead.")
+                            }
+                            None if now == "MTP" => {
+                                format!(
+                                    "Connected with MTP. To use adb, turn on USB debugging on {label} and allow {}.",
+                                    crate::os::this_computer(),
+                                )
+                            }
+                            None if wireless => "Connected with adb over Wi-Fi.".to_string(),
+                            None => "Connected with adb.".to_string(),
+                        };
+                        // The badge says how an Android phone is connected; when the same phone is also found the
+                        // other way, clicking it reconnects that way.
+                        view! {
+                            <button
+                                class="kind"
+                                class:can=move || to().is_some()
+                                title=title
+                                disabled=move || to().is_none() || ctx.busy.get()
+                                on:click=move |_| {
+                                    if let Some(o) = other.get_untracked() {
+                                        ctx.switch(src, o)
+                                    }
+                                }
+                            >
+                                {now}
+                                {move || {
+                                    to()
+                                        .map(|_| {
+                                            view! {
+                                                <span class="swap" aria-hidden="true">
+                                                    "⇄"
+                                                </span>
+                                            }
+                                        })
+                                }}
+                            </button>
+                        }
+                    })}
                 {match (i.transport.as_str(), i.usb.clone().unwrap_or_default()) {
-                    ("sftp" | "webdav" | "ftp" | "s3", _) => view! {
-                        <button class="eject" title=format!("Remove {} from the connections", i.label) aria-label="Remove"
-                            on:click=move |_| ctx.remove_conn_of(src)>{ico(Icon::Close)}</button>
-                    }.into_any(),
-                    ("everything" | "fsd", _) => view! {
-                        <button class="eject" title=format!("Search all of {}", i.label) aria-label="Search all"
-                            on:click=move |_| ctx.search_all(src)>{ico(Icon::Search)}</button>
-                        <button class="eject" title=format!("Remove {} from the connections", i.label) aria-label="Remove"
-                            on:click=move |_| ctx.remove_conn_of(src)>{ico(Icon::Close)}</button>
-                    }.into_any(),
-                    _ => view! {
-                        <button class="eject" title=format!("Disconnect {}", i.label) aria-label="Disconnect"
-                            on:click=move |_| ctx.disconnect(src)>{ico(Icon::Eject)}</button>
-                    }.into_any(),
+                    ("sftp" | "webdav" | "ftp" | "s3", _) => {
+                        view! {
+                            <button
+                                class="eject"
+                                title=format!("Remove {} from the connections", i.label)
+                                aria-label="Remove"
+                                on:click=move |_| ctx.remove_conn_of(src)
+                            >
+                                {ico(Icon::Close)}
+                            </button>
+                        }
+                            .into_any()
+                    }
+                    ("everything" | "fsd", _) => {
+                        view! {
+                            <button
+                                class="eject"
+                                title=format!("Search all of {}", i.label)
+                                aria-label="Search all"
+                                on:click=move |_| ctx.search_all(src)
+                            >
+                                {ico(Icon::Search)}
+                            </button>
+                            <button
+                                class="eject"
+                                title=format!("Remove {} from the connections", i.label)
+                                aria-label="Remove"
+                                on:click=move |_| ctx.remove_conn_of(src)
+                            >
+                                {ico(Icon::Close)}
+                            </button>
+                        }
+                            .into_any()
+                    }
+                    _ => {
+                        view! {
+                            <button
+                                class="eject"
+                                title=format!("Disconnect {}", i.label)
+                                aria-label="Disconnect"
+                                on:click=move |_| ctx.disconnect(src)
+                            >
+                                {ico(Icon::Eject)}
+                            </button>
+                        }
+                            .into_any()
+                    }
                 }}
             </div>
-            {move || open.get().then(|| view! {
-                <div class="dev-dirs">
-                    {dirs.clone().into_iter().map(|(name, path)| view! { <TreeNode src name path depth=1/> }).collect_view()}
-                </div>
-            })}
+            {move || {
+                open.get()
+                    .then(|| {
+                        view! {
+                            <div class="dev-dirs">
+                                {dirs
+                                    .clone()
+                                    .into_iter()
+                                    .map(|(name, path)| {
+                                        view! { <TreeNode src name path depth=1 /> }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                    })
+            }}
         }
     };
     // The sections, in the order chosen in Settings > Sidebar.
     let sec_workspaces = move || {
         shown("workspaces").then(|| view! {
-        {ws_heading()}
-        {move || ws_open.get().then(|| view! {
-            {move || match ws_name.get() {
-                None => view! {
-                    <div class="tree-row" style="--depth: 1">
-                        <span class="twisty none"></span>
-                        <button class="item add" title="Keep these tabs, the split and the widths under a name"
-                            on:click=move |_| ws_name.set(Some(String::new()))>"Save these tabs…"</button>
-                    </div>
-                }.into_any(),
-                Some(_) => {
-                    let save = move || {
-                        if let Some(n) = ws_name.get_untracked() {
-                            ctx.save_workspace(&n);
+            {ws_heading()}
+            {move || {
+                ws_open
+                    .get()
+                    .then(|| {
+                        view! {
+                            {move || match ws_name.get() {
+                                None => {
+                                    view! {
+                                        <div class="tree-row" style="--depth: 1">
+                                            <span class="twisty none"></span>
+                                            <button
+                                                class="item add"
+                                                title="Keep these tabs, the split and the widths under a name"
+                                                on:click=move |_| ws_name.set(Some(String::new()))
+                                            >
+                                                "Save these tabs…"
+                                            </button>
+                                        </div>
+                                    }
+                                        .into_any()
+                                }
+                                Some(_) => {
+                                    let save = move || {
+                                        if let Some(n) = ws_name.get_untracked() {
+                                            ctx.save_workspace(&n);
+                                        }
+                                        ws_name.set(None);
+                                    };
+                                    let input = NodeRef::<html::Input>::new();
+                                    input
+                                        .on_load(move |el| {
+                                            request_animation_frame(move || {
+                                                let _ = el.focus();
+                                            });
+                                        });
+                                    view! {
+                                        <div class="ws-save">
+                                            <input
+                                                node_ref=input
+                                                type="text"
+                                                placeholder="Name, e.g. Phone photos"
+                                                aria-label="Workspace name"
+                                                on:contextmenu=|e| e.stop_propagation()
+                                                prop:value=move || ws_name.get().unwrap_or_default()
+                                                on:input=move |e| ws_name.set(Some(event_target_value(&e)))
+                                                on:keydown=move |e| match e.key().as_str() {
+                                                    "Enter" => save(),
+                                                    "Escape" => {
+                                                        e.stop_propagation();
+                                                        ws_name.set(None)
+                                                    }
+                                                    _ => {}
+                                                }
+                                            />
+                                            <button
+                                                class="btn small"
+                                                disabled=move || {
+                                                    ws_name
+                                                        .with(|n| n.as_deref().is_none_or(|n| n.trim().is_empty()))
+                                                }
+                                                on:click=move |_| save()
+                                            >
+                                                "Save"
+                                            </button>
+                                        </div>
+                                    }
+                                        .into_any()
+                                }
+                            }}
+                            {move || {
+                                ctx.workspaces
+                                    .get()
+                                    .into_iter()
+                                    .map(|w| {
+                                        let tip = ctx.workspace_tip(&w);
+                                        let (w1, name) = (w.clone(), w.name.clone());
+                                        view! {
+                                            <div class="tree-row fav" style="--depth: 1">
+                                                <span class="twisty none"></span>
+                                                <button
+                                                    class="item"
+                                                    title=tip
+                                                    on:click=move |_| ctx.open_workspace(w1.clone())
+                                                >
+                                                    {w.name.clone()}
+                                                </button>
+                                                <button
+                                                    class="unfav"
+                                                    title="Delete this workspace"
+                                                    aria-label="Delete this workspace"
+                                                    on:click=move |_| {
+                                                        ctx.set_workspaces(
+                                                            ctx
+                                                                .workspaces
+                                                                .get_untracked()
+                                                                .into_iter()
+                                                                .filter(|x| x.name != name)
+                                                                .collect(),
+                                                        )
+                                                    }
+                                                >
+                                                    {ico(Icon::Close)}
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()
+                            }}
                         }
-                        ws_name.set(None);
-                    };
-                    let input = NodeRef::<html::Input>::new();
-                    input.on_load(move |el| { request_animation_frame(move || { let _ = el.focus(); }); });
-                    view! {
-                        <div class="ws-save">
-                            <input node_ref=input type="text" placeholder="Name, e.g. Phone photos" aria-label="Workspace name"
-                                on:contextmenu=|e| e.stop_propagation()
-                                prop:value=move || ws_name.get().unwrap_or_default()
-                                on:input=move |e| ws_name.set(Some(event_target_value(&e)))
-                                on:keydown=move |e| match e.key().as_str() {
-                                    "Enter" => save(),
-                                    "Escape" => { e.stop_propagation(); ws_name.set(None) }
-                                    _ => {}
-                                }/>
-                            <button class="btn small" disabled=move || ws_name.with(|n| n.as_deref().is_none_or(|n| n.trim().is_empty()))
-                                on:click=move |_| save()>"Save"</button>
-                        </div>
-                    }.into_any()
-                }
+                    })
             }}
-            {move || ctx.workspaces.get().into_iter().map(|w| {
-                let tip = ctx.workspace_tip(&w);
-                let (w1, name) = (w.clone(), w.name.clone());
-                view! {
-                    <div class="tree-row fav" style="--depth: 1">
-                        <span class="twisty none"></span>
-                        <button class="item" title=tip on:click=move |_| ctx.open_workspace(w1.clone())>{w.name.clone()}</button>
-                        <button class="unfav" title="Delete this workspace" aria-label="Delete this workspace"
-                            on:click=move |_| ctx.set_workspaces(ctx.workspaces.get_untracked().into_iter().filter(|x| x.name != name).collect())>{ico(Icon::Close)}</button>
-                    </div>
-                }
-            }).collect_view()}
-        })}
-    })
+        })
     };
     let sec_favs = move || {
         (shown("favs") && !ctx.favs.with(|f| f.is_empty())).then(|| view! {
             {fav_heading()}
-            {move || fav_open.get().then(|| ctx.favs.get().into_iter().map(|f| {
-                let src = ctx.fav_src(&f);
-                let name = base(&f.path);
-                let on = if f.place == "mac" { crate::os::the_computer().to_string() } else { f.label.clone() };
-                let tip = match src {
-                    Some(_) => format!("{} on {on}", f.path),
-                    None => format!("{} on {on}. Connect {on} to open it.", f.path),
-                };
-                let fav_path = f.path.clone();
-                let unfav = ViewFn::from(move || {
-                    let f = f.clone();
-                    view! {
-                        <button class="unfav" title="Remove from Favourites" aria-label="Remove from Favourites"
-                            on:click=move |_| ctx.set_favs(ctx.favs.get_untracked().into_iter().filter(|x| *x != f).collect())>{ico(Icon::Close)}</button>
-                    }
-                });
-                match src {
-                    Some(src) => view! { <TreeNode src name path=fav_path depth=1 class="fav" tip extra=unfav/> }.into_any(),
-                    // Its device isn't connected: shown, but it can't be opened.
-                    None => view! {
-                        <div class="tree-row fav" style="--depth: 1">
-                            <span class="twisty none"></span>
-                            <button class="item off" title=tip disabled=true>{name}</button>
-                            {unfav.run()}
-                        </div>
-                    }.into_any(),
-                }
-            }).collect_view())}
-    })
+            {move || {
+                fav_open
+                    .get()
+                    .then(|| {
+                        ctx.favs
+                            .get()
+                            .into_iter()
+                            .map(|f| {
+                                let src = ctx.fav_src(&f);
+                                let name = base(&f.path);
+                                let on = if f.place == "mac" {
+                                    crate::os::the_computer().to_string()
+                                } else {
+                                    f.label.clone()
+                                };
+                                let tip = match src {
+                                    Some(_) => format!("{} on {on}", f.path),
+                                    None => format!("{} on {on}. Connect {on} to open it.", f.path),
+                                };
+                                let fav_path = f.path.clone();
+                                let unfav = ViewFn::from(move || {
+                                    let f = f.clone();
+                                    view! {
+                                        <button
+                                            class="unfav"
+                                            title="Remove from Favourites"
+                                            aria-label="Remove from Favourites"
+                                            on:click=move |_| {
+                                                ctx.set_favs(
+                                                    ctx
+                                                        .favs
+                                                        .get_untracked()
+                                                        .into_iter()
+                                                        .filter(|x| *x != f)
+                                                        .collect(),
+                                                )
+                                            }
+                                        >
+                                            {ico(Icon::Close)}
+                                        </button>
+                                    }
+                                });
+                                match src {
+                                    Some(src) => {
+                                        view! {
+                                            <TreeNode
+                                                src
+                                                name
+                                                path=fav_path
+                                                depth=1
+                                                class="fav"
+                                                tip
+                                                extra=unfav
+                                            />
+                                        }
+                                            .into_any()
+                                    }
+                                    None => {
+                                        // Its device isn't connected: shown, but it can't be opened.
+                                        view! {
+                                            <div class="tree-row fav" style="--depth: 1">
+                                                <span class="twisty none"></span>
+                                                <button class="item off" title=tip disabled=true>
+                                                    {name}
+                                                </button>
+                                                {unfav.run()}
+                                            </div>
+                                        }
+                                            .into_any()
+                                    }
+                                }
+                            })
+                            .collect_view()
+                    })
+            }}
+        })
     };
     let sec_pairs = move || {
         (shown("pairs") && !ctx.sync_pairs.with(|x| x.is_empty())).then(|| view! {
             {pairs_heading()}
-            {move || pairs_open.get().then(|| ctx.sync_pairs.get().into_iter().map(|pair| {
-                let how = SYNC_MODES.iter().find(|m| m.0 == pair.mode).map_or("Copy missing", |m| m.1);
-                let tip = format!("{how}: {} on {} into {} on {}. Click to see what it would do.",
-                    pair.from_dir, ctx.side_name(&pair.from), pair.to_dir, ctx.side_name(&pair.to));
-                let name = format!("{} → {}", base(&pair.from_dir), base(&pair.to_dir));
-                let (p1, p2) = (pair.clone(), pair);
-                view! {
-                    <div class="tree-row fav pair" style="--depth: 1">
-                        <span class="twisty none"></span>
-                        <button class="item" title=tip on:click=move |_| ctx.open_pair(&p1)>{name}</button>
-                        <button class="unfav" title="Remove this sync pair" aria-label="Remove this sync pair"
-                            on:click=move |_| ctx.set_pairs(ctx.sync_pairs.get_untracked().into_iter().filter(|x| *x != p2).collect())>{ico(Icon::Close)}</button>
-                    </div>
-                }
-            }).collect_view())}
-    })
+            {move || {
+                pairs_open
+                    .get()
+                    .then(|| {
+                        ctx.sync_pairs
+                            .get()
+                            .into_iter()
+                            .map(|pair| {
+                                let how = SYNC_MODES
+                                    .iter()
+                                    .find(|m| m.0 == pair.mode)
+                                    .map_or("Copy missing", |m| m.1);
+                                let tip = format!(
+                                    "{how}: {} on {} into {} on {}. Click to see what it would do.",
+                                    pair.from_dir,
+                                    ctx.side_name(&pair.from),
+                                    pair.to_dir,
+                                    ctx.side_name(&pair.to),
+                                );
+                                let name = format!(
+                                    "{} → {}",
+                                    base(&pair.from_dir),
+                                    base(&pair.to_dir),
+                                );
+                                let (p1, p2) = (pair.clone(), pair);
+                                view! {
+                                    <div class="tree-row fav pair" style="--depth: 1">
+                                        <span class="twisty none"></span>
+                                        <button
+                                            class="item"
+                                            title=tip
+                                            on:click=move |_| ctx.open_pair(&p1)
+                                        >
+                                            {name}
+                                        </button>
+                                        <button
+                                            class="unfav"
+                                            title="Remove this sync pair"
+                                            aria-label="Remove this sync pair"
+                                            on:click=move |_| {
+                                                ctx.set_pairs(
+                                                    ctx
+                                                        .sync_pairs
+                                                        .get_untracked()
+                                                        .into_iter()
+                                                        .filter(|x| *x != p2)
+                                                        .collect(),
+                                                )
+                                            }
+                                        >
+                                            {ico(Icon::Close)}
+                                        </button>
+                                    </div>
+                                }
+                            })
+                            .collect_view()
+                    })
+            }}
+        })
     };
     // A mounted network share: a folder on the computer, with a button to disconnect it.
     let mounted = move |name: String, path: String| {
         let (tip, at, n) = (format!("Disconnect {name}"), path.clone(), name.clone());
         let extra = ViewFn::from(move || {
             let (tip, at, n) = (tip.clone(), at.clone(), n.clone());
-            view! { <button class="act" title=tip aria-label="Disconnect" on:click=move |_| ctx.unmount_smb(at.clone(), n.clone())>{ico(Icon::Eject)}</button> }
+            view! {
+                <button
+                    class="act"
+                    title=tip
+                    aria-label="Disconnect"
+                    on:click=move |_| ctx.unmount_smb(at.clone(), n.clone())
+                >
+                    {ico(Icon::Eject)}
+                </button>
+            }
         });
-        view! { <TreeNode src=Src::Mac name path depth=1 class="drive" extra/> }
+        view! { <TreeNode src=Src::Mac name path depth=1 class="drive" extra /> }
     };
     // A connection that isn't connected (or an SMB share not mounted): connects with a click.
     let off_row = move |c: servers::Conn| {
@@ -487,12 +782,26 @@ pub(super) fn Sidebar() -> impl IntoView {
         view! {
             <div class="device">
                 <span class="fold none"></span>
-                <button class="name off" title=tip on:click=move |_| {
-                    let c = c1.clone();
-                    spawn_local(async move { let _ = ctx.connect_conn(c, true).await; });
-                }><b>{c.name()}</b></button>
-                <button class="eject" title="Remove from the connections" aria-label="Remove"
-                    on:click=move |_| ctx.remove_conn(&id2)>{ico(Icon::Close)}</button>
+                <button
+                    class="name off"
+                    title=tip
+                    on:click=move |_| {
+                        let c = c1.clone();
+                        spawn_local(async move {
+                            let _ = ctx.connect_conn(c, true).await;
+                        });
+                    }
+                >
+                    <b>{c.name()}</b>
+                </button>
+                <button
+                    class="eject"
+                    title="Remove from the connections"
+                    aria-label="Remove"
+                    on:click=move |_| ctx.remove_conn(&id2)
+                >
+                    {ico(Icon::Close)}
+                </button>
             </div>
         }
     };
@@ -500,58 +809,148 @@ pub(super) fn Sidebar() -> impl IntoView {
         view! {
             <div class="tree-row" style="--depth: 1">
                 <span class="twisty none"></span>
-                <button class="item add" title=tip on:click=move |_| open_conns()>"Add a server…"</button>
+                <button class="item add" title=tip on:click=move |_| open_conns()>
+                    "Add a server…"
+                </button>
             </div>
         }
     };
     let sec_servers = move || {
         shown("servers").then(|| view! {
-        {srv_heading()}
-        {move || srv_open.get().then(|| view! {
-            {move || ctx.conns_of(servers::ConnKind::Sftp).into_iter().map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
-                Some(i) => device(i).into_any(),
-                None => off_row(c).into_any(),
-            }).collect_view()}
-            {move || [servers::ConnKind::WebDav, servers::ConnKind::Ftp, servers::ConnKind::S3].into_iter().flat_map(|k| ctx.conns_of(k)).map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
-                Some(i) => device(i).into_any(),
-                None => off_row(c).into_any(),
-            }).collect_view()}
-            {move || ctx.mounted_conns().into_iter().map(|c| match ctx.smb_path(&c) {
-                // Mounted: a folder on the computer.
-                Some(path) => mounted(c.name(), path).into_any(),
-                None => off_row(c).into_any(),
-            }).collect_view()}
-            {move || [servers::ConnKind::Everything, servers::ConnKind::Fsd].into_iter().flat_map(|k| ctx.conns_of(k)).map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
-                Some(i) => device(i).into_any(),
-                None => off_row(c).into_any(),
-            }).collect_view()}
-            // Shares mounted outside the app (or before the list had them).
-            {move || ctx.other_mounts().into_iter().map(|m| mounted(m.share.trim_start_matches("smb://").to_string(), m.path).into_any()).collect_view()}
-            {move || (ctx.conns.with(Vec::is_empty) && ctx.smb_mounts.with(Vec::is_empty))
-                .then(|| add_row("Add a server: SFTP, SMB, NFS, WebDAV, FTP, S3, Everything or fsd"))}
-        })}
-    })
+            {srv_heading()}
+            {move || {
+                srv_open
+                    .get()
+                    .then(|| {
+                        view! {
+                            {move || {
+                                ctx.conns_of(servers::ConnKind::Sftp)
+                                    .into_iter()
+                                    .map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
+                                        Some(i) => device(i).into_any(),
+                                        None => off_row(c).into_any(),
+                                    })
+                                    .collect_view()
+                            }}
+                            {move || {
+                                [
+                                    servers::ConnKind::WebDav,
+                                    servers::ConnKind::Ftp,
+                                    servers::ConnKind::S3,
+                                ]
+                                    .into_iter()
+                                    .flat_map(|k| ctx.conns_of(k))
+                                    .map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
+                                        Some(i) => device(i).into_any(),
+                                        None => off_row(c).into_any(),
+                                    })
+                                    .collect_view()
+                            }}
+                            // Connections that are mounted show as a folder on the computer.
+                            {move || {
+                                ctx.mounted_conns()
+                                    .into_iter()
+                                    .map(|c| match ctx.smb_path(&c) {
+                                        Some(path) => mounted(c.name(), path).into_any(),
+                                        None => off_row(c).into_any(),
+                                    })
+                                    .collect_view()
+                            }}
+                            {move || {
+                                [servers::ConnKind::Everything, servers::ConnKind::Fsd]
+                                    .into_iter()
+                                    .flat_map(|k| ctx.conns_of(k))
+                                    .map(|c| match ctx.conn_src(&c).and_then(|s| ctx.src_info(s)) {
+                                        Some(i) => device(i).into_any(),
+                                        None => off_row(c).into_any(),
+                                    })
+                                    .collect_view()
+                            }}
+                            // Shares mounted outside the app (or before the list had them).
+                            {move || {
+                                ctx.other_mounts()
+                                    .into_iter()
+                                    .map(|m| {
+                                        mounted(
+                                                m.share.trim_start_matches("smb://").to_string(),
+                                                m.path,
+                                            )
+                                            .into_any()
+                                    })
+                                    .collect_view()
+                            }}
+                            {move || {
+                                (ctx.conns.with(Vec::is_empty)
+                                    && ctx.smb_mounts.with(Vec::is_empty))
+                                    .then(|| add_row(
+                                        "Add a server: SFTP, SMB, NFS, WebDAV, FTP, S3, Everything or fsd",
+                                    ))
+                            }}
+                        }
+                    })
+            }}
+        })
     };
     let sec_mac = move || {
         shown("mac").then(|| {
             view! {
                 {mac_heading()}
-                {move || mac_open.get().then(|| view! {
-                    {ctx.mac.get().map(|i| i.quick_dirs).unwrap_or_default().into_iter()
-                        .map(|(name, path)| view! { <TreeNode src=Src::Mac name path depth=1/> }).collect_view()}
-                    {drives.get().into_iter().map(|(name, path, can)| {
-                        // Only a disk that can be taken out (USB, SD card, disk image) has Eject.
-                        if !can {
-                            return view! { <TreeNode src=Src::Mac name path depth=1 class="drive"/> }.into_any();
-                        }
-                        let (tip, at) = (format!("Eject {name}"), path.clone());
-                        let eject = ViewFn::from(move || {
-                            let (tip, at) = (tip.clone(), at.clone());
-                            view! { <button class="act" title=tip aria-label="Eject" on:click=move |_| ctx.eject(at.clone())>{ico(Icon::Eject)}</button> }
-                        });
-                        view! { <TreeNode src=Src::Mac name path depth=1 class="drive" extra=eject/> }.into_any()
-                    }).collect_view()}
-                })}
+                {move || {
+                    mac_open
+                        .get()
+                        .then(|| {
+                            view! {
+                                {ctx
+                                    .mac
+                                    .get()
+                                    .map(|i| i.quick_dirs)
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|(name, path)| {
+                                        view! { <TreeNode src=Src::Mac name path depth=1 /> }
+                                    })
+                                    .collect_view()}
+                                {drives
+                                    .get()
+                                    .into_iter()
+                                    .map(|(name, path, can)| {
+                                        if !can {
+                                            return // Only a disk that can be taken out (USB, SD card, disk image) has Eject.
+                                            view! {
+                                                <TreeNode src=Src::Mac name path depth=1 class="drive" />
+                                            }
+                                                .into_any();
+                                        }
+                                        let (tip, at) = (format!("Eject {name}"), path.clone());
+                                        let eject = ViewFn::from(move || {
+                                            let (tip, at) = (tip.clone(), at.clone());
+                                            view! {
+                                                <button
+                                                    class="act"
+                                                    title=tip
+                                                    aria-label="Eject"
+                                                    on:click=move |_| ctx.eject(at.clone())
+                                                >
+                                                    {ico(Icon::Eject)}
+                                                </button>
+                                            }
+                                        });
+                                        view! {
+                                            <TreeNode
+                                                src=Src::Mac
+                                                name
+                                                path
+                                                depth=1
+                                                class="drive"
+                                                extra=eject
+                                            />
+                                        }
+                                            .into_any()
+                                    })
+                                    .collect_view()}
+                            }
+                        })
+                }}
             }
         })
     };
@@ -559,31 +958,62 @@ pub(super) fn Sidebar() -> impl IntoView {
         shown("devices").then(|| {
             view! {
                 {dev_heading()}
-                {move || dev_open.get().then(|| view! {
-                    {ctx.phones.get().into_iter().filter(Info::is_phone).map(device).collect_view()}
-                    <DeviceFinder/>
-                })}
+                {move || {
+                    dev_open
+                        .get()
+                        .then(|| {
+                            view! {
+                                {ctx
+                                    .phones
+                                    .get()
+                                    .into_iter()
+                                    .filter(Info::is_phone)
+                                    .map(device)
+                                    .collect_view()}
+                                <DeviceFinder />
+                            }
+                        })
+                }}
             }
         })
     };
     view! {
-        <nav class="side" class:reordering=move || reorder.dragging.get().is_some() on:contextmenu=move |ev| ctx.show_sections_menu(&ev)>
-            <div class="side-scroll"
+        <nav
+            class="side"
+            class:reordering=move || reorder.dragging.get().is_some()
+            on:contextmenu=move |ev| ctx.show_sections_menu(&ev)
+        >
+            <div
+                class="side-scroll"
                 on:pointermove=move |ev| reorder.track(ev)
                 on:pointerup=move |_| reorder.release(ctx, true)
-                on:pointercancel=move |_| reorder.release(ctx, false)>
-                {move || ctx.section_order.get().into_iter().map(|k| {
-                    let body = match k {
-                        "workspaces" => sec_workspaces().into_any(),
-                        "favs" => sec_favs().into_any(),
-                        "pairs" => sec_pairs().into_any(),
-                        "servers" => sec_servers().into_any(),
-                        "mac" => sec_mac().into_any(),
-                        "devices" => sec_devices().into_any(),
-                        _ => ().into_any(),
-                    };
-                    view! { <div class=move || format!("sec {}", reorder.class(k)) data-section=k>{body}</div> }
-                }).collect_view()}
+                on:pointercancel=move |_| reorder.release(ctx, false)
+            >
+                {move || {
+                    ctx.section_order
+                        .get()
+                        .into_iter()
+                        .map(|k| {
+                            let body = match k {
+                                "workspaces" => sec_workspaces().into_any(),
+                                "favs" => sec_favs().into_any(),
+                                "pairs" => sec_pairs().into_any(),
+                                "servers" => sec_servers().into_any(),
+                                "mac" => sec_mac().into_any(),
+                                "devices" => sec_devices().into_any(),
+                                _ => ().into_any(),
+                            };
+                            view! {
+                                <div
+                                    class=move || format!("sec {}", reorder.class(k))
+                                    data-section=k
+                                >
+                                    {body}
+                                </div>
+                            }
+                        })
+                        .collect_view()
+                }}
             </div>
         </nav>
     }
@@ -606,17 +1036,49 @@ pub(super) fn ActivityBar() -> impl IntoView {
     };
     view! {
         <nav class="activity" aria-label="Tools">
-            <button class="act" class:on=move || ctx.side.get() title=side_title aria-label="Sidebar"
+            <button
+                class="act"
+                class:on=move || ctx.side.get()
+                title=side_title
+                aria-label="Sidebar"
                 aria-pressed=move || ctx.side.get().to_string()
-                on:click=move |_| ctx.set_side(!ctx.side.get_untracked())>{ico(Icon::Sidebar)}</button>
-            <button class="act" title=move || ctx.with_key("Commands", "palette") aria-label="Commands"
-                on:click=move |_| ctx.panel.set(Some(Panel::Palette("")))>{ico(Icon::Search)}</button>
+                on:click=move |_| ctx.set_side(!ctx.side.get_untracked())
+            >
+                {ico(Icon::Sidebar)}
+            </button>
+            <button
+                class="act"
+                title=move || ctx.with_key("Commands", "palette")
+                aria-label="Commands"
+                on:click=move |_| ctx.panel.set(Some(Panel::Palette("")))
+            >
+                {ico(Icon::Search)}
+            </button>
             <span class="grow"></span>
-            <button class="act" title="Backups: files replaced or deleted by the app, which can be put back" aria-label="Backups"
-                on:click=move |_| ctx.panel.set(Some(Panel::Backups))>{ico(Icon::Backups)}</button>
-            <button class="act" title="History: what was done since the app started" aria-label="History"
-                on:click=move |_| ctx.panel.set(Some(Panel::History))>{ico(Icon::History)}</button>
-            <button class="act" title="Settings" aria-label="Settings" on:click=move |_| ctx.settings.set(true)>{ico(Icon::Settings)}</button>
+            <button
+                class="act"
+                title="Backups: files replaced or deleted by the app, which can be put back"
+                aria-label="Backups"
+                on:click=move |_| ctx.panel.set(Some(Panel::Backups))
+            >
+                {ico(Icon::Backups)}
+            </button>
+            <button
+                class="act"
+                title="History: what was done since the app started"
+                aria-label="History"
+                on:click=move |_| ctx.panel.set(Some(Panel::History))
+            >
+                {ico(Icon::History)}
+            </button>
+            <button
+                class="act"
+                title="Settings"
+                aria-label="Settings"
+                on:click=move |_| ctx.settings.set(true)
+            >
+                {ico(Icon::Settings)}
+            </button>
         </nav>
     }
 }
@@ -788,53 +1250,109 @@ fn TreeNode(
     // Dragged to a pane or another sidebar folder, it's copied or moved there (not the fixed ones).
     let draggable = !ctx.fixed_place(src, &path);
     view! {
-        <div class=format!("tree-row {class}") style=format!("--depth: {depth}")
-            class:drop=move || key.with_value(|k| ctx.drop_at.with(|d| d.as_deref() == Some(k.as_str())))
-            on:dragover=drag_over on:drop=drop on:dragleave=move |_| stop_opening()>
-            <button class="twisty" class:none=leaf title=fold_tip aria-label=fold_tip
-                aria-expanded=move || open.get().to_string() on:click=toggle>
+        <div
+            class=format!("tree-row {class}")
+            style=format!("--depth: {depth}")
+            class:drop=move || {
+                key.with_value(|k| ctx.drop_at.with(|d| d.as_deref() == Some(k.as_str())))
+            }
+            on:dragover=drag_over
+            on:drop=drop
+            on:dragleave=move |_| stop_opening()
+        >
+            <button
+                class="twisty"
+                class:none=leaf
+                title=fold_tip
+                aria-label=fold_tip
+                aria-expanded=move || open.get().to_string()
+                on:click=toggle
+            >
                 {chev(open.into())}
             </button>
             // A middle click opens it in a new tab; right-click for a menu.
-            {move || if renaming() {
-                view! {
-                    <input class="item rename" value=base(&at.get_value()) spellcheck="false" autocomplete="off"
-                        on:keydown=move |ev| match ev.key().as_str() {
-                            "Enter" => { ev.prevent_default(); rename(event_target_value(&ev)) }
-                            "Escape" => { ev.prevent_default(); ev.stop_propagation(); ctx.side_renaming.set(None) }
-                            _ => {}
-                        }
-                        on:blur=move |_| ctx.side_renaming.set(None)
-                        on:click=|ev| ev.stop_propagation()
-                        node_ref={
-                            let r = NodeRef::<html::Input>::new();
-                            r.on_load(|el| request_animation_frame(move || { let _ = el.focus(); el.select(); }));
-                            r
-                        }/>
-                }.into_any()
-            } else {
-                let title = title.clone();
-                let name = name.clone();
-                view! {
-                    <button class="item" class:active=active title=title node_ref=row draggable=draggable.to_string()
-                        on:dragstart=move |ev: web_sys::DragEvent| {
-                            if let Some(dt) = ev.data_transfer() {
-                                let _ = dt.set_data("text/plain", &at.get_value());
-                                dt.set_effect_allowed("copyMove");
+            {move || {
+                if renaming() {
+                    view! {
+                        <input
+                            class="item rename"
+                            value=base(&at.get_value())
+                            spellcheck="false"
+                            autocomplete="off"
+                            on:keydown=move |ev| match ev.key().as_str() {
+                                "Enter" => {
+                                    ev.prevent_default();
+                                    rename(event_target_value(&ev))
+                                }
+                                "Escape" => {
+                                    ev.prevent_default();
+                                    ev.stop_propagation();
+                                    ctx.side_renaming.set(None)
+                                }
+                                _ => {}
                             }
-                            ctx.drag.set_value(Some((src, vec![at.get_value()])));
-                        }
-                        on:dragend=drag_end(ctx)
-                        on:click=move |_| ctx.open_place(src, at.get_value())
-                        on:mousedown=middle_down on:mouseup=move |ev| if ev.button() == 1 { ev.prevent_default(); ctx.new_tab(ctx.act(), src, at.get_value()) }
-                        on:contextmenu=move |ev| ctx.show_place_menu(&ev, src, at.get_value())>{name}</button>
-                }.into_any()
+                            on:blur=move |_| ctx.side_renaming.set(None)
+                            on:click=|ev| ev.stop_propagation()
+                            node_ref={
+                                let r = NodeRef::<html::Input>::new();
+                                r.on_load(|el| request_animation_frame(move || {
+                                    let _ = el.focus();
+                                    el.select();
+                                }));
+                                r
+                            }
+                        />
+                    }
+                        .into_any()
+                } else {
+                    let title = title.clone();
+                    let name = name.clone();
+                    view! {
+                        <button
+                            class="item"
+                            class:active=active
+                            title=title
+                            node_ref=row
+                            draggable=draggable.to_string()
+                            on:dragstart=move |ev: web_sys::DragEvent| {
+                                if let Some(dt) = ev.data_transfer() {
+                                    let _ = dt.set_data("text/plain", &at.get_value());
+                                    dt.set_effect_allowed("copyMove");
+                                }
+                                ctx.drag.set_value(Some((src, vec![at.get_value()])));
+                            }
+                            on:dragend=drag_end(ctx)
+                            on:click=move |_| ctx.open_place(src, at.get_value())
+                            on:mousedown=middle_down
+                            on:mouseup=move |ev| {
+                                if ev.button() == 1 {
+                                    ev.prevent_default();
+                                    ctx.new_tab(ctx.act(), src, at.get_value())
+                                }
+                            }
+                            on:contextmenu=move |ev| ctx.show_place_menu(&ev, src, at.get_value())
+                        >
+                            {name}
+                        </button>
+                    }
+                        .into_any()
+                }
             }}
             {extra.map(|f| f.run())}
         </div>
-        {move || open.get().then(|| kids.get().map(|k| k.into_iter().map(|(name, path)| {
-            view! { <TreeNode src name path depth=depth + 1/> }.into_any()
-        }).collect_view()))}
+        {move || {
+            open.get()
+                .then(|| {
+                    kids.get()
+                        .map(|k| {
+                            k.into_iter()
+                                .map(|(name, path)| {
+                                    view! { <TreeNode src name path depth=depth + 1 /> }.into_any()
+                                })
+                                .collect_view()
+                        })
+                })
+        }}
     }
 }
 
@@ -848,7 +1366,7 @@ pub(super) fn inside(dir: &str, cwd: &str) -> bool {
 pub(super) fn chev(open: Signal<bool>) -> impl IntoView {
     view! {
         <svg class="chev" class:open=move || open.get() viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M6 3.5 10.5 8 6 12.5"/>
+            <path d="M6 3.5 10.5 8 6 12.5" />
         </svg>
     }
 }
@@ -892,21 +1410,57 @@ pub(super) fn Settings() -> impl IntoView {
                 <div class="what">
                     <b>{title}</b>
                     <span class="about">{about}</span>
-                    <span class="path">{move || match folders.get() {
-                        None => "…".to_string(),
-                        Some(Err(e)) => e,
-                        Some(Ok(f)) => f.get(which).map(|f| format!("{} · {} files, {}", f.path, f.files, human_size(f.bytes))).unwrap_or_default(),
-                    }}</span>
+                    <span class="path">
+                        {move || match folders.get() {
+                            None => "…".to_string(),
+                            Some(Err(e)) => e,
+                            Some(Ok(f)) => {
+                                f.get(which)
+                                    .map(|f| {
+                                        format!(
+                                            "{} · {} files, {}",
+                                            f.path,
+                                            f.files,
+                                            human_size(f.bytes),
+                                        )
+                                    })
+                                    .unwrap_or_default()
+                            }
+                        }}
+                    </span>
                 </div>
-                <button class="btn icon-only" title=format!("Open in {}", crate::os::file_manager()) aria-label=format!("Open in {}", crate::os::file_manager()) on:click=move |_| open(which)>{ico(Icon::Folder)}</button>
-                {(!matches!(which, "backups" | "scripts")).then(|| view! { <button class="btn icon-only" title="Clear" aria-label="Clear" on:click=move |_| clear(which)>{ico(Icon::Trash)}</button> })}
+                <button
+                    class="btn icon-only"
+                    title=format!("Open in {}", crate::os::file_manager())
+                    aria-label=format!("Open in {}", crate::os::file_manager())
+                    on:click=move |_| open(which)
+                >
+                    {ico(Icon::Folder)}
+                </button>
+                {(!matches!(which, "backups" | "scripts"))
+                    .then(|| {
+                        view! {
+                            <button
+                                class="btn icon-only"
+                                title="Clear"
+                                aria-label="Clear"
+                                on:click=move |_| clear(which)
+                            >
+                                {ico(Icon::Trash)}
+                            </button>
+                        }
+                    })}
             </div>
         }
     };
     let check = move |on: Signal<bool>, set: fn(Ctx, bool), text: &'static str| {
         view! {
             <label class="check">
-                <input type="checkbox" prop:checked=move || on.get() on:change=move |e| set(ctx, event_target_checked(&e))/>
+                <input
+                    type="checkbox"
+                    prop:checked=move || on.get()
+                    on:change=move |e| set(ctx, event_target_checked(&e))
+                />
                 {text}
             </label>
         }
@@ -915,25 +1469,43 @@ pub(super) fn Settings() -> impl IntoView {
         view! {
             <label class="row">
                 "Appearance"
-                <select prop:value=move || ctx.theme.get() on:change=move |e| {
-                    let t = event_target_value(&e);
-                    apply_theme(&t);
-                    store(THEME_KEY, &t);
-                    ctx.theme.set(t);
-                }>
-                    <option value="auto">{if crate::os::is_mac() { "As the Mac" } else { "As the system" }}</option>
+                <select
+                    prop:value=move || ctx.theme.get()
+                    on:change=move |e| {
+                        let t = event_target_value(&e);
+                        apply_theme(&t);
+                        store(THEME_KEY, &t);
+                        ctx.theme.set(t);
+                    }
+                >
+                    <option value="auto">
+                        {if crate::os::is_mac() { "As the Mac" } else { "As the system" }}
+                    </option>
                     <option value="light">"Light"</option>
                     <option value="dark">"Dark"</option>
                 </select>
             </label>
             <label class="check">
-                <input type="checkbox" prop:checked=restore.get_untracked()
-                    on:change=move |e| { let on = event_target_checked(&e); restore.set(on); store(RESTORE_KEY, if on { "1" } else { "0" }); }/>
+                <input
+                    type="checkbox"
+                    prop:checked=restore.get_untracked()
+                    on:change=move |e| {
+                        let on = event_target_checked(&e);
+                        restore.set(on);
+                        store(RESTORE_KEY, if on { "1" } else { "0" });
+                    }
+                />
                 "Bring back the tabs at launch"
             </label>
             <label class="check">
-                <input type="checkbox" prop:checked=stored_flag(super::workspace::LAST_TAB_CLOSES_KEY, true)
-                    on:change=move |e| store(super::workspace::LAST_TAB_CLOSES_KEY, if event_target_checked(&e) { "1" } else { "0" })/>
+                <input
+                    type="checkbox"
+                    prop:checked=stored_flag(super::workspace::LAST_TAB_CLOSES_KEY, true)
+                    on:change=move |e| store(
+                        super::workspace::LAST_TAB_CLOSES_KEY,
+                        if event_target_checked(&e) { "1" } else { "0" },
+                    )
+                />
                 "Dragging a pane's only tab to the other pane closes the pane"
             </label>
         }
@@ -941,40 +1513,79 @@ pub(super) fn Settings() -> impl IntoView {
     };
     let files = move || {
         view! {
-        {check(ctx.show_hidden.into(), Ctx::set_show_hidden, "Show hidden files (names starting with a dot)")}
-        {check(ctx.colour_code.into(), Ctx::set_colour_code, "Colour code in the preview and the editor")}
-        {check(ctx.wrap_text.into(), Ctx::set_wrap_text, "Wrap long lines in the editor and the preview")}
-        {check(ctx.line_numbers.into(), Ctx::set_line_numbers, "Line numbers in the editor")}
-        {check(ctx.verify.into(), Ctx::set_verify, "Check copies by reading them back")}
-    }.into_any()
+            {check(
+                ctx.show_hidden.into(),
+                Ctx::set_show_hidden,
+                "Show hidden files (names starting with a dot)",
+            )}
+            {check(
+                ctx.colour_code.into(),
+                Ctx::set_colour_code,
+                "Colour code in the preview and the editor",
+            )}
+            {check(
+                ctx.wrap_text.into(),
+                Ctx::set_wrap_text,
+                "Wrap long lines in the editor and the preview",
+            )}
+            {check(ctx.line_numbers.into(), Ctx::set_line_numbers, "Line numbers in the editor")}
+            {check(ctx.verify.into(), Ctx::set_verify, "Check copies by reading them back")}
+        }
+        .into_any()
     };
     let phones = move || {
         view! {
-        {check(ctx.auto_connect.into(), Ctx::set_auto_connect, "Connect phones when they're plugged in (adb if allowed, else MTP)")}
-        {check(ctx.phone_thumbs.into(), Ctx::set_phone_thumbs, "Thumbnails of phone files")}
-    }.into_any()
+            {check(
+                ctx.auto_connect.into(),
+                Ctx::set_auto_connect,
+                "Connect phones when they're plugged in (adb if allowed, else MTP)",
+            )}
+            {check(ctx.phone_thumbs.into(), Ctx::set_phone_thumbs, "Thumbnails of phone files")}
+        }
+        .into_any()
     };
     let video = move || {
         view! {
-        <label class="row">
-            "Hold to play at"
-            <select prop:value=move || prefs.hold_speed.get().to_string()
-                on:change=move |e| if let Ok(s) = event_target_value(&e).parse() { prefs.set_hold_speed(s) }>
-                {HOLD_SPEEDS.iter().map(|s| view! { <option value=s.to_string()>{speed_label(*s)}</option> }).collect_view()}
-            </select>
-        </label>
-        <label class="check">
-            <input type="checkbox" prop:checked=move || prefs.turn_controls.get()
-                on:change=move |e| prefs.set_turn_controls(event_target_checked(&e))/>
-            "Turn the controls with the video"
-        </label>
-        <label class="row">
-            "Subtitle languages"
-            <input type="text" class="text" placeholder="en, vi" spellcheck="false" autocomplete="off"
-                prop:value=move || prefs.sub_langs.get()
-                on:change=move |e| prefs.set_sub_langs(event_target_value(&e).trim().to_string())/>
-        </label>
-    }.into_any()
+            <label class="row">
+                "Hold to play at"
+                <select
+                    prop:value=move || prefs.hold_speed.get().to_string()
+                    on:change=move |e| {
+                        if let Ok(s) = event_target_value(&e).parse() {
+                            prefs.set_hold_speed(s)
+                        }
+                    }
+                >
+                    {HOLD_SPEEDS
+                        .iter()
+                        .map(|s| view! { <option value=s.to_string()>{speed_label(*s)}</option> })
+                        .collect_view()}
+                </select>
+            </label>
+            <label class="check">
+                <input
+                    type="checkbox"
+                    prop:checked=move || prefs.turn_controls.get()
+                    on:change=move |e| prefs.set_turn_controls(event_target_checked(&e))
+                />
+                "Turn the controls with the video"
+            </label>
+            <label class="row">
+                "Subtitle languages"
+                <input
+                    type="text"
+                    class="text"
+                    placeholder="en, vi"
+                    spellcheck="false"
+                    autocomplete="off"
+                    prop:value=move || prefs.sub_langs.get()
+                    on:change=move |e| {
+                        prefs.set_sub_langs(event_target_value(&e).trim().to_string())
+                    }
+                />
+            </label>
+        }
+        .into_any()
     };
     let storage = move || {
         view! {
@@ -1002,27 +1613,54 @@ pub(super) fn Settings() -> impl IntoView {
     let names = StoredValue::new(sections.clone());
     view! {
         <div class="overlay" on:click=move |_| ctx.settings.set(false)>
-            <div class="dialog settings" role="dialog" aria-label="Settings" on:click=|e| e.stop_propagation()>
+            <div
+                class="dialog settings"
+                role="dialog"
+                aria-label="Settings"
+                on:click=|e| e.stop_propagation()
+            >
                 <h2>"Settings"</h2>
                 <div class="settings-main">
                     <nav class="settings-tabs" role="tablist" aria-orientation="vertical">
-                        {sections.into_iter().map(|(id, name)| view! {
-                            <button role="tab" class:on=move || ctx.settings_tab.get() == id
-                                aria-selected=move || (ctx.settings_tab.get() == id).to_string()
-                                on:click=move |_| ctx.settings_tab.set(id)>{name}</button>
-                        }).collect_view()}
+                        {sections
+                            .into_iter()
+                            .map(|(id, name)| {
+                                view! {
+                                    <button
+                                        role="tab"
+                                        class:on=move || ctx.settings_tab.get() == id
+                                        aria-selected=move || {
+                                            (ctx.settings_tab.get() == id).to_string()
+                                        }
+                                        on:click=move |_| ctx.settings_tab.set(id)
+                                    >
+                                        {name}
+                                    </button>
+                                }
+                            })
+                            .collect_view()}
                     </nav>
-                    <section class="settings-body" role="tabpanel"
-                        aria-label=move || names.with_value(|n| n.iter().find(|s| s.0 == ctx.settings_tab.get()).map(|s| s.1.clone()))>
+                    <section
+                        class="settings-body"
+                        role="tabpanel"
+                        aria-label=move || {
+                            names
+                                .with_value(|n| {
+                                    n.iter()
+                                        .find(|s| s.0 == ctx.settings_tab.get())
+                                        .map(|s| s.1.clone())
+                                })
+                        }
+                    >
                         {move || match ctx.settings_tab.get() {
-                            "sidebar" => view! { <SidebarSettings/> }.into_any(),
-                            "connections" => view! { <ConnectionsSettings/> }.into_any(),
+                            "sidebar" => view! { <SidebarSettings /> }.into_any(),
+                            "connections" => view! { <ConnectionsSettings /> }.into_any(),
                             "files" => files(),
-                            "search" => view! { <super::fsd::SearchSettings/> }.into_any(),
+                            "search" => view! { <super::fsd::SearchSettings /> }.into_any(),
                             "phones" => phones(),
                             "video" => video(),
-                            "keys" => view! { <ShortcutsEditor/> }.into_any(),
-                            "scripts" => view! { <super::scripts::ScriptSettings/> }.into_any(),
+                            "keys" => view! { <ShortcutsEditor /> }.into_any(),
+                            "scripts" => view! { <super::scripts::ScriptSettings /> }.into_any(),
                             "storage" => storage(),
                             _ => general(),
                         }}
@@ -1030,7 +1668,14 @@ pub(super) fn Settings() -> impl IntoView {
                 </div>
                 <div class="actions">
                     <span class="grow"></span>
-                    <button class="btn primary icon-only" title="Done" aria-label="Done" on:click=move |_| ctx.settings.set(false)>{ico(Icon::Check)}</button>
+                    <button
+                        class="btn primary icon-only"
+                        title="Done"
+                        aria-label="Done"
+                        on:click=move |_| ctx.settings.set(false)
+                    >
+                        {ico(Icon::Check)}
+                    </button>
                 </div>
             </div>
         </div>

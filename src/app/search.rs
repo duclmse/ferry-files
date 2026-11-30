@@ -160,9 +160,17 @@ pub(super) fn SearchPane(pane: Pane) -> impl IntoView {
                         class: &'static str| {
         let on = move || *f(&mut p.opts.get());
         view! {
-            <button class="filter-opt" class:on=on aria-pressed=move || on().to_string()
-                title=move || format!("{label}: {}", if on() { "on" } else { "off" }) aria-label=label
-                on:mousedown=|ev| ev.prevent_default() on:click=flip(key, f)><span class=class>{glyph}</span></button>
+            <button
+                class="filter-opt"
+                class:on=on
+                aria-pressed=move || on().to_string()
+                title=move || format!("{label}: {}", if on() { "on" } else { "off" })
+                aria-label=label
+                on:mousedown=|ev| ev.prevent_default()
+                on:click=flip(key, f)
+            >
+                <span class=class>{glyph}</span>
+            </button>
         }
     };
     let toggle_keep = move |ev: leptos::ev::MouseEvent| {
@@ -253,10 +261,29 @@ pub(super) fn SearchPane(pane: Pane) -> impl IntoView {
         view! {
             // Each option says whether it's chosen, as the box's value can be set before its
             // options are in it; keys stay in the box (not the pane's shortcuts).
-            <select class="search-pick" class:chosen=move || { sig.get() > 0 } aria-label=label title=label prop:value=move || sig.get().to_string()
+            <select
+                class="search-pick"
+                class:chosen=move || { sig.get() > 0 }
+                aria-label=label
+                title=label
+                prop:value=move || sig.get().to_string()
                 on:keydown=|e| e.stop_propagation()
-                on:change=move |e| { sig.set(event_target_value(&e).parse().unwrap_or(0)); p.arrange() }>
-                {names.into_iter().enumerate().map(|(i, n)| view! { <option value=i.to_string() selected=move || sig.get() == i>{n}</option> }).collect_view()}
+                on:change=move |e| {
+                    sig.set(event_target_value(&e).parse().unwrap_or(0));
+                    p.arrange()
+                }
+            >
+                {names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        view! {
+                            <option value=i.to_string() selected=move || sig.get() == i>
+                                {n}
+                            </option>
+                        }
+                    })
+                    .collect_view()}
             </select>
         }
     };
@@ -267,86 +294,213 @@ pub(super) fn SearchPane(pane: Pane) -> impl IntoView {
     // what in its tooltip.
     move || {
         p.filters_open.get().then(|| view! {
-        <div class="search-filters">
-            <button class="filter-opt chevron" class:open=move || p.replacing.get() aria-expanded=move || p.replacing.get().to_string()
-                title=move || ctx.with_key(if p.replacing.get() { "Hide Replace with" } else { "Replace in names" }, "replace") aria-label="Replace"
-                on:mousedown=|ev| ev.prevent_default() on:click=move |_| ctx.toggle_replace(p)>{ico(Icon::Chevron)}</button>
-            <div class="filter-box search-box" class:bad=move || p.bad_filter.with(Option::is_some)>
-                {ico(Icon::Search)}
-                <input class="filter" type="search" aria-label=move || box_label()
-                    spellcheck="false" autocomplete="off"
-                    placeholder=move || if p.opts.get().regex { format!("{} (regex)", box_label()) } else { box_label().to_string() }
-                    title=move || p.bad_filter.get().unwrap_or_else(|| {
-                        if p.opts.get().regex { "Names matching this regular expression".into() } else { "Names containing this; * and ? make a pattern for the whole name, like IMG_*.jpg".into() }
-                    })
-                    prop:value=move || p.filter.get()
-                    on:input=typed
-                    on:keydown=move |ev| match ev.key().as_str() {
-                        "Enter" => {
-                            if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) {
-                                apply(&input);
-                                ctx.find_all(p);
+            <div class="search-filters">
+                <button
+                    class="filter-opt chevron"
+                    class:open=move || p.replacing.get()
+                    aria-expanded=move || p.replacing.get().to_string()
+                    title=move || {
+                        ctx.with_key(
+                            if p.replacing.get() {
+                                "Hide Replace with"
+                            } else {
+                                "Replace in names"
+                            },
+                            "replace",
+                        )
+                    }
+                    aria-label="Replace"
+                    on:mousedown=|ev| ev.prevent_default()
+                    on:click=move |_| ctx.toggle_replace(p)
+                >
+                    {ico(Icon::Chevron)}
+                </button>
+                <div
+                    class="filter-box search-box"
+                    class:bad=move || p.bad_filter.with(Option::is_some)
+                >
+                    {ico(Icon::Search)}
+                    <input
+                        class="filter"
+                        type="search"
+                        aria-label=move || box_label()
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder=move || {
+                            if p.opts.get().regex {
+                                format!("{} (regex)", box_label())
+                            } else {
+                                box_label().to_string()
                             }
                         }
-                        "Escape" => { cancel(); ctx.close_search(p); }
-                        _ => {}
-                    }/>
-                {opt_btn("Match case", CASE_KEY, |o| &mut o.case, "Aa", "")}
-                {opt_btn("Match whole word", WORD_KEY, |o| &mut o.word, "ab", "word")}
-                {opt_btn("Regular expression", REGEX_KEY, |o| &mut o.regex, ".*", "")}
-            </div>
-            <div class="tools">
-                <button class="btn icon-only small options" class:active=move || p.search_options.get() class:narrowed=move || { narrowed() && !p.search_options.get() }
-                    aria-pressed=move || p.search_options.get().to_string() aria-label="Kind, size and time"
-                    title=move || match (p.search_options.get(), narrowed()) {
-                        (true, _) => "Hide kind, size and time",
-                        (false, true) => "Show kind, size and time (some are chosen)",
-                        (false, false) => "Show kind, size and time",
-                    }
-                    on:click=toggle_options>{ico(Icon::Filter)}</button>
-            </div>
-            <button class="btn icon-only small close-filters" title="Close" aria-label="Close the filter"
-                on:click=move |_| { cancel(); ctx.close_search(p); }>{ico(Icon::Close)}</button>
-            {move || p.replacing.get().then(|| view! {
-                <div class="filter-box replace-box" class:bad=move || { problems() > 0 }>
-                    <span class="replace-icon" aria-hidden="true">"⇄"</span>
-                    <input class="filter" type="text" aria-label="Replace with" spellcheck="false" autocomplete="off"
-                        placeholder=move || if p.opts.get().regex { "Replace with ($1 for groups)" } else { "Replace with" }
-                        title=move || match problems() {
-                            0 => "What to put in place of what the search box finds".to_string(),
-                            1 => "1 new name won't work; see the list".to_string(),
-                            n => format!("{n} new names won't work; see the list"),
+                        title=move || {
+                            p.bad_filter
+                                .get()
+                                .unwrap_or_else(|| {
+                                    if p.opts.get().regex {
+                                        "Names matching this regular expression".into()
+                                    } else {
+                                        "Names containing this; * and ? make a pattern for the whole name, like IMG_*.jpg"
+                                            .into()
+                                    }
+                                })
                         }
-                        prop:value=move || p.replace.get()
-                        on:input=move |ev| p.replace.set(event_target_value(&ev))
+                        prop:value=move || p.filter.get()
+                        on:input=typed
                         on:keydown=move |ev| match ev.key().as_str() {
-                            "Enter" => ctx.replace_all(p),
-                            "Escape" => { p.replacing.set(false); focus_in(p.id, ".search-box input"); }
+                            "Enter" => {
+                                if let Some(input) = ev
+                                    .target()
+                                    .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+                                {
+                                    apply(&input);
+                                    ctx.find_all(p);
+                                }
+                            }
+                            "Escape" => {
+                                cancel();
+                                ctx.close_search(p);
+                            }
                             _ => {}
-                        }/>
-                    <button class="filter-opt" class:on=move || p.keep_case.get() aria-pressed=move || p.keep_case.get().to_string()
-                        title="Preserve case: Foo becomes Bar, FOO becomes BAR" aria-label="Preserve case"
-                        on:mousedown=|ev| ev.prevent_default() on:click=toggle_keep><span>"AB"</span></button>
+                        }
+                    />
+                    {opt_btn("Match case", CASE_KEY, |o| &mut o.case, "Aa", "")}
+                    {opt_btn("Match whole word", WORD_KEY, |o| &mut o.word, "ab", "word")}
+                    {opt_btn("Regular expression", REGEX_KEY, |o| &mut o.regex, ".*", "")}
                 </div>
                 <div class="tools">
-                    <button class="btn icon-only small primary" disabled=move || { changes() == 0 || problems() > 0 || !ctx.renamable(p) }
-                        title=move || match changes() {
-                            0 => "Nothing shown would be renamed".to_string(),
-                            1 => "Rename 1 item as previewed in the list".to_string(),
-                            n => format!("Rename {n} items as previewed in the list"),
+                    <button
+                        class="btn icon-only small options"
+                        class:active=move || p.search_options.get()
+                        class:narrowed=move || { narrowed() && !p.search_options.get() }
+                        aria-pressed=move || p.search_options.get().to_string()
+                        aria-label="Kind, size and time"
+                        title=move || match (p.search_options.get(), narrowed()) {
+                            (true, _) => "Hide kind, size and time",
+                            (false, true) => "Show kind, size and time (some are chosen)",
+                            (false, false) => "Show kind, size and time",
                         }
-                        aria-label=move || match changes() { 1 => "Rename 1 item".to_string(), n => format!("Rename {n} items") }
-                        on:click=move |_| ctx.replace_all(p)>{ico(Icon::Check)}</button>
+                        on:click=toggle_options
+                    >
+                        {ico(Icon::Filter)}
+                    </button>
                 </div>
-            })}
-            {move || p.search_options.get().then(|| view! {
-                <div class="options-row">
-                    {pick("Kind", p.search_kind, SEARCH_KINDS.iter().map(|x| x.0).collect())}
-                    {pick("Size", p.search_size, SEARCH_SIZES.iter().map(|x| x.0).collect())}
-                    {pick("Modified", p.search_time, SEARCH_TIMES.iter().map(|x| x.0).collect())}
-                </div>
-            })}
-        </div>
-    })
+                <button
+                    class="btn icon-only small close-filters"
+                    title="Close"
+                    aria-label="Close the filter"
+                    on:click=move |_| {
+                        cancel();
+                        ctx.close_search(p);
+                    }
+                >
+                    {ico(Icon::Close)}
+                </button>
+                {move || {
+                    p.replacing
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div
+                                    class="filter-box replace-box"
+                                    class:bad=move || { problems() > 0 }
+                                >
+                                    <span class="replace-icon" aria-hidden="true">
+                                        "⇄"
+                                    </span>
+                                    <input
+                                        class="filter"
+                                        type="text"
+                                        aria-label="Replace with"
+                                        spellcheck="false"
+                                        autocomplete="off"
+                                        placeholder=move || {
+                                            if p.opts.get().regex {
+                                                "Replace with ($1 for groups)"
+                                            } else {
+                                                "Replace with"
+                                            }
+                                        }
+                                        title=move || match problems() {
+                                            0 => {
+                                                "What to put in place of what the search box finds"
+                                                    .to_string()
+                                            }
+                                            1 => "1 new name won't work; see the list".to_string(),
+                                            n => format!("{n} new names won't work; see the list"),
+                                        }
+                                        prop:value=move || p.replace.get()
+                                        on:input=move |ev| p.replace.set(event_target_value(&ev))
+                                        on:keydown=move |ev| match ev.key().as_str() {
+                                            "Enter" => ctx.replace_all(p),
+                                            "Escape" => {
+                                                p.replacing.set(false);
+                                                focus_in(p.id, ".search-box input");
+                                            }
+                                            _ => {}
+                                        }
+                                    />
+                                    <button
+                                        class="filter-opt"
+                                        class:on=move || p.keep_case.get()
+                                        aria-pressed=move || p.keep_case.get().to_string()
+                                        title="Preserve case: Foo becomes Bar, FOO becomes BAR"
+                                        aria-label="Preserve case"
+                                        on:mousedown=|ev| ev.prevent_default()
+                                        on:click=toggle_keep
+                                    >
+                                        <span>"AB"</span>
+                                    </button>
+                                </div>
+                                <div class="tools">
+                                    <button
+                                        class="btn icon-only small primary"
+                                        disabled=move || {
+                                            changes() == 0 || problems() > 0 || !ctx.renamable(p)
+                                        }
+                                        title=move || match changes() {
+                                            0 => "Nothing shown would be renamed".to_string(),
+                                            1 => "Rename 1 item as previewed in the list".to_string(),
+                                            n => format!("Rename {n} items as previewed in the list"),
+                                        }
+                                        aria-label=move || match changes() {
+                                            1 => "Rename 1 item".to_string(),
+                                            n => format!("Rename {n} items"),
+                                        }
+                                        on:click=move |_| ctx.replace_all(p)
+                                    >
+                                        {ico(Icon::Check)}
+                                    </button>
+                                </div>
+                            }
+                        })
+                }}
+                {move || {
+                    p.search_options
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div class="options-row">
+                                    {pick(
+                                        "Kind",
+                                        p.search_kind,
+                                        SEARCH_KINDS.iter().map(|x| x.0).collect(),
+                                    )}
+                                    {pick(
+                                        "Size",
+                                        p.search_size,
+                                        SEARCH_SIZES.iter().map(|x| x.0).collect(),
+                                    )}
+                                    {pick(
+                                        "Modified",
+                                        p.search_time,
+                                        SEARCH_TIMES.iter().map(|x| x.0).collect(),
+                                    )}
+                                </div>
+                            }
+                        })
+                }}
+            </div>
+        })
     }
 }

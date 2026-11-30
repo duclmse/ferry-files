@@ -114,7 +114,11 @@ fn piece_text(p: &Piece, lines: bool) -> AnyView {
             } else {
                 (p.line + k).to_string()
             };
-            view! { <span class="ln" data-n=n>{segs.collect_view()}</span> }
+            view! {
+                <span class="ln" data-n=n>
+                    {segs.collect_view()}
+                </span>
+            }
         })
         .collect_view()
         .into_any()
@@ -193,7 +197,9 @@ pub(super) fn retry_line(
     view! {
         <div class="peek-retry">
             <span class="more">{e}</span>
-            <button class="btn small" on:click=move |_| again()>{if nothing_yet { "Try again" } else { "Load more" }}</button>
+            <button class="btn small" on:click=move |_| again()>
+                {if nothing_yet { "Try again" } else { "Load more" }}
+            </button>
         </div>
     }
 }
@@ -204,12 +210,28 @@ pub(super) fn text_tools() -> impl IntoView {
     let (wrap, numbers) = (ctx.wrap_text, ctx.line_numbers);
     view! {
         <div class="meta-tools">
-            <button class="filter-opt" class:on=move || wrap.get() aria-pressed=move || wrap.get().to_string()
-                aria-label="Wrap long lines" title=move || if wrap.get() { "Wrap long lines: on" } else { "Wrap long lines: off" }
-                on:click=move |_| ctx.set_wrap_text(!wrap.get_untracked())>{ico(Icon::Wrap)}</button>
-            <button class="filter-opt" class:on=move || numbers.get() aria-pressed=move || numbers.get().to_string()
-                aria-label="Line numbers" title=move || if numbers.get() { "Line numbers: on" } else { "Line numbers: off" }
-                on:click=move |_| ctx.set_line_numbers(!numbers.get_untracked())>{ico(Icon::LineNumbers)}</button>
+            <button
+                class="filter-opt"
+                class:on=move || wrap.get()
+                aria-pressed=move || wrap.get().to_string()
+                aria-label="Wrap long lines"
+                title=move || {
+                    if wrap.get() { "Wrap long lines: on" } else { "Wrap long lines: off" }
+                }
+                on:click=move |_| ctx.set_wrap_text(!wrap.get_untracked())
+            >
+                {ico(Icon::Wrap)}
+            </button>
+            <button
+                class="filter-opt"
+                class:on=move || numbers.get()
+                aria-pressed=move || numbers.get().to_string()
+                aria-label="Line numbers"
+                title=move || if numbers.get() { "Line numbers: on" } else { "Line numbers: off" }
+                on:click=move |_| ctx.set_line_numbers(!numbers.get_untracked())
+            >
+                {ico(Icon::LineNumbers)}
+            </button>
         </div>
     }
 }
@@ -239,33 +261,64 @@ fn piece_view(
     let (wrap, numbers) = (ctx.wrap_text, ctx.line_numbers);
     view! {
         <div class="peek">
-            {move || if pieces.with(Vec::is_empty) {
-                match error.get() {
-                    Some(e) => retry_line(e, true, retry).into_any(),
-                    None => view! { <span class="spin"></span> }.into_any(),
+            {move || {
+                if pieces.with(Vec::is_empty) {
+                    match error.get() {
+                        Some(e) => retry_line(e, true, retry).into_any(),
+                        None => view! { <span class="spin"></span> }.into_any(),
+                    }
+                } else if empty() {
+                    view! { <span class="hint">"Empty"</span> }.into_any()
+                } else {
+                    view! {
+                        <pre
+                            on:scroll=scrolled
+                            class:nowrap=move || !wrap.get()
+                            class:numbered=move || numbers.get()
+                            style:--ln-w=move || format!("{}ch", digits())
+                        >
+                            <span class="lines">
+                                <For
+                                    each=move || 0..pieces.with(Vec::len)
+                                    key=|i| *i
+                                    children=move |i| {
+                                        pieces.with_untracked(|v| piece_text(&v[i], true))
+                                    }
+                                />
+                            </span>
+                        </pre>
+                        {move || {
+                            stopped()
+                                .then(|| {
+                                    view! {
+                                        <span class="more">
+                                            {format!(
+                                                "Colours stop partway (after {}, or where colouring got slow); the rest is plain.",
+                                                human_size(COLOUR_MAX),
+                                            )}
+                                        </span>
+                                    }
+                                })
+                        }}
+                        {move || {
+                            if let Some(e) = error.get() {
+                                retry_line(e, false, retry).into_any()
+                            } else if next.get().is_some_and(|n| n >= cap) {
+                                view! {
+                                    <span class="more">
+                                        {format!("Only the first {} is shown.", human_size(cap))}
+                                    </span>
+                                }
+                                    .into_any()
+                            } else if loading.get() {
+                                view! { <span class="more">"Loading more…"</span> }.into_any()
+                            } else {
+                                ().into_any()
+                            }
+                        }}
+                    }
+                        .into_any()
                 }
-            } else if empty() {
-                view! { <span class="hint">"Empty"</span> }.into_any()
-            } else {
-                view! {
-                    <pre on:scroll=scrolled class:nowrap=move || !wrap.get() class:numbered=move || numbers.get()
-                        style:--ln-w=move || format!("{}ch", digits())>
-                        <span class="lines">
-                            <For each=move || 0..pieces.with(Vec::len) key=|i| *i
-                                children=move |i| pieces.with_untracked(|v| piece_text(&v[i], true))/>
-                        </span>
-                    </pre>
-                    {move || stopped().then(|| view! { <span class="more">{format!("Colours stop partway (after {}, or where colouring got slow); the rest is plain.", human_size(COLOUR_MAX))}</span> })}
-                    {move || if let Some(e) = error.get() {
-                        retry_line(e, false, retry).into_any()
-                    } else if next.get().is_some_and(|n| n >= cap) {
-                        view! { <span class="more">{format!("Only the first {} is shown.", human_size(cap))}</span> }.into_any()
-                    } else if loading.get() {
-                        view! { <span class="more">"Loading more…"</span> }.into_any()
-                    } else {
-                        ().into_any()
-                    }}
-                }.into_any()
             }}
         </div>
     }

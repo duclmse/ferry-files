@@ -539,38 +539,101 @@ pub(super) fn BatchRename(pane: usize, items: Vec<Entry>) -> impl IntoView {
 
     let tokens = "{name}: the name after Find. {n}: a number from Start ({n:3} gives 001). {date}: date modified. The extension stays.";
     view! {
-        <div class="overlay" on:click=move |_| if !working.get_untracked() { close() }>
-            <div class="dialog wide batch-rename" on:click=|e| e.stop_propagation()
+        <div
+            class="overlay"
+            on:click=move |_| {
+                if !working.get_untracked() {
+                    close()
+                }
+            }
+        >
+            <div
+                class="dialog wide batch-rename"
+                on:click=|e| e.stop_propagation()
                 on:keydown=move |e| match e.key().as_str() {
                     "Escape" => close(),
-                    "Enter" if e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).is_some() => apply(),
+                    "Enter" if e
+                        .target()
+                        .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        .is_some() => apply(),
                     _ => {}
-                }>
+                }
+            >
                 <h2>{format!("Rename {} items", items.with_value(Vec::len))}</h2>
                 <div class="rename-form">
                     <label>"Find"</label>
-                    <input type="text" spellcheck="false" autocomplete="off" prop:value=move || rule.with(|r| r.find.clone())
-                        on:input=set(|r, v| r.find = v) autofocus/>
+                    <input
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        prop:value=move || rule.with(|r| r.find.clone())
+                        on:input=set(|r, v| r.find = v)
+                        autofocus
+                    />
                     <label>"Replace with"</label>
-                    <input type="text" spellcheck="false" autocomplete="off" prop:value=move || rule.with(|r| r.replace.clone())
-                        on:input=set(|r, v| r.replace = v)/>
+                    <input
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        prop:value=move || rule.with(|r| r.replace.clone())
+                        on:input=set(|r, v| r.replace = v)
+                    />
                     <span></span>
                     <span class="checks">
-                        <label class="row"><input type="checkbox" prop:checked=move || rule.with(|r| r.pattern) on:change=check(|r, v| r.pattern = v)/>"Pattern (regular expression; $1 in Replace)"</label>
-                        <label class="row"><input type="checkbox" prop:checked=move || rule.with(|r| r.match_case) on:change=check(|r, v| r.match_case = v)/>"Match case"</label>
+                        <label class="row">
+                            <input
+                                type="checkbox"
+                                prop:checked=move || rule.with(|r| r.pattern)
+                                on:change=check(|r, v| r.pattern = v)
+                            />
+                            "Pattern (regular expression; $1 in Replace)"
+                        </label>
+                        <label class="row">
+                            <input
+                                type="checkbox"
+                                prop:checked=move || rule.with(|r| r.match_case)
+                                on:change=check(|r, v| r.match_case = v)
+                            />
+                            "Match case"
+                        </label>
                     </span>
                     <label>"New name"</label>
-                    <input type="text" spellcheck="false" autocomplete="off" prop:value=move || rule.with(|r| r.template.clone())
-                        on:input=set(|r, v| r.template = v)/>
+                    <input
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        prop:value=move || rule.with(|r| r.template.clone())
+                        on:input=set(|r, v| r.template = v)
+                    />
                     <span></span>
                     <span class="hint">{tokens}</span>
                     <label>"Start"</label>
                     <span class="checks">
-                        <input class="start" type="number" prop:value=move || rule.with(|r| r.start.to_string())
-                            on:input=set(|r, v| r.start = v.trim().parse().unwrap_or(1))/>
-                        <label class="row">"Case"
-                            <select on:change=set(|r, v| r.case = v.parse().unwrap_or(0))>
-                                {CASES.iter().enumerate().map(|(i, c)| view! { <option value=i.to_string() selected=move || rule.with(|r| r.case == i)>{*c}</option> }).collect_view()}
+                        <input
+                            class="start"
+                            type="number"
+                            prop:value=move || rule.with(|r| r.start.to_string())
+                            on:input=set(|r, v| r.start = v.trim().parse().unwrap_or(1))
+                        />
+                        <label class="row">
+                            "Case"
+                            <select on:change=set(|r, v| {
+                                r.case = v.parse().unwrap_or(0);
+                            })>
+                                {CASES
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, c)| {
+                                        view! {
+                                            <option
+                                                value=i.to_string()
+                                                selected=move || rule.with(|r| r.case == i)
+                                            >
+                                                {*c}
+                                            </option>
+                                        }
+                                    })
+                                    .collect_view()}
                             </select>
                         </label>
                     </span>
@@ -580,32 +643,75 @@ pub(super) fn BatchRename(pane: usize, items: Vec<Entry>) -> impl IntoView {
                     {move || match rows.get() {
                         None => view! { <p class="hint">"Checking the folder…"</p> }.into_any(),
                         Some(Err(e)) => view! { <p class="error">{e}</p> }.into_any(),
-                        Some(Ok(rows)) => view! {
-                            <table>
-                                <thead><tr><th>"Now"</th><th>"New name"</th><th></th></tr></thead>
-                                <tbody>
-                                    {rows.into_iter().map(|x| {
-                                        let same = x.new == x.entry.name;
-                                        let bad = x.problem.is_some();
-                                        view! {
-                                            <tr class:same=same class:bad=bad>
-                                                <td>{x.entry.name}</td>
-                                                <td>{x.new}</td>
-                                                <td class="why">{x.problem.unwrap_or_else(|| if same { "No change".into() } else { String::new() })}</td>
-                                            </tr>
-                                        }
-                                    }).collect_view()}
-                                </tbody>
-                            </table>
-                        }.into_any(),
+                        Some(Ok(rows)) => {
+                            view! {
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>"Now"</th>
+                                            <th>"New name"</th>
+                                            <th></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {rows
+                                            .into_iter()
+                                            .map(|x| {
+                                                let same = x.new == x.entry.name;
+                                                let bad = x.problem.is_some();
+                                                view! {
+                                                    <tr class:same=same class:bad=bad>
+                                                        <td>{x.entry.name}</td>
+                                                        <td>{x.new}</td>
+                                                        <td class="why">
+                                                            {x
+                                                                .problem
+                                                                .unwrap_or_else(|| {
+                                                                    if same { "No change".into() } else { String::new() }
+                                                                })}
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            })
+                                            .collect_view()}
+                                    </tbody>
+                                </table>
+                            }
+                                .into_any()
+                        }
                     }}
                 </div>
                 <div class="actions">
-                    {move || (problems() > 0).then(|| view! { <span class="hint">{format!("Fix the {} marked name{} first.", problems(), if problems() == 1 { "" } else { "s" })}</span> })}
-                    <span class="grow"></span>
-                    <button class="btn" disabled=move || working.get() on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn primary" disabled=move || working.get() || !ready()
-                        on:click=move |_| apply()>{move || if working.get() { "Renaming…".to_string() } else { format!("Rename {}", changes()) }}</button>
+                    {move || {
+                        (problems() > 0)
+                            .then(|| {
+                                view! {
+                                    <span class="hint">
+                                        {format!(
+                                            "Fix the {} marked name{} first.",
+                                            problems(),
+                                            if problems() == 1 { "" } else { "s" },
+                                        )}
+                                    </span>
+                                }
+                            })
+                    }} <span class="grow"></span>
+                    <button class="btn" disabled=move || working.get() on:click=move |_| close()>
+                        "Cancel"
+                    </button>
+                    <button
+                        class="btn primary"
+                        disabled=move || working.get() || !ready()
+                        on:click=move |_| apply()
+                    >
+                        {move || {
+                            if working.get() {
+                                "Renaming…".to_string()
+                            } else {
+                                format!("Rename {}", changes())
+                            }
+                        }}
+                    </button>
                 </div>
             </div>
         </div>

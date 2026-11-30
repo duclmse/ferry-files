@@ -163,78 +163,212 @@ pub(super) fn WifiDialog() -> impl IntoView {
         <div class="overlay" on:click=move |_| close()>
             <div class="dialog wifi" on:click=|e| e.stop_propagation()>
                 <h2>"Connect over Wi-Fi"</h2>
-                <ol class="hint steps">{steps.into_iter().map(|s| view! { <li>{s}</li> }).collect_view()}</ol>
+                <ol class="hint steps">
+                    {steps.into_iter().map(|s| view! { <li>{s}</li> }).collect_view()}
+                </ol>
 
                 <div class="wifi-found">
                     <div class="wifi-head">
                         <b>"On this network"</b>
-                        <button class="btn small icon-only" title="Look again" aria-label="Look again" disabled=move || found.with(Option::is_none) on:click=move |_| look()>{ico(Icon::Refresh)}</button>
+                        <button
+                            class="btn small icon-only"
+                            title="Look again"
+                            aria-label="Look again"
+                            disabled=move || found.with(Option::is_none)
+                            on:click=move |_| look()
+                        >
+                            {ico(Icon::Refresh)}
+                        </button>
                     </div>
                     {move || match found.get() {
-                        None => view! { <p class="hint"><span class="spin"></span>" Looking…"</p> }.into_any(),
-                        Some(v) if v.is_empty() => view! {
-                            <p class="hint">"No phone with Wireless debugging open was found. Type its address below instead."</p>
-                        }.into_any(),
-                        Some(v) => v.into_iter().map(|s| {
-                            let pairing = s.kind == "pair";
-                            let a = s.address.clone();
+                        None => {
                             view! {
-                                <div class="wifi-row">
-                                    <span class="wifi-name" title=s.name.clone()>{s.address.clone()}
-                                        <span class="hint">{if pairing { " · waiting for a pairing code" } else { " · paired" }}</span></span>
-                                    {if pairing {
-                                        view! { <button class="btn small" on:click=move |_| { pair_address.set(a.clone()); note.set(None); }>"Pair…"</button> }.into_any()
-                                    } else {
-                                        view! { <button class="btn small" disabled=move || working.get() on:click=move |_| connect(a.clone())>"Connect"</button> }.into_any()
-                                    }}
-                                </div>
+                                <p class="hint">
+                                    <span class="spin"></span>
+                                    " Looking…"
+                                </p>
                             }
-                        }).collect_view().into_any(),
+                                .into_any()
+                        }
+                        Some(v) if v.is_empty() => {
+                            view! {
+                                <p class="hint">
+                                    "No phone with Wireless debugging open was found. Type its address below instead."
+                                </p>
+                            }
+                                .into_any()
+                        }
+                        Some(v) => {
+                            v.into_iter()
+                                .map(|s| {
+                                    let pairing = s.kind == "pair";
+                                    let a = s.address.clone();
+                                    view! {
+                                        <div class="wifi-row">
+                                            <span class="wifi-name" title=s.name.clone()>
+                                                {s.address.clone()}
+                                                <span class="hint">
+                                                    {if pairing {
+                                                        " · waiting for a pairing code"
+                                                    } else {
+                                                        " · paired"
+                                                    }}
+                                                </span>
+                                            </span>
+                                            {if pairing {
+                                                view! {
+                                                    <button
+                                                        class="btn small"
+                                                        on:click=move |_| {
+                                                            pair_address.set(a.clone());
+                                                            note.set(None);
+                                                        }
+                                                    >
+                                                        "Pair…"
+                                                    </button>
+                                                }
+                                                    .into_any()
+                                            } else {
+                                                view! {
+                                                    <button
+                                                        class="btn small"
+                                                        disabled=move || working.get()
+                                                        on:click=move |_| connect(a.clone())
+                                                    >
+                                                        "Connect"
+                                                    </button>
+                                                }
+                                                    .into_any()
+                                            }}
+                                        </div>
+                                    }
+                                })
+                                .collect_view()
+                                .into_any()
+                        }
                     }}
                 </div>
 
-                <form class="wifi-form" on:submit=move |e| { e.prevent_default(); pair(); }>
+                <form
+                    class="wifi-form"
+                    on:submit=move |e| {
+                        e.prevent_default();
+                        pair();
+                    }
+                >
                     <b>"Pair"</b>
-                    <input placeholder="192.168.1.20:41235" aria-label="Pairing address" prop:value=move || pair_address.get()
-                        on:input=move |e| pair_address.set(event_target_value(&e))/>
-                    <input class="code" placeholder="Code" aria-label="Pairing code" inputmode="numeric" autocomplete="off" prop:value=move || code.get()
-                        on:input=move |e| code.set(event_target_value(&e))/>
-                    <button class="btn" type="submit" disabled=move || working.get() || pair_address.with(String::is_empty) || code.with(String::is_empty)>"Pair"</button>
+                    <input
+                        placeholder="192.168.1.20:41235"
+                        aria-label="Pairing address"
+                        prop:value=move || pair_address.get()
+                        on:input=move |e| pair_address.set(event_target_value(&e))
+                    />
+                    <input
+                        class="code"
+                        placeholder="Code"
+                        aria-label="Pairing code"
+                        inputmode="numeric"
+                        autocomplete="off"
+                        prop:value=move || code.get()
+                        on:input=move |e| code.set(event_target_value(&e))
+                    />
+                    <button
+                        class="btn"
+                        type="submit"
+                        disabled=move || {
+                            working.get() || pair_address.with(String::is_empty)
+                                || code.with(String::is_empty)
+                        }
+                    >
+                        "Pair"
+                    </button>
                 </form>
-                <form class="wifi-form" on:submit=move |e| { e.prevent_default(); connect(address.get_untracked()); }>
+                <form
+                    class="wifi-form"
+                    on:submit=move |e| {
+                        e.prevent_default();
+                        connect(address.get_untracked());
+                    }
+                >
                     <b>"Connect"</b>
-                    <input placeholder="192.168.1.20:37000" aria-label="Address" prop:value=move || address.get()
-                        on:input=move |e| address.set(event_target_value(&e))/>
-                    <button class="btn primary" type="submit" disabled=move || working.get() || address.with(String::is_empty)>"Connect"</button>
+                    <input
+                        placeholder="192.168.1.20:37000"
+                        aria-label="Address"
+                        prop:value=move || address.get()
+                        on:input=move |e| address.set(event_target_value(&e))
+                    />
+                    <button
+                        class="btn primary"
+                        type="submit"
+                        disabled=move || working.get() || address.with(String::is_empty)
+                    >
+                        "Connect"
+                    </button>
                 </form>
 
-                {move || (!saved.with(Vec::is_empty)).then(|| view! {
-                    <div class="wifi-found">
-                        <b>"Before"</b>
-                        {saved.get().into_iter().map(|(name, a)| {
-                            let (a1, a2) = (a.clone(), a.clone());
+                {move || {
+                    (!saved.with(Vec::is_empty))
+                        .then(|| {
                             view! {
-                                <div class="wifi-row">
-                                    <span class="wifi-name">{name}<span class="hint">{format!(" · {a}")}</span></span>
-                                    <button class="btn small" disabled=move || working.get() on:click=move |_| connect(a1.clone())>"Connect"</button>
-                                    <button class="btn small" title="Forget this address" on:click=move |_| {
-                                        let mut list = saved.get_untracked();
-                                        list.retain(|(_, x)| *x != a2);
-                                        remember(&list);
-                                        saved.set(list);
-                                    }>"Forget"</button>
+                                <div class="wifi-found">
+                                    <b>"Before"</b>
+                                    {saved
+                                        .get()
+                                        .into_iter()
+                                        .map(|(name, a)| {
+                                            let (a1, a2) = (a.clone(), a.clone());
+                                            view! {
+                                                <div class="wifi-row">
+                                                    <span class="wifi-name">
+                                                        {name}<span class="hint">{format!(" · {a}")}</span>
+                                                    </span>
+                                                    <button
+                                                        class="btn small"
+                                                        disabled=move || working.get()
+                                                        on:click=move |_| connect(a1.clone())
+                                                    >
+                                                        "Connect"
+                                                    </button>
+                                                    <button
+                                                        class="btn small"
+                                                        title="Forget this address"
+                                                        on:click=move |_| {
+                                                            let mut list = saved.get_untracked();
+                                                            list.retain(|(_, x)| *x != a2);
+                                                            remember(&list);
+                                                            saved.set(list);
+                                                        }
+                                                    >
+                                                        "Forget"
+                                                    </button>
+                                                </div>
+                                            }
+                                        })
+                                        .collect_view()}
                                 </div>
                             }
-                        }).collect_view()}
-                    </div>
-                })}
+                        })
+                }}
 
-                {move || working.get().then(|| view! { <p class="hint"><span class="spin"></span>" Working…"</p> })}
+                {move || {
+                    working
+                        .get()
+                        .then(|| {
+                            view! {
+                                <p class="hint">
+                                    <span class="spin"></span>
+                                    " Working…"
+                                </p>
+                            }
+                        })
+                }}
                 {move || note.get().map(|n| view! { <p class="hint">{n}</p> })}
                 {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
                 <div class="actions">
                     <span class="grow"></span>
-                    <button class="btn" on:click=move |_| close()>"Done"</button>
+                    <button class="btn" on:click=move |_| close()>
+                        "Done"
+                    </button>
                 </div>
             </div>
         </div>

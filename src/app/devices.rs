@@ -277,15 +277,38 @@ pub(super) fn DeviceFinder() -> impl IntoView {
         // With Try again, when the device that failed is still there.
         let error = move || {
             ctx.conn_error.get().map(|e| {
-                let again = ctx.failed.get_value().filter(|f| ctx.devices.with(|d| d.as_ref().is_some_and(|d| d.found.contains(f))));
+                let again = ctx.failed.get_value().filter(|f| {
+                    ctx.devices
+                        .with(|d| d.as_ref().is_some_and(|d| d.found.contains(f)))
+                });
                 view! {
-                    <div class="conn-error" on:mouseover=move |_| auto.hover() on:mouseleave=move |_| auto.leave()>
+                    <div
+                        class="conn-error"
+                        on:mouseover=move |_| auto.hover()
+                        on:mouseleave=move |_| auto.leave()
+                    >
                         <p class="error">{e}</p>
-                        {again.map(|f| view! {
-                            <button class="btn small" disabled=move || ctx.busy.get()
-                                on:click=move |_| ctx.connect(f.clone(), true)>{ico(Icon::Refresh)}"Try again"</button>
-                        })}
-                        <button class="btn small icon-only" title="Dismiss" aria-label="Dismiss" on:click=move |_| ctx.conn_error.set(None)>{ico(Icon::Close)}</button>
+                        {again
+                            .map(|f| {
+                                view! {
+                                    <button
+                                        class="btn small"
+                                        disabled=move || ctx.busy.get()
+                                        on:click=move |_| ctx.connect(f.clone(), true)
+                                    >
+                                        {ico(Icon::Refresh)}
+                                        "Try again"
+                                    </button>
+                                }
+                            })}
+                        <button
+                            class="btn small icon-only"
+                            title="Dismiss"
+                            aria-label="Dismiss"
+                            on:click=move |_| ctx.conn_error.set(None)
+                        >
+                            {ico(Icon::Close)}
+                        </button>
                     </div>
                 }
             })
@@ -295,12 +318,23 @@ pub(super) fn DeviceFinder() -> impl IntoView {
             ctx.awaiting.get().map(|f| {
                 view! {
                     <div class="conn-error">
-                        <p class="hint">{if f.transport == "iphone" {
-                            format!("{} doesn't trust {} yet. Unlock it and tap Trust; trying again every 5 seconds.", f.name, crate::os::this_computer())
-                        } else {
-                            format!("Unlock {} and allow access to its data. Trying again every 5 seconds.", f.name)
-                        }}</p>
-                        <button class="btn small" on:click=move |_| ctx.stop_awaiting()>"Stop"</button>
+                        <p class="hint">
+                            {if f.transport == "iphone" {
+                                format!(
+                                    "{} doesn't trust {} yet. Unlock it and tap Trust; trying again every 5 seconds.",
+                                    f.name,
+                                    crate::os::this_computer(),
+                                )
+                            } else {
+                                format!(
+                                    "Unlock {} and allow access to its data. Trying again every 5 seconds.",
+                                    f.name,
+                                )
+                            }}
+                        </p>
+                        <button class="btn small" on:click=move |_| ctx.stop_awaiting()>
+                            "Stop"
+                        </button>
                     </div>
                 }
             })
@@ -331,17 +365,32 @@ pub(super) fn DeviceFinder() -> impl IntoView {
                 view! {
                     <div class="found">
                         <b title=tip>{name}</b>
-                        {move || if connecting() {
-                            view! { <span class="hint"><span class="spin"></span>" Connecting…"</span> }.into_any()
-                        } else {
-                            let f = f.clone();
-                            view! {
-                                <div class="seg connect-as">
-                                    <button class="pref" title="Connect to the iPhone: its photos, downloads and apps' shared files"
-                                        aria-label="Connect" disabled=move || ctx.busy.get()
-                                        on:click=move |_| ctx.connect(f.clone(), true)>"Connect"</button>
-                                </div>
-                            }.into_any()
+                        {move || {
+                            if connecting() {
+                                view! {
+                                    <span class="hint">
+                                        <span class="spin"></span>
+                                        " Connecting…"
+                                    </span>
+                                }
+                                    .into_any()
+                            } else {
+                                let f = f.clone();
+                                view! {
+                                    <div class="seg connect-as">
+                                        <button
+                                            class="pref"
+                                            title="Connect to the iPhone: its photos, downloads and apps' shared files"
+                                            aria-label="Connect"
+                                            disabled=move || ctx.busy.get()
+                                            on:click=move |_| ctx.connect(f.clone(), true)
+                                        >
+                                            "Connect"
+                                        </button>
+                                    </div>
+                                }
+                                    .into_any()
+                            }
                         }}
                     </div>
                 }
@@ -352,7 +401,13 @@ pub(super) fn DeviceFinder() -> impl IntoView {
             if ctx.phones.with(|p| p.iter().any(Info::is_phone))
                 || d.found.iter().any(|f| f.transport == "iphone")
             {
-                return view! { {iphones} {waiting} {access} {error} }.into_any();
+                return view! {
+                    {iphones}
+                    {waiting}
+                    {access}
+                    {error}
+                }
+                .into_any();
             }
             let mut notes = vec!["No phone found. Plug one in.".to_string()];
             if !d.adb_found {
@@ -410,32 +465,80 @@ pub(super) fn DeviceFinder() -> impl IntoView {
             "Not available: adb isn't installed"
         };
         view! {
-            {rows.into_iter().map(|(name, a, m)| {
-                let ids: Vec<String> = a.iter().chain(m.iter()).map(|f| f.usb.clone()).collect();
-                let connecting = move || ctx.connecting.get().is_some_and(|u| ids.contains(&u));
-                let adb_title = if a.is_some() { "Connect with adb (USB debugging): faster, and can create files at the top level" } else { adb_off };
-                let mtp_title = if m.is_some() { "Connect with MTP (File transfer). Quit Android File Transfer first: only one app can use MTP at a time." } else { "Not available: set the phone's USB mode to File transfer" };
-                let (has_a, has_m) = (a.is_some(), m.is_some());
-                let tip = name.clone();
-                view! {
-                    <div class="found">
-                        <b title=tip>{name}</b>
-                        {move || if connecting() {
-                            view! { <span class="hint"><span class="spin"></span>" Connecting…"</span> }.into_any()
-                        } else {
-                            let (a, m) = (a.clone(), m.clone());
-                            view! {
-                                <div class="seg connect-as" role="group" aria-label="Connect with">
-                                    <button title=adb_title disabled=move || !has_a || ctx.busy.get() class:pref=has_a
-                                        on:click=move |_| if let Some(f) = a.clone() { ctx.connect(f, true) }>"adb"</button>
-                                    <button title=mtp_title disabled=move || !has_m || ctx.busy.get() class:pref=has_m && !has_a
-                                        on:click=move |_| if let Some(f) = m.clone() { ctx.connect(f, true) }>"MTP"</button>
-                                </div>
-                            }.into_any()
-                        }}
-                    </div>
-                }
-            }).collect_view()}
+            {rows
+                .into_iter()
+                .map(|(name, a, m)| {
+                    let ids: Vec<String> = a
+                        .iter()
+                        .chain(m.iter())
+                        .map(|f| f.usb.clone())
+                        .collect();
+                    let connecting = move || ctx.connecting.get().is_some_and(|u| ids.contains(&u));
+                    let adb_title = if a.is_some() {
+                        "Connect with adb (USB debugging): faster, and can create files at the top level"
+                    } else {
+                        adb_off
+                    };
+                    let mtp_title = if m.is_some() {
+                        "Connect with MTP (File transfer). Quit Android File Transfer first: only one app can use MTP at a time."
+                    } else {
+                        "Not available: set the phone's USB mode to File transfer"
+                    };
+                    let (has_a, has_m) = (a.is_some(), m.is_some());
+                    let tip = name.clone();
+                    view! {
+                        <div class="found">
+                            <b title=tip>{name}</b>
+                            {move || {
+                                if connecting() {
+                                    view! {
+                                        <span class="hint">
+                                            <span class="spin"></span>
+                                            " Connecting…"
+                                        </span>
+                                    }
+                                        .into_any()
+                                } else {
+                                    let (a, m) = (a.clone(), m.clone());
+                                    view! {
+                                        <div
+                                            class="seg connect-as"
+                                            role="group"
+                                            aria-label="Connect with"
+                                        >
+                                            <button
+                                                title=adb_title
+                                                disabled=move || !has_a || ctx.busy.get()
+                                                class:pref=has_a
+                                                on:click=move |_| {
+                                                    if let Some(f) = a.clone() {
+                                                        ctx.connect(f, true)
+                                                    }
+                                                }
+                                            >
+                                                "adb"
+                                            </button>
+                                            <button
+                                                title=mtp_title
+                                                disabled=move || !has_m || ctx.busy.get()
+                                                class:pref=has_m && !has_a
+                                                on:click=move |_| {
+                                                    if let Some(f) = m.clone() {
+                                                        ctx.connect(f, true)
+                                                    }
+                                                }
+                                            >
+                                                "MTP"
+                                            </button>
+                                        </div>
+                                    }
+                                        .into_any()
+                                }
+                            }}
+                        </div>
+                    }
+                })
+                .collect_view()}
             {iphones}
             {waiting}
             {access}

@@ -179,13 +179,19 @@ pub(super) fn FindView() -> impl IntoView {
                     glyph: &'static str,
                     class: &'static str| {
         view! {
-            <button class="filter-opt" class:on=move || q.with(on) aria-pressed=move || q.with(on).to_string() title=label aria-label=label
+            <button
+                class="filter-opt"
+                class:on=move || q.with(on)
+                aria-pressed=move || q.with(on).to_string()
+                title=label
+                aria-label=label
                 on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
                 on:click=move |_| {
                     q.update(flip);
                     confirm.set(false);
                     ep.find_soon();
-                }>
+                }
+            >
                 <span class=class>{glyph}</span>
             </button>
         }
@@ -202,78 +208,243 @@ pub(super) fn FindView() -> impl IntoView {
         })
     };
     view! {
-        <div class="read-find epub-find" on:keydown=move |e| if e.key() == "Escape" { e.prevent_default(); e.stop_propagation(); ep.finding.set(false); }>
+        <div
+            class="read-find epub-find"
+            on:keydown=move |e| {
+                if e.key() == "Escape" {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    ep.finding.set(false);
+                }
+            }
+        >
             <div class="read-find-box">
-                <div class="filter-box find" class:bad=move || ep.found.with(|f| f.as_ref().is_some_and(|f| f.total == 0))>
+                <div
+                    class="filter-box find"
+                    class:bad=move || ep.found.with(|f| f.as_ref().is_some_and(|f| f.total == 0))
+                >
                     {ico(Icon::Search)}
-                    <input class="filter" node_ref=find_box type="text" placeholder=move || if q.with(|x| x.regex) { "Find (regex)" } else { "Find in every chapter" } aria-label="Find" spellcheck="false"
+                    <input
+                        class="filter"
+                        node_ref=find_box
+                        type="text"
+                        placeholder=move || {
+                            if q.with(|x| x.regex) {
+                                "Find (regex)"
+                            } else {
+                                "Find in every chapter"
+                            }
+                        }
+                        aria-label="Find"
+                        spellcheck="false"
                         prop:value=move || q.with(|x| x.find.clone())
-                        on:input=move |e| { q.update(|x| x.find = event_target_value(&e)); confirm.set(false); ep.find_soon(); }
-                        on:keydown=move |e| if e.key() == "Enter" { e.prevent_default(); confirm.set(false); ep.find(); }/>
-                    {opt("Match case", |x| x.match_case, |x| x.match_case = !x.match_case, "Aa", "")}
-                    {opt("Match whole word", |x| x.whole_word, |x| x.whole_word = !x.whole_word, "ab", "word")}
+                        on:input=move |e| {
+                            q.update(|x| x.find = event_target_value(&e));
+                            confirm.set(false);
+                            ep.find_soon();
+                        }
+                        on:keydown=move |e| {
+                            if e.key() == "Enter" {
+                                e.prevent_default();
+                                confirm.set(false);
+                                ep.find();
+                            }
+                        }
+                    />
+                    {opt(
+                        "Match case",
+                        |x| x.match_case,
+                        |x| x.match_case = !x.match_case,
+                        "Aa",
+                        "",
+                    )}
+                    {opt(
+                        "Match whole word",
+                        |x| x.whole_word,
+                        |x| x.whole_word = !x.whole_word,
+                        "ab",
+                        "word",
+                    )}
                     {opt("Use regular expression", |x| x.regex, |x| x.regex = !x.regex, ".*", "")}
                 </div>
-                {move || replacing.get().then(|| view! {
-                    <div class="filter-box with">
-                        {ico(Icon::Edit)}
-                        <input class="filter" node_ref=replace_box type="text" placeholder=move || if q.with(|x| x.regex) { "Replace with ($1 for groups)" } else { "Replace with" } aria-label="Replace with" spellcheck="false"
-                            prop:value=move || q.with(|x| x.replace.clone())
-                            on:input=move |e| { q.update(|x| x.replace = event_target_value(&e)); confirm.set(false); }
-                            on:keydown=move |e| if e.key() == "Enter" && !empty() {
-                                e.prevent_default();
-                                if e.meta_key() || e.ctrl_key() { confirm.set(true) } else { confirm.set(false); ep.replace_next() }
-                            }/>
-                        <button class="filter-opt" class:on=move || q.with(|x| x.preserve_case) aria-pressed=move || q.with(|x| x.preserve_case).to_string()
-                            title="Preserve case: Foo becomes Bar, FOO becomes BAR" aria-label="Preserve case"
-                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default() on:click=move |_| q.update(|x| x.preserve_case = !x.preserve_case)><span>"AB"</span></button>
-                    </div>
-                })}
+                {move || {
+                    replacing
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div class="filter-box with">
+                                    {ico(Icon::Edit)}
+                                    <input
+                                        class="filter"
+                                        node_ref=replace_box
+                                        type="text"
+                                        placeholder=move || {
+                                            if q.with(|x| x.regex) {
+                                                "Replace with ($1 for groups)"
+                                            } else {
+                                                "Replace with"
+                                            }
+                                        }
+                                        aria-label="Replace with"
+                                        spellcheck="false"
+                                        prop:value=move || q.with(|x| x.replace.clone())
+                                        on:input=move |e| {
+                                            q.update(|x| x.replace = event_target_value(&e));
+                                            confirm.set(false);
+                                        }
+                                        on:keydown=move |e| {
+                                            if e.key() == "Enter" && !empty() {
+                                                e.prevent_default();
+                                                if e.meta_key() || e.ctrl_key() {
+                                                    confirm.set(true)
+                                                } else {
+                                                    confirm.set(false);
+                                                    ep.replace_next()
+                                                }
+                                            }
+                                        }
+                                    />
+                                    <button
+                                        class="filter-opt"
+                                        class:on=move || q.with(|x| x.preserve_case)
+                                        aria-pressed=move || q.with(|x| x.preserve_case).to_string()
+                                        title="Preserve case: Foo becomes Bar, FOO becomes BAR"
+                                        aria-label="Preserve case"
+                                        on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                                        on:click=move |_| {
+                                            q.update(|x| x.preserve_case = !x.preserve_case)
+                                        }
+                                    >
+                                        <span>"AB"</span>
+                                    </button>
+                                </div>
+                            }
+                        })
+                }}
                 <div class="find-tools">
-                    <button class="btn icon-only chevron" class:open=replacing aria-expanded=move || replacing.get().to_string()
-                        title=move || if replacing.get() { "Hide Replace with" } else { "Replace" } aria-label="Replace with"
-                        on:mousedown=|e: web_sys::MouseEvent| e.prevent_default() on:click=move |_| replacing.update(|r| *r = !*r)>{ico(Icon::Chevron)}</button>
+                    <button
+                        class="btn icon-only chevron"
+                        class:open=replacing
+                        aria-expanded=move || replacing.get().to_string()
+                        title=move || if replacing.get() { "Hide Replace with" } else { "Replace" }
+                        aria-label="Replace with"
+                        on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                        on:click=move |_| replacing.update(|r| *r = !*r)
+                    >
+                        {ico(Icon::Chevron)}
+                    </button>
                     <span class="count">{count}</span>
                     <span class="spacer"></span>
-                    {move || replacing.get().then(|| view! {
-                        <button class="btn icon-only" title="Replace (Enter): the next match in this chapter, then in the chapters after it" aria-label="Replace"
-                            disabled=empty on:click=move |_| { confirm.set(false); ep.replace_next(); }>{ico(Icon::Replace)}</button>
-                        <button class="btn icon-only" title=crate::os::keys("Replace all… (⌘Enter)") aria-label="Replace all" disabled=empty
-                            on:click=move |_| confirm.set(true)>{ico(Icon::ReplaceAll)}</button>
-                    })}
+                    {move || {
+                        replacing
+                            .get()
+                            .then(|| {
+                                view! {
+                                    <button
+                                        class="btn icon-only"
+                                        title="Replace (Enter): the next match in this chapter, then in the chapters after it"
+                                        aria-label="Replace"
+                                        disabled=empty
+                                        on:click=move |_| {
+                                            confirm.set(false);
+                                            ep.replace_next();
+                                        }
+                                    >
+                                        {ico(Icon::Replace)}
+                                    </button>
+                                    <button
+                                        class="btn icon-only"
+                                        title=crate::os::keys("Replace all… (⌘Enter)")
+                                        aria-label="Replace all"
+                                        disabled=empty
+                                        on:click=move |_| confirm.set(true)
+                                    >
+                                        {ico(Icon::ReplaceAll)}
+                                    </button>
+                                }
+                            })
+                    }}
                 </div>
             </div>
-            {move || confirm.get().then(|| {
-                let x = q.get();
-                view! {
-                    <div class="confirm">
-                        <span class="text">{format!("Replace every “{}” with “{}” in all chapters?", x.find, x.replace)}</span>
-                        <button class="btn danger solid" on:click=move |_| { confirm.set(false); ep.replace(); }>"Replace all"</button>
-                        <button class="btn" on:click=move |_| confirm.set(false)>"Cancel"</button>
-                    </div>
-                }
-            })}
-            {move || ep.found.get().map(|f| {
-                let skipped = (!f.skipped.is_empty()).then(|| format!("Not searched, because their XHTML is broken: {}", f.skipped.join(", ")));
-                view! {
-                    {skipped.map(|s| view! { <p class="hint error">{s}</p> })}
-                    <ul class="read-results">
-                        {f.hits.into_iter().map(|h| {
-                            let path = h.path.clone();
-                            view! {
-                                <li>
-                                    <button type="button" on:click=move |_| ep.go(View::Chapter(path.clone()))>
-                                        <b>{h.label}</b>" "<span class="kind">{h.count}</span>
-                                        {h.snippets.into_iter().take(3).map(|s| view! {
-                                            <span class="snip">"…"{s.before}<mark>{s.text}</mark>{s.after}"…"</span>
-                                        }).collect_view()}
-                                    </button>
-                                </li>
-                            }
-                        }).collect_view()}
-                    </ul>
-                }
-            })}
+            {move || {
+                confirm
+                    .get()
+                    .then(|| {
+                        let x = q.get();
+                        view! {
+                            <div class="confirm">
+                                <span class="text">
+                                    {format!(
+                                        "Replace every “{}” with “{}” in all chapters?",
+                                        x.find,
+                                        x.replace,
+                                    )}
+                                </span>
+                                <button
+                                    class="btn danger solid"
+                                    on:click=move |_| {
+                                        confirm.set(false);
+                                        ep.replace();
+                                    }
+                                >
+                                    "Replace all"
+                                </button>
+                                <button class="btn" on:click=move |_| confirm.set(false)>
+                                    "Cancel"
+                                </button>
+                            </div>
+                        }
+                    })
+            }}
+            {move || {
+                ep.found
+                    .get()
+                    .map(|f| {
+                        let skipped = (!f.skipped.is_empty())
+                            .then(|| {
+                                format!(
+                                    "Not searched, because their XHTML is broken: {}",
+                                    f.skipped.join(", "),
+                                )
+                            });
+                        view! {
+                            {skipped.map(|s| view! { <p class="hint error">{s}</p> })}
+                            <ul class="read-results">
+                                {f
+                                    .hits
+                                    .into_iter()
+                                    .map(|h| {
+                                        let path = h.path.clone();
+                                        view! {
+                                            <li>
+                                                <button
+                                                    type="button"
+                                                    on:click=move |_| ep.go(View::Chapter(path.clone()))
+                                                >
+                                                    <b>{h.label}</b>
+                                                    " "
+                                                    <span class="kind">{h.count}</span>
+                                                    {h
+                                                        .snippets
+                                                        .into_iter()
+                                                        .take(3)
+                                                        .map(|s| {
+                                                            view! {
+                                                                <span class="snip">
+                                                                    "…"{s.before}<mark>{s.text}</mark>{s.after}"…"
+                                                                </span>
+                                                            }
+                                                        })
+                                                        .collect_view()}
+                                                </button>
+                                            </li>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </ul>
+                        }
+                    })
+            }}
         </div>
     }
 }

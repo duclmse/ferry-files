@@ -1,0 +1,6 @@
+# leptosfmt formats the markup inside view! macros, which rustfmt leaves alone.
+# Keep these in step with rustfmt.toml (rustfmt's defaults).
+max_width = 100
+tab_spaces = 4
+# The default drops the braces in `class:next={d > 0}`, which then doesn't compile.
+attr_value_brace_style = "Preserve"

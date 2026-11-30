@@ -183,8 +183,17 @@ fn read_copy(p: Pane, url: &str) -> Option<String> {
 pub(super) fn neighbours(go: Callback<isize>) -> impl IntoView {
     view! {
         <span class="btn-group" role="group">
-            <button class="btn" title="Previous (←)" aria-label="Previous" on:click=move |_| go.run(-1)>{ico(Icon::Prev)}</button>
-            <button class="btn" title="Next (→)" aria-label="Next" on:click=move |_| go.run(1)>{ico(Icon::Next)}</button>
+            <button
+                class="btn"
+                title="Previous (←)"
+                aria-label="Previous"
+                on:click=move |_| go.run(-1)
+            >
+                {ico(Icon::Prev)}
+            </button>
+            <button class="btn" title="Next (→)" aria-label="Next" on:click=move |_| go.run(1)>
+                {ico(Icon::Next)}
+            </button>
         </span>
     }
 }
@@ -270,11 +279,25 @@ pub(super) fn BigCover(src: Src, entry: Entry) -> impl IntoView {
     ));
     view! {
         <div class="pic" class:whole=loaded node_ref=pic>
-            {let e = entry.clone(); move || (!loaded.get()).then(|| view! { <Thumbnail src entry=e.clone()/> })}
-            {move || want.get().then(|| view! {
-                <img class="full" src=url.clone() alt="" draggable="false" class:pending=move || !loaded.get()
-                    on:load=move |_| loaded.set(true)/>
-            })}
+            {
+                let e = entry.clone();
+                move || (!loaded.get()).then(|| view! { <Thumbnail src entry=e.clone() /> })
+            }
+            {move || {
+                want.get()
+                    .then(|| {
+                        view! {
+                            <img
+                                class="full"
+                                src=url.clone()
+                                alt=""
+                                draggable="false"
+                                class:pending=move || !loaded.get()
+                                on:load=move |_| loaded.set(true)
+                            />
+                        }
+                    })
+            }}
         </div>
     }
 }
@@ -648,81 +671,199 @@ pub(super) fn FullImage(
         });
     };
     view! {
-        <div class="picview" class:full-screen=full_screen node_ref=viewer tabindex="-1" on:keydown=keydown>
-        <div class="pic stage" class:whole=loaded class:zoomed=move || { zoom.get() > 1.0 } node_ref=stage
-            on:mousedown=down on:wheel=wheel
-            on:dblclick=move |ev| { ev.stop_propagation(); fit_or_actual(); }>
-            {let e = entry.clone(); move || (!loaded.get() && !alone && !from_memory).then(|| view! { <Thumbnail src entry=e.clone()/> })}
-            <img class="full" node_ref=img_ref src=move || shown.get() alt="" draggable="false" class:pending=move || !loaded.get()
-                style=style on:load=load on:transitionend=move |_| turn.settle()/>
-            // Clicking the picture's left or right side goes to the previous or next one. Zoomed
-            // in, a press there can also drag the picture, and then doesn't change pictures.
-            {step.map(|go| {
-                let edge = move |d: isize| {
-                    let what = if d < 0 { "Previous (←)" } else { "Next (→)" };
-                    view! {
-                        <button class="pic-edge" class:next={d > 0} title=what aria-label=what
-                            on:dblclick=|e: web_sys::MouseEvent| e.stop_propagation()
-                            on:click=move |e: web_sys::MouseEvent| {
-                                e.stop_propagation();
-                                // A click leaves the focus with the picture, not this side, so
-                                // ← → afterwards don't mark the side as having it.
-                                if e.detail() > 0 {
-                                    if let Some(v) = viewer.get_untracked() {
-                                        let _ = v.focus();
-                                    }
-                                }
-                                if !dragged.get_value() {
-                                    go.run(d)
-                                }
-                            }>{ico(if d < 0 { Icon::Prev } else { Icon::Next })}</button>
-                    }
-                };
-                view! { {edge(-1)} {edge(1)} }
-            })}
-        </div>
-        <div class="viewer-bar">
-            {step.map(|go| view! { {neighbours(go)} <span class="gap"></span> })}
-            <span class="btn-group" role="group">
-                <button class="btn" title="Zoom out" aria-label="Zoom out" on:click=move |_| zoom_by_hand(zoom.get_untracked() / 1.25)>{ico(Icon::ZoomOut)}</button>
-                <button class="btn zoom" aria-haspopup="menu"
-                    title="Click for 100% or to fit; right-click for more fits."
-                    on:click=move |_| fit_or_actual()
-                    on:contextmenu=move |ev: web_sys::MouseEvent| {
-                        ev.prevent_default();
-                        ev.stop_propagation();
-                        fit_menu.set(Some(super::menu::menu_at(&ev, 170.0, PicFit::ALL.len())));
-                    }>
-                    {move || format!("{:.0}%", zoom.get() * base() * 100.0)}
-                </button>
-                <button class="btn" title="Zoom in (or pinch)" aria-label="Zoom in" on:click=move |_| zoom_by_hand(zoom.get_untracked() * 1.25)>{ico(Icon::ZoomIn)}</button>
-            </span>
-            <span class="gap"></span>
-            <span class="btn-group" role="group">
-                <button class="btn" title="Turn left" aria-label="Turn left" on:click=move |_| turn.by(-1)>{ico(Icon::TurnLeft)}</button>
-                <button class="btn" title="Turn right" aria-label="Turn right" on:click=move |_| turn.by(1)>{ico(Icon::TurnRight)}</button>
-            </span>
-            <span class="gap"></span>
-            <button class="btn" title=move || if full_screen.get() { "Leave full screen (F or Esc)" } else { "Full screen (F)" }
-                aria-label=move || if full_screen.get() { "Leave full screen" } else { "Full screen" }
-                on:click=move |_| toggle_full()>{ico(Icon::FullScreen)}</button>
-            {move || fit_menu.get().map(|(x, y)| {
-                let now = fit_mode.get();
-                view! {
-                    <div class="menu-backdrop" on:click=move |_| fit_menu.set(None)
-                        on:contextmenu=move |ev: web_sys::MouseEvent| { ev.prevent_default(); fit_menu.set(None) }></div>
-                    <div class="menu open-as-list" role="menu" style=format!("left: {x}px; top: {y}px")
-                        on:keydown=move |ev: web_sys::KeyboardEvent| if ev.key() == "Escape" { ev.stop_propagation(); fit_menu.set(None) }>
-                        {PicFit::ALL.into_iter().map(|m| view! {
-                            <button role="menuitemradio" aria-checked=(now == m).to_string() class:on=now == m
-                                on:click=move |_| pick_fit(m)>
-                                <span class="tick" class:on=now == m>{ico(Icon::Check)}</span><span>{m.label()}</span>
-                            </button>
-                        }).collect_view()}
-                    </div>
+        <div
+            class="picview"
+            class:full-screen=full_screen
+            node_ref=viewer
+            tabindex="-1"
+            on:keydown=keydown
+        >
+            <div
+                class="pic stage"
+                class:whole=loaded
+                class:zoomed=move || { zoom.get() > 1.0 }
+                node_ref=stage
+                on:mousedown=down
+                on:wheel=wheel
+                on:dblclick=move |ev| {
+                    ev.stop_propagation();
+                    fit_or_actual();
                 }
-            })}
-        </div>
+            >
+                {
+                    let e = entry.clone();
+                    move || {
+                        (!loaded.get() && !alone && !from_memory)
+                            .then(|| view! { <Thumbnail src entry=e.clone() /> })
+                    }
+                }
+                <img
+                    class="full"
+                    node_ref=img_ref
+                    src=move || shown.get()
+                    alt=""
+                    draggable="false"
+                    class:pending=move || !loaded.get()
+                    style=style
+                    on:load=load
+                    on:transitionend=move |_| turn.settle()
+                />
+                // Clicking the picture's left or right side goes to the previous or next one. Zoomed
+                // in, a press there can also drag the picture, and then doesn't change pictures.
+                {step
+                    .map(|go| {
+                        let edge = move |d: isize| {
+                            let what = if d < 0 { "Previous (←)" } else { "Next (→)" };
+                            // A click leaves the focus with the picture, not this side, so ← → afterwards don't mark
+                            // the side as having it.
+                            view! {
+                                <button
+                                    class="pic-edge"
+                                    class:next={d > 0}
+                                    title=what
+                                    aria-label=what
+                                    on:dblclick=|e: web_sys::MouseEvent| e.stop_propagation()
+                                    on:click=move |e: web_sys::MouseEvent| {
+                                        e.stop_propagation();
+                                        if e.detail() > 0 {
+                                            if let Some(v) = viewer.get_untracked() {
+                                                let _ = v.focus();
+                                            }
+                                        }
+                                        if !dragged.get_value() {
+                                            go.run(d)
+                                        }
+                                    }
+                                >
+                                    {ico(if d < 0 { Icon::Prev } else { Icon::Next })}
+                                </button>
+                            }
+                        };
+                        view! {
+                            {edge(-1)}
+                            {edge(1)}
+                        }
+                    })}
+            </div>
+            <div class="viewer-bar">
+                {step
+                    .map(|go| {
+                        view! {
+                            {neighbours(go)}
+                            <span class="gap"></span>
+                        }
+                    })} <span class="btn-group" role="group">
+                    <button
+                        class="btn"
+                        title="Zoom out"
+                        aria-label="Zoom out"
+                        on:click=move |_| zoom_by_hand(zoom.get_untracked() / 1.25)
+                    >
+                        {ico(Icon::ZoomOut)}
+                    </button>
+                    <button
+                        class="btn zoom"
+                        aria-haspopup="menu"
+                        title="Click for 100% or to fit; right-click for more fits."
+                        on:click=move |_| fit_or_actual()
+                        on:contextmenu=move |ev: web_sys::MouseEvent| {
+                            ev.prevent_default();
+                            ev.stop_propagation();
+                            fit_menu.set(Some(super::menu::menu_at(&ev, 170.0, PicFit::ALL.len())));
+                        }
+                    >
+                        {move || format!("{:.0}%", zoom.get() * base() * 100.0)}
+                    </button>
+                    <button
+                        class="btn"
+                        title="Zoom in (or pinch)"
+                        aria-label="Zoom in"
+                        on:click=move |_| zoom_by_hand(zoom.get_untracked() * 1.25)
+                    >
+                        {ico(Icon::ZoomIn)}
+                    </button>
+                </span> <span class="gap"></span> <span class="btn-group" role="group">
+                    <button
+                        class="btn"
+                        title="Turn left"
+                        aria-label="Turn left"
+                        on:click=move |_| turn.by(-1)
+                    >
+                        {ico(Icon::TurnLeft)}
+                    </button>
+                    <button
+                        class="btn"
+                        title="Turn right"
+                        aria-label="Turn right"
+                        on:click=move |_| turn.by(1)
+                    >
+                        {ico(Icon::TurnRight)}
+                    </button>
+                </span> <span class="gap"></span>
+                <button
+                    class="btn"
+                    title=move || {
+                        if full_screen.get() {
+                            "Leave full screen (F or Esc)"
+                        } else {
+                            "Full screen (F)"
+                        }
+                    }
+                    aria-label=move || {
+                        if full_screen.get() { "Leave full screen" } else { "Full screen" }
+                    }
+                    on:click=move |_| toggle_full()
+                >
+                    {ico(Icon::FullScreen)}
+                </button>
+                {move || {
+                    fit_menu
+                        .get()
+                        .map(|(x, y)| {
+                            let now = fit_mode.get();
+                            view! {
+                                <div
+                                    class="menu-backdrop"
+                                    on:click=move |_| fit_menu.set(None)
+                                    on:contextmenu=move |ev: web_sys::MouseEvent| {
+                                        ev.prevent_default();
+                                        fit_menu.set(None)
+                                    }
+                                ></div>
+                                <div
+                                    class="menu open-as-list"
+                                    role="menu"
+                                    style=format!("left: {x}px; top: {y}px")
+                                    on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                        if ev.key() == "Escape" {
+                                            ev.stop_propagation();
+                                            fit_menu.set(None)
+                                        }
+                                    }
+                                >
+                                    {PicFit::ALL
+                                        .into_iter()
+                                        .map(|m| {
+                                            view! {
+                                                <button
+                                                    role="menuitemradio"
+                                                    aria-checked=(now == m).to_string()
+                                                    class:on=now == m
+                                                    on:click=move |_| pick_fit(m)
+                                                >
+                                                    <span class="tick" class:on=now == m>
+                                                        {ico(Icon::Check)}
+                                                    </span>
+                                                    <span>{m.label()}</span>
+                                                </button>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </div>
+                            }
+                        })
+                }}
+            </div>
         </div>
     }
 }

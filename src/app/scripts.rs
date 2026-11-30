@@ -170,9 +170,22 @@ pub(super) fn running(ctx: Ctx, name: String, trial: bool) -> AnyView {
         <div class="notice script-done">
             <span class="text">{head}{changed}</span>
             {move || ctx.script_ask.get().map(|q| question(ctx, q))}
-            <button class="btn" title="Stop the script" aria-label="Stop the script"
-                on:click=move |_| spawn_local(async move { let _ = call::<()>("stop_script", json!({})).await; })>{ico(Icon::Stop)}"Stop"</button>
-            <pre class="script-out" node_ref=out hidden=move || ctx.script_live.with(|l| l.0.is_empty())>
+            <button
+                class="btn"
+                title="Stop the script"
+                aria-label="Stop the script"
+                on:click=move |_| spawn_local(async move {
+                    let _ = call::<()>("stop_script", json!({})).await;
+                })
+            >
+                {ico(Icon::Stop)}
+                "Stop"
+            </button>
+            <pre
+                class="script-out"
+                node_ref=out
+                hidden=move || ctx.script_live.with(|l| l.0.is_empty())
+            >
                 {move || ctx.script_live.with(|l| l.0.join("\n"))}
             </pre>
         </div>
@@ -209,21 +222,45 @@ fn question(ctx: Ctx, q: crate::api::ScriptQuestion) -> impl IntoView {
             <span class="ask-text">{q.text.clone()}</span>
             {if q.confirm {
                 view! {
-                    <button class="btn primary" node_ref=yes on:click=move |_| answer(Some("yes".into()))>"Yes"</button>
-                    <button class="btn" on:click=move |_| answer(None)>"No"</button>
-                }.into_any()
+                    <button
+                        class="btn primary"
+                        node_ref=yes
+                        on:click=move |_| answer(Some("yes".into()))
+                    >
+                        "Yes"
+                    </button>
+                    <button class="btn" on:click=move |_| answer(None)>
+                        "No"
+                    </button>
+                }
+                    .into_any()
             } else {
                 view! {
-                    <input node_ref=input aria-label="Answer" prop:value=move || typed.get()
+                    <input
+                        node_ref=input
+                        aria-label="Answer"
+                        prop:value=move || typed.get()
                         on:input=move |ev| typed.set(event_target_value(&ev))
                         on:keydown=move |ev| match ev.key().as_str() {
                             "Enter" => answer(Some(typed.get_untracked())),
-                            "Escape" => { ev.stop_propagation(); answer(None) }
+                            "Escape" => {
+                                ev.stop_propagation();
+                                answer(None)
+                            }
                             _ => {}
-                        }/>
-                    <button class="btn primary" on:click=move |_| answer(Some(typed.get_untracked()))>"OK"</button>
-                    <button class="btn" on:click=move |_| answer(None)>"Cancel"</button>
-                }.into_any()
+                        }
+                    />
+                    <button
+                        class="btn primary"
+                        on:click=move |_| answer(Some(typed.get_untracked()))
+                    >
+                        "OK"
+                    </button>
+                    <button class="btn" on:click=move |_| answer(None)>
+                        "Cancel"
+                    </button>
+                }
+                    .into_any()
             }}
         </div>
     }
@@ -261,20 +298,56 @@ pub(super) fn done(
     view! {
         <div class="notice script-done" class:error=failed>
             <span class="text">{summary}</span>
-            {trial.then(|| view! {
-                <button class="btn icon-only" title="Try the script again" aria-label="Try again"
-                    on:click=move |_| rerun(true)>{ico(Icon::Refresh)}</button>
-            })}
-            <button class="btn icon-only" aria-label=if trial { "Run for real" } else { "Run again" }
-                title=if trial { "Run the script for real, making its changes" } else { "Run the script again" }
-                on:click=move |_| rerun(false)>{ico(Icon::Play)}</button>
-            <button class="btn icon-only" title="Dismiss" aria-label="Dismiss" on:click=move |_| p.notice.set(Notice::None)>{ico(Icon::Close)}</button>
-            {(!r.output.is_empty() || failed).then(|| view! {
-                <pre class="script-out">
-                    {r.output.join("\n")}
-                    {r.error.map(|e| view! { <span class="script-error">{if r.output.is_empty() { e } else { format!("\n{e}") }}</span> })}
-                </pre>
-            })}
+            {trial
+                .then(|| {
+                    view! {
+                        <button
+                            class="btn icon-only"
+                            title="Try the script again"
+                            aria-label="Try again"
+                            on:click=move |_| rerun(true)
+                        >
+                            {ico(Icon::Refresh)}
+                        </button>
+                    }
+                })}
+            <button
+                class="btn icon-only"
+                aria-label=if trial { "Run for real" } else { "Run again" }
+                title=if trial {
+                    "Run the script for real, making its changes"
+                } else {
+                    "Run the script again"
+                }
+                on:click=move |_| rerun(false)
+            >
+                {ico(Icon::Play)}
+            </button>
+            <button
+                class="btn icon-only"
+                title="Dismiss"
+                aria-label="Dismiss"
+                on:click=move |_| p.notice.set(Notice::None)
+            >
+                {ico(Icon::Close)}
+            </button>
+            {(!r.output.is_empty() || failed)
+                .then(|| {
+                    view! {
+                        <pre class="script-out">
+                            {r.output.join("\n")}
+                            {r
+                                .error
+                                .map(|e| {
+                                    view! {
+                                        <span class="script-error">
+                                            {if r.output.is_empty() { e } else { format!("\n{e}") }}
+                                        </span>
+                                    }
+                                })}
+                        </pre>
+                    }
+                })}
         </div>
     }
     .into_any()
@@ -369,51 +442,155 @@ pub(super) fn ScriptSettings() -> impl IntoView {
     view! {
         <div class="script-places">
             <div class="script-place">
-                <span class="path" title=move || { let f = ctx.script_folder.get(); shown(&if f.is_empty() { own.get() } else { f }) }>
+                <span
+                    class="path"
+                    title=move || {
+                        let f = ctx.script_folder.get();
+                        shown(&if f.is_empty() { own.get() } else { f })
+                    }
+                >
                     <b>"The scripts folder (the app's)"</b>
-                    <br/>
-                    <span class="about">{move || { let f = ctx.script_folder.get(); shown(&if f.is_empty() { own.get() } else { f }) }}</span>
+                    <br />
+                    <span class="about">
+                        {move || {
+                            let f = ctx.script_folder.get();
+                            shown(&if f.is_empty() { own.get() } else { f })
+                        }}
+                    </span>
                 </span>
-                <button class="btn icon-only" title=format!("Open in {}", crate::os::file_manager()) aria-label=format!("Open in {}", crate::os::file_manager())
-                    on:click=open_folder>{ico(Icon::Folder)}</button>
-                <button class="btn icon-only" title="Use another folder as the scripts folder (new scripts go there)" aria-label="Use another folder"
-                    on:click=move |_| pick_folder()>{ico(Icon::FolderSwap)}</button>
-                {move || (!ctx.script_folder.get().is_empty()).then(|| view! {
-                    <button class="btn icon-only" title="Use the app's own scripts folder again" aria-label="Use the app's folder"
-                        on:click=move |_| ctx.set_script_folder(String::new())>{ico(Icon::Restore)}</button>
-                })}
+                <button
+                    class="btn icon-only"
+                    title=format!("Open in {}", crate::os::file_manager())
+                    aria-label=format!("Open in {}", crate::os::file_manager())
+                    on:click=open_folder
+                >
+                    {ico(Icon::Folder)}
+                </button>
+                <button
+                    class="btn icon-only"
+                    title="Use another folder as the scripts folder (new scripts go there)"
+                    aria-label="Use another folder"
+                    on:click=move |_| pick_folder()
+                >
+                    {ico(Icon::FolderSwap)}
+                </button>
+                {move || {
+                    (!ctx.script_folder.get().is_empty())
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn icon-only"
+                                    title="Use the app's own scripts folder again"
+                                    aria-label="Use the app's folder"
+                                    on:click=move |_| ctx.set_script_folder(String::new())
+                                >
+                                    {ico(Icon::Restore)}
+                                </button>
+                            }
+                        })
+                }}
             </div>
-            {move || ctx.script_places.get().into_iter().map(|place| {
-                let gone = place.clone();
-                view! {
-                    <div class="script-place">
-                        <span class="path" title=shown(&place)>{shown(&place)}</span>
-                        <button class="btn icon-only" title="Remove from the list (the files stay)" aria-label="Remove"
-                            on:click=move |_| ctx.set_script_places(ctx.script_places.get_untracked().into_iter().filter(|p| *p != gone).collect())>{ico(Icon::Close)}</button>
-                    </div>
-                }
-            }).collect_view()}
+            {move || {
+                ctx.script_places
+                    .get()
+                    .into_iter()
+                    .map(|place| {
+                        let gone = place.clone();
+                        view! {
+                            <div class="script-place">
+                                <span class="path" title=shown(&place)>
+                                    {shown(&place)}
+                                </span>
+                                <button
+                                    class="btn icon-only"
+                                    title="Remove from the list (the files stay)"
+                                    aria-label="Remove"
+                                    on:click=move |_| {
+                                        ctx.set_script_places(
+                                            ctx
+                                                .script_places
+                                                .get_untracked()
+                                                .into_iter()
+                                                .filter(|p| *p != gone)
+                                                .collect(),
+                                        )
+                                    }
+                                >
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
+                        }
+                    })
+                    .collect_view()
+            }}
         </div>
         <div class="row-buttons">
-            <button class="btn icon-only" title="Add script files…" aria-label="Add script files" on:click=move |_| add(false)>{ico(Icon::Plus)}</button>
-            <button class="btn icon-only" title="Add a folder of scripts…" aria-label="Add a folder of scripts" on:click=move |_| add(true)>{ico(Icon::FolderPlus)}</button>
-            <button class="btn icon-only" title="Look for scripts again" aria-label="Look for scripts again" on:click=move |_| ctx.load_scripts()>{ico(Icon::Refresh)}</button>
-            <button class="btn icon-only" title="Scripting guide: what a script can do, with examples" aria-label="Scripting guide"
+            <button
+                class="btn icon-only"
+                title="Add script files…"
+                aria-label="Add script files"
+                on:click=move |_| add(false)
+            >
+                {ico(Icon::Plus)}
+            </button>
+            <button
+                class="btn icon-only"
+                title="Add a folder of scripts…"
+                aria-label="Add a folder of scripts"
+                on:click=move |_| add(true)
+            >
+                {ico(Icon::FolderPlus)}
+            </button>
+            <button
+                class="btn icon-only"
+                title="Look for scripts again"
+                aria-label="Look for scripts again"
+                on:click=move |_| ctx.load_scripts()
+            >
+                {ico(Icon::Refresh)}
+            </button>
+            <button
+                class="btn icon-only"
+                title="Scripting guide: what a script can do, with examples"
+                aria-label="Scripting guide"
                 on:click=move |_| spawn_local(async move {
                     match call::<String>("script_guide", json!({})).await {
                         Ok(path) => edit(path),
                         Err(e) => error.set(Some(e)),
                     }
-                })>{ico(Icon::Book)}</button>
+                })
+            >
+                {ico(Icon::Book)}
+            </button>
         </div>
         <div class="row-buttons">
-            <input class="script-name" placeholder="New script's name" prop:value=move || new_name.get()
+            <input
+                class="script-name"
+                placeholder="New script's name"
+                prop:value=move || new_name.get()
                 on:input=move |ev| new_name.set(event_target_value(&ev))
-                on:keydown=move |ev| if ev.key() == "Enter" { make() }/>
-            <button class="btn icon-only" aria-label="New script" disabled=move || new_name.with(|n| n.trim().is_empty())
-                title="Make a script in the scripts folder and open it in the editor" on:click=move |_| make()>{ico(Icon::Plus)}</button>
+                on:keydown=move |ev| {
+                    if ev.key() == "Enter" {
+                        make()
+                    }
+                }
+            />
+            <button
+                class="btn icon-only"
+                aria-label="New script"
+                disabled=move || new_name.with(|n| n.trim().is_empty())
+                title="Make a script in the scripts folder and open it in the editor"
+                on:click=move |_| make()
+            >
+                {ico(Icon::Plus)}
+            </button>
         </div>
-        {move || error.get().or_else(|| ctx.script_error.get()).map(|e| view! { <p class="error">{e}</p> })}
+        {move || {
+            error
+                .get()
+                .or_else(|| ctx.script_error.get())
+                .map(|e| view! { <p class="error">{e}</p> })
+        }}
         <h3>"Scripts"</h3>
         {move || ctx.script_key_note.get().map(|e| view! { <p class="error">{e}</p> })}
         {move || {
@@ -423,32 +600,66 @@ pub(super) fn ScriptSettings() -> impl IntoView {
             }
             view! {
                 <div class="script-places">
-                    {list.into_iter().map(|s| {
-                        let path = s.path.clone();
-                        view! {
-                            <div class="script-place" title=shown(&s.path)>
-                                <span class="path"><b>{s.name.clone()}</b>" "<span class="about">{s.about.clone()}</span></span>
-                                {
-                                    let at = StoredValue::new(s.path.clone());
-                                    let waiting = move || at.with_value(|a| ctx.script_capturing.with(|c| c.as_deref() == Some(a.as_str())));
-                                    let key = move || at.with_value(|a| ctx.script_key_label(a));
-                                    view! {
-                                        <button class="btn script-key" class:waiting=waiting
-                                            title="Click, then press the shortcut (Esc to stop, ⌫ to take it away)"
-                                            on:click=move |_| { ctx.script_key_note.set(None); ctx.script_capturing.set(Some(at.get_value())) }>
-                                            {move || if waiting() { "Press a key…".to_string() } else {
-                                                match key() { k if k.is_empty() => "Add shortcut".to_string(), k => k }
-                                            }}
-                                        </button>
+                    {list
+                        .into_iter()
+                        .map(|s| {
+                            let path = s.path.clone();
+                            view! {
+                                <div class="script-place" title=shown(&s.path)>
+                                    <span class="path">
+                                        <b>{s.name.clone()}</b>
+                                        " "
+                                        <span class="about">{s.about.clone()}</span>
+                                    </span>
+                                    {
+                                        let at = StoredValue::new(s.path.clone());
+                                        let waiting = move || {
+                                            at.with_value(|a| {
+                                                ctx.script_capturing
+                                                    .with(|c| c.as_deref() == Some(a.as_str()))
+                                            })
+                                        };
+                                        let key = move || {
+                                            at.with_value(|a| ctx.script_key_label(a))
+                                        };
+                                        view! {
+                                            <button
+                                                class="btn script-key"
+                                                class:waiting=waiting
+                                                title="Click, then press the shortcut (Esc to stop, ⌫ to take it away)"
+                                                on:click=move |_| {
+                                                    ctx.script_key_note.set(None);
+                                                    ctx.script_capturing.set(Some(at.get_value()))
+                                                }
+                                            >
+                                                {move || {
+                                                    if waiting() {
+                                                        "Press a key…".to_string()
+                                                    } else {
+                                                        match key() {
+                                                            k if k.is_empty() => "Add shortcut".to_string(),
+                                                            k => k,
+                                                        }
+                                                    }
+                                                }}
+                                            </button>
+                                        }
                                     }
-                                }
-                                <button class="btn icon-only" title=format!("View and edit {}", s.name) aria-label="View and edit"
-                                    on:click=move |_| edit(path.clone())>{ico(Icon::Edit)}</button>
-                            </div>
-                        }
-                    }).collect_view()}
+                                    <button
+                                        class="btn icon-only"
+                                        title=format!("View and edit {}", s.name)
+                                        aria-label="View and edit"
+                                        on:click=move |_| edit(path.clone())
+                                    >
+                                        {ico(Icon::Edit)}
+                                    </button>
+                                </div>
+                            }
+                        })
+                        .collect_view()}
                 </div>
-            }.into_any()
+            }
+                .into_any()
         }}
     }
 }

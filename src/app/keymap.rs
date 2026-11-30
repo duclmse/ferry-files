@@ -519,66 +519,171 @@ pub(super) fn ShortcutsEditor() -> impl IntoView {
     view! {
         <div class="shortcuts">
             <div class="key-search-bar">
-                <input class="key-search" type="search" placeholder="Search commands or keys" aria-label="Search commands or keys"
-                    prop:value=move || query.get() on:input=move |e| query.set(event_target_value(&e))/>
+                <input
+                    class="key-search"
+                    type="search"
+                    placeholder="Search commands or keys"
+                    aria-label="Search commands or keys"
+                    prop:value=move || query.get()
+                    on:input=move |e| query.set(event_target_value(&e))
+                />
             </div>
             {move || match dups.with(HashMap::len) {
                 0 => None,
-                1 => Some(view! { <p class="dup-warn">"One key is on several commands; only the first runs."</p> }.into_any()),
-                n => Some(view! { <p class="dup-warn">{format!("{n} keys are on several commands; only the first runs.")}</p> }.into_any()),
+                1 => {
+                    Some(
+                        view! {
+                            <p class="dup-warn">
+                                "One key is on several commands; only the first runs."
+                            </p>
+                        }
+                            .into_any(),
+                    )
+                }
+                n => {
+                    Some(
+                        view! {
+                            <p class="dup-warn">
+                                {format!("{n} keys are on several commands; only the first runs.")}
+                            </p>
+                        }
+                            .into_any(),
+                    )
+                }
             }}
             <dl>
-                {COMMANDS.iter().map(|c| {
-                    let id = c.id;
-                    let waiting = move || ctx.capturing.get() == Some(id);
-                    let mine = move || ctx.keymap.with(|k| k.contains_key(id));
-                    // "⌘K is also on: Open", once per key this command shares.
-                    let clashes = move || {
-                        dups.with(|d| {
-                            ctx.chords(id).iter().filter_map(|ch| {
-                                let others: Vec<String> = d.get(ch)?.iter().filter(|o| **o != id).filter_map(|o| command(o)).map(|o| what(o.what)).collect();
-                                Some(format!("{} is also on: {}", label(ch), others.join("; ")))
-                            }).collect::<Vec<_>>()
-                        })
-                    };
-                    view! {
-                        <div class="key-row" class:hidden=move || !shows(c)>
-                            <dt>{what(c.what)}</dt>
-                            <dd>
-                                {move || ctx.chords(id).into_iter().map(|ch| {
-                                    let shown = label(&ch);
-                                    let dup = dups.with(|d| d.contains_key(&ch));
-                                    view! {
-                                        <span class="chip" class:dup=dup>
-                                            <kbd>{shown.clone()}</kbd>
-                                            <button class="unbind" title=format!("Remove {shown}") aria-label=format!("Remove {shown}")
-                                                on:click=move |_| ctx.unbind(id, &ch)>{ico(Icon::Close)}</button>
-                                        </span>
-                                    }
-                                }).collect_view()}
-                                <button class="bind" class:waiting=waiting
-                                    title=move || if waiting() { "Press the keys, or Esc to stop" } else { "Add a key" } aria-label="Add a key"
-                                    on:click=move |_| ctx.capturing.set(if waiting() { None } else { Some(id) })>
-                                    {move || if waiting() { "Press keys…".into_any() } else { ico(Icon::Plus).into_any() }}
-                                </button>
-                                {move || mine().then(|| view! {
-                                    <button class="reset" title="Reset: back to the default keys" aria-label="Reset" on:click=move |_| ctx.reset_keys(Some(id))>{ico(Icon::Restore)}</button>
-                                })}
-                            </dd>
-                            {move || clashes().into_iter().map(|t| view! { <p class="dup-warn">{t}</p> }).collect_view()}
-                        </div>
-                    }
-                }).collect_view()}
+                {COMMANDS
+                    .iter()
+                    .map(|c| {
+                        let id = c.id;
+                        let waiting = move || ctx.capturing.get() == Some(id);
+                        let mine = move || ctx.keymap.with(|k| k.contains_key(id));
+                        let clashes = move || {
+                            dups.with(|d| {
+                                ctx.chords(id)
+                                    .iter()
+                                    .filter_map(|ch| {
+                                        let others: Vec<String> = d
+                                            .get(ch)?
+                                            .iter()
+                                            .filter(|o| **o != id)
+                                            .filter_map(|o| command(o))
+                                            .map(|o| what(o.what))
+                                            .collect();
+                                        Some(
+                                            format!("{} is also on: {}", label(ch), others.join("; ")),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        };
+                        // "⌘K is also on: Open", once per key this command shares.
+                        view! {
+                            <div class="key-row" class:hidden=move || !shows(c)>
+                                <dt>{what(c.what)}</dt>
+                                <dd>
+                                    {move || {
+                                        ctx.chords(id)
+                                            .into_iter()
+                                            .map(|ch| {
+                                                let shown = label(&ch);
+                                                let dup = dups.with(|d| d.contains_key(&ch));
+                                                view! {
+                                                    <span class="chip" class:dup=dup>
+                                                        <kbd>{shown.clone()}</kbd>
+                                                        <button
+                                                            class="unbind"
+                                                            title=format!("Remove {shown}")
+                                                            aria-label=format!("Remove {shown}")
+                                                            on:click=move |_| ctx.unbind(id, &ch)
+                                                        >
+                                                            {ico(Icon::Close)}
+                                                        </button>
+                                                    </span>
+                                                }
+                                            })
+                                            .collect_view()
+                                    }}
+                                    <button
+                                        class="bind"
+                                        class:waiting=waiting
+                                        title=move || {
+                                            if waiting() {
+                                                "Press the keys, or Esc to stop"
+                                            } else {
+                                                "Add a key"
+                                            }
+                                        }
+                                        aria-label="Add a key"
+                                        on:click=move |_| {
+                                            ctx.capturing.set(if waiting() { None } else { Some(id) })
+                                        }
+                                    >
+                                        {move || {
+                                            if waiting() {
+                                                "Press keys…".into_any()
+                                            } else {
+                                                ico(Icon::Plus).into_any()
+                                            }
+                                        }}
+                                    </button>
+                                    {move || {
+                                        mine()
+                                            .then(|| {
+                                                view! {
+                                                    <button
+                                                        class="reset"
+                                                        title="Reset: back to the default keys"
+                                                        aria-label="Reset"
+                                                        on:click=move |_| ctx.reset_keys(Some(id))
+                                                    >
+                                                        {ico(Icon::Restore)}
+                                                    </button>
+                                                }
+                                            })
+                                    }}
+                                </dd>
+                                {move || {
+                                    clashes()
+                                        .into_iter()
+                                        .map(|t| view! { <p class="dup-warn">{t}</p> })
+                                        .collect_view()
+                                }}
+                            </div>
+                        }
+                    })
+                    .collect_view()}
             </dl>
             <h3 class:hidden=move || !any_fixed()>"Fixed"</h3>
             <dl>
-                {FIXED.iter().map(|f| {
-                    let (k, w) = *f;
-                    view! { <div class="key-row" class:hidden=move || !fixed_shows(f)><dt>{what(w)}</dt><dd><kbd>{crate::os::keys(k)}</kbd></dd></div> }
-                }).collect_view()}
+                {FIXED
+                    .iter()
+                    .map(|f| {
+                        let (k, w) = *f;
+                        view! {
+                            <div class="key-row" class:hidden=move || !fixed_shows(f)>
+                                <dt>{what(w)}</dt>
+                                <dd>
+                                    <kbd>{crate::os::keys(k)}</kbd>
+                                </dd>
+                            </div>
+                        }
+                    })
+                    .collect_view()}
             </dl>
-            {move || (!any_command() && !any_fixed()).then(|| view! { <p class="hint">"No command or key matches."</p> })}
-            <button class="btn reset-all icon-only" title="Reset all shortcuts" aria-label="Reset all shortcuts" disabled=move || !changed() on:click=move |_| ctx.reset_keys(None)>{ico(Icon::Restore)}</button>
+            {move || {
+                (!any_command() && !any_fixed())
+                    .then(|| view! { <p class="hint">"No command or key matches."</p> })
+            }}
+            <button
+                class="btn reset-all icon-only"
+                title="Reset all shortcuts"
+                aria-label="Reset all shortcuts"
+                disabled=move || !changed()
+                on:click=move |_| ctx.reset_keys(None)
+            >
+                {ico(Icon::Restore)}
+            </button>
         </div>
     }
 }

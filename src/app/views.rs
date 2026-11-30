@@ -99,103 +99,233 @@ pub(super) fn ListView(pane: Pane) -> impl IntoView {
     );
     top_on_new_folder(p, scroller, win);
     let gap = move |h: f64| {
-        (h > 0.0).then(|| view! {
-        <tr class="gap" aria-hidden="true"><td colspan=move || (1 + p.list_cols.with(Vec::len)).to_string() style=format!("height: {h}px")></td></tr>
-    })
+        (h > 0.0).then(|| {
+            view! {
+                <tr class="gap" aria-hidden="true">
+                    <td
+                        colspan=move || (1 + p.list_cols.with(Vec::len)).to_string()
+                        style=format!("height: {h}px")
+                    ></td>
+                </tr>
+            }
+        })
     };
     view! {
-        <div class="list" node_ref=scroller data-rows="" class:tree=move || tree.with(Option::is_some) class:drop=move || ctx.drop_at.get().as_deref() == Some(here.as_str())
-            on:click=move |_| p.select_only(None) on:contextmenu=move |ev| ctx.show_menu(p, &ev, None)
-            on:scroll=move |_| { win.update(); more_near_end(ctx, p, scroller) } on:dragover=over on:drop=drop>
+        <div
+            class="list"
+            node_ref=scroller
+            data-rows=""
+            class:tree=move || tree.with(Option::is_some)
+            class:drop=move || ctx.drop_at.get().as_deref() == Some(here.as_str())
+            on:click=move |_| p.select_only(None)
+            on:contextmenu=move |ev| ctx.show_menu(p, &ev, None)
+            on:scroll=move |_| {
+                win.update();
+                more_near_end(ctx, p, scroller)
+            }
+            on:dragover=over
+            on:drop=drop
+        >
             // At least the other columns and NAME_MIN for the name: narrower, the fixed layout would
             // give the name nothing. The list scrolls sideways instead.
-            <table class:moving=move || moving.with(Option::is_some)
-                style=move || format!("min-width: {}px", NAME_MIN + p.list_cols.get().into_iter().map(|c| col_w(p, c)).sum::<f64>())>
+            <table
+                class:moving=move || moving.with(Option::is_some)
+                style=move || {
+                    format!(
+                        "min-width: {}px",
+                        NAME_MIN + p.list_cols.get().into_iter().map(|c| col_w(p, c)).sum::<f64>(),
+                    )
+                }
+            >
                 // The name takes what's left; the others have the widths dragged on their left edge.
                 <colgroup>
-                    <col/>
-                    {move || p.list_cols.get().into_iter().map(|c| view! {
-                        <col style=move || format!("width: {}px", col_w(p, c))/>
-                    }).collect_view()}
-                </colgroup>
-                <thead on:contextmenu=move |ev| ctx.show_columns_menu(p, &ev)><tr node_ref=head>
-                    <th>{sort_button(p, SortKey::Name, dragged)}</th>
+                    <col />
                     {move || {
-                        let cols = p.list_cols.get();
-                        let n = cols.len();
-                        cols.into_iter().enumerate().map(|(pos, c)| {
-                            let k = LIST_COLS[c];
-                            let num = matches!(k, SortKey::Date | SortKey::Size);
-                            view! {
-                                <th class:num=num data-col=c.to_string() class=move || mark(pos, pos + 1 == n)
-                                    class:lifted=move || moving.with(|m| m.is_some_and(|(m, _)| m == c))
-                                    title="Drag to move this column; right-click to choose columns"
-                                    on:mousedown=move |ev| start_move(ev, c)>
-                                    <Grip size=p.list_w[c] key=format!("ferry-files.list-w.{}.{}", p.id, c)
-                                        min=50.0 max=400.0 target=Target::ParentLeft class="grip col-grip"/>
-                                    {sort_button(p, k, dragged)}
-                                </th>
-                            }
-                        }).collect_view()
+                        p.list_cols
+                            .get()
+                            .into_iter()
+                            .map(|c| {
+                                view! { <col style=move || format!("width: {}px", col_w(p, c)) /> }
+                            })
+                            .collect_view()
                     }}
-                </tr></thead>
+                </colgroup>
+                <thead on:contextmenu=move |ev| ctx.show_columns_menu(p, &ev)>
+                    <tr node_ref=head>
+                        <th>{sort_button(p, SortKey::Name, dragged)}</th>
+                        {move || {
+                            let cols = p.list_cols.get();
+                            let n = cols.len();
+                            cols.into_iter()
+                                .enumerate()
+                                .map(|(pos, c)| {
+                                    let k = LIST_COLS[c];
+                                    let num = matches!(k, SortKey::Date | SortKey::Size);
+                                    view! {
+                                        <th
+                                            class:num=num
+                                            data-col=c.to_string()
+                                            class=move || mark(pos, pos + 1 == n)
+                                            class:lifted=move || {
+                                                moving.with(|m| m.is_some_and(|(m, _)| m == c))
+                                            }
+                                            title="Drag to move this column; right-click to choose columns"
+                                            on:mousedown=move |ev| start_move(ev, c)
+                                        >
+                                            <Grip
+                                                size=p.list_w[c]
+                                                key=format!("ferry-files.list-w.{}.{}", p.id, c)
+                                                min=50.0
+                                                max=400.0
+                                                target=Target::ParentLeft
+                                                class="grip col-grip"
+                                            />
+                                            {sort_button(p, k, dragged)}
+                                        </th>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </tr>
+                </thead>
                 <tbody>
                     {move || gap(win.gaps().0)}
-                    <For each=move || rows.with(|r| win.slice(r))
-                        key=|(e, _, head)| e.as_ref().map_or_else(|| (format!("\u{0}{head}"), 0, 0), |e| (e.path.clone(), e.size, e.mtime))
-                        let((e, depth, head))>
+                    <For
+                        each=move || rows.with(|r| win.slice(r))
+                        key=|(e, _, head)| {
+                            e.as_ref()
+                                .map_or_else(
+                                    || (format!("\u{0}{head}"), 0, 0),
+                                    |e| (e.path.clone(), e.size, e.mtime),
+                                )
+                        }
+                        let((e, depth, head))
+                    >
                         {
                             let Some(e) = e else {
-                                // A group's heading, with how many are in it.
-                                return view! {
+                                return // A group's heading, with how many are in it.
+                                view! {
                                     <tr class="group-head" data-row="">
-                                        <td colspan=move || (1 + p.list_cols.with(Vec::len)).to_string()>
-                                            <span class="group-name">{head}</span><span class="group-count">{depth}</span>
+                                        <td colspan=move || {
+                                            (1 + p.list_cols.with(Vec::len)).to_string()
+                                        }>
+                                            <span class="group-name">{head}</span>
+                                            <span class="group-count">{depth}</span>
                                         </td>
                                     </tr>
-                                }.into_any();
+                                }
+                                    .into_any();
                             };
-                            // In the tree: a folder's arrow (or room for one), indented by depth.
                             let twisty = {
                                 let path = StoredValue::new(e.path.clone());
                                 let is_dir = e.dir;
-                                move || tree.with(Option::is_some).then(|| if is_dir {
-                                    let open = Signal::derive(move || path.with_value(|x| p.is_open(x)));
-                                    view! {
-                                        <button class="twisty" tabindex="-1" title=move || if open.get() { "Close" } else { "Open here" }
-                                            aria-label=move || if open.get() { "Close" } else { "Open here" }
-                                            on:click=move |ev| { ev.stop_propagation(); ctx.toggle_kids(p, path.get_value()) }
-                                            on:dblclick=|ev| ev.stop_propagation()>
-                                            {chev(open)}
-                                        </button>
-                                    }.into_any()
-                                } else {
-                                    view! { <span class="twisty"></span> }.into_any()
-                                })
+                                move || {
+                                    tree.with(Option::is_some)
+                                        .then(|| {
+                                            if is_dir {
+                                                let open = Signal::derive(move || {
+                                                    path.with_value(|x| p.is_open(x))
+                                                });
+                                                // In the tree: a folder's arrow (or room for one), indented by depth.
+                                                view! {
+                                                    <button
+                                                        class="twisty"
+                                                        tabindex="-1"
+                                                        title=move || if open.get() { "Close" } else { "Open here" }
+                                                        aria-label=move || {
+                                                            if open.get() { "Close" } else { "Open here" }
+                                                        }
+                                                        on:click=move |ev| {
+                                                            ev.stop_propagation();
+                                                            ctx.toggle_kids(p, path.get_value())
+                                                        }
+                                                        on:dblclick=|ev| ev.stop_propagation()
+                                                    >
+                                                        {chev(open)}
+                                                    </button>
+                                                }
+                                                    .into_any()
+                                            } else {
+                                                view! { <span class="twisty"></span> }.into_any()
+                                            }
+                                        })
+                                }
                             };
                             let path = e.path.clone();
                             let editing = renaming(p, &e);
                             let (click, dbl, menu) = row_events(ctx, p, &e);
                             let where_ = p.found.get_untracked().is_some().then(|| parent(&e.path));
-                            let (dir, key) = (e.dir.then(|| e.path.clone()), format!("{}:{}", p.id, e.path));
+                            let (dir, key) = (
+                                e.dir.then(|| e.path.clone()),
+                                format!("{}:{}", p.id, e.path),
+                            );
                             let (over, drop) = drop_events(ctx, p, dir.clone());
-                            let cells = [kind_label(&e), when(e.mtime), if e.dir { String::new() } else { human_size(e.size) }];
+                            let cells = [
+                                kind_label(&e),
+                                when(e.mtime),
+                                if e.dir { String::new() } else { human_size(e.size) },
+                            ];
                             view! {
-                                <tr data-path=e.path.clone() data-row="" data-cmp={let e = e.clone(); move || cmp_mark(p, &e)} class:selected=move || p.is_picked(&path) class:drop=move || ctx.drop_at.get().as_deref() == Some(key.as_str())
-                                    draggable=move || (!editing()).to_string() data-dir=dir
-                                    on:dragstart=drag_start(ctx, p, e.path.clone()) on:dragend=drag_end(ctx)
-                                    on:dragover=move |ev| if e.dir { over(ev) } on:drop=move |ev| if e.dir { drop(ev) }
-                                    on:click=click on:dblclick=dbl on:contextmenu=menu>
-                                    <td class="name" title=e.path.clone() style=(depth > 0).then(|| format!("padding-left: {}px", 12 + depth * 16))>{twisty}<span class="icon">{type_icon(&e)}</span><Name pane=p entry=e.clone() split=true/>
-                                        {where_.map(|w| view! { <span class="where">{w}</span> })}</td>
-                                    {move || p.list_cols.get().into_iter().map(|c| {
-                                        view! { <td class=if c == 0 { "kindcol" } else { "num" }>{cells[c].clone()}</td> }
-                                    }).collect_view()}
+                                <tr
+                                    data-path=e.path.clone()
+                                    data-row=""
+                                    data-cmp={
+                                        let e = e.clone();
+                                        move || cmp_mark(p, &e)
+                                    }
+                                    class:selected=move || p.is_picked(&path)
+                                    class:drop=move || {
+                                        ctx.drop_at.get().as_deref() == Some(key.as_str())
+                                    }
+                                    draggable=move || (!editing()).to_string()
+                                    data-dir=dir
+                                    on:dragstart=drag_start(ctx, p, e.path.clone())
+                                    on:dragend=drag_end(ctx)
+                                    on:dragover=move |ev| {
+                                        if e.dir {
+                                            over(ev)
+                                        }
+                                    }
+                                    on:drop=move |ev| {
+                                        if e.dir {
+                                            drop(ev)
+                                        }
+                                    }
+                                    on:click=click
+                                    on:dblclick=dbl
+                                    on:contextmenu=menu
+                                >
+                                    <td
+                                        class="name"
+                                        title=e.path.clone()
+                                        style=(depth > 0)
+                                            .then(|| format!("padding-left: {}px", 12 + depth * 16))
+                                    >
+                                        {twisty}
+                                        <span class="icon">{type_icon(&e)}</span>
+                                        <Name pane=p entry=e.clone() split=true />
+                                        {where_.map(|w| view! { <span class="where">{w}</span> })}
+                                    </td>
+                                    {move || {
+                                        p.list_cols
+                                            .get()
+                                            .into_iter()
+                                            .map(|c| {
+                                                view! {
+                                                    <td class=if c == 0 {
+                                                        "kindcol"
+                                                    } else {
+                                                        "num"
+                                                    }>{cells[c].clone()}</td>
+                                                }
+                                            })
+                                            .collect_view()
+                                    }}
                                 </tr>
-                            }.into_any()
+                            }
+                                .into_any()
                         }
-                    </For>
-                    {move || gap(win.gaps().1)}
+                    </For> {move || gap(win.gaps().1)}
                 </tbody>
             </table>
             {more_row(ctx, p)}
@@ -208,20 +338,28 @@ pub(super) fn ListView(pane: Pane) -> impl IntoView {
 /// it. Not when it was just dragged.
 fn sort_button(p: Pane, k: SortKey, dragged: StoredValue<bool>) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    // Only part of the folder may be here: then the server sorts it all and sends the first page
+    // again.
     view! {
-        <button class="sort" title=format!("Sort by {}", k.label().to_lowercase())
-            on:click=move |_| if !dragged.get_value() {
-                p.set_sort(k);
-                // Only part of the folder is here: the server sorts it all and sends the first page again.
-                if p.more.get_untracked() {
-                    ctx.reload(p);
+        <button
+            class="sort"
+            title=format!("Sort by {}", k.label().to_lowercase())
+            on:click=move |_| {
+                if !dragged.get_value() {
+                    p.set_sort(k);
+                    if p.more.get_untracked() {
+                        ctx.reload(p);
+                    }
                 }
-            }>
+            }
+        >
             {k.label()}
-            <span class="arrow">{move || match p.sort.get() {
-                Sort(s, asc) if s == k => if asc { "▲" } else { "▼" },
-                _ => "",
-            }}</span>
+            <span class="arrow">
+                {move || match p.sort.get() {
+                    Sort(s, asc) if s == k => if asc { "▲" } else { "▼" }
+                    _ => "",
+                }}
+            </span>
         </button>
     }
 }
@@ -336,13 +474,29 @@ pub(super) fn Thumbnail(src: Src, entry: Entry) -> impl IntoView {
     });
     on_cleanup(stop);
     view! {
-        {move || (state.get() != 1 || !allowed()).then(|| view! { <span class="glyph">{glyph.with_value(type_icon)}</span> })}
-        {move || url.clone().filter(|_| allowed()).map(|url| view! {
-            // Kept in the layout (just invisible) while loading, so it's seen coming into view.
-            <img node_ref=img src=move || shown.get().then(|| url.clone()) decoding="async" draggable="false" alt=""
-                class:pending=move || state.get() != 1
-                on:load=move |_| state.set(1) on:error=move |_| state.set(2)/>
-        })}
+        {move || {
+            (state.get() != 1 || !allowed())
+                .then(|| view! { <span class="glyph">{glyph.with_value(type_icon)}</span> })
+        }}
+        {move || {
+            url.clone()
+                .filter(|_| allowed())
+                .map(|url| {
+                    view! {
+                        // Kept in the layout (just invisible) while loading, so it's seen coming into view.
+                        <img
+                            node_ref=img
+                            src=move || shown.get().then(|| url.clone())
+                            decoding="async"
+                            draggable="false"
+                            alt=""
+                            class:pending=move || state.get() != 1
+                            on:load=move |_| state.set(1)
+                            on:error=move |_| state.set(2)
+                        />
+                    }
+                })
+        }}
     }
 }
 
@@ -368,30 +522,80 @@ pub(super) fn ThumbView(pane: Pane) -> impl IntoView {
     );
     top_on_new_folder(p, scroller, win);
     view! {
-        <div class="list" node_ref=scroller data-rows="" class:drop=move || ctx.drop_at.get().as_deref() == Some(here.as_str())
-            on:click=move |_| p.select_only(None) on:contextmenu=move |ev| ctx.show_menu(p, &ev, None)
-            on:scroll=move |_| { win.update(); more_near_end(ctx, p, scroller) } on:dragover=over on:drop=drop>
+        <div
+            class="list"
+            node_ref=scroller
+            data-rows=""
+            class:drop=move || ctx.drop_at.get().as_deref() == Some(here.as_str())
+            on:click=move |_| p.select_only(None)
+            on:contextmenu=move |ev| ctx.show_menu(p, &ev, None)
+            on:scroll=move |_| {
+                win.update();
+                more_near_end(ctx, p, scroller)
+            }
+            on:dragover=over
+            on:drop=drop
+        >
             <div class="gap" style=move || format!("height: {}px", win.gaps().0)></div>
             <div class="thumbs">
-                <For each=move || p.entries.with(|es| win.slice(es)) key=|e| (e.path.clone(), e.size, e.mtime) let(e)>
+                <For
+                    each=move || p.entries.with(|es| win.slice(es))
+                    key=|e| (e.path.clone(), e.size, e.mtime)
+                    let(e)
+                >
                     {
                         let path = e.path.clone();
                         let editing = renaming(p, &e);
                         let (click, dbl, menu) = row_events(ctx, p, &e);
-                        let sub = if e.dir { "Folder".to_string() } else { format!("{} · {}", kind_label(&e), human_size(e.size)) };
-                        let (dir, key) = (e.dir.then(|| e.path.clone()), format!("{}:{}", p.id, e.path));
+                        let sub = if e.dir {
+                            "Folder".to_string()
+                        } else {
+                            format!("{} · {}", kind_label(&e), human_size(e.size))
+                        };
+                        let (dir, key) = (
+                            e.dir.then(|| e.path.clone()),
+                            format!("{}:{}", p.id, e.path),
+                        );
                         let (over, drop) = drop_events(ctx, p, dir.clone());
                         let is_dir = e.dir;
                         view! {
-                            <div class="tile" title=e.name.clone()
-                                data-path=e.path.clone() data-cmp={let e = e.clone(); move || cmp_mark(p, &e)} class:selected=move || p.is_picked(&path) class:drop=move || ctx.drop_at.get().as_deref() == Some(key.as_str())
-                                draggable=move || (!editing()).to_string() data-dir=dir
-                                on:dragstart=drag_start(ctx, p, e.path.clone()) on:dragend=drag_end(ctx)
-                                on:dragover=move |ev| if is_dir { over(ev) } on:drop=move |ev| if is_dir { drop(ev) }
-                                on:click=click on:dblclick=dbl on:contextmenu=menu>
-                                <div class="pic"><Thumbnail src=p.src.get_untracked() entry=e.clone()/></div>
+                            <div
+                                class="tile"
+                                title=e.name.clone()
+                                data-path=e.path.clone()
+                                data-cmp={
+                                    let e = e.clone();
+                                    move || cmp_mark(p, &e)
+                                }
+                                class:selected=move || p.is_picked(&path)
+                                class:drop=move || {
+                                    ctx.drop_at.get().as_deref() == Some(key.as_str())
+                                }
+                                draggable=move || (!editing()).to_string()
+                                data-dir=dir
+                                on:dragstart=drag_start(ctx, p, e.path.clone())
+                                on:dragend=drag_end(ctx)
+                                on:dragover=move |ev| {
+                                    if is_dir {
+                                        over(ev)
+                                    }
+                                }
+                                on:drop=move |ev| {
+                                    if is_dir {
+                                        drop(ev)
+                                    }
+                                }
+                                on:click=click
+                                on:dblclick=dbl
+                                on:contextmenu=menu
+                            >
+                                <div class="pic">
+                                    <Thumbnail src=p.src.get_untracked() entry=e.clone() />
+                                </div>
                                 <div class="text">
-                                    <div class="label"><Name pane=p entry=e.clone()/></div>
+                                    <div class="label">
+                                        <Name pane=p entry=e.clone() />
+                                    </div>
                                     <div class="sub">{sub}</div>
                                 </div>
                             </div>
@@ -467,23 +671,47 @@ pub(super) fn ColumnView(pane: Pane) -> impl IntoView {
     view! {
         <div class="columns" node_ref=strip>
             // Keyed by side too, so switching between phone and Mac rebuilds the columns.
-            <For each=move || { let s = p.src.get(); chain.get().into_iter().map(move |d| (s, d)).collect::<Vec<_>>() }
-                key=|(s, d)| (s.key(), d.clone()) let((_s, dir))>
+            <For
+                each=move || {
+                    let s = p.src.get();
+                    chain.get().into_iter().map(move |d| (s, d)).collect::<Vec<_>>()
+                }
+                key=|(s, d)| (s.key(), d.clone())
+                let((_s, dir))
+            >
                 {
-                    // Each column has its own width; dragging one leaves the others.
-                    let width = RwSignal::new(p.col_ws.with_value(|m| m.get(&dir).copied().unwrap_or(0.0)));
+                    let width = RwSignal::new(
+                        p.col_ws.with_value(|m| m.get(&dir).copied().unwrap_or(0.0)),
+                    );
                     let d = dir.clone();
                     Effect::new(move |_| {
                         let w = width.get();
-                        p.col_ws.update_value(|m| { m.insert(d.clone(), w); });
+                        p.col_ws
+                            .update_value(|m| {
+                                m.insert(d.clone(), w);
+                            });
                     });
+                    // Each column has its own width; dragging one leaves the others.
                     view! {
-                        <Column pane=p dir chain width/>
-                        <Grip size=width key=String::new() min=140.0 max=600.0 class="grip col-grip"/>
+                        <Column pane=p dir chain width />
+                        <Grip
+                            size=width
+                            key=String::new()
+                            min=140.0
+                            max=600.0
+                            class="grip col-grip"
+                        />
                     }
                 }
             </For>
-            {move || zip.get().map(|e| view! { <ZipColumns pane=p src=p.src.get_untracked() entry=e open=zip_open/> })}
+            {move || {
+                zip.get()
+                    .map(|e| {
+                        view! {
+                            <ZipColumns pane=p src=p.src.get_untracked() entry=e open=zip_open />
+                        }
+                    })
+            }}
         </div>
     }
 }
@@ -607,57 +835,135 @@ fn ZipColumns(pane: Pane, src: Src, entry: Entry, open: RwSignal<Vec<String>>) -
         }
         let _ = got.try_set(Some(r));
     });
-    move || {
-        match got.get() {
-        None => view! { <div class="col zip-col"><div class="empty"><span class="spin"></span></div></div> }.into_any(),
-        Some(Err(e)) => view! { <div class="col zip-col"><div class="empty">{e}</div></div> }.into_any(),
+    move || match got.get() {
+        None => view! {
+            <div class="col zip-col">
+                <div class="empty">
+                    <span class="spin"></span>
+                </div>
+            </div>
+        }
+        .into_any(),
+        Some(Err(e)) => view! {
+            <div class="col zip-col">
+                <div class="empty">{e}</div>
+            </div>
+        }
+        .into_any(),
         Some(Ok(l)) => {
             let l = StoredValue::new(l);
             let short = l.with_value(|l| l.total > l.items.len() as u64);
-            let levels = move || std::iter::once(String::new()).chain(open.get()).enumerate().collect::<Vec<_>>();
+            let levels = move || {
+                std::iter::once(String::new())
+                    .chain(open.get())
+                    .enumerate()
+                    .collect::<Vec<_>>()
+            };
             view! {
                 <For each=levels key=|(n, prefix)| (*n, prefix.clone()) let((n, prefix))>
                     {
                         let width = RwSignal::new(0.0);
                         let items = l.with_value(|l| zip_items(&l.items, &prefix));
                         view! {
-                            <div class="col zip-col" style=move || match width.get() { w if w > 0.0 => format!("flex-basis: {w}px"), _ => String::new() }>
-                                {items.is_empty().then(|| view! { <div class="empty">"Empty"</div> })}
-                                {items.into_iter().map(|i| {
-                                    let (a, b, c) = (i.path.clone(), i.path.clone(), i.path.clone());
-                                    let tip = if i.dir { i.path.clone() } else { format!("{} · {}", i.path, human_size(i.size)) };
-                                    view! {
-                                        <div class="row" title=tip
-                                            class:open=move || i.dir && open.with(|o| o.get(n) == Some(&a))
-                                            class:selected=move || picked.with(|p| p.as_deref() == Some(b.as_str()))
-                                            on:click=move |ev| {
-                                                ev.stop_propagation();
-                                                picked.set(Some(c.clone()));
-                                                // A file shows in the preview; a folder leaves the ZIP there.
-                                                pane.zip_pick.set((!i.dir).then(|| (src, zip_path.get_value(), c.clone(), i.size, i.stored)));
-                                                open.update(|o| {
-                                                    o.truncate(n);
-                                                    if i.dir {
-                                                        o.push(c.clone());
-                                                    }
-                                                });
-                                            }>
-                                            <span class="icon">{type_icon(&Entry { name: i.name.clone(), path: c.clone(), dir: i.dir, size: i.size, mtime: 0, hidden: false })}</span>
-                                            <span class="name">{split_name(&i.name, i.dir)}</span>
-                                            {(!i.dir).then(|| view! { <span class="size">{human_size(i.size)}</span> })}
-                                            {i.dir.then(|| view! { <span class="chev">"›"</span> })}
-                                        </div>
-                                    }
-                                }).collect_view()}
-                                {(n == 0 && short).then(|| view! { <div class="empty">"Only the first 5000 items are shown."</div> })}
+                            <div
+                                class="col zip-col"
+                                style=move || match width.get() {
+                                    w if w > 0.0 => format!("flex-basis: {w}px"),
+                                    _ => String::new(),
+                                }
+                            >
+                                {items
+                                    .is_empty()
+                                    .then(|| view! { <div class="empty">"Empty"</div> })}
+                                {items
+                                    .into_iter()
+                                    .map(|i| {
+                                        let (a, b, c) = (
+                                            i.path.clone(),
+                                            i.path.clone(),
+                                            i.path.clone(),
+                                        );
+                                        let tip = if i.dir {
+                                            i.path.clone()
+                                        } else {
+                                            format!("{} · {}", i.path, human_size(i.size))
+                                        };
+                                        // Clicking a row: a file shows in the preview; a folder leaves the ZIP there.
+                                        view! {
+                                            <div
+                                                class="row"
+                                                title=tip
+                                                class:open=move || {
+                                                    i.dir && open.with(|o| o.get(n) == Some(&a))
+                                                }
+                                                class:selected=move || {
+                                                    picked.with(|p| p.as_deref() == Some(b.as_str()))
+                                                }
+                                                on:click=move |ev| {
+                                                    ev.stop_propagation();
+                                                    picked.set(Some(c.clone()));
+                                                    pane.zip_pick
+                                                        .set(
+                                                            (!i.dir)
+                                                                .then(|| (
+                                                                    src,
+                                                                    zip_path.get_value(),
+                                                                    c.clone(),
+                                                                    i.size,
+                                                                    i.stored,
+                                                                )),
+                                                        );
+                                                    open.update(|o| {
+                                                        o.truncate(n);
+                                                        if i.dir {
+                                                            o.push(c.clone());
+                                                        }
+                                                    });
+                                                }
+                                            >
+                                                <span class="icon">
+                                                    {type_icon(
+                                                        &Entry {
+                                                            name: i.name.clone(),
+                                                            path: c.clone(),
+                                                            dir: i.dir,
+                                                            size: i.size,
+                                                            mtime: 0,
+                                                            hidden: false,
+                                                        },
+                                                    )}
+                                                </span>
+                                                <span class="name">{split_name(&i.name, i.dir)}</span>
+                                                {(!i.dir)
+                                                    .then(|| {
+                                                        view! { <span class="size">{human_size(i.size)}</span> }
+                                                    })}
+                                                {i.dir.then(|| view! { <span class="chev">"›"</span> })}
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()}
+                                {(n == 0 && short)
+                                    .then(|| {
+                                        view! {
+                                            <div class="empty">
+                                                "Only the first 5000 items are shown."
+                                            </div>
+                                        }
+                                    })}
                             </div>
-                            <Grip size=width key=String::new() min=140.0 max=600.0 class="grip col-grip"/>
+                            <Grip
+                                size=width
+                                key=String::new()
+                                min=140.0
+                                max=600.0
+                                class="grip col-grip"
+                            />
                         }
                     }
                 </For>
             }.into_any()
         }
-    }
     }
 }
 
@@ -717,51 +1023,113 @@ pub(super) fn Column(
     let key = format!("{}:{}", p.id, dir);
     let data_dir = dir.clone();
     view! {
-        <div class="col" node_ref=scroller data-rows=move || current.get().then_some("")
-            on:scroll=move |_| { win.update(); if current.get_untracked() { more_near_end(ctx, p, scroller) } }
-            class:current=current on:contextmenu=bg_menu data-dir=data_dir
-            style=move || match width.get() { w if w > 0.0 => format!("flex-basis: {w}px"), _ => String::new() }
+        <div
+            class="col"
+            node_ref=scroller
+            data-rows=move || current.get().then_some("")
+            on:scroll=move |_| {
+                win.update();
+                if current.get_untracked() {
+                    more_near_end(ctx, p, scroller)
+                }
+            }
+            class:current=current
+            on:contextmenu=bg_menu
+            data-dir=data_dir
+            style=move || match width.get() {
+                w if w > 0.0 => format!("flex-basis: {w}px"),
+                _ => String::new(),
+            }
             class:drop=move || ctx.drop_at.get().as_deref() == Some(key.as_str())
-            on:dragover=over on:drop=drop>
+            on:dragover=over
+            on:drop=drop
+        >
             {move || match all.with(|a| a.as_ref().map(Vec::is_empty)) {
-                None => Some(view! { <div class="empty"><span class="spin"></span></div> }.into_any()),
+                None => {
+                    Some(
+                        view! {
+                            <div class="empty">
+                                <span class="spin"></span>
+                            </div>
+                        }
+                            .into_any(),
+                    )
+                }
                 Some(true) => Some(view! { <div class="empty">"Empty"</div> }.into_any()),
                 Some(false) => None,
             }}
             <div class="gap" style=move || format!("height: {}px", win.gaps().0)></div>
-            <For each=move || all.with(|a| a.as_deref().map(|es| win.slice(es)).unwrap_or_default()) key=|e| (e.path.clone(), e.size, e.mtime) let(e)>
+            <For
+                each=move || all.with(|a| a.as_deref().map(|es| win.slice(es)).unwrap_or_default())
+                key=|e| (e.path.clone(), e.size, e.mtime)
+                let(e)
+            >
                 {
                     let (p1, p2) = (e.path.clone(), e.path.clone());
                     let (e1, e2) = (e.clone(), e.clone());
                     let dir = dir_v.get_value();
                     let click = move |ev: web_sys::MouseEvent| {
-                        if current.get_untracked() && (crate::os::cmd(ev.meta_key(), ev.ctrl_key()) || ev.shift_key()) {
+                        if current.get_untracked()
+                            && (crate::os::cmd(ev.meta_key(), ev.ctrl_key()) || ev.shift_key())
+                        {
                             p.click(&ev, &e1.path);
                         } else if e1.dir {
                             ctx.navigate(p, e1.path.clone());
                         } else if current.get_untracked() {
                             p.select_only(Some(e1.path.clone()));
                         } else {
-                            ctx.navigate_select(p, p.src.get_untracked(), dir.clone(), Some(e1.path.clone()));
+                            ctx.navigate_select(
+                                p,
+                                p.src.get_untracked(),
+                                dir.clone(),
+                                Some(e1.path.clone()),
+                            );
                         }
                     };
-                    let (fdir, key) = (e.dir.then(|| e.path.clone()), format!("{}:{}", p.id, e.path));
+                    let (fdir, key) = (
+                        e.dir.then(|| e.path.clone()),
+                        format!("{}:{}", p.id, e.path),
+                    );
                     let (over, drop) = drop_events(ctx, p, fdir.clone());
                     let is_dir = e.dir;
                     let editing = renaming(p, &e);
                     view! {
-                        <div class="row"
+                        <div
+                            class="row"
                             class:open=move || open_child.get().as_deref() == Some(p1.as_str())
-                            data-path=e.path.clone() data-cmp={let e = e.clone(); move || cmp_mark(p, &e)} class:selected=move || current.get() && p.is_picked(&p2)
+                            data-path=e.path.clone()
+                            data-cmp={
+                                let e = e.clone();
+                                move || cmp_mark(p, &e)
+                            }
+                            class:selected=move || current.get() && p.is_picked(&p2)
                             class:drop=move || ctx.drop_at.get().as_deref() == Some(key.as_str())
-                            draggable=move || (!editing()).to_string() data-dir=fdir
-                            on:dragstart=drag_start(ctx, p, e.path.clone()) on:dragend=drag_end(ctx)
-                            on:dragover=move |ev| if is_dir { over(ev) } on:drop=move |ev| if is_dir { drop(ev) }
+                            draggable=move || (!editing()).to_string()
+                            data-dir=fdir
+                            on:dragstart=drag_start(ctx, p, e.path.clone())
+                            on:dragend=drag_end(ctx)
+                            on:dragover=move |ev| {
+                                if is_dir {
+                                    over(ev)
+                                }
+                            }
+                            on:drop=move |ev| {
+                                if is_dir {
+                                    drop(ev)
+                                }
+                            }
                             on:click=click
-                            on:dblclick=move |_| if !e2.dir { ctx.open(p, e2.clone()) }
-                            on:contextmenu=move |ev| ctx.show_menu(p, &ev, Some(e.clone()))>
+                            on:dblclick=move |_| {
+                                if !e2.dir {
+                                    ctx.open(p, e2.clone())
+                                }
+                            }
+                            on:contextmenu=move |ev| ctx.show_menu(p, &ev, Some(e.clone()))
+                        >
                             <span class="icon">{type_icon(&e)}</span>
-                            <span class="name"><Name pane=p entry=e.clone() split=true/></span>
+                            <span class="name">
+                                <Name pane=p entry=e.clone() split=true />
+                            </span>
                             {e.dir.then(|| view! { <span class="chev">"›"</span> })}
                         </div>
                     }
@@ -811,16 +1179,33 @@ fn more_row(ctx: Ctx, p: Pane) -> impl IntoView {
         p.more.get().then(|| {
             view! {
                 <div class="more-row">
-                    {move || if p.loading_more.get() {
-                        view! { <span><span class="spin"></span>" Loading more…"</span> }.into_any()
-                    } else {
-                        view! {
-                            <span class="count">{move ||
-                                format!("{} of {}", count(p.got.get_value() as u64), count(p.total.get()))
-                            }</span>
-                            <button on:click=move |ev| { ev.stop_propagation(); ctx.load_more(p) }>
-                                {format!("Load {} more", count(super::nav::PAGE as u64))}</button>
-                        }.into_any()
+                    {move || {
+                        if p.loading_more.get() {
+                            view! {
+                                <span>
+                                    <span class="spin"></span>
+                                    " Loading more…"
+                                </span>
+                            }
+                                .into_any()
+                        } else {
+                            view! {
+                                <span class="count">
+                                    {move || {
+                                        format!(
+                                            "{} of {}",
+                                            count(p.got.get_value() as u64),
+                                            count(p.total.get()),
+                                        )
+                                    }}
+                                </span>
+                                <button on:click=move |ev| {
+                                    ev.stop_propagation();
+                                    ctx.load_more(p)
+                                }>{format!("Load {} more", count(super::nav::PAGE as u64))}</button>
+                            }
+                                .into_any()
+                        }
                     }}
                 </div>
             }

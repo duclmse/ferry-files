@@ -263,61 +263,129 @@ fn FsdForm(svc: Service) -> impl IntoView {
     view! {
         <div class="section-head">
             <h3>"What fsd indexes"</h3>
-            <button class="btn icon-only" title="Add a folder for fsd to index…" aria-label="Add a folder"
-                disabled=move || !matches!(loaded.get(), Some(Ok(_))) on:click=move |_| add()>{ico(Icon::FolderPlus)}</button>
+            <button
+                class="btn icon-only"
+                title="Add a folder for fsd to index…"
+                aria-label="Add a folder"
+                disabled=move || !matches!(loaded.get(), Some(Ok(_)))
+                on:click=move |_| add()
+            >
+                {ico(Icon::FolderPlus)}
+            </button>
         </div>
         {move || match loaded.get() {
             None => view! { <p class="hint">"Reading fsd's settings…"</p> }.into_any(),
             Some(Err(e)) => view! { <p class="error">{e}</p> }.into_any(),
-            Some(Ok(_)) => view! {
-                <div class="script-places">
-                    {move || folders.get().into_iter().map(|f| {
-                        let gone = f.clone();
-                        view! {
-                            <div class="script-place">
-                                <span class="path" title=shown(&f)>{shown(&f)}</span>
-                                <button class="btn icon-only" title="Stop indexing this folder" aria-label="Stop indexing this folder"
-                                    on:click=move |_| folders.update(|all| all.retain(|p| *p != gone))>{ico(Icon::Close)}</button>
-                            </div>
-                        }
-                    }).collect_view()}
-                </div>
-                <label class="check">
-                    <input type="checkbox" prop:checked=move || hidden.get()
-                        on:change=move |e| hidden.set(event_target_checked(&e))/>
-                    "Leave out hidden files and folders"
-                </label>
-                <label class="check" title="Lets ⌘⇧F find words inside text and code files (the first 512 KB of each).">
-                    <input type="checkbox" prop:checked=move || text.get()
-                        on:change=move |e| text.set(event_target_checked(&e))/>
-                    "Read the text of text and code files, to find the words in them"
-                </label>
-                <label class="stack" for="fsd-skip">"Leave out paths that match (one pattern a line)"</label>
-                <textarea id="fsd-skip" class="patterns" rows="10" spellcheck="false" autocomplete="off"
-                    prop:value=move || skip.get() on:input=move |e| skip.set(event_target_value(&e))></textarea>
-                <div class="row-buttons">
-                    {move || {
-                        let n = to_add.get().len();
-                        let title = if n == 0 {
-                            "The usual build, cache and version control folders are all left out".to_string()
-                        } else {
-                            format!("Leave out the usual build, cache and version control folders too ({n} more patterns)")
-                        };
-                        view! {
-                            <button class="btn icon-only" title=title.clone() aria-label=title
-                                disabled=n == 0 on:click=move |_| add_usual()>{ico(Icon::Plus)}</button>
-                        }
-                    }}
-                    <button class="btn icon-only" title="Save, and have fsd follow these settings" aria-label="Save"
-                        disabled=move || !changed.get() || saving.get() on:click=move |_| save()>{ico(Icon::Save)}</button>
-                    <button class="btn icon-only" title="Put back the saved settings" aria-label="Put back the saved settings"
-                        disabled=move || !changed.get() || saving.get() on:click=move |_| {
-                            note.set(None);
-                            error.set(None);
-                            load();
-                        }>{ico(Icon::Restore)}</button>
-                </div>
-            }.into_any(),
+            Some(Ok(_)) => {
+                view! {
+                    <div class="script-places">
+                        {move || {
+                            folders
+                                .get()
+                                .into_iter()
+                                .map(|f| {
+                                    let gone = f.clone();
+                                    view! {
+                                        <div class="script-place">
+                                            <span class="path" title=shown(&f)>
+                                                {shown(&f)}
+                                            </span>
+                                            <button
+                                                class="btn icon-only"
+                                                title="Stop indexing this folder"
+                                                aria-label="Stop indexing this folder"
+                                                on:click=move |_| {
+                                                    folders.update(|all| all.retain(|p| *p != gone))
+                                                }
+                                            >
+                                                {ico(Icon::Close)}
+                                            </button>
+                                        </div>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </div>
+                    <label class="check">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || hidden.get()
+                            on:change=move |e| hidden.set(event_target_checked(&e))
+                        />
+                        "Leave out hidden files and folders"
+                    </label>
+                    <label
+                        class="check"
+                        title="Lets ⌘⇧F find words inside text and code files (the first 512 KB of each)."
+                    >
+                        <input
+                            type="checkbox"
+                            prop:checked=move || text.get()
+                            on:change=move |e| text.set(event_target_checked(&e))
+                        />
+                        "Read the text of text and code files, to find the words in them"
+                    </label>
+                    <label class="stack" for="fsd-skip">
+                        "Leave out paths that match (one pattern a line)"
+                    </label>
+                    <textarea
+                        id="fsd-skip"
+                        class="patterns"
+                        rows="10"
+                        spellcheck="false"
+                        autocomplete="off"
+                        prop:value=move || skip.get()
+                        on:input=move |e| skip.set(event_target_value(&e))
+                    ></textarea>
+                    <div class="row-buttons">
+                        {move || {
+                            let n = to_add.get().len();
+                            let title = if n == 0 {
+                                "The usual build, cache and version control folders are all left out"
+                                    .to_string()
+                            } else {
+                                format!(
+                                    "Leave out the usual build, cache and version control folders too ({n} more patterns)",
+                                )
+                            };
+                            view! {
+                                <button
+                                    class="btn icon-only"
+                                    title=title.clone()
+                                    aria-label=title
+                                    disabled=n == 0
+                                    on:click=move |_| add_usual()
+                                >
+                                    {ico(Icon::Plus)}
+                                </button>
+                            }
+                        }}
+                        <button
+                            class="btn icon-only"
+                            title="Save, and have fsd follow these settings"
+                            aria-label="Save"
+                            disabled=move || !changed.get() || saving.get()
+                            on:click=move |_| save()
+                        >
+                            {ico(Icon::Save)}
+                        </button>
+                        <button
+                            class="btn icon-only"
+                            title="Put back the saved settings"
+                            aria-label="Put back the saved settings"
+                            disabled=move || !changed.get() || saving.get()
+                            on:click=move |_| {
+                                note.set(None);
+                                error.set(None);
+                                load();
+                            }
+                        >
+                            {ico(Icon::Restore)}
+                        </button>
+                    </div>
+                }
+                    .into_any()
+            }
         }}
         {move || saving.get().then(|| view! { <p class="hint">"Saving…"</p> })}
         {move || note.get().map(|n| view! { <p class="hint">{n}</p> })}
@@ -375,36 +443,90 @@ pub(super) fn SearchSettings() -> impl IntoView {
                 <div class="what">
                     <b>{title}</b>
                     <span class="about">{about}</span>
-                    {s.exe.clone().map(|e| view! { <span class="path">{format!("Program: {e}")}</span> })}
-                    {s.ours.then(|| view! { <span class="path">{format!("Settings: {}", s.config)}</span> })}
-                </div>
-                <button class="btn icon-only" title="Check again" aria-label="Check again"
-                    disabled=move || svc.busy.get() on:click=move |_| svc.load()>{ico(Icon::Refresh)}</button>
-                {can_install.then(|| view! {
-                    <button class="btn icon-only" title=install_title aria-label=install_label
-                        disabled=move || svc.busy.get() on:click=move |_| svc.act("fsd_install")>{ico(Icon::Plus)}</button>
-                })}
-                {s.ours.then(|| view! {
-                    <button class="btn icon-only" title=manager.clone() aria-label=manager on:click=move |_| open()>{ico(Icon::Folder)}</button>
-                })}
-                {can_remove.then(|| view! {
-                    <button class="btn icon-only" title="Remove the service: stops fsd. Its settings and index stay in its folder."
-                        aria-label="Remove the service"
-                        disabled=move || svc.busy.get() on:click=move |_| svc.act("fsd_uninstall")>{ico(Icon::Trash)}</button>
-                })}
-            </div>
-            {os_hint(&s, crate::os::os()).map(|h| {
-                let mac = crate::os::os() == Os::Mac;
-                view! {
-                    <div class="os-hint">
-                        <p class="hint">{h}</p>
-                        {mac.then(|| view! {
-                            <button class="btn icon-only" title="Open Full Disk Access in System Settings, and show fsd in Finder"
-                                aria-label="Open Full Disk Access" on:click=move |_| allow()>{ico(Icon::Lock)}</button>
+                    {s
+                        .exe
+                        .clone()
+                        .map(|e| view! { <span class="path">{format!("Program: {e}")}</span> })}
+                    {s
+                        .ours
+                        .then(|| {
+                            view! { <span class="path">{format!("Settings: {}", s.config)}</span> }
                         })}
-                    </div>
-                }
-            })}
+                </div>
+                <button
+                    class="btn icon-only"
+                    title="Check again"
+                    aria-label="Check again"
+                    disabled=move || svc.busy.get()
+                    on:click=move |_| svc.load()
+                >
+                    {ico(Icon::Refresh)}
+                </button>
+                {can_install
+                    .then(|| {
+                        view! {
+                            <button
+                                class="btn icon-only"
+                                title=install_title
+                                aria-label=install_label
+                                disabled=move || svc.busy.get()
+                                on:click=move |_| svc.act("fsd_install")
+                            >
+                                {ico(Icon::Plus)}
+                            </button>
+                        }
+                    })}
+                {s
+                    .ours
+                    .then(|| {
+                        view! {
+                            <button
+                                class="btn icon-only"
+                                title=manager.clone()
+                                aria-label=manager
+                                on:click=move |_| open()
+                            >
+                                {ico(Icon::Folder)}
+                            </button>
+                        }
+                    })}
+                {can_remove
+                    .then(|| {
+                        view! {
+                            <button
+                                class="btn icon-only"
+                                title="Remove the service: stops fsd. Its settings and index stay in its folder."
+                                aria-label="Remove the service"
+                                disabled=move || svc.busy.get()
+                                on:click=move |_| svc.act("fsd_uninstall")
+                            >
+                                {ico(Icon::Trash)}
+                            </button>
+                        }
+                    })}
+            </div>
+            {os_hint(&s, crate::os::os())
+                .map(|h| {
+                    let mac = crate::os::os() == Os::Mac;
+                    view! {
+                        <div class="os-hint">
+                            <p class="hint">{h}</p>
+                            {mac
+                                .then(|| {
+                                    view! {
+                                        <button
+                                            class="btn icon-only"
+                                            title="Open Full Disk Access in System Settings, and show fsd in Finder"
+                                            aria-label="Open Full Disk Access"
+                                            on:click=move |_| allow()
+                                        >
+                                            {ico(Icon::Lock)}
+                                        </button>
+                                    }
+                                })}
+                        </div>
+                    }
+                })}
         }
         .into_any()
     };
@@ -416,7 +538,7 @@ pub(super) fn SearchSettings() -> impl IntoView {
         }}
         {move || svc.busy.get().then(|| view! { <p class="hint">"Working…"</p> })}
         {move || svc.error.get().map(|e| view! { <p class="error">{e}</p> })}
-        {move || editable.get().then(|| view! { <FsdForm svc=svc/> })}
+        {move || editable.get().then(|| view! { <FsdForm svc=svc /> })}
     }
 }
 

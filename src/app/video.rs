@@ -302,14 +302,34 @@ pub(super) fn SoundPlayer(
         }
     });
     view! {
-        <audio class="play" controls preload="metadata" src=url node_ref=audio
-            on:loadedmetadata=move |ev| if let Some(m) = target_media(&ev) {
-                fill_info(info, &m);
-                resume.restore(&m, None);
+        <audio
+            class="play"
+            controls
+            preload="metadata"
+            src=url
+            node_ref=audio
+            on:loadedmetadata=move |ev| {
+                if let Some(m) = target_media(&ev) {
+                    fill_info(info, &m);
+                    resume.restore(&m, None);
+                }
             }
-            on:timeupdate=move |ev| if let Some(m) = target_media(&ev) { resume.tick(&m) }
-            on:pause=move |ev| if let Some(m) = target_media(&ev) { resume.save(&m) }
-            on:ended=move |ev| if let Some(m) = target_media(&ev) { resume.save(&m) }></audio>
+            on:timeupdate=move |ev| {
+                if let Some(m) = target_media(&ev) {
+                    resume.tick(&m)
+                }
+            }
+            on:pause=move |ev| {
+                if let Some(m) = target_media(&ev) {
+                    resume.save(&m)
+                }
+            }
+            on:ended=move |ev| {
+                if let Some(m) = target_media(&ev) {
+                    resume.save(&m)
+                }
+            }
+        ></audio>
     }
 }
 
@@ -1085,112 +1105,304 @@ pub(super) fn VideoPlayer(
     let quiet = |ev: web_sys::MouseEvent| ev.prevent_default();
 
     view! {
-        <div class="vplayer" tabindex="0" node_ref=player_ref data-player=player_id.to_string() on:keydown=keydown on:keyup=keyup
-            on:dragover=drag_over on:drop=drop on:mousemove=move |_| wake()
-            class:full=full class:idle=move || full.get() && idle.get() && playing.get() && !subs_menu.get()>
-            <div class="vbox" class:turned=move || prefs.turn_controls.get() && turn.get() != 0 style=box_style
-                on:transitionend=move |ev| if ev.target() == ev.current_target() { turn.settle() }>
-            <div class="vstage" node_ref=stage>
-                <video class="play" preload="metadata" src=video_url node_ref=video_ref style=style
-                    on:loadedmetadata=loaded
-                    on:durationchange=move |ev| if let Some(m) = target_media(&ev) {
-                        let d = m.duration();
-                        length.set(if d.is_finite() { d } else { 0.0 });
+        <div
+            class="vplayer"
+            tabindex="0"
+            node_ref=player_ref
+            data-player=player_id.to_string()
+            on:keydown=keydown
+            on:keyup=keyup
+            on:dragover=drag_over
+            on:drop=drop
+            on:mousemove=move |_| wake()
+            class:full=full
+            class:idle=move || full.get() && idle.get() && playing.get() && !subs_menu.get()
+        >
+            <div
+                class="vbox"
+                class:turned=move || prefs.turn_controls.get() && turn.get() != 0
+                style=box_style
+                on:transitionend=move |ev| {
+                    if ev.target() == ev.current_target() {
+                        turn.settle()
                     }
-                    on:timeupdate=move |ev| if let Some(m) = target_media(&ev) {
-                        time.set(m.current_time());
-                        resume.tick(&m);
-                    }
-                    on:play=move |_| { playing.set(true); wake(); }
-                    on:pause=move |ev| {
-                        playing.set(false);
-                        if let Some(m) = target_media(&ev) { resume.save(&m) }
-                    }
-                    on:ended=move |ev| if let Some(m) = target_media(&ev) { resume.save(&m) }
-                    on:volumechange=move |ev| if let Some(m) = target_media(&ev) { muted.set(m.muted()) }
-                    on:mousedown=press on:mouseup=move |_| release(true) on:mouseleave=move |_| release(false)
-                    on:click=click on:dblclick=double on:transitionend=move |_| turn.settle()></video>
-                {move || badge.get().map(|b| view! { <span class="badge">{b}</span> })}
-            </div>
-            <div class="vcontrols">
-                <div class="seek" on:mousemove=over_bar on:mouseleave=move |_| hover.set(None)>
-                    <input type="range" min="0" step="any" aria-label="Where in the video"
-                        prop:max=move || length.get().max(0.001)
-                        prop:value=move || time.get()
-                        on:input=move |ev| if let Some(m) = media() {
-                            let v = event_target_value(&ev).parse::<f64>().unwrap_or(0.0);
-                            m.set_current_time(v);
-                            time.set(v);
-                        }/>
-                    {move || peek_on.get().then(|| {
-                        let u = peek_url.clone();
-                        view! {
-                            <div class="peek-tip" style:display=move || if tip().is_some() { "block" } else { "none" }
-                                style:left=move || tip().map(|t| format!("{}px", t.0)).unwrap_or_default()>
-                                <div class="peek-frame" style:width=move || format!("{}px", tip_box().0) style:height=move || format!("{}px", tip_box().1)>
-                                    <video muted preload="auto" src=u node_ref=peek_ref on:seeked=peek_ready on:loadeddata=peek_ready
-                                        style:width=move || tip().map(|t| format!("{}px", t.3)).unwrap_or_default()
-                                        style:height=move || tip().map(|t| format!("{}px", t.4)).unwrap_or_default()
-                                        style:transform=move || format!("translate(-50%, -50%) rotate({}deg)", video_turn() * 90)></video>
-                                </div>
-                                <span class="peek-time">{move || tip().map(|t| clock(t.5))}</span>
-                            </div>
+                }
+            >
+                <div class="vstage" node_ref=stage>
+                    <video
+                        class="play"
+                        preload="metadata"
+                        src=video_url
+                        node_ref=video_ref
+                        style=style
+                        on:loadedmetadata=loaded
+                        on:durationchange=move |ev| {
+                            if let Some(m) = target_media(&ev) {
+                                let d = m.duration();
+                                length.set(if d.is_finite() { d } else { 0.0 });
+                            }
                         }
-                    })}
+                        on:timeupdate=move |ev| {
+                            if let Some(m) = target_media(&ev) {
+                                time.set(m.current_time());
+                                resume.tick(&m);
+                            }
+                        }
+                        on:play=move |_| {
+                            playing.set(true);
+                            wake();
+                        }
+                        on:pause=move |ev| {
+                            playing.set(false);
+                            if let Some(m) = target_media(&ev) {
+                                resume.save(&m)
+                            }
+                        }
+                        on:ended=move |ev| {
+                            if let Some(m) = target_media(&ev) {
+                                resume.save(&m)
+                            }
+                        }
+                        on:volumechange=move |ev| {
+                            if let Some(m) = target_media(&ev) {
+                                muted.set(m.muted())
+                            }
+                        }
+                        on:mousedown=press
+                        on:mouseup=move |_| release(true)
+                        on:mouseleave=move |_| release(false)
+                        on:click=click
+                        on:dblclick=double
+                        on:transitionend=move |_| turn.settle()
+                    ></video>
+                    {move || badge.get().map(|b| view! { <span class="badge">{b}</span> })}
                 </div>
-                <div class="vbuttons">
-                    <button class="btn icon-only" on:mousedown=quiet on:click=move |_| play()
-                        title=move || if playing.get() { "Pause (Space, or K)" } else { "Play (Space, or K)" }
-                        aria-label=move || if playing.get() { "Pause" } else { "Play" }>
-                        {move || if playing.get() { ico(Icon::Pause).into_any() } else { ico(Icon::Play).into_any() }}
-                    </button>
-                    <span class="vtime">{move || format!("{} / {}", clock(time.get()), clock(length.get()))}</span>
-                    <span class="grow"></span>
-                    <span class="vsubs">
-                        <button class="btn icon-only" class:on=move || !shown.with(Vec::is_empty) on:mousedown=quiet
-                            on:click=move |_| subs_menu.update(|o| *o = !*o)
-                            title="Subtitles (C)" aria-label="Subtitles">{ico(Icon::Subtitles)}</button>
-                        {move || subs_menu.get().then(|| view! {
-                            <div class="menu vsubs-menu" role="menu" on:mousedown=quiet>
-                                <button role="menuitemradio" aria-checked=move || shown.with(Vec::is_empty).to_string()
-                                    on:click=move |_| { shown.set(vec![]); subs_menu.set(false); }>
-                                    <span>"Off"</span>{move || shown.with(Vec::is_empty).then(|| ico(Icon::Check))}
-                                </button>
-                                {move || subs.with(|s| s.iter().enumerate().map(|(i, t)| {
-                                    let on = move || shown.with(|s| s.contains(&i));
+                <div class="vcontrols">
+                    <div class="seek" on:mousemove=over_bar on:mouseleave=move |_| hover.set(None)>
+                        <input
+                            type="range"
+                            min="0"
+                            step="any"
+                            aria-label="Where in the video"
+                            prop:max=move || length.get().max(0.001)
+                            prop:value=move || time.get()
+                            on:input=move |ev| {
+                                if let Some(m) = media() {
+                                    let v = event_target_value(&ev).parse::<f64>().unwrap_or(0.0);
+                                    m.set_current_time(v);
+                                    time.set(v);
+                                }
+                            }
+                        />
+                        {move || {
+                            peek_on
+                                .get()
+                                .then(|| {
+                                    let u = peek_url.clone();
                                     view! {
-                                        <button role="menuitemcheckbox" aria-checked=move || on().to_string()
-                                            on:click=move |_| if on() { shown.update(|s| s.retain(|j| *j != i)) } else { show_track(i) }>
-                                            <span>{t.name.clone()}</span>
-                                            {move || (shown.with(|s| s.len() > 1 && s[1] == i)).then(|| view! { <span class="key">"top"</span> })}
-                                            {move || on().then(|| ico(Icon::Check))}
-                                        </button>
+                                        <div
+                                            class="peek-tip"
+                                            style:display=move || {
+                                                if tip().is_some() { "block" } else { "none" }
+                                            }
+                                            style:left=move || {
+                                                tip().map(|t| format!("{}px", t.0)).unwrap_or_default()
+                                            }
+                                        >
+                                            <div
+                                                class="peek-frame"
+                                                style:width=move || format!("{}px", tip_box().0)
+                                                style:height=move || format!("{}px", tip_box().1)
+                                            >
+                                                <video
+                                                    muted
+                                                    preload="auto"
+                                                    src=u
+                                                    node_ref=peek_ref
+                                                    on:seeked=peek_ready
+                                                    on:loadeddata=peek_ready
+                                                    style:width=move || {
+                                                        tip().map(|t| format!("{}px", t.3)).unwrap_or_default()
+                                                    }
+                                                    style:height=move || {
+                                                        tip().map(|t| format!("{}px", t.4)).unwrap_or_default()
+                                                    }
+                                                    style:transform=move || {
+                                                        format!(
+                                                            "translate(-50%, -50%) rotate({}deg)",
+                                                            video_turn() * 90,
+                                                        )
+                                                    }
+                                                ></video>
+                                            </div>
+                                            <span class="peek-time">
+                                                {move || tip().map(|t| clock(t.5))}
+                                            </span>
+                                        </div>
                                     }
-                                }).collect_view())}
-                                <div class="sep"></div>
-                                <p class="vsubs-hint">
-                                    "Up to two at once: the second shows at the top."
-                                    {ctx.is_some().then_some(" Drop a .srt or .sub file on the video to add one.")}
-                                </p>
-                            </div>
-                        })}
-                    </span>
-                    <button class="btn icon-only" on:mousedown=quiet on:click=move |_| mute()
-                        title=move || if muted.get() { "Sound on (M)" } else { "Sound off (M)" }
-                        aria-label=move || if muted.get() { "Sound on" } else { "Sound off" }>
-                        {move || if muted.get() { ico(Icon::SoundOff).into_any() } else { ico(Icon::SoundOn).into_any() }}
-                    </button>
-                    <span class="btn-group" role="group">
-                        <button class="btn icon-only" title="Turn left" aria-label="Turn left" on:mousedown=quiet on:click=move |_| turn.by(-1)>{ico(Icon::TurnLeft)}</button>
-                        <button class="btn icon-only" title="Turn right" aria-label="Turn right" on:mousedown=quiet on:click=move |_| turn.by(1)>{ico(Icon::TurnRight)}</button>
-                    </span>
-                    {has_pop.then(|| view! {
-                        <button class="btn icon-only" title="Pop out: play it in a small window that stays on top" aria-label="Pop out"
-                            on:mousedown=quiet on:click=move |_| pop_out()>{ico(Icon::PopOut)}</button>
-                    })}
-                    <button class="btn icon-only" title="Full screen (F)" aria-label="Full screen" on:mousedown=quiet on:click=move |_| full_screen()>{ico(Icon::FullScreen)}</button>
+                                })
+                        }}
+                    </div>
+                    <div class="vbuttons">
+                        <button
+                            class="btn icon-only"
+                            on:mousedown=quiet
+                            on:click=move |_| play()
+                            title=move || {
+                                if playing.get() {
+                                    "Pause (Space, or K)"
+                                } else {
+                                    "Play (Space, or K)"
+                                }
+                            }
+                            aria-label=move || if playing.get() { "Pause" } else { "Play" }
+                        >
+                            {move || {
+                                if playing.get() {
+                                    ico(Icon::Pause).into_any()
+                                } else {
+                                    ico(Icon::Play).into_any()
+                                }
+                            }}
+                        </button>
+                        <span class="vtime">
+                            {move || format!("{} / {}", clock(time.get()), clock(length.get()))}
+                        </span>
+                        <span class="grow"></span>
+                        <span class="vsubs">
+                            <button
+                                class="btn icon-only"
+                                class:on=move || !shown.with(Vec::is_empty)
+                                on:mousedown=quiet
+                                on:click=move |_| subs_menu.update(|o| *o = !*o)
+                                title="Subtitles (C)"
+                                aria-label="Subtitles"
+                            >
+                                {ico(Icon::Subtitles)}
+                            </button>
+                            {move || {
+                                subs_menu
+                                    .get()
+                                    .then(|| {
+                                        view! {
+                                            <div class="menu vsubs-menu" role="menu" on:mousedown=quiet>
+                                                <button
+                                                    role="menuitemradio"
+                                                    aria-checked=move || shown.with(Vec::is_empty).to_string()
+                                                    on:click=move |_| {
+                                                        shown.set(vec![]);
+                                                        subs_menu.set(false);
+                                                    }
+                                                >
+                                                    <span>"Off"</span>
+                                                    {move || {
+                                                        shown.with(Vec::is_empty).then(|| ico(Icon::Check))
+                                                    }}
+                                                </button>
+                                                {move || {
+                                                    subs.with(|s| {
+                                                        s.iter()
+                                                            .enumerate()
+                                                            .map(|(i, t)| {
+                                                                let on = move || shown.with(|s| s.contains(&i));
+                                                                view! {
+                                                                    <button
+                                                                        role="menuitemcheckbox"
+                                                                        aria-checked=move || on().to_string()
+                                                                        on:click=move |_| {
+                                                                            if on() {
+                                                                                shown.update(|s| s.retain(|j| *j != i))
+                                                                            } else {
+                                                                                show_track(i)
+                                                                            }
+                                                                        }
+                                                                    >
+                                                                        <span>{t.name.clone()}</span>
+                                                                        {move || {
+                                                                            (shown.with(|s| s.len() > 1 && s[1] == i))
+                                                                                .then(|| view! { <span class="key">"top"</span> })
+                                                                        }}
+                                                                        {move || on().then(|| ico(Icon::Check))}
+                                                                    </button>
+                                                                }
+                                                            })
+                                                            .collect_view()
+                                                    })
+                                                }}
+                                                <div class="sep"></div>
+                                                <p class="vsubs-hint">
+                                                    "Up to two at once: the second shows at the top."
+                                                    {ctx
+                                                        .is_some()
+                                                        .then_some(
+                                                            " Drop a .srt or .sub file on the video to add one.",
+                                                        )}
+                                                </p>
+                                            </div>
+                                        }
+                                    })
+                            }}
+                        </span>
+                        <button
+                            class="btn icon-only"
+                            on:mousedown=quiet
+                            on:click=move |_| mute()
+                            title=move || if muted.get() { "Sound on (M)" } else { "Sound off (M)" }
+                            aria-label=move || if muted.get() { "Sound on" } else { "Sound off" }
+                        >
+                            {move || {
+                                if muted.get() {
+                                    ico(Icon::SoundOff).into_any()
+                                } else {
+                                    ico(Icon::SoundOn).into_any()
+                                }
+                            }}
+                        </button>
+                        <span class="btn-group" role="group">
+                            <button
+                                class="btn icon-only"
+                                title="Turn left"
+                                aria-label="Turn left"
+                                on:mousedown=quiet
+                                on:click=move |_| turn.by(-1)
+                            >
+                                {ico(Icon::TurnLeft)}
+                            </button>
+                            <button
+                                class="btn icon-only"
+                                title="Turn right"
+                                aria-label="Turn right"
+                                on:mousedown=quiet
+                                on:click=move |_| turn.by(1)
+                            >
+                                {ico(Icon::TurnRight)}
+                            </button>
+                        </span>
+                        {has_pop
+                            .then(|| {
+                                view! {
+                                    <button
+                                        class="btn icon-only"
+                                        title="Pop out: play it in a small window that stays on top"
+                                        aria-label="Pop out"
+                                        on:mousedown=quiet
+                                        on:click=move |_| pop_out()
+                                    >
+                                        {ico(Icon::PopOut)}
+                                    </button>
+                                }
+                            })}
+                        <button
+                            class="btn icon-only"
+                            title="Full screen (F)"
+                            aria-label="Full screen"
+                            on:mousedown=quiet
+                            on:click=move |_| full_screen()
+                        >
+                            {ico(Icon::FullScreen)}
+                        </button>
+                    </div>
                 </div>
-            </div>
             </div>
         </div>
     }
@@ -1247,8 +1459,37 @@ pub fn PopOut(video: Popped) -> impl IntoView {
     view! {
         <div class="popout">
             {match start {
-                Some(start) => view! { <VideoPlayer url=video.url key=video.key title=video.title info turn start autoplay=video.playing tracks=video.tracks shown=video.shown/> }.into_any(),
-                None => view! { <VideoPlayer url=video.url key=video.key title=video.title info turn autoplay=video.playing tracks=video.tracks shown=video.shown/> }.into_any(),
+                Some(start) => {
+                    view! {
+                        <VideoPlayer
+                            url=video.url
+                            key=video.key
+                            title=video.title
+                            info
+                            turn
+                            start
+                            autoplay=video.playing
+                            tracks=video.tracks
+                            shown=video.shown
+                        />
+                    }
+                        .into_any()
+                }
+                None => {
+                    view! {
+                        <VideoPlayer
+                            url=video.url
+                            key=video.key
+                            title=video.title
+                            info
+                            turn
+                            autoplay=video.playing
+                            tracks=video.tracks
+                            shown=video.shown
+                        />
+                    }
+                        .into_any()
+                }
             }}
         </div>
     }

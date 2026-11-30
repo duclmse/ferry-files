@@ -615,9 +615,15 @@ pub(super) fn TextEditor(file: Slot) -> impl IntoView {
                         glyph: &'static str,
                         class: &'static str| {
         view! {
-            <button class="filter-opt" class:on=move || on(opts.get()) aria-pressed=move || on(opts.get()).to_string()
-                title=crate::os::keys(keys).to_string() aria-label=label
-                on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default() on:click=move |_| opt(flip)>
+            <button
+                class="filter-opt"
+                class:on=move || on(opts.get())
+                aria-pressed=move || on(opts.get()).to_string()
+                title=crate::os::keys(keys).to_string()
+                aria-label=label
+                on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default()
+                on:click=move |_| opt(flip)
+            >
                 <span class=class>{glyph}</span>
             </button>
         }
@@ -626,72 +632,221 @@ pub(super) fn TextEditor(file: Slot) -> impl IntoView {
     // under it (⌥⌘F, or the chevron).
     let find_bar = move || {
         finding.get().then(|| view! {
-        <div class="find-bar" class:replacing=move || replacing.get() on:keydown=keys>
-            <button class="btn icon-only chevron" class:open=move || replacing.get() aria-expanded=move || replacing.get().to_string()
-                title=move || if replacing.get() { "Hide Replace with".to_string() } else { crate::os::keys("Replace (⌥⌘F)").to_string() } aria-label="Replace"
-                on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default() on:click=toggle_replace>{ico(Icon::Chevron)}</button>
-            <div class="filter-box find" class:bad=move || !query.with(String::is_empty) && none() title=move || find_err.get()>
-                {ico(Icon::Search)}
-                <input class="filter" node_ref=find_box type="text" placeholder="Find" aria-label="Find" spellcheck="false"
-                    prop:value=move || query.get()
-                    on:input=move |ev| { query.set(event_target_value(&ev)); shown.set(None); refind(); draw(); }
-                    on:keydown=find_keys/>
-                {opt_btn("Match case", "Match case (⌥⌘C)", |o| o.case, |o| o.case = !o.case, "Aa", "")}
-                {opt_btn("Match whole word", "Match whole word (⌥⌘W)", |o| o.word, |o| o.word = !o.word, "ab", "word")}
-                {opt_btn("Use regular expression", "Use regular expression (⌥⌘R)", |o| o.regex, |o| o.regex = !o.regex, ".*", "")}
-            </div>
-            <div class="find-tools">
-                <span class="count">{move || {
-                    let n = hits.with(Vec::len);
-                    match (n, shown.get()) {
-                        _ if query.with(String::is_empty) => String::new(),
-                        (0, _) => "No matches".into(),
-                        (n, Some(i)) => format!("{} of {n}{}", i + 1, if n >= FIND_MAX { "+" } else { "" }),
-                        (n, None) => format!("{n}{} {}", if n >= FIND_MAX { "+" } else { "" }, if n == 1 { "match" } else { "matches" }),
+            <div class="find-bar" class:replacing=move || replacing.get() on:keydown=keys>
+                <button
+                    class="btn icon-only chevron"
+                    class:open=move || replacing.get()
+                    aria-expanded=move || replacing.get().to_string()
+                    title=move || {
+                        if replacing.get() {
+                            "Hide Replace with".to_string()
+                        } else {
+                            crate::os::keys("Replace (⌥⌘F)").to_string()
+                        }
                     }
-                }}</span>
-                <button class="btn icon-only" title="Previous match (⇧Enter)" aria-label="Previous match" disabled=none
-                    on:click=move |_| step(true)>{ico(Icon::Prev)}</button>
-                <button class="btn icon-only" title="Next match (Enter)" aria-label="Next match" disabled=none
-                    on:click=move |_| step(false)>{ico(Icon::Next)}</button>
+                    aria-label="Replace"
+                    on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default()
+                    on:click=toggle_replace
+                >
+                    {ico(Icon::Chevron)}
+                </button>
+                <div
+                    class="filter-box find"
+                    class:bad=move || !query.with(String::is_empty) && none()
+                    title=move || find_err.get()
+                >
+                    {ico(Icon::Search)}
+                    <input
+                        class="filter"
+                        node_ref=find_box
+                        type="text"
+                        placeholder="Find"
+                        aria-label="Find"
+                        spellcheck="false"
+                        prop:value=move || query.get()
+                        on:input=move |ev| {
+                            query.set(event_target_value(&ev));
+                            shown.set(None);
+                            refind();
+                            draw();
+                        }
+                        on:keydown=find_keys
+                    />
+                    {opt_btn(
+                        "Match case",
+                        "Match case (⌥⌘C)",
+                        |o| o.case,
+                        |o| o.case = !o.case,
+                        "Aa",
+                        "",
+                    )}
+                    {opt_btn(
+                        "Match whole word",
+                        "Match whole word (⌥⌘W)",
+                        |o| o.word,
+                        |o| o.word = !o.word,
+                        "ab",
+                        "word",
+                    )}
+                    {opt_btn(
+                        "Use regular expression",
+                        "Use regular expression (⌥⌘R)",
+                        |o| o.regex,
+                        |o| o.regex = !o.regex,
+                        ".*",
+                        "",
+                    )}
+                </div>
+                <div class="find-tools">
+                    <span class="count">
+                        {move || {
+                            let n = hits.with(Vec::len);
+                            match (n, shown.get()) {
+                                _ if query.with(String::is_empty) => String::new(),
+                                (0, _) => "No matches".into(),
+                                (n, Some(i)) => {
+                                    format!(
+                                        "{} of {n}{}",
+                                        i + 1,
+                                        if n >= FIND_MAX { "+" } else { "" },
+                                    )
+                                }
+                                (n, None) => {
+                                    format!(
+                                        "{n}{} {}",
+                                        if n >= FIND_MAX { "+" } else { "" },
+                                        if n == 1 { "match" } else { "matches" },
+                                    )
+                                }
+                            }
+                        }}
+                    </span>
+                    <button
+                        class="btn icon-only"
+                        title="Previous match (⇧Enter)"
+                        aria-label="Previous match"
+                        disabled=none
+                        on:click=move |_| step(true)
+                    >
+                        {ico(Icon::Prev)}
+                    </button>
+                    <button
+                        class="btn icon-only"
+                        title="Next match (Enter)"
+                        aria-label="Next match"
+                        disabled=none
+                        on:click=move |_| step(false)
+                    >
+                        {ico(Icon::Next)}
+                    </button>
+                </div>
+                <button
+                    class="btn icon-only close-find"
+                    title="Close (Esc)"
+                    aria-label="Close find"
+                    on:click=move |_| close_find()
+                >
+                    {ico(Icon::Close)}
+                </button>
+                {move || {
+                    replacing
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div class="filter-box with">
+                                    {ico(Icon::Edit)}
+                                    <input
+                                        class="filter"
+                                        node_ref=replace_box
+                                        type="text"
+                                        placeholder="Replace with"
+                                        aria-label="Replace with"
+                                        spellcheck="false"
+                                        prop:value=move || with.get()
+                                        on:input=move |ev| with.set(event_target_value(&ev))
+                                        on:keydown=replace_keys
+                                    />
+                                    <button
+                                        class="filter-opt"
+                                        class:on=move || keep.get()
+                                        aria-pressed=move || keep.get().to_string()
+                                        title=crate::os::keys(
+                                            "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
+                                        )
+                                        aria-label="Preserve case"
+                                        on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default()
+                                        on:click=move |_| keep.update(|k| *k = !*k)
+                                    >
+                                        <span>"AB"</span>
+                                    </button>
+                                </div>
+                                <div class="replace-tools">
+                                    <button
+                                        class="btn icon-only"
+                                        title="Replace (Enter): this match, then shows the next"
+                                        aria-label="Replace"
+                                        disabled=none
+                                        on:click=move |_| replace_one()
+                                    >
+                                        {ico(Icon::Replace)}
+                                    </button>
+                                    <button
+                                        class="btn icon-only"
+                                        title=crate::os::keys("Replace all (⌘Enter)")
+                                        aria-label="Replace all"
+                                        disabled=none
+                                        on:click=move |_| replace_every()
+                                    >
+                                        {ico(Icon::ReplaceAll)}
+                                    </button>
+                                </div>
+                            }
+                        })
+                }}
             </div>
-            <button class="btn icon-only close-find" title="Close (Esc)" aria-label="Close find" on:click=move |_| close_find()>{ico(Icon::Close)}</button>
-            {move || replacing.get().then(|| view! {
-                <div class="filter-box with">
-                    {ico(Icon::Edit)}
-                    <input class="filter" node_ref=replace_box type="text" placeholder="Replace with" aria-label="Replace with" spellcheck="false"
-                        prop:value=move || with.get()
-                        on:input=move |ev| with.set(event_target_value(&ev))
-                        on:keydown=replace_keys/>
-                    <button class="filter-opt" class:on=move || keep.get() aria-pressed=move || keep.get().to_string()
-                        title=crate::os::keys("Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)") aria-label="Preserve case"
-                        on:mousedown=|ev: web_sys::MouseEvent| ev.prevent_default() on:click=move |_| keep.update(|k| *k = !*k)><span>"AB"</span></button>
-                </div>
-                <div class="replace-tools">
-                    <button class="btn icon-only" title="Replace (Enter): this match, then shows the next" aria-label="Replace" disabled=none
-                        on:click=move |_| replace_one()>{ico(Icon::Replace)}</button>
-                    <button class="btn icon-only" title=crate::os::keys("Replace all (⌘Enter)") aria-label="Replace all" disabled=none
-                        on:click=move |_| replace_every()>{ico(Icon::ReplaceAll)}</button>
-                </div>
-            })}
-        </div>
-    })
+        })
     };
     let head = match slot.pane {
         // The Editor view: its tabs have the Find button.
         Some(_) => ().into_any(),
         None => view! {
             <div class="bar">
-                <button class="btn back" title="Back to files" aria-label="Back to files" on:click=move |_| ctx.close_editor(false)><svg class="back-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7.5 3.5 3 8l4.5 4.5"/></svg></button>
+                <button
+                    class="btn back"
+                    title="Back to files"
+                    aria-label="Back to files"
+                    on:click=move |_| ctx.close_editor(false)
+                >
+                    <svg class="back-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M13 8H3M7.5 3.5 3 8l4.5 4.5" />
+                    </svg>
+                </button>
                 <span class="title">{path}{move || dirty.get().then_some(" •")}</span>
-                <span class="kind">{move || slot.editor.get().map(|e| match e.src {
-                    Src::Mac => crate::os::computer().to_string(),
-                    src => ctx.src_info(src).map_or_else(|| "Device".into(), |i| i.label),
-                })}</span>
+                <span class="kind">
+                    {move || {
+                        slot.editor
+                            .get()
+                            .map(|e| match e.src {
+                                Src::Mac => crate::os::computer().to_string(),
+                                src => {
+                                    ctx.src_info(src).map_or_else(|| "Device".into(), |i| i.label)
+                                }
+                            })
+                    }}
+                </span>
                 <span class="spacer"></span>
-                <button class="btn icon-only" class:active=move || finding.get() title=crate::os::keys("Find (⌘F)") aria-label="Find"
+                <button
+                    class="btn icon-only"
+                    class:active=move || finding.get()
+                    title=crate::os::keys("Find (⌘F)")
+                    aria-label="Find"
                     aria-pressed=move || finding.get().to_string()
-                    on:click=move |_| if finding.get_untracked() { close_find() } else { open_find(false) }>{ico(Icon::Search)}</button>
+                    on:click=move |_| {
+                        if finding.get_untracked() { close_find() } else { open_find(false) }
+                    }
+                >
+                    {ico(Icon::Search)}
+                </button>
             </div>
         }
         .into_any(),
@@ -699,22 +854,52 @@ pub(super) fn TextEditor(file: Slot) -> impl IntoView {
     view! {
         {head}
         {find_bar}
-        {move || slot.ask.get().then(|| view! {
-            <div class="notice">
-                <span class="text">"You have unsaved changes."</span>
-                <button class="btn primary" on:click=move |_| ctx.save_in(slot)>{ico(Icon::Save)}"Save"</button>
-                <button class="btn danger" on:click=move |_| match slot.pane {
-                    Some(p) => ctx.close_doc(p, p.doc_at.get_untracked(), true),
-                    None => ctx.close_editor(true),
-                }>{ico(Icon::Trash)}"Discard changes"</button>
-                <button class="btn" on:click=move |_| slot.ask.set(false)>"Keep editing"</button>
-            </div>
-        })}
-        <div class="code-edit" class:layered=drawn_on class:nowrap=move || !wrap.get() class:numbered=move || drawn_on && numbers.get()
+        {move || {
+            slot.ask
+                .get()
+                .then(|| {
+                    view! {
+                        <div class="notice">
+                            <span class="text">"You have unsaved changes."</span>
+                            <button class="btn primary" on:click=move |_| ctx.save_in(slot)>
+                                {ico(Icon::Save)}
+                                "Save"
+                            </button>
+                            <button
+                                class="btn danger"
+                                on:click=move |_| match slot.pane {
+                                    Some(p) => ctx.close_doc(p, p.doc_at.get_untracked(), true),
+                                    None => ctx.close_editor(true),
+                                }
+                            >
+                                {ico(Icon::Trash)}
+                                "Discard changes"
+                            </button>
+                            <button class="btn" on:click=move |_| slot.ask.set(false)>
+                                "Keep editing"
+                            </button>
+                        </div>
+                    }
+                })
+        }}
+        <div
+            class="code-edit"
+            class:layered=drawn_on
+            class:nowrap=move || !wrap.get()
+            class:numbered=move || drawn_on && numbers.get()
             style:--ln-w=move || format!("{}ch", lines.get().to_string().len().max(2))
-            on:keydown=keys>
-            {drawn_on.then(|| view! { <pre class="code-layer" node_ref=layer aria-hidden="true"></pre> })}
-            <textarea class="code-input" node_ref=ta spellcheck="false" autocomplete="off" autocapitalize="off"
+            on:keydown=keys
+        >
+            {drawn_on
+                .then(|| {
+                    view! { <pre class="code-layer" node_ref=layer aria-hidden="true"></pre> }
+                })}
+            <textarea
+                class="code-input"
+                node_ref=ta
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
                 aria-label=move || format!("Text of {}", name.get_value())
                 wrap=move || if wrap.get() { "soft" } else { "off" }
                 on:input=move |_| edited()
@@ -722,25 +907,74 @@ pub(super) fn TextEditor(file: Slot) -> impl IntoView {
                 on:keydown=box_keys
                 on:keyup=move |_| update_caret()
                 on:click=move |_| update_caret()
-                on:select=move |_| update_caret()></textarea>
+                on:select=move |_| update_caret()
+            ></textarea>
         </div>
         <div class="statusbar">
-            <span class=move || format!("status {}", slot.status.get().1)>{move || {
-                let (msg, _) = slot.status.get();
-                if !msg.is_empty() { msg } else if dirty.get() { "Unsaved changes".into() } else { "Saved".into() }
-            }}</span>
+            <span class=move || {
+                format!("status {}", slot.status.get().1)
+            }>
+                {move || {
+                    let (msg, _) = slot.status.get();
+                    if !msg.is_empty() {
+                        msg
+                    } else if dirty.get() {
+                        "Unsaved changes".into()
+                    } else {
+                        "Saved".into()
+                    }
+                }}
+            </span>
             <span class="spacer"></span>
-            {move || stopped.get().then(|| view! { <span title="Colouring stopped partway, far into the file or where it got slow">"Colours stop partway"</span> })}
-            {(!drawn_on).then(|| view! { <span title="Colours, line numbers and find marks are off for text over 512 KB">"Plain: big file"</span> })}
+            {move || {
+                stopped
+                    .get()
+                    .then(|| {
+                        view! {
+                            <span title="Colouring stopped partway, far into the file or where it got slow">
+                                "Colours stop partway"
+                            </span>
+                        }
+                    })
+            }}
+            {(!drawn_on)
+                .then(|| {
+                    view! {
+                        <span title="Colours, line numbers and find marks are off for text over 512 KB">
+                            "Plain: big file"
+                        </span>
+                    }
+                })}
             {move || match picked.get() {
                 (0, _) => None,
-                (l, c) => Some(view! { <span>{format!("{l} {}, {c} {} selected", if l == 1 { "line" } else { "lines" }, if c == 1 { "character" } else { "characters" })}</span> }),
+                (l, c) => {
+                    Some(
+                        view! {
+                            <span>
+                                {format!(
+                                    "{l} {}, {c} {} selected",
+                                    if l == 1 { "line" } else { "lines" },
+                                    if c == 1 { "character" } else { "characters" },
+                                )}
+                            </span>
+                        },
+                    )
+                }
             }}
-            <span title="Line:column">{move || { let (l, c) = caret.get(); format!("{l}:{c}") }}</span>
-            <span title=if mixed { "Line endings. The file had both LF and CRLF: it's saved with one." } else { "Line endings" }>{if crlf { "CRLF" } else { "LF" }}</span>
+            <span title="Line:column">
+                {move || {
+                    let (l, c) = caret.get();
+                    format!("{l}:{c}")
+                }}
+            </span>
+            <span title=if mixed {
+                "Line endings. The file had both LF and CRLF: it's saved with one."
+            } else {
+                "Line endings"
+            }>{if crlf { "CRLF" } else { "LF" }}</span>
             <span>{encoding}</span>
             <span>{language}</span>
-            {slot.pane.map(|p| view! { <ViewSeg pane=p/> })}
+            {slot.pane.map(|p| view! { <ViewSeg pane=p /> })}
         </div>
     }
 }

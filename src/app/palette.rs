@@ -493,14 +493,23 @@ pub(super) fn Palette(
                         class: &'static str| {
         let on = move || *f(&mut opts.get());
         view! {
-            <button class="filter-opt" class:on=on aria-pressed=move || on().to_string()
-                title=move || format!("{label}: {}", if on() { "on" } else { "off" }) aria-label=label
+            <button
+                class="filter-opt"
+                class:on=on
+                aria-pressed=move || on().to_string()
+                title=move || format!("{label}: {}", if on() { "on" } else { "off" })
+                aria-label=label
                 on:mousedown=|ev| ev.prevent_default()
-                on:click=move |_| opts.update(|o| {
-                    let v = f(o);
-                    *v = !*v;
-                    store(key, if *v { "1" } else { "0" });
-                })><span class=class>{glyph}</span></button>
+                on:click=move |_| {
+                    opts.update(|o| {
+                        let v = f(o);
+                        *v = !*v;
+                        store(key, if *v { "1" } else { "0" });
+                    })
+                }
+            >
+                <span class=class>{glyph}</span>
+            </button>
         }
     };
     let input = NodeRef::<html::Input>::new();
@@ -566,31 +575,80 @@ pub(super) fn Palette(
     };
     view! {
         <div class="overlay palette-overlay" on:click=move |_| ctx.panel.set(None)>
-            <div class="dialog palette" role="dialog" aria-label="Commands" on:click=|e| e.stop_propagation()>
+            <div
+                class="dialog palette"
+                role="dialog"
+                aria-label="Commands"
+                on:click=|e| e.stop_propagation()
+            >
                 <div class="palette-row">
-                    <input node_ref=input class="palette-q" type="text" placeholder="An action, folder or device; > for actions only, : to find files"
-                        aria-label="Search actions and places" spellcheck="false" autocomplete="off"
-                        prop:value=move || query.get() on:keydown=keys
-                        on:input=move |ev| { query.set(event_target_value(&ev)); at.set(0); }/>
-                    {move || finding().then(|| view! {
-                        <div class="palette-opts">
-                            // fsd's text index matches whole words in any case, so these don't apply there.
-                            {move || (!inside.get()).then(|| view! {
-                                {opt_btn("Match case", CASE_KEY, |o| &mut o.case, "Aa", "")}
-                                {opt_btn("Match whole word", WORD_KEY, |o| &mut o.word, "ab", "word")}
-                                {opt_btn("Regular expression", REGEX_KEY, |o| &mut o.regex, ".*", "")}
-                            })}
-                            <button class="filter-opt" class:on=move || inside.get() aria-pressed=move || inside.get().to_string()
-                                title=move || format!("Find the words inside text files: {}", if inside.get() { "on" } else { "off" })
-                                aria-label="Find the words inside text files"
-                                on:mousedown=|ev| ev.prevent_default()
-                                on:click=move |_| {
-                                    let v = !inside.get_untracked();
-                                    inside.set(v);
-                                    store(INSIDE_KEY, if v { "1" } else { "0" });
-                                }>{ico(Icon::FileText)}</button>
-                        </div>
-                    })}
+                    <input
+                        node_ref=input
+                        class="palette-q"
+                        type="text"
+                        placeholder="An action, folder or device; > for actions only, : to find files"
+                        aria-label="Search actions and places"
+                        spellcheck="false"
+                        autocomplete="off"
+                        prop:value=move || query.get()
+                        on:keydown=keys
+                        on:input=move |ev| {
+                            query.set(event_target_value(&ev));
+                            at.set(0);
+                        }
+                    />
+                    {move || {
+                        finding()
+                            .then(|| {
+                                view! {
+                                    <div class="palette-opts">
+                                        // fsd's text index matches whole words in any case, so these don't apply there.
+                                        {move || {
+                                            (!inside.get())
+                                                .then(|| {
+                                                    view! {
+                                                        {opt_btn("Match case", CASE_KEY, |o| &mut o.case, "Aa", "")}
+                                                        {opt_btn(
+                                                            "Match whole word",
+                                                            WORD_KEY,
+                                                            |o| &mut o.word,
+                                                            "ab",
+                                                            "word",
+                                                        )}
+                                                        {opt_btn(
+                                                            "Regular expression",
+                                                            REGEX_KEY,
+                                                            |o| &mut o.regex,
+                                                            ".*",
+                                                            "",
+                                                        )}
+                                                    }
+                                                })
+                                        }}
+                                        <button
+                                            class="filter-opt"
+                                            class:on=move || inside.get()
+                                            aria-pressed=move || inside.get().to_string()
+                                            title=move || {
+                                                format!(
+                                                    "Find the words inside text files: {}",
+                                                    if inside.get() { "on" } else { "off" },
+                                                )
+                                            }
+                                            aria-label="Find the words inside text files"
+                                            on:mousedown=|ev| ev.prevent_default()
+                                            on:click=move |_| {
+                                                let v = !inside.get_untracked();
+                                                inside.set(v);
+                                                store(INSIDE_KEY, if v { "1" } else { "0" });
+                                            }
+                                        >
+                                            {ico(Icon::FileText)}
+                                        </button>
+                                    </div>
+                                }
+                            })
+                    }}
                 </div>
                 <div class="palette-list" role="listbox">
                     {move || {
@@ -600,47 +658,87 @@ pub(super) fn Palette(
                                 "Nothing matches.".to_string()
                             } else {
                                 match found.get() {
-                                    _ if query.with(|q| q.trim_start()[1..].trim().is_empty()) => if inside.get() {
-                                        "Type words to find the text files on the computer that hold them all.".to_string()
-                                    } else {
-                                        "Type part of a file's name to find it on the computer.".to_string()
-                                    },
+                                    _ if query.with(|q| q.trim_start()[1..].trim().is_empty()) => {
+                                        if inside.get() {
+                                            "Type words to find the text files on the computer that hold them all."
+                                                .to_string()
+                                        } else {
+                                            "Type part of a file's name to find it on the computer."
+                                                .to_string()
+                                        }
+                                    }
                                     None => "Looking…".to_string(),
                                     Some(Err(e)) => e,
-                                    Some(Ok(_)) if inside.get() => "No text file has all those words. Check that Settings > Search reads text.".to_string(),
+                                    Some(Ok(_)) if inside.get() => {
+                                        "No text file has all those words. Check that Settings > Search reads text."
+                                            .to_string()
+                                    }
                                     Some(Ok(_)) => "Nothing fits that search.".to_string(),
                                 }
                             };
                             return view! { <p class="hint">{note}</p> }.into_any();
                         }
-                        list.into_iter().enumerate().map(|(row, c)| {
-                            let chosen = c.clone();
-                            view! {
-                                <button class="choice" role="option" class:on=move || at.get() == row aria-selected=move || (at.get() == row).to_string()
-                                    on:mousemove=move |_| if at.get_untracked() != row { at.set(row) }
-                                    on:click=move |_| run(chosen.clone())>
-                                    <span class="group">{c.group}</span>
-                                    <span class="label">{c.label}</span>
-                                    <span class="key">{move || ctx.key_label(c.key)}</span>
-                                </button>
-                            }
-                        }).collect_view().into_any()
+                        list.into_iter()
+                            .enumerate()
+                            .map(|(row, c)| {
+                                let chosen = c.clone();
+                                view! {
+                                    <button
+                                        class="choice"
+                                        role="option"
+                                        class:on=move || at.get() == row
+                                        aria-selected=move || (at.get() == row).to_string()
+                                        on:mousemove=move |_| {
+                                            if at.get_untracked() != row {
+                                                at.set(row)
+                                            }
+                                        }
+                                        on:click=move |_| run(chosen.clone())
+                                    >
+                                        <span class="group">{c.group}</span>
+                                        <span class="label">{c.label}</span>
+                                        <span class="key">{move || ctx.key_label(c.key)}</span>
+                                    </button>
+                                }
+                            })
+                            .collect_view()
+                            .into_any()
                     }}
-                    {move || (finding() && next.get().is_some()).then(|| view! {
-                        <button class="btn small palette-more" disabled=move || more_busy.get()
-                            title="Show the next files fsd found" aria-label="Show the next files fsd found"
-                            on:mousedown=|ev| ev.prevent_default() on:click=move |_| load_more()>
-                            {move || if more_busy.get() { "Looking…".to_string() } else { format!("Show {FIND_PAGE} more") }}
-                        </button>
-                    })}
+                    {move || {
+                        (finding() && next.get().is_some())
+                            .then(|| {
+                                view! {
+                                    <button
+                                        class="btn small palette-more"
+                                        disabled=move || more_busy.get()
+                                        title="Show the next files fsd found"
+                                        aria-label="Show the next files fsd found"
+                                        on:mousedown=|ev| ev.prevent_default()
+                                        on:click=move |_| load_more()
+                                    >
+                                        {move || {
+                                            if more_busy.get() {
+                                                "Looking…".to_string()
+                                            } else {
+                                                format!("Show {FIND_PAGE} more")
+                                            }
+                                        }}
+                                    </button>
+                                }
+                            })
+                    }}
                 </div>
-                <p class="hint">{move || if finding() && inside.get() {
-                    "↑ ↓ to choose · ↵ to open · Esc to close. Text files with every word typed, in any case (not PDFs or EPUBs)."
-                } else if finding() {
-                    "↑ ↓ to choose · ↵ to open · Esc to close. fsd's syntax: case: ww: regex: ext: size: dm: path:, | for or, ! for not."
-                } else {
-                    "↑ ↓ to choose · ↵ to run · Esc to close. > for actions only, : to find files."
-                }}</p>
+                <p class="hint">
+                    {move || {
+                        if finding() && inside.get() {
+                            "↑ ↓ to choose · ↵ to open · Esc to close. Text files with every word typed, in any case (not PDFs or EPUBs)."
+                        } else if finding() {
+                            "↑ ↓ to choose · ↵ to open · Esc to close. fsd's syntax: case: ww: regex: ext: size: dm: path:, | for or, ! for not."
+                        } else {
+                            "↑ ↓ to choose · ↵ to run · Esc to close. > for actions only, : to find files."
+                        }
+                    }}
+                </p>
             </div>
         </div>
     }

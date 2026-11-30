@@ -631,31 +631,110 @@ pub(super) fn Terminal(pane: Pane) -> impl IntoView {
         with_screen(p.id, |s| s.parser.screen().scrollback())
     };
     view! {
-        <div class="term" on:mousedown=move |e| e.stop_propagation() on:click=move |_| ctx.active.set(p.id)>
+        <div
+            class="term"
+            on:mousedown=move |e| e.stop_propagation()
+            on:click=move |_| ctx.active.set(p.id)
+        >
             <div class="term-head">
-                <span class="where">{move || match (p.term_id.get(), place()) {
-                    (Some(_), place) if !place.is_empty() => place,
-                    (Some(_), _) => "Terminal".to_string(),
-                    (None, _) => "Not running".to_string(),
-                }}</span>
-                {move || (scrolled() > 0).then(|| view! {
-                    <button class="btn small" on:click=move |_| { with_screen(p.id, |s| s.parser.screen_mut().set_scrollback(0)); p.term_tick.update(|t| *t += 1) }>"Back to the bottom"</button>
-                })}
-                <button class="btn icon-only small" title="cd here: type cd and the pane's folder into the shell" aria-label="cd here"
-                    disabled=move || p.term_id.get().is_none() on:click=cd_here>{ico(Icon::Folder)}</button>
-                <button class="btn icon-only small" title="Clear" aria-label="Clear the terminal" on:click=clear>{ico(Icon::Trash)}</button>
-                {move || match p.term_id.get() {
-                    Some(_) => view! { <button class="btn icon-only small" title="End the shell" aria-label="End the shell" on:click=move |_| ctx.end_shell(p)>{ico(Icon::Stop)}</button> }.into_any(),
-                    None => view! { <button class="btn small" title="Start a new shell in the pane's folder"
-                        on:click=move |_| { let (r, c) = size.get_untracked(); ctx.start_shell(p, r, c) }>"New shell"</button> }.into_any(),
+                <span class="where">
+                    {move || match (p.term_id.get(), place()) {
+                        (Some(_), place) if !place.is_empty() => place,
+                        (Some(_), _) => "Terminal".to_string(),
+                        (None, _) => "Not running".to_string(),
+                    }}
+                </span>
+                {move || {
+                    (scrolled() > 0)
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn small"
+                                    on:click=move |_| {
+                                        with_screen(
+                                            p.id,
+                                            |s| s.parser.screen_mut().set_scrollback(0),
+                                        );
+                                        p.term_tick.update(|t| *t += 1)
+                                    }
+                                >
+                                    "Back to the bottom"
+                                </button>
+                            }
+                        })
                 }}
-                <button class="btn icon-only small" title="Hide the terminal (the shell keeps running)" aria-label="Hide the terminal"
-                    on:click=move |_| p.term.set(false)>{ico(Icon::Close)}</button>
+                <button
+                    class="btn icon-only small"
+                    title="cd here: type cd and the pane's folder into the shell"
+                    aria-label="cd here"
+                    disabled=move || p.term_id.get().is_none()
+                    on:click=cd_here
+                >
+                    {ico(Icon::Folder)}
+                </button>
+                <button
+                    class="btn icon-only small"
+                    title="Clear"
+                    aria-label="Clear the terminal"
+                    on:click=clear
+                >
+                    {ico(Icon::Trash)}
+                </button>
+                {move || match p.term_id.get() {
+                    Some(_) => {
+                        view! {
+                            <button
+                                class="btn icon-only small"
+                                title="End the shell"
+                                aria-label="End the shell"
+                                on:click=move |_| ctx.end_shell(p)
+                            >
+                                {ico(Icon::Stop)}
+                            </button>
+                        }
+                            .into_any()
+                    }
+                    None => {
+                        view! {
+                            <button
+                                class="btn small"
+                                title="Start a new shell in the pane's folder"
+                                on:click=move |_| {
+                                    let (r, c) = size.get_untracked();
+                                    ctx.start_shell(p, r, c)
+                                }
+                            >
+                                "New shell"
+                            </button>
+                        }
+                            .into_any()
+                    }
+                }}
+                <button
+                    class="btn icon-only small"
+                    title="Hide the terminal (the shell keeps running)"
+                    aria-label="Hide the terminal"
+                    on:click=move |_| p.term.set(false)
+                >
+                    {ico(Icon::Close)}
+                </button>
             </div>
-            <div class="term-screen" node_ref=screen_el tabindex="0" role="textbox" aria-label="Terminal" aria-multiline="true"
-                on:keydown=keydown on:paste=paste on:wheel=wheel
-                on:focus=move |_| focused.set(true) on:blur=move |_| focused.set(false)></div>
-            <span class="term-measure" node_ref=measure_el aria-hidden="true">"MMMMMMMMMM"</span>
+            <div
+                class="term-screen"
+                node_ref=screen_el
+                tabindex="0"
+                role="textbox"
+                aria-label="Terminal"
+                aria-multiline="true"
+                on:keydown=keydown
+                on:paste=paste
+                on:wheel=wheel
+                on:focus=move |_| focused.set(true)
+                on:blur=move |_| focused.set(false)
+            ></div>
+            <span class="term-measure" node_ref=measure_el aria-hidden="true">
+                "MMMMMMMMMM"
+            </span>
         </div>
     }
 }

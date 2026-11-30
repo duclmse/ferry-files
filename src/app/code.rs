@@ -48,41 +48,76 @@ pub(super) fn CodeView(pane: Pane) -> impl IntoView {
     view! {
         <div class="code-view">
             <div class="code-row">
-            <div class="code-tree" role="tree" aria-label="Files" on:contextmenu=move |ev| ctx.show_tree_menu(p, &ev, None)
-                class:drop=move || ctx.drop_at.get().is_some_and(|k| k == format!("{}:", p.id) || k == format!("{}:{}", p.id, p.cwd.get()))
-                on:dragover=over on:drop=drop
-                style=move || match p.tree_w.get() { w if w > 0.0 => format!("width: {w}px"), _ => String::new() }>
-                <div class="code-tree-head" title=move || p.cwd.get()>{root}</div>
-                <div class="code-tree-scroll">
-                    {move || tree_order(ctx.visible(p.all.get())).into_iter().map(|e| view! { <CodeNode pane=p entry=e depth=0/> }).collect_view()}
+                <div
+                    class="code-tree"
+                    role="tree"
+                    aria-label="Files"
+                    on:contextmenu=move |ev| ctx.show_tree_menu(p, &ev, None)
+                    class:drop=move || {
+                        ctx.drop_at
+                            .get()
+                            .is_some_and(|k| {
+                                k == format!("{}:", p.id)
+                                    || k == format!("{}:{}", p.id, p.cwd.get())
+                            })
+                    }
+                    on:dragover=over
+                    on:drop=drop
+                    style=move || match p.tree_w.get() {
+                        w if w > 0.0 => format!("width: {w}px"),
+                        _ => String::new(),
+                    }
+                >
+                    <div class="code-tree-head" title=move || p.cwd.get()>
+                        {root}
+                    </div>
+                    <div class="code-tree-scroll">
+                        {move || {
+                            tree_order(ctx.visible(p.all.get()))
+                                .into_iter()
+                                .map(|e| view! { <CodeNode pane=p entry=e depth=0 /> })
+                                .collect_view()
+                        }}
+                    </div>
+                </div>
+                <Grip
+                    size=p.tree_w
+                    key=format!("ferry-files.tree-w.{}", p.id)
+                    min=TREE_MIN
+                    target=Target::Prev
+                    room=300.0
+                />
+                <div class="code-main">
+                    <DocTabs pane=p />
+                    {move || match (peek.get(), shown.get()) {
+                        (Some((src, e)), _) => {
+                            view! {
+                                <div class="code-peek">
+                                    <Preview pane=p entry=e src />
+                                </div>
+                                <div class="statusbar">
+                                    <span class="spacer"></span>
+                                    <ViewSeg pane=p />
+                                </div>
+                            }
+                                .into_any()
+                        }
+                        (None, Some(_)) => view! { <TextEditor file=p.slot() /> }.into_any(),
+                        (None, None) => {
+                            view! {
+                                <div class="code-empty">"Open a text file from the tree."</div>
+                                <div class="statusbar">
+                                    <span class="spacer"></span>
+                                    <ViewSeg pane=p />
+                                </div>
+                            }
+                                .into_any()
+                        }
+                    }}
                 </div>
             </div>
-            <Grip size=p.tree_w key=format!("ferry-files.tree-w.{}", p.id) min=TREE_MIN target=Target::Prev room=300.0/>
-            <div class="code-main">
-                <DocTabs pane=p/>
-                {move || match (peek.get(), shown.get()) {
-                    (Some((src, e)), _) => view! {
-                        <div class="code-peek"><Preview pane=p entry=e src/></div>
-                        <div class="statusbar">
-                            <span class="spacer"></span>
-                            <ViewSeg pane=p/>
-                        </div>
-                    }
-                    .into_any(),
-                    (None, Some(_)) => view! { <TextEditor file=p.slot()/> }.into_any(),
-                    (None, None) => view! {
-                        <div class="code-empty">"Open a text file from the tree."</div>
-                        <div class="statusbar">
-                            <span class="spacer"></span>
-                            <ViewSeg pane=p/>
-                        </div>
-                    }
-                    .into_any(),
-                }}
-            </div>
-            </div>
             // The terminal, above the status bar.
-            {move || p.term.get().then(|| view! { <Terminal pane=p/> })}
+            {move || p.term.get().then(|| view! { <Terminal pane=p /> })}
         </div>
     }
 }
@@ -122,7 +157,7 @@ fn CodeNode(pane: Pane, entry: Entry, depth: usize) -> impl IntoView {
     };
     let key = format!("{}:{}", p.id, into);
     let (over, drop) = drop_events(ctx, p, Some(into));
-    let rename_box = move || view! { <NameEdit pane=p entry=row_entry.get_value()/> };
+    let rename_box = move || view! { <NameEdit pane=p entry=row_entry.get_value() /> };
     if entry.dir {
         let open = Memo::new(move |_| path.with_value(|x| p.tree_open.with(|o| o.contains(x))));
         // What's in it: None until listed. A listing that fails shows nothing under it.
@@ -151,19 +186,56 @@ fn CodeNode(pane: Pane, entry: Entry, depth: usize) -> impl IntoView {
         };
         let leaf = move || kids.with(|k| k.as_ref().is_some_and(Vec::is_empty));
         view! {
-            <div class="tree-row" style=style role="treeitem" data-path=path.get_value() aria-expanded=move || open.get().to_string() on:contextmenu=menu
+            <div
+                class="tree-row"
+                style=style
+                role="treeitem"
+                data-path=path.get_value()
+                aria-expanded=move || open.get().to_string()
+                on:contextmenu=menu
                 class:drop=move || ctx.drop_at.get().as_deref() == Some(key.as_str())
-                draggable=move || (!editing.get()).to_string() on:dragstart=drag on:dragend=drag_end(ctx) on:dragover=over on:drop=drop>
-                <button class="twisty" class:none=leaf tabindex="-1" aria-hidden="true" on:click=toggle>{chev(open.into())}</button>
-                {move || if editing.get() {
-                    rename_box().into_any()
-                } else {
-                    view! { <button class="item dir" title=title.clone() on:click=toggle>{name.clone()}</button> }.into_any()
+                draggable=move || (!editing.get()).to_string()
+                on:dragstart=drag
+                on:dragend=drag_end(ctx)
+                on:dragover=over
+                on:drop=drop
+            >
+                <button
+                    class="twisty"
+                    class:none=leaf
+                    tabindex="-1"
+                    aria-hidden="true"
+                    on:click=toggle
+                >
+                    {chev(open.into())}
+                </button>
+                {move || {
+                    if editing.get() {
+                        rename_box().into_any()
+                    } else {
+                        view! {
+                            <button class="item dir" title=title.clone() on:click=toggle>
+                                {name.clone()}
+                            </button>
+                        }
+                            .into_any()
+                    }
                 }}
             </div>
-            {move || open.get().then(|| kids.get().map(|k| k.into_iter().map(|e| {
-                view! { <CodeNode pane=p entry=e depth=depth + 1/> }.into_any()
-            }).collect_view()))}
+            {move || {
+                open.get()
+                    .then(|| {
+                        kids.get()
+                            .map(|k| {
+                                k.into_iter()
+                                    .map(|e| {
+                                        view! { <CodeNode pane=p entry=e depth=depth + 1 /> }
+                                            .into_any()
+                                    })
+                                    .collect_view()
+                            })
+                    })
+            }}
         }
         .into_any()
     } else {
@@ -204,19 +276,55 @@ fn CodeNode(pane: Pane, entry: Entry, depth: usize) -> impl IntoView {
         let text = kind(&entry) == Kind::Text;
         let e = row_entry;
         view! {
-            <div class="tree-row file" style=style role="treeitem" data-path=path.get_value() aria-selected=move || active.get().to_string() on:contextmenu=menu
-                draggable=move || (!editing.get()).to_string() on:dragstart=drag on:dragend=drag_end(ctx) on:dragover=over on:drop=drop>
+            <div
+                class="tree-row file"
+                style=style
+                role="treeitem"
+                data-path=path.get_value()
+                aria-selected=move || active.get().to_string()
+                on:contextmenu=menu
+                draggable=move || (!editing.get()).to_string()
+                on:dragstart=drag
+                on:dragend=drag_end(ctx)
+                on:dragover=over
+                on:drop=drop
+            >
                 <span class="twisty none"></span>
-                {move || if editing.get() {
-                    rename_box().into_any()
-                } else {
-                    view! {
-                        <button class="item" class:active=active class:off=!text node_ref=row
-                            title=if text { title.clone() } else { format!("{title}\nNot a text file: shown in the preview tab; double-click to open it") }
-                            on:click=move |_| if text { ctx.open_doc(p, path.get_value()) } else { ctx.peek_doc(p, e.get_value()) }
-                            on:dblclick=move |_| if !text { ctx.open(p, e.get_value()) }>{name.clone()}</button>
+                {move || {
+                    if editing.get() {
+                        rename_box().into_any()
+                    } else {
+                        view! {
+                            <button
+                                class="item"
+                                class:active=active
+                                class:off=!text
+                                node_ref=row
+                                title=if text {
+                                    title.clone()
+                                } else {
+                                    format!(
+                                        "{title}\nNot a text file: shown in the preview tab; double-click to open it",
+                                    )
+                                }
+                                on:click=move |_| {
+                                    if text {
+                                        ctx.open_doc(p, path.get_value())
+                                    } else {
+                                        ctx.peek_doc(p, e.get_value())
+                                    }
+                                }
+                                on:dblclick=move |_| {
+                                    if !text {
+                                        ctx.open(p, e.get_value())
+                                    }
+                                }
+                            >
+                                {name.clone()}
+                            </button>
+                        }
+                            .into_any()
                     }
-                    .into_any()
                 }}
             </div>
         }
@@ -231,49 +339,123 @@ fn DocTabs(pane: Pane) -> impl IntoView {
     let p = pane;
     let n = move || p.docs.with(Vec::len);
     view! {
-        <div class="doc-tabs" role="tablist" hidden=move || n() == 0 && p.doc_peek.with(Option::is_none)>
-            {move || (0..n()).map(|i| {
-                let shown = move || p.doc_at.get() == i && !p.peek_on.get();
-                let path = move || p.docs.with(|ds| ds.get(i).map(|d| d.path().to_string()).unwrap_or_default());
-                // The shown tab's text is in the editor; the others' in their entries.
-                let dirty = move || if shown() && p.doc.with(Option::is_some) { p.slot().dirty() } else { p.docs.with(|ds| ds.get(i).is_some_and(Doc::dirty)) };
-                let label = move || format!("Close {}", base(&path()));
-                // Its folder's name, when another tab's file has the same name.
-                let where_ = move || {
-                    let path = path();
-                    let name = base(&path);
-                    let clash = p.docs.with(|ds| ds.iter().filter(|d| base(d.path()) == name).count() > 1);
-                    clash.then(|| base(&parent(&path)))
-                };
-                view! {
-                    <div class="doc-tab" class:shown=shown class:dirty=dirty role="tab" aria-selected=move || shown().to_string() title=path
-                        on:click=move |_| ctx.show_doc(p, i)
-                        // A middle click closes it.
-                        on:mousedown=middle_down on:mouseup=move |ev| if ev.button() == 1 { ev.prevent_default(); ctx.close_doc(p, i, false) }>
-                        <span class="name">{move || base(&path())}</span>
-                        <span class="where">{where_}</span>
-                        <button class="close" title=move || if dirty() { "Unsaved changes. Close…".to_string() } else { ctx.with_key("Close", "close_tab") } aria-label=label
-                            on:click=move |ev| { ev.stop_propagation(); ctx.close_doc(p, i, false) }>
-                            <span class="dot" aria-hidden="true"></span>{ico(Icon::Close)}
-                        </button>
-                    </div>
-                }
-            }).collect_view()}
+        <div
+            class="doc-tabs"
+            role="tablist"
+            hidden=move || n() == 0 && p.doc_peek.with(Option::is_none)
+        >
+            {move || {
+                (0..n())
+                    .map(|i| {
+                        let shown = move || p.doc_at.get() == i && !p.peek_on.get();
+                        let path = move || {
+                            p.docs
+                                .with(|ds| {
+                                    ds.get(i).map(|d| d.path().to_string()).unwrap_or_default()
+                                })
+                        };
+                        let dirty = move || {
+                            if shown() && p.doc.with(Option::is_some) {
+                                p.slot().dirty()
+                            } else {
+                                p.docs.with(|ds| ds.get(i).is_some_and(Doc::dirty))
+                            }
+                        };
+                        let label = move || format!("Close {}", base(&path()));
+                        let where_ = move || {
+                            let path = path();
+                            let name = base(&path);
+                            let clash = p
+                                .docs
+                                .with(|ds| {
+                                    ds.iter().filter(|d| base(d.path()) == name).count() > 1
+                                });
+                            clash.then(|| base(&parent(&path)))
+                        };
+                        // The shown tab's text is in the editor; the others' in their entries.
+                        // Its folder's name, when another tab's file has the same name.
+                        view! {
+                            <div
+                                class="doc-tab"
+                                class:shown=shown
+                                class:dirty=dirty
+                                role="tab"
+                                aria-selected=move || shown().to_string()
+                                title=path
+                                on:click=move |_| ctx.show_doc(p, i)
+                                // A middle click closes it.
+                                on:mousedown=middle_down
+                                on:mouseup=move |ev| {
+                                    if ev.button() == 1 {
+                                        ev.prevent_default();
+                                        ctx.close_doc(p, i, false)
+                                    }
+                                }
+                            >
+                                <span class="name">{move || base(&path())}</span>
+                                <span class="where">{where_}</span>
+                                <button
+                                    class="close"
+                                    title=move || {
+                                        if dirty() {
+                                            "Unsaved changes. Close…".to_string()
+                                        } else {
+                                            ctx.with_key("Close", "close_tab")
+                                        }
+                                    }
+                                    aria-label=label
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.close_doc(p, i, false)
+                                    }
+                                >
+                                    <span class="dot" aria-hidden="true"></span>
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
+                        }
+                    })
+                    .collect_view()
+            }}
             // The preview tab, for a file that isn't text: its name in italics.
             // Double-clicked, it's kept open in a tab of its own.
-            {move || p.doc_peek.get().map(|e| view! {
-                <div class="doc-tab peek" class:shown=move || p.peek_on.get() role="tab" aria-selected=move || p.peek_on.get().to_string()
-                    title=format!("{}\nDouble-click to keep it open", e.path)
-                    on:click=move |_| p.peek_on.set(true)
-                    on:dblclick=move |_| ctx.keep_peek(p)
-                    on:mousedown=middle_down on:mouseup=move |ev| if ev.button() == 1 { ev.prevent_default(); ctx.close_peek(p) }>
-                    <span class="name">{e.name.clone()}</span>
-                    <button class="close" title="Close" aria-label=format!("Close {}", e.name)
-                        on:click=move |ev| { ev.stop_propagation(); ctx.close_peek(p) }>
-                        {ico(Icon::Close)}
-                    </button>
-                </div>
-            })}
+            {move || {
+                p.doc_peek
+                    .get()
+                    .map(|e| {
+                        view! {
+                            <div
+                                class="doc-tab peek"
+                                class:shown=move || p.peek_on.get()
+                                role="tab"
+                                aria-selected=move || p.peek_on.get().to_string()
+                                title=format!("{}\nDouble-click to keep it open", e.path)
+                                on:click=move |_| p.peek_on.set(true)
+                                on:dblclick=move |_| ctx.keep_peek(p)
+                                on:mousedown=middle_down
+                                on:mouseup=move |ev| {
+                                    if ev.button() == 1 {
+                                        ev.prevent_default();
+                                        ctx.close_peek(p)
+                                    }
+                                }
+                            >
+                                <span class="name">{e.name.clone()}</span>
+                                <button
+                                    class="close"
+                                    title="Close"
+                                    aria-label=format!("Close {}", e.name)
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.close_peek(p)
+                                    }
+                                >
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
+                        }
+                    })
+            }}
         </div>
     }
 }

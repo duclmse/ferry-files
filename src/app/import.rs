@@ -82,31 +82,87 @@ pub(super) fn ImportPhotos(
         <div class="overlay" on:click=move |_| close()>
             <div class="dialog import" on:click=|e| e.stop_propagation()>
                 <h2>"Import photos"</h2>
-                <p class="hint">{move || from.with_value(|(s, d)| format!("Photos and videos in {d} on {} and its folders, by date taken. Ones imported before (same name and size) are left out.", ctx.place(*s)))}</p>
-                <label class="row">"Into"
-                    <select on:change=move |e| target.set(event_target_value(&e).parse().unwrap_or(0))>
-                        {targets.get_value().into_iter().enumerate().map(|(i, (s, d))| view! {
-                            <option value=i.to_string() selected=move || target.get() == i>{format!("{d} on {}", ctx.place(s))}</option>
-                        }).collect_view()}
+                <p class="hint">
+                    {move || {
+                        from.with_value(|(s, d)| {
+                            format!(
+                                "Photos and videos in {d} on {} and its folders, by date taken. Ones imported before (same name and size) are left out.",
+                                ctx.place(*s),
+                            )
+                        })
+                    }}
+                </p>
+                <label class="row">
+                    "Into"
+                    <select on:change=move |e| {
+                        target.set(event_target_value(&e).parse().unwrap_or(0))
+                    }>
+                        {targets
+                            .get_value()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (s, d))| {
+                                view! {
+                                    <option value=i.to_string() selected=move || target.get() == i>
+                                        {format!("{d} on {}", ctx.place(s))}
+                                    </option>
+                                }
+                            })
+                            .collect_view()}
                     </select>
                 </label>
-                <label class="row">"Folders"
-                    <select on:change=move |e| pattern.set(event_target_value(&e))>
-                        {PATTERNS.iter().map(|(v, l)| view! { <option value=*v selected=move || pattern.with(|p| p == v)>{*l}</option> }).collect_view()}
+                <label class="row">
+                    "Folders"
+                    <select on:change=move |e| {
+                        pattern.set(event_target_value(&e))
+                    }>
+                        {PATTERNS
+                            .iter()
+                            .map(|(v, l)| {
+                                view! {
+                                    <option value=*v selected=move || pattern.with(|p| p == v)>
+                                        {*l}
+                                    </option>
+                                }
+                            })
+                            .collect_view()}
                     </select>
                 </label>
                 <p class="hint">{example}</p>
                 <label class="row">
-                    <input type="checkbox" prop:checked=move || moving.get() on:change=move |e| moving.set(event_target_checked(&e))/>
-                    {if phone { "Remove them from the phone once imported" } else { "Remove the originals once imported" }}
+                    <input
+                        type="checkbox"
+                        prop:checked=move || moving.get()
+                        on:change=move |e| moving.set(event_target_checked(&e))
+                    />
+                    {if phone {
+                        "Remove them from the phone once imported"
+                    } else {
+                        "Remove the originals once imported"
+                    }}
                 </label>
-                {move || moving.get().then(|| view! {
-                    <p class="hint">{format!("The originals are backed up on {} first. Ones found imported before are kept.", crate::os::the_computer())}</p>
-                })}
+                {move || {
+                    moving
+                        .get()
+                        .then(|| {
+                            view! {
+                                <p class="hint">
+                                    {format!(
+                                        "The originals are backed up on {} first. Ones found imported before are kept.",
+                                        crate::os::the_computer(),
+                                    )}
+                                </p>
+                            }
+                        })
+                }}
                 <div class="actions">
                     <span class="grow"></span>
-                    <button class="btn" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn primary" on:click=move |_| start()>{move || if moving.get() { "Import and remove" } else { "Import" }}</button>
+                    <button class="btn" on:click=move |_| close()>
+                        "Cancel"
+                    </button>
+                    <button class="btn primary" on:click=move |_| start()>
+                        {move || if moving.get() { "Import and remove" } else { "Import" }}
+                    </button>
                 </div>
             </div>
         </div>

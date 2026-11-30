@@ -108,39 +108,84 @@ pub(super) fn ZipList(
                     if let [one] = tops.as_slice() {
                         if one.dir {
                             let x = one.path.clone();
-                            open.update_untracked(|o| { o.insert(x); });
+                            open.update_untracked(|o| {
+                                o.insert(x);
+                            });
                         }
                     }
                     view! {
-                        <span class="sub">{format!("{} {} · {} packed, {} unpacked", l.total, if l.total == 1 { "item" } else { "items" }, human_size(packed), human_size(unpacked))}</span>
+                        <span class="sub">
+                            {format!(
+                                "{} {} · {} packed, {} unpacked",
+                                l.total,
+                                if l.total == 1 { "item" } else { "items" },
+                                human_size(packed),
+                                human_size(unpacked),
+                            )}
+                        </span>
                         <div class="zip-list" hidden=move || columns.get()>
                             <table>
                                 <tbody>
-                                    {rows.into_iter().map(|r| {
-                                        let path = StoredValue::new(r.path.clone());
-                                        let hidden = move || path.with_value(|x| open.with(|o| !zip_parents(x).all(|d| o.contains(d))));
-                                        let is_open = Signal::derive(move || path.with_value(|x| open.with(|o| o.contains(x))));
-                                        let toggle = move |_| {
-                                            let x = path.get_value();
-                                            open.update(|o| if !o.remove(&x) { o.insert(x); });
-                                        };
-                                        view! {
-                                            <tr class:dir=r.dir hidden=hidden on:click=move |ev| if r.dir { toggle(ev) }
-                                                aria-expanded=r.dir.then(|| move || is_open.get().to_string())>
-                                                <td class="n" style=format!("--depth: {}", r.depth) title=r.path.clone()>
-                                                    <span class="twisty">{r.dir.then(|| chev(is_open))}</span>
-                                                    {r.name.clone()}
-                                                </td>
-                                                <td class="s">{human_size(r.size)}</td>
-                                            </tr>
-                                        }
-                                    }).collect_view()}
+                                    {rows
+                                        .into_iter()
+                                        .map(|r| {
+                                            let path = StoredValue::new(r.path.clone());
+                                            let hidden = move || {
+                                                path.with_value(|x| {
+                                                    open.with(|o| !zip_parents(x).all(|d| o.contains(d)))
+                                                })
+                                            };
+                                            let is_open = Signal::derive(move || {
+                                                path.with_value(|x| open.with(|o| o.contains(x)))
+                                            });
+                                            let toggle = move |_| {
+                                                let x = path.get_value();
+                                                open.update(|o| {
+                                                    if !o.remove(&x) {
+                                                        o.insert(x);
+                                                    }
+                                                });
+                                            };
+                                            view! {
+                                                <tr
+                                                    class:dir=r.dir
+                                                    hidden=hidden
+                                                    on:click=move |ev| {
+                                                        if r.dir {
+                                                            toggle(ev)
+                                                        }
+                                                    }
+                                                    aria-expanded=r
+                                                        .dir
+                                                        .then(|| move || is_open.get().to_string())
+                                                >
+                                                    <td
+                                                        class="n"
+                                                        style=format!("--depth: {}", r.depth)
+                                                        title=r.path.clone()
+                                                    >
+                                                        <span class="twisty">{r.dir.then(|| chev(is_open))}</span>
+                                                        {r.name.clone()}
+                                                    </td>
+                                                    <td class="s">{human_size(r.size)}</td>
+                                                </tr>
+                                            }
+                                        })
+                                        .collect_view()}
                                 </tbody>
                             </table>
                         </div>
-                        {(shown < l.total).then(|| view! { <span class="more">{format!("Only the first {shown} are listed.")}</span> })}
+                        {(shown < l.total)
+                            .then(|| {
+                                view! {
+                                    <span class="more">
+                                        {format!("Only the first {shown} are listed.")}
+                                    </span>
+                                }
+                            })}
                         {(l.total == 0).then(|| view! { <span class="hint">"Empty"</span> })}
-                    }.into_any()
+                    }
+                        .into_any()
                 }
             }}
         </div>
@@ -208,20 +253,20 @@ pub(super) fn Zipped(
                 .into_any();
         }
         match (forced.get(), media(&e)) {
-            (Some(PeekAs::Text), _) => view! { <TextPeek src entry=e inner/> }.into_any(),
-            (Some(PeekAs::Hex), _) => view! { <HexPeek src entry=e inner/> }.into_any(),
-            (Some(PeekAs::Image), _) => view! { <FullImage pane=p src entry=e info turn=pic_turn url step/> }.into_any(),
-            (Some(PeekAs::Video), _) => view! { <Player pane=p entry=e url video=true info turn=video_turn alone=true step/> }.into_any(),
+            (Some(PeekAs::Text), _) => view! { <TextPeek src entry=e inner /> }.into_any(),
+            (Some(PeekAs::Hex), _) => view! { <HexPeek src entry=e inner /> }.into_any(),
+            (Some(PeekAs::Image), _) => view! { <FullImage pane=p src entry=e info turn=pic_turn url step /> }.into_any(),
+            (Some(PeekAs::Video), _) => view! { <Player pane=p entry=e url video=true info turn=video_turn alone=true step /> }.into_any(),
             // A ZIP in a ZIP isn't listed.
             (Some(PeekAs::Zip), _) => view! { <span class="hint">"Not shown from inside a ZIP."</span> }.into_any(),
-            (None, Some(Media::Image)) => view! { <FullImage pane=p src entry=e info turn=pic_turn url step/> }.into_any(),
-            (None, Some(Media::Video)) => view! { <Player pane=p entry=e url video=true info turn=video_turn alone=true step/> }.into_any(),
-            (None, Some(Media::Audio)) => view! { <Player pane=p entry=e url video=false info turn=video_turn alone=true step/> }.into_any(),
-            _ if has_ext(&e, PDF_EXTS) => view! { <PdfView pane=p src entry=e url inner/> }.into_any(),
-            _ if has_ext(&e, &["epub"]) => view! { <ZippedCover url=cover/> }.into_any(),
-            _ if is_text(&e) => view! { <TextPeek src entry=e inner/> }.into_any(),
+            (None, Some(Media::Image)) => view! { <FullImage pane=p src entry=e info turn=pic_turn url step /> }.into_any(),
+            (None, Some(Media::Video)) => view! { <Player pane=p entry=e url video=true info turn=video_turn alone=true step /> }.into_any(),
+            (None, Some(Media::Audio)) => view! { <Player pane=p entry=e url video=false info turn=video_turn alone=true step /> }.into_any(),
+            _ if has_ext(&e, PDF_EXTS) => view! { <PdfView pane=p src entry=e url inner /> }.into_any(),
+            _ if has_ext(&e, &["epub"]) => view! { <ZippedCover url=cover /> }.into_any(),
+            _ if is_text(&e) => view! { <TextPeek src entry=e inner /> }.into_any(),
             // A type the preview doesn't know: "Open as…" under it.
-            _ => view! { <OpenAs pick=move |h| forced.set(Some(h))/> }.into_any(),
+            _ => view! { <OpenAs pick=move |h| forced.set(Some(h)) /> }.into_any(),
         }
     };
     let text = Memo::new(move |_| {
@@ -259,17 +304,26 @@ pub(super) fn Zipped(
         <div class="meta">
             <div class="info">
                 <span class="head">
-                    <b class="name" title=format!("{}/{name}", zip.path)>{short.clone()}</b>
+                    <b class="name" title=format!("{}/{name}", zip.path)>
+                        {short.clone()}
+                    </b>
                     <span class="measures">{move || measures.get()}</span>
                 </span>
-                <span class="sub" title=move || facts.get()>{move || facts.get()}</span>
+                <span class="sub" title=move || facts.get()>
+                    {move || facts.get()}
+                </span>
             </div>
             {move || text.get().then(text_tools)}
-            {move || (known.get() && forced.get().is_none()).then(|| peek_as_buttons(None, false, move |how| forced.set(how)))}
+            {move || {
+                (known.get() && forced.get().is_none())
+                    .then(|| peek_as_buttons(None, false, move |how| forced.set(how)))
+            }}
         </div>
         <div class="view">{body}</div>
         // Shown another way: "Open as…" under it.
-        {move || forced.get().map(|now| peek_as_buttons(Some(now), false, move |how| forced.set(how)))}
+        {move || {
+            forced.get().map(|now| peek_as_buttons(Some(now), false, move |how| forced.set(how)))
+        }}
     }
 }
 

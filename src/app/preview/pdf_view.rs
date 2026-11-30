@@ -875,153 +875,269 @@ pub(super) fn PdfView(
         };
         view! {
             <div class="pdf-leaf" style=place>
-                {move || shown.get().then(|| {
-                    Effect::new(move |_| {
-                        found.track();
-                        ask_marks(page);
-                    });
-                    // Its own signal, so another page's text coming in doesn't lay this one's
-                    // again (and lose what's selected in it).
-                    let runs = RwSignal::new(texts.with_value(|t| t.get(&page).cloned()));
-                    if runs.with_untracked(Option::is_none) {
-                        let mut args = args();
-                        args["page"] = json!(page);
-                        spawn_local(async move {
-                            let r = std::sync::Arc::new(call::<PdfLayer>("pdf_text", args).await.unwrap_or_default());
-                            let _ = texts.try_update_value(|t| t.insert(page, r.clone()));
-                            let _ = runs.try_set(Some(r));
-                        });
-                    }
-                    let rough = NodeRef::<html::Canvas>::new();
-                    let sharp = NodeRef::<html::Canvas>::new();
-                    // Where the sharp drawing is on the page (fractions: left, top, width, height).
-                    let sharp_at = RwSignal::new([0.0f64, 0.0, 1.0, 1.0]);
-                    // The sharp drawing shown or coming: its pixels across the page, and the part
-                    // of the page it covers (pixels: x0, y0, x1, y1).
-                    let have = StoredValue::new(None::<(u32, [f64; 4])>);
-                    // Which drawing of each kind was asked for last, so one that comes in late is
-                    // let go.
-                    let asked = StoredValue::new((0u32, 0u32));
-                    Effect::new(move |_| {
-                        let Some(c) = rough.get() else { return };
-                        let [pw, ph] = sizes.with(|s| s.as_ref().and_then(|s| s.as_ref()).and_then(|s| s.get(i).copied()).unwrap_or([1.0, 1.0]));
-                        let across = if turns.get() % 2 == 1 { super::pdf::ROUGH_PX * pw.max(1.0) / ph.max(1.0) } else { super::pdf::ROUGH_PX };
-                        let Some(n) = asked.try_update_value(|a| { a.0 += 1; a.0 }) else { return };
-                        drawer.ask(super::pdf::Draw {
-                            url: picture_url(page, across.round() as u32, None),
-                            page,
-                            sharp: false,
-                            done: Box::new(move |got| {
-                                if asked.try_get_value().map(|a| a.0) != Some(n) {
+                {move || {
+                    shown
+                        .get()
+                        .then(|| {
+                            Effect::new(move |_| {
+                                found.track();
+                                ask_marks(page);
+                            });
+                            let runs = RwSignal::new(texts.with_value(|t| t.get(&page).cloned()));
+                            if runs.with_untracked(Option::is_none) {
+                                let mut args = args();
+                                args["page"] = json!(page);
+                                spawn_local(async move {
+                                    let r = std::sync::Arc::new(
+                                        call::<PdfLayer>("pdf_text", args).await.unwrap_or_default(),
+                                    );
+                                    let _ = texts.try_update_value(|t| t.insert(page, r.clone()));
+                                    let _ = runs.try_set(Some(r));
+                                });
+                            }
+                            let rough = NodeRef::<html::Canvas>::new();
+                            let sharp = NodeRef::<html::Canvas>::new();
+                            let sharp_at = RwSignal::new([0.0f64, 0.0, 1.0, 1.0]);
+                            let have = StoredValue::new(None::<(u32, [f64; 4])>);
+                            let asked = StoredValue::new((0u32, 0u32));
+                            Effect::new(move |_| {
+                                let Some(c) = rough.get() else { return };
+                                let [pw, ph] = sizes
+                                    .with(|s| {
+                                        s.as_ref()
+                                            .and_then(|s| s.as_ref())
+                                            .and_then(|s| s.get(i).copied())
+                                            .unwrap_or([1.0, 1.0])
+                                    });
+                                let across = if turns.get() % 2 == 1 {
+                                    super::pdf::ROUGH_PX * pw.max(1.0) / ph.max(1.0)
+                                } else {
+                                    super::pdf::ROUGH_PX
+                                };
+                                let Some(n) = asked
+                                    .try_update_value(|a| {
+                                        a.0 += 1;
+                                        a.0
+                                    }) else { return };
+                                drawer
+                                    .ask(super::pdf::Draw {
+                                        url: picture_url(page, across.round() as u32, None),
+                                        page,
+                                        sharp: false,
+                                        done: Box::new(move |got| {
+                                            if asked.try_get_value().map(|a| a.0) != Some(n) {
+                                                return;
+                                            }
+                                            if let Err(e) = got
+                                                .and_then(|img| super::pdf::put_pixels(&c, &img))
+                                            {
+                                                web_sys::console::warn_2(
+                                                    &format!("Page {page} not drawn:").into(),
+                                                    &e,
+                                                );
+                                            }
+                                        }),
+                                    });
+                            });
+                            Effect::new(move |_| {
+                                settled.track();
+                                let Some(c) = sharp.get() else { return };
+                                let Some(s) = stage.get_untracked() else { return };
+                                let (cw, leaf) = layout
+                                    .with_untracked(|(cw, at, _)| (*cw, at.get(i).copied()));
+                                let Some((ly, lh)) = leaf else { return };
+                                let (top, ch) = (s.scroll_top() as f64, s.client_height() as f64);
+                                let (left, sw) = (s.scroll_left() as f64, s.client_width() as f64);
+                                let lx = ((sw - (cw + 2.0 * PDF_PAD)) / 2.0).max(0.0) + PDF_PAD;
+                                let view = |m: f64| [
+                                    (left - m * sw - lx).max(0.0),
+                                    (top - m * ch - ly).max(0.0),
+                                    (left + (1.0 + m) * sw - lx).min(cw),
+                                    (top + (1.0 + m) * ch - ly).min(lh),
+                                ];
+                                let keep_to = view(1.0);
+                                if keep_to[2] <= keep_to[0] || keep_to[3] <= keep_to[1] {
+                                    drawer.forget(page, true);
+                                    let _ = asked.try_update_value(|a| a.1 += 1);
+                                    if have.try_get_value().flatten().is_some() {
+                                        have.set_value(None);
+                                        super::pdf::clear(&c);
+                                    }
                                     return;
                                 }
-                                if let Err(e) = got.and_then(|img| super::pdf::put_pixels(&c, &img)) {
-                                    web_sys::console::warn_2(&format!("Page {page} not drawn:").into(), &e);
-                                }
-                            }),
-                        });
-                    });
-                    Effect::new(move |_| {
-                        settled.track();
-                        let Some(c) = sharp.get() else { return };
-                        let Some(s) = stage.get_untracked() else { return };
-                        let (cw, leaf) = layout.with_untracked(|(cw, at, _)| (*cw, at.get(i).copied()));
-                        let Some((ly, lh)) = leaf else { return };
-                        let (top, ch) = (s.scroll_top() as f64, s.client_height() as f64);
-                        let (left, sw) = (s.scroll_left() as f64, s.client_width() as f64);
-                        let lx = ((sw - (cw + 2.0 * PDF_PAD)) / 2.0).max(0.0) + PDF_PAD;
-                        // What of the leaf is in view, and a little more, so a small scroll shows
-                        // no edge.
-                        let view = |m: f64| [
-                            (left - m * sw - lx).max(0.0), (top - m * ch - ly).max(0.0),
-                            (left + (1.0 + m) * sw - lx).min(cw), (top + (1.0 + m) * ch - ly).min(lh),
-                        ];
-                        // A sharp drawing is let go only a screen out of view, so one scrolled
-                        // just past and back isn't blurred and drawn again; and pages about to
-                        // come into view are drawn sharp already.
-                        let keep_to = view(1.0);
-                        if keep_to[2] <= keep_to[0] || keep_to[3] <= keep_to[1] {
-                            drawer.forget(page, true);
-                            let _ = asked.try_update_value(|a| a.1 += 1);
-                            if have.try_get_value().flatten().is_some() {
-                                have.set_value(None);
-                                super::pdf::clear(&c);
-                            }
-                            return;
-                        }
-                        let seen = view(0.25);
-                        if seen[2] <= seen[0] || seen[3] <= seen[1] {
-                            drawer.forget(page, true);
-                            return;
-                        }
-                        let t = turns.get_untracked();
-                        let (iw, ih) = if t % 2 == 1 { (lh, cw) } else { (cw, lh) };
-                        let px = {
-                            let r = res.get_untracked();
-                            if r <= 0.0 { return }
-                            let [pw, ph] = sizes.with_untracked(|s| s.as_ref().and_then(|s| s.as_ref()).and_then(|s| s.get(i).copied()).unwrap_or([1.0, 1.0]));
-                            (if t % 2 == 1 { r * pw.max(1.0) / ph.max(1.0) } else { r }).round().max(16.0)
-                        };
-                        let k = px / iw.max(1.0);
-                        let dpr = window().device_pixel_ratio().max(1.0);
-                        // Drawn whole unless that's much more than a screenful of pixels.
-                        let whole = px * ih * k <= 3.0 * sw * ch * dpr * dpr;
-                        let to_px = |b: [f64; 4]| {
-                            let [x0, y0, x1, y1] = super::pdf::leaf_to_sheet(t, cw, lh, b);
-                            [(x0 * k).floor(), (y0 * k).floor(), (x1 * k).ceil().min(px), (y1 * k).ceil().min((ih * k).round())]
-                        };
-                        let need = if whole { [0.0, 0.0, px, (ih * k).round()] } else { to_px(seen) };
-                        if let Some((hp, hb)) = have.try_get_value().flatten() {
-                            if hp == px as u32 && hb[0] <= need[0] && hb[1] <= need[1] && hb[2] >= need[2] && hb[3] >= need[3] {
-                                return;
-                            }
-                        }
-                        let get = if whole { need } else { to_px(view(0.5)) };
-                        have.set_value(Some((px as u32, get)));
-                        let tile = (!whole).then(|| [get[0] as u32, get[1] as u32, (get[2] - get[0]) as u32, (get[3] - get[1]) as u32]);
-                        let (fw, fh) = (px, (ih * k).round().max(1.0));
-                        let place = [get[0] / fw, get[1] / fh, (get[2] - get[0]) / fw, (get[3] - get[1]) / fh];
-                        let Some(n) = asked.try_update_value(|a| { a.1 += 1; a.1 }) else { return };
-                        drawer.ask(super::pdf::Draw {
-                            url: picture_url(page, px as u32, tile),
-                            page,
-                            sharp: true,
-                            done: Box::new(move |got| {
-                                if asked.try_get_value().map(|a| a.1) != Some(n) {
+                                let seen = view(0.25);
+                                if seen[2] <= seen[0] || seen[3] <= seen[1] {
+                                    drawer.forget(page, true);
                                     return;
                                 }
-                                match got.and_then(|img| super::pdf::put_pixels(&c, &img)) {
-                                    Ok(()) => {
-                                        let _ = sharp_at.try_set(place);
+                                let t = turns.get_untracked();
+                                let (iw, ih) = if t % 2 == 1 { (lh, cw) } else { (cw, lh) };
+                                let px = {
+                                    let r = res.get_untracked();
+                                    if r <= 0.0 {
+                                        return;
                                     }
-                                    Err(e) => {
-                                        let _ = have.try_set_value(None);
-                                        web_sys::console::warn_2(&format!("Page {page} not drawn sharp:").into(), &e);
+                                    let [pw, ph] = sizes
+                                        .with_untracked(|s| {
+                                            s.as_ref()
+                                                .and_then(|s| s.as_ref())
+                                                .and_then(|s| s.get(i).copied())
+                                                .unwrap_or([1.0, 1.0])
+                                        });
+                                    (if t % 2 == 1 { r * pw.max(1.0) / ph.max(1.0) } else { r })
+                                        .round()
+                                        .max(16.0)
+                                };
+                                let k = px / iw.max(1.0);
+                                let dpr = window().device_pixel_ratio().max(1.0);
+                                let whole = px * ih * k <= 3.0 * sw * ch * dpr * dpr;
+                                let to_px = |b: [f64; 4]| {
+                                    let [x0, y0, x1, y1] = super::pdf::leaf_to_sheet(t, cw, lh, b);
+                                    [
+                                        (x0 * k).floor(),
+                                        (y0 * k).floor(),
+                                        (x1 * k).ceil().min(px),
+                                        (y1 * k).ceil().min((ih * k).round()),
+                                    ]
+                                };
+                                let need = if whole {
+                                    [0.0, 0.0, px, (ih * k).round()]
+                                } else {
+                                    to_px(seen)
+                                };
+                                if let Some((hp, hb)) = have.try_get_value().flatten() {
+                                    if hp == px as u32 && hb[0] <= need[0] && hb[1] <= need[1]
+                                        && hb[2] >= need[2] && hb[3] >= need[3]
+                                    {
+                                        return;
                                     }
                                 }
-                            }),
-                        });
-                    });
-                    on_cleanup(move || drawer.forget(page, false));
-                    let sharp_style = move || {
-                        let [x, y, w, h] = sharp_at.get();
-                        format!("left: {}%; top: {}%; width: {}%; height: {}%", x * 100.0, y * 100.0, w * 100.0, h * 100.0)
-                    };
-                    view! {
-                        <div class="pdf-sheet" style=sheet>
-                            <canvas class="rough" node_ref=rough aria-hidden="true"></canvas>
-                            <canvas class="sharp" node_ref=sharp style=sharp_style aria-hidden="true"></canvas>
-                            {move || marks.with(|m| m.get(&page).cloned()).map(|ms| {
-                                ms.into_iter().enumerate().flat_map(|(k, boxes)| boxes.into_iter().map(move |b| (k, b))).map(|(k, b)| {
-                                    let at = format!("left: {}%; top: {}%; width: {}%; height: {}%", b[0] * 100.0, b[1] * 100.0, b[2] * 100.0, b[3] * 100.0);
-                                    let here = move || current.with(|c| c.as_ref().is_some_and(|(pg, kk)| *pg == page.to_string() && *kk == k));
-                                    view! { <span class="pdf-mark" class:here=here style=at></span> }
-                                }).collect_view()
-                            })}
-                            {move || runs.get().map(|r| view! { {pdf_text_layer(&r.runs, aspect())} {pdf_link_layer(&r.links, go)} })}
-                        </div>
-                    }
-                })}
+                                let get = if whole { need } else { to_px(view(0.5)) };
+                                have.set_value(Some((px as u32, get)));
+                                let tile = (!whole)
+                                    .then(|| [
+                                        get[0] as u32,
+                                        get[1] as u32,
+                                        (get[2] - get[0]) as u32,
+                                        (get[3] - get[1]) as u32,
+                                    ]);
+                                let (fw, fh) = (px, (ih * k).round().max(1.0));
+                                let place = [
+                                    get[0] / fw,
+                                    get[1] / fh,
+                                    (get[2] - get[0]) / fw,
+                                    (get[3] - get[1]) / fh,
+                                ];
+                                let Some(n) = asked
+                                    .try_update_value(|a| {
+                                        a.1 += 1;
+                                        a.1
+                                    }) else { return };
+                                drawer
+                                    .ask(super::pdf::Draw {
+                                        url: picture_url(page, px as u32, tile),
+                                        page,
+                                        sharp: true,
+                                        done: Box::new(move |got| {
+                                            if asked.try_get_value().map(|a| a.1) != Some(n) {
+                                                return;
+                                            }
+                                            match got.and_then(|img| super::pdf::put_pixels(&c, &img)) {
+                                                Ok(()) => {
+                                                    let _ = sharp_at.try_set(place);
+                                                }
+                                                Err(e) => {
+                                                    let _ = have.try_set_value(None);
+                                                    web_sys::console::warn_2(
+                                                        &format!("Page {page} not drawn sharp:").into(),
+                                                        &e,
+                                                    );
+                                                }
+                                            }
+                                        }),
+                                    });
+                            });
+                            on_cleanup(move || drawer.forget(page, false));
+                            let sharp_style = move || {
+                                let [x, y, w, h] = sharp_at.get();
+                                format!(
+                                    "left: {}%; top: {}%; width: {}%; height: {}%",
+                                    x * 100.0,
+                                    y * 100.0,
+                                    w * 100.0,
+                                    h * 100.0,
+                                )
+                            };
+                            // Its own signal, so another page's text coming in doesn't lay this one's
+                            // again (and lose what's selected in it).
+                            // Where the sharp drawing is on the page (fractions: left, top, width, height).
+                            // The sharp drawing shown or coming: its pixels across the page, and the part
+                            // of the page it covers (pixels: x0, y0, x1, y1).
+                            // Which drawing of each kind was asked for last, so one that comes in late is
+                            // let go.
+                            // What of the leaf is in view, and a little more, so a small scroll shows
+                            // no edge.
+                            // A sharp drawing is let go only a screen out of view, so one scrolled
+                            // just past and back isn't blurred and drawn again; and pages about to
+                            // come into view are drawn sharp already.
+                            // Drawn whole unless that's much more than a screenful of pixels.
+                            view! {
+                                <div class="pdf-sheet" style=sheet>
+                                    <canvas
+                                        class="rough"
+                                        node_ref=rough
+                                        aria-hidden="true"
+                                    ></canvas>
+                                    <canvas
+                                        class="sharp"
+                                        node_ref=sharp
+                                        style=sharp_style
+                                        aria-hidden="true"
+                                    ></canvas>
+                                    {move || {
+                                        marks
+                                            .with(|m| m.get(&page).cloned())
+                                            .map(|ms| {
+                                                ms.into_iter()
+                                                    .enumerate()
+                                                    .flat_map(|(k, boxes)| {
+                                                        boxes.into_iter().map(move |b| (k, b))
+                                                    })
+                                                    .map(|(k, b)| {
+                                                        let at = format!(
+                                                            "left: {}%; top: {}%; width: {}%; height: {}%",
+                                                            b[0] * 100.0,
+                                                            b[1] * 100.0,
+                                                            b[2] * 100.0,
+                                                            b[3] * 100.0,
+                                                        );
+                                                        let here = move || {
+                                                            current
+                                                                .with(|c| {
+                                                                    c.as_ref()
+                                                                        .is_some_and(|(pg, kk)| *pg == page.to_string() && *kk == k)
+                                                                })
+                                                        };
+                                                        view! {
+                                                            <span class="pdf-mark" class:here=here style=at></span>
+                                                        }
+                                                    })
+                                                    .collect_view()
+                                            })
+                                    }}
+                                    {move || {
+                                        runs.get()
+                                            .map(|r| {
+                                                view! {
+                                                    {pdf_text_layer(&r.runs, aspect())}
+                                                    {pdf_link_layer(&r.links, go)}
+                                                }
+                                            })
+                                    }}
+                                </div>
+                            }
+                        })
+                }}
             </div>
         }
     };
@@ -1083,121 +1199,356 @@ pub(super) fn PdfView(
             }
         }
     };
-    let stage_body = move || {
-        match sizes.get().map(|s| s.map(|s| s.len())) {
+    let stage_body = move || match sizes.get().map(|s| s.map(|s| s.len())) {
         None => view! { <span class="hint pdf-wait">"Loading…"</span> }.into_any(),
         Some(Some(n)) => view! {
-            <div class="pdf-col" style=move || layout.with(|(cw, _, total)| format!("width: {}px; height: {total}px", cw + 2.0 * PDF_PAD))>
+            <div
+                class="pdf-col"
+                style=move || {
+                    layout
+                        .with(|(cw, _, total)| {
+                            format!("width: {}px; height: {total}px", cw + 2.0 * PDF_PAD)
+                        })
+                }
+            >
                 {(0..n).map(page_view).collect_view()}
             </div>
         }
         .into_any(),
         Some(None) => view! {
             <div class="pdf-box" style=move || placed().0>
-                <iframe class="pdf" node_ref=frame src=format!("{}#{PDF_PLAIN}", page_url.get_value()) title="PDF" style=move || placed().1></iframe>
+                <iframe
+                    class="pdf"
+                    node_ref=frame
+                    src=format!("{}#{PDF_PLAIN}", page_url.get_value())
+                    title="PDF"
+                    style=move || placed().1
+                ></iframe>
             </div>
         }
         .into_any(),
-    }
     };
     view! {
         <div class="viewer-bar pdf-bar pdf-reader" node_ref=bar>
             // Rendered only with PDFium: `hidden` loses to `.btn-group`'s display.
-            {move || drawn().then(|| view! {
-                <span class="btn-group" role="group">
-                    <button class="btn" class:active=move || show.get() && !search_tab.get() && !info_tab.get() title="Outline" aria-label="Outline"
-                        on:click=move |_| show_outline()>{ico(Icon::Contents)}</button>
-                    <button class="btn" class:active=move || show.get() && search_tab.get() title=crate::os::keys("Find in the PDF (⌘F)") aria-label="Find in the PDF"
-                        aria-pressed=move || (show.get() && search_tab.get()).to_string()
-                        on:click=move |_| if show.get_untracked() && search_tab.get_untracked() { show.set(false) } else { open_find() }>{ico(Icon::Search)}</button>
-                </span>
-            })}
+            {move || {
+                drawn()
+                    .then(|| {
+                        view! {
+                            <span class="btn-group" role="group">
+                                <button
+                                    class="btn"
+                                    class:active=move || {
+                                        show.get() && !search_tab.get() && !info_tab.get()
+                                    }
+                                    title="Outline"
+                                    aria-label="Outline"
+                                    on:click=move |_| show_outline()
+                                >
+                                    {ico(Icon::Contents)}
+                                </button>
+                                <button
+                                    class="btn"
+                                    class:active=move || show.get() && search_tab.get()
+                                    title=crate::os::keys("Find in the PDF (⌘F)")
+                                    aria-label="Find in the PDF"
+                                    aria-pressed=move || {
+                                        (show.get() && search_tab.get()).to_string()
+                                    }
+                                    on:click=move |_| {
+                                        if show.get_untracked() && search_tab.get_untracked() {
+                                            show.set(false)
+                                        } else {
+                                            open_find()
+                                        }
+                                    }
+                                >
+                                    {ico(Icon::Search)}
+                                </button>
+                            </span>
+                        }
+                    })
+            }}
             <span class="btn-group pdf-zoom" role="group" node_ref=zoom_menu>
-                <button class="btn" title="Zoom out" aria-label="Zoom out" on:click=move |_| set_zoom(zoom.get_untracked() / 1.25)>{ico(Icon::ZoomOut)}</button>
-                <button class="btn zoom" class:active=fits_open aria-haspopup="menu" aria-expanded=move || fits_open.get().to_string()
-                    title=move || if drawn() { crate::os::keys("Fit the width (⌘1). Right-click for the other fits.").to_string() } else { "Fit the width".to_string() }
-                    on:click=move |_| { fits_open.set(false); if !pick_fit(Fit::Width) { set_zoom(1.0) } }
-                    on:contextmenu=move |e: web_sys::MouseEvent| if drawn() { e.prevent_default(); fits_open.update(|o| *o = !*o); }>
-                    {move || format!("{:.0}%", zoom.get() * 100.0)}</button>
-                <button class="btn" title="Zoom in" aria-label="Zoom in" on:click=move |_| set_zoom(zoom.get_untracked() * 1.25)>{ico(Icon::ZoomIn)}</button>
-                {move || fits_open.get().then(|| {
-                    let item = move |f: Fit, what: &'static str, key: &'static str| view! {
-                        <button role="menuitemradio" aria-checked=move || (fit.get() == f).to_string()
-                            on:click=move |_| { fits_open.set(false); pick_fit(f); }>
-                            <span class="tick" class:on=move || fit.get() == f>{ico(Icon::Check)}</span>
-                            <span class="what">{what}</span>
-                            <span class="key">{crate::os::keys(key)}</span>
-                        </button>
-                    };
-                    view! {
-                        <span class="zoom-menu" role="menu">
-                            {item(Fit::Width, "Fit the width", "⌘1")}
-                            {item(Fit::Page, "Fit the page", "⌘2")}
-                            {item(Fit::Actual, "Actual size", "⌘0")}
-                        </span>
+                <button
+                    class="btn"
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                    on:click=move |_| set_zoom(zoom.get_untracked() / 1.25)
+                >
+                    {ico(Icon::ZoomOut)}
+                </button>
+                <button
+                    class="btn zoom"
+                    class:active=fits_open
+                    aria-haspopup="menu"
+                    aria-expanded=move || fits_open.get().to_string()
+                    title=move || {
+                        if drawn() {
+                            crate::os::keys("Fit the width (⌘1). Right-click for the other fits.")
+                                .to_string()
+                        } else {
+                            "Fit the width".to_string()
+                        }
                     }
-                })}
+                    on:click=move |_| {
+                        fits_open.set(false);
+                        if !pick_fit(Fit::Width) {
+                            set_zoom(1.0)
+                        }
+                    }
+                    on:contextmenu=move |e: web_sys::MouseEvent| {
+                        if drawn() {
+                            e.prevent_default();
+                            fits_open.update(|o| *o = !*o);
+                        }
+                    }
+                >
+                    {move || format!("{:.0}%", zoom.get() * 100.0)}
+                </button>
+                <button
+                    class="btn"
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                    on:click=move |_| set_zoom(zoom.get_untracked() * 1.25)
+                >
+                    {ico(Icon::ZoomIn)}
+                </button>
+                {move || {
+                    fits_open
+                        .get()
+                        .then(|| {
+                            let item = move |f: Fit, what: &'static str, key: &'static str| {
+                                view! {
+                                    <button
+                                        role="menuitemradio"
+                                        aria-checked=move || (fit.get() == f).to_string()
+                                        on:click=move |_| {
+                                            fits_open.set(false);
+                                            pick_fit(f);
+                                        }
+                                    >
+                                        <span class="tick" class:on=move || fit.get() == f>
+                                            {ico(Icon::Check)}
+                                        </span>
+                                        <span class="what">{what}</span>
+                                        <span class="key">{crate::os::keys(key)}</span>
+                                    </button>
+                                }
+                            };
+                            view! {
+                                <span class="zoom-menu" role="menu">
+                                    {item(Fit::Width, "Fit the width", "⌘1")}
+                                    {item(Fit::Page, "Fit the page", "⌘2")}
+                                    {item(Fit::Actual, "Actual size", "⌘0")}
+                                </span>
+                            }
+                        })
+                }}
             </span>
-            {move || unread.get().map(|e| view! { <span class="hint pdf-unread" title=e.clone()>{format!("No outline or search: {e}")}</span> })}
+            {move || {
+                unread
+                    .get()
+                    .map(|e| {
+                        view! {
+                            <span class="hint pdf-unread" title=e.clone()>
+                                {format!("No outline or search: {e}")}
+                            </span>
+                        }
+                    })
+            }}
             <span class="pdf-fill"></span>
-            <input class="pdf-page" node_ref=page_input type="text" inputmode="numeric" placeholder="Page" aria-label="Go to page"
-                prop:value=move || typed.get() on:input=move |ev| typed.set(event_target_value(&ev)) on:keydown=on_key/>
+            <input
+                class="pdf-page"
+                node_ref=page_input
+                type="text"
+                inputmode="numeric"
+                placeholder="Page"
+                aria-label="Go to page"
+                prop:value=move || typed.get()
+                on:input=move |ev| typed.set(event_target_value(&ev))
+                on:keydown=on_key
+            />
             {move || pages().map(|n| view! { <span class="pdf-pages">{format!("of {n}")}</span> })}
             <span class="btn-group" role="group">
-                <button class="btn" title="Previous page" aria-label="Previous page" disabled=move || drawn() && here.get() == 0
-                    on:click=move |_| go(page_now().saturating_sub(1))>{ico(Icon::Prev)}</button>
-                <button class="btn" title="Next page" aria-label="Next page" disabled=move || drawn() && pages().is_some_and(|n| here.get() + 1 >= n)
-                    on:click=move |_| go(page_now() + 1)>{ico(Icon::Next)}</button>
+                <button
+                    class="btn"
+                    title="Previous page"
+                    aria-label="Previous page"
+                    disabled=move || drawn() && here.get() == 0
+                    on:click=move |_| go(page_now().saturating_sub(1))
+                >
+                    {ico(Icon::Prev)}
+                </button>
+                <button
+                    class="btn"
+                    title="Next page"
+                    aria-label="Next page"
+                    disabled=move || drawn() && pages().is_some_and(|n| here.get() + 1 >= n)
+                    on:click=move |_| go(page_now() + 1)
+                >
+                    {ico(Icon::Next)}
+                </button>
             </span>
-            {move || drawn().then(|| {
-                let on = night();
-                let flip = {
-                    let on = on.clone();
-                    move |_| {
-                        let v = !on.get_untracked();
-                        on.set(v);
-                        crate::app::store(NIGHT_KEY, if v { "1" } else { "0" });
-                    }
-                };
-                let (a, b) = (on.clone(), on);
-                view! {
-                    <button class="btn" class:active=move || a.get() aria-pressed=move || b.get().to_string()
-                        title="Night: light pages on dark" aria-label="Night: light pages on dark" on:click=flip>{ico(Icon::Night)}</button>
-                }
-            })}
+            {move || {
+                drawn()
+                    .then(|| {
+                        let on = night();
+                        let flip = {
+                            let on = on.clone();
+                            move |_| {
+                                let v = !on.get_untracked();
+                                on.set(v);
+                                crate::app::store(NIGHT_KEY, if v { "1" } else { "0" });
+                            }
+                        };
+                        let (a, b) = (on.clone(), on);
+                        view! {
+                            <button
+                                class="btn"
+                                class:active=move || a.get()
+                                aria-pressed=move || b.get().to_string()
+                                title="Night: light pages on dark"
+                                aria-label="Night: light pages on dark"
+                                on:click=flip
+                            >
+                                {ico(Icon::Night)}
+                            </button>
+                        }
+                    })
+            }}
             <span class="btn-group" role="group">
-                <button class="btn" title="Turn left" aria-label="Turn left" on:click=move |_| turn(3)>{ico(Icon::TurnLeft)}</button>
-                <button class="btn" title="Turn right" aria-label="Turn right" on:click=move |_| turn(1)>{ico(Icon::TurnRight)}</button>
+                <button
+                    class="btn"
+                    title="Turn left"
+                    aria-label="Turn left"
+                    on:click=move |_| turn(3)
+                >
+                    {ico(Icon::TurnLeft)}
+                </button>
+                <button
+                    class="btn"
+                    title="Turn right"
+                    aria-label="Turn right"
+                    on:click=move |_| turn(1)
+                >
+                    {ico(Icon::TurnRight)}
+                </button>
             </span>
         </div>
         <div class="pdf-body">
-            {move || (show.get() && drawn()).then(|| view! {
-                <nav class="pdf-outline epub-outline" aria-label="Outline and search"
-                    style=move || match side_w.get() { w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"), _ => String::new() }>
-                    <div class="outline-tabs many" role="tablist">
-                        {tab_pick(vec![
-                            ("Outline", Signal::derive(move || !search_tab.get() && !info_tab.get()), Callback::new(move |_| close_find())),
-                            ("Search", search_tab.into(), Callback::new(move |_| open_find())),
-                            ("Info", info_tab.into(), Callback::new(move |_| show_info())),
-                        ])}
-                        <button role="tab" class:on=move || !search_tab.get() && !info_tab.get() aria-selected=move || (!search_tab.get() && !info_tab.get()).to_string()
-                            title="Outline" on:click=move |_| close_find()>{ico(Icon::Contents)}"Outline"</button>
-                        <button role="tab" class:on=search_tab aria-selected=move || search_tab.get().to_string()
-                            title=crate::os::keys("Search the PDF (⌘F)") on:click=move |_| open_find()>{ico(Icon::Search)}"Search"</button>
-                        <button role="tab" class:on=info_tab aria-selected=move || info_tab.get().to_string()
-                            title="About the PDF" on:click=move |_| show_info()>{ico(Icon::Info)}"Info"</button>
-                    </div>
-                    {move || if info_tab.get() {
-                        info_list(info).into_any()
-                    } else if search_tab.get() {
-                        super::reading::find_bar(super::reading::PDF_WORDS, fq, found, searching, find_focus, search, pick, current, close_find).into_any()
-                    } else {
-                        heading_list().into_any()
-                    }}
-                </nav>
-                <Grip size=side_w key=SIDE_W_KEY.to_string() min=140.0 max=640.0 room=200.0 target=Target::Prev class="grip pdf-grip"/>
-            })}
-            <div class="pdf-stage" class:drawn=drawn class:night={let n = night(); move || n.get()} node_ref=stage on:scroll=on_scroll>{stage_body}</div>
+            {move || {
+                (show.get() && drawn())
+                    .then(|| {
+                        view! {
+                            <nav
+                                class="pdf-outline epub-outline"
+                                aria-label="Outline and search"
+                                style=move || match side_w.get() {
+                                    w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"),
+                                    _ => String::new(),
+                                }
+                            >
+                                <div class="outline-tabs many" role="tablist">
+                                    {tab_pick(
+                                        vec![
+                                            (
+                                                "Outline",
+                                                Signal::derive(move || {
+                                                    !search_tab.get() && !info_tab.get()
+                                                }),
+                                                Callback::new(move |_| close_find()),
+                                            ),
+                                            (
+                                                "Search",
+                                                search_tab.into(),
+                                                Callback::new(move |_| open_find()),
+                                            ),
+                                            (
+                                                "Info",
+                                                info_tab.into(),
+                                                Callback::new(move |_| show_info()),
+                                            ),
+                                        ],
+                                    )}
+                                    <button
+                                        role="tab"
+                                        class:on=move || !search_tab.get() && !info_tab.get()
+                                        aria-selected=move || {
+                                            (!search_tab.get() && !info_tab.get()).to_string()
+                                        }
+                                        title="Outline"
+                                        on:click=move |_| close_find()
+                                    >
+                                        {ico(Icon::Contents)}
+                                        "Outline"
+                                    </button>
+                                    <button
+                                        role="tab"
+                                        class:on=search_tab
+                                        aria-selected=move || search_tab.get().to_string()
+                                        title=crate::os::keys("Search the PDF (⌘F)")
+                                        on:click=move |_| open_find()
+                                    >
+                                        {ico(Icon::Search)}
+                                        "Search"
+                                    </button>
+                                    <button
+                                        role="tab"
+                                        class:on=info_tab
+                                        aria-selected=move || info_tab.get().to_string()
+                                        title="About the PDF"
+                                        on:click=move |_| show_info()
+                                    >
+                                        {ico(Icon::Info)}
+                                        "Info"
+                                    </button>
+                                </div>
+                                {move || {
+                                    if info_tab.get() {
+                                        info_list(info).into_any()
+                                    } else if search_tab.get() {
+                                        super::reading::find_bar(
+                                                super::reading::PDF_WORDS,
+                                                fq,
+                                                found,
+                                                searching,
+                                                find_focus,
+                                                search,
+                                                pick,
+                                                current,
+                                                close_find,
+                                            )
+                                            .into_any()
+                                    } else {
+                                        heading_list().into_any()
+                                    }
+                                }}
+                            </nav>
+                            <Grip
+                                size=side_w
+                                key=SIDE_W_KEY.to_string()
+                                min=140.0
+                                max=640.0
+                                room=200.0
+                                target=Target::Prev
+                                class="grip pdf-grip"
+                            />
+                        }
+                    })
+            }}
+            <div
+                class="pdf-stage"
+                class:drawn=drawn
+                class:night={
+                    let n = night();
+                    move || n.get()
+                }
+                node_ref=stage
+                on:scroll=on_scroll
+            >
+                {stage_body}
+            </div>
         </div>
     }
 }

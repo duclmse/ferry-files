@@ -92,38 +92,75 @@ pub(super) fn Crumbs(pane: Pane) -> impl IntoView {
             ro.disconnect();
         }
     });
+    // The title: on the computer, fsd's search syntax searches its index.
     view! {
-        <div class="crumbs" node_ref=el title=move || {
-            // On the computer, fsd's search syntax searches its index.
-            let what = if p.src.get() == Src::Mac { "a path or a search (*.pdf, ext:pdf)" } else { "a path" };
-            match ctx.key_label("type_path") { k if k.is_empty() => format!("Click here to type {what}"), k => format!("Click here or press {k} to type {what}") }
-        } on:click=edit>
-            {move || if p.editing_path.get() {
-                view! { <PathEdit pane=p/> }.into_any()
-            } else {
-                let cwd = p.cwd.get();
-                let mut paths = Vec::new();
-                let mut acc = String::new();
-                for part in cwd.split('/').filter(|s| !s.is_empty()) {
-                    acc = format!("{acc}/{part}");
-                    paths.push((part.to_string(), acc.clone()));
+        <div
+            class="crumbs"
+            node_ref=el
+            title=move || {
+                let what = if p.src.get() == Src::Mac {
+                    "a path or a search (*.pdf, ext:pdf)"
+                } else {
+                    "a path"
+                };
+                match ctx.key_label("type_path") {
+                    k if k.is_empty() => format!("Click here to type {what}"),
+                    k => format!("Click here or press {k} to type {what}"),
                 }
-                let last = paths.len().saturating_sub(1);
-                let all = StoredValue::new(paths.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>());
-                let folded = move || all.with_value(|a| a[..fold.get().min(a.len())].to_vec());
-                view! {
-                    <button on:click=move |_| ctx.navigate(p, "/".into())>"/"</button>
-                    <span class="part more" class:folded=move || fold.get() == 0>
-                        <button class="more" title=move || folded().last().cloned().unwrap_or_default()
-                            on:click=move |ev| ctx.show_folders_menu(p, &ev, folded())>"…"</button>
-                    </span>
-                    {paths.into_iter().enumerate().map(|(i, (name, path))| view! {
-                        <span class="part dir" class:last=i == last class:folded=move || i < fold.get()>
-                            {(i > 0).then(|| view! { <span class="sep">"/"</span> })}
-                            <button title=path.clone() on:click=move |_| ctx.navigate(p, path.clone())>{name}</button>
+            }
+            on:click=edit
+        >
+            {move || {
+                if p.editing_path.get() {
+                    view! { <PathEdit pane=p /> }.into_any()
+                } else {
+                    let cwd = p.cwd.get();
+                    let mut paths = Vec::new();
+                    let mut acc = String::new();
+                    for part in cwd.split('/').filter(|s| !s.is_empty()) {
+                        acc = format!("{acc}/{part}");
+                        paths.push((part.to_string(), acc.clone()));
+                    }
+                    let last = paths.len().saturating_sub(1);
+                    let all = StoredValue::new(
+                        paths.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>(),
+                    );
+                    let folded = move || all.with_value(|a| a[..fold.get().min(a.len())].to_vec());
+                    view! {
+                        <button on:click=move |_| ctx.navigate(p, "/".into())>"/"</button>
+                        <span class="part more" class:folded=move || fold.get() == 0>
+                            <button
+                                class="more"
+                                title=move || folded().last().cloned().unwrap_or_default()
+                                on:click=move |ev| ctx.show_folders_menu(p, &ev, folded())
+                            >
+                                "…"
+                            </button>
                         </span>
-                    }).collect_view()}
-                }.into_any()
+                        {paths
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (name, path))| {
+                                view! {
+                                    <span
+                                        class="part dir"
+                                        class:last=i == last
+                                        class:folded=move || i < fold.get()
+                                    >
+                                        {(i > 0).then(|| view! { <span class="sep">"/"</span> })}
+                                        <button
+                                            title=path.clone()
+                                            on:click=move |_| ctx.navigate(p, path.clone())
+                                        >
+                                            {name}
+                                        </button>
+                                    </span>
+                                }
+                            })
+                            .collect_view()}
+                    }
+                        .into_any()
+                }
             }}
         </div>
     }
@@ -174,13 +211,26 @@ fn PathEdit(pane: Pane) -> impl IntoView {
         }
     };
     view! {
-        <input class="path" node_ref=input value=p.cwd.get_untracked() spellcheck="false" autocomplete="off"
+        <input
+            class="path"
+            node_ref=input
+            value=p.cwd.get_untracked()
+            spellcheck="false"
+            autocomplete="off"
             on:keydown=move |ev| match ev.key().as_str() {
-                "Enter" => { ev.prevent_default(); go() }
-                "Escape" => { ev.prevent_default(); ev.stop_propagation(); p.editing_path.set(false) }
+                "Enter" => {
+                    ev.prevent_default();
+                    go()
+                }
+                "Escape" => {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    p.editing_path.set(false)
+                }
                 _ => {}
             }
-            on:blur=move |_| p.editing_path.set(false)/>
+            on:blur=move |_| p.editing_path.set(false)
+        />
     }
 }
 
@@ -197,33 +247,106 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
     view! {
         {move || match p.notice.get() {
             Notice::None => ().into_any(),
-            Notice::Error(m) => view! {
-                <div class="notice error" on:mouseover=move |_| auto.hover() on:mouseleave=move |_| auto.leave()><span class="text">{m}</span>
-                    <button class="btn icon-only" title="Dismiss" aria-label="Dismiss" on:click=dismiss>{ico(Icon::Close)}</button></div>
-            }.into_any(),
-            Notice::Ok(m) => view! {
-                <div class="notice ok"><span class="text">{m}</span>
-                    <button class="btn icon-only" title="Dismiss" aria-label="Dismiss" on:click=dismiss>{ico(Icon::Close)}</button></div>
-            }.into_any(),
+            Notice::Error(m) => {
+                view! {
+                    <div
+                        class="notice error"
+                        on:mouseover=move |_| auto.hover()
+                        on:mouseleave=move |_| auto.leave()
+                    >
+                        <span class="text">{m}</span>
+                        <button
+                            class="btn icon-only"
+                            title="Dismiss"
+                            aria-label="Dismiss"
+                            on:click=dismiss
+                        >
+                            {ico(Icon::Close)}
+                        </button>
+                    </div>
+                }
+                    .into_any()
+            }
+            Notice::Ok(m) => {
+                view! {
+                    <div class="notice ok">
+                        <span class="text">{m}</span>
+                        <button
+                            class="btn icon-only"
+                            title="Dismiss"
+                            aria-label="Dismiss"
+                            on:click=dismiss
+                        >
+                            {ico(Icon::Close)}
+                        </button>
+                    </div>
+                }
+                    .into_any()
+            }
             Notice::ConfirmDelete(src, items, forever) => {
                 let place = ctx.place(src);
                 let trash = crate::os::trash();
                 let label = match (items.as_slice(), forever) {
-                    // A sidebar folder on the computer: to the Trash, asked first.
-                    ([e], false) if src == Src::Mac => format!("Move the folder {} and everything in it to the {trash}?", e.name),
-                    ([e], true) if e.dir => format!("Permanently delete the folder {} and everything in it? It skips the {trash}, keeps no backup and can't be undone.", e.name),
-                    ([e], true) => format!("Permanently delete {}? It skips the {trash}, keeps no backup and can't be undone.", e.name),
-                    (_, true) => format!("Permanently delete {} items, folders with everything in them? They skip the {trash}, keep no backup and can't be undone.", items.len()),
-                    ([e], false) if e.dir => format!("Delete the folder {} from {place}? Only an empty folder can be deleted.", e.name),
-                    ([e], false) => format!("Delete {} from {place}? A backup is kept on {}.", e.name, crate::os::the_computer()),
-                    _ => format!("Delete {} items from {place}? Files are backed up on {}; folders are deleted only when empty.", items.len(), crate::os::the_computer()),
+                    ([e], false) if src == Src::Mac => {
+                        format!("Move the folder {} and everything in it to the {trash}?", e.name)
+                    }
+                    ([e], true) if e.dir => {
+                        format!(
+                            "Permanently delete the folder {} and everything in it? It skips the {trash}, keeps no backup and can't be undone.",
+                            e.name,
+                        )
+                    }
+                    ([e], true) => {
+                        format!(
+                            "Permanently delete {}? It skips the {trash}, keeps no backup and can't be undone.",
+                            e.name,
+                        )
+                    }
+                    (_, true) => {
+                        format!(
+                            "Permanently delete {} items, folders with everything in them? They skip the {trash}, keep no backup and can't be undone.",
+                            items.len(),
+                        )
+                    }
+                    ([e], false) if e.dir => {
+                        format!(
+                            "Delete the folder {} from {place}? Only an empty folder can be deleted.",
+                            e.name,
+                        )
+                    }
+                    ([e], false) => {
+                        format!(
+                            "Delete {} from {place}? A backup is kept on {}.",
+                            e.name,
+                            crate::os::the_computer(),
+                        )
+                    }
+                    _ => {
+                        format!(
+                            "Delete {} items from {place}? Files are backed up on {}; folders are deleted only when empty.",
+                            items.len(),
+                            crate::os::the_computer(),
+                        )
+                    }
                 };
                 let button = if forever { "Delete permanently" } else { "Delete" };
+                // A sidebar folder on the computer: to the Trash, asked first.
                 view! {
-                    <div class="notice"><span class="text">{label}</span>
-                        <button class="btn danger solid" on:click=move |_| ctx.delete_on(p, src, items.clone(), forever)>{ico(Icon::Trash)}{button}</button>
-                        <button class="btn" on:click=dismiss>"Cancel"</button></div>
-                }.into_any()
+                    <div class="notice">
+                        <span class="text">{label}</span>
+                        <button
+                            class="btn danger solid"
+                            on:click=move |_| ctx.delete_on(p, src, items.clone(), forever)
+                        >
+                            {ico(Icon::Trash)}
+                            {button}
+                        </button>
+                        <button class="btn" on:click=dismiss>
+                            "Cancel"
+                        </button>
+                    </div>
+                }
+                    .into_any()
             }
             Notice::Sync { report: r, from, to, mode } => {
                 let list = |what: &str, v: &[String]| -> String {
@@ -238,9 +361,12 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
                 let typed = RwSignal::new(String::new());
                 let r = StoredValue::new(r);
                 let (f, t) = (StoredValue::new(from), StoredValue::new(to));
-                let removing = move || mode.with(|m| m == "mirror") && r.with_value(|r| !r.extra.is_empty());
-                // Many removals need the word typed, so a mirror isn't run by a stray click.
-                let must_type = move || removing() && r.with_value(|r| r.extra.len() > MIRROR_TYPE_OVER);
+                let removing = move || {
+                    mode.with(|m| m == "mirror") && r.with_value(|r| !r.extra.is_empty())
+                };
+                let must_type = move || {
+                    removing() && r.with_value(|r| r.extra.len() > MIRROR_TYPE_OVER)
+                };
                 let lines = move || {
                     let (from, to) = (f.get_value(), t.get_value());
                     let m = mode.get();
@@ -249,31 +375,88 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
                         let replace = m != "copy" && r.changed > 0;
                         let mut lines = vec![];
                         if copy {
-                            lines.push(format!("Copy {} ({}){} from {} into {} on {}.",
-                                files(r.files), human_size(r.bytes),
-                                if r.folders > 0 { format!(" and {} {}", r.folders, if r.folders == 1 { "folder" } else { "folders" }) } else { String::new() },
-                                base(&from.1), to.1, ctx.place(to.0)));
+                            lines
+                                .push(
+                                    format!(
+                                        "Copy {} ({}){} from {} into {} on {}.",
+                                        files(r.files),
+                                        human_size(r.bytes),
+                                        if r.folders > 0 {
+                                            format!(
+                                                " and {} {}",
+                                                r.folders,
+                                                if r.folders == 1 { "folder" } else { "folders" },
+                                            )
+                                        } else {
+                                            String::new()
+                                        },
+                                        base(&from.1),
+                                        to.1,
+                                        ctx.place(to.0),
+                                    ),
+                                );
                         }
                         if replace {
-                            lines.push(format!("Replace {} that differ ({}). The ones there now are backed up.", files(r.changed), human_size(r.changed_bytes)));
+                            lines
+                                .push(
+                                    format!(
+                                        "Replace {} that differ ({}). The ones there now are backed up.",
+                                        files(r.changed),
+                                        human_size(r.changed_bytes),
+                                    ),
+                                );
                         }
                         if !(copy || replace || (m == "mirror" && !r.extra.is_empty())) {
-                            lines.push(format!("Nothing to do: {} already has what's in {}.", to.1, base(&from.1)));
+                            lines
+                                .push(
+                                    format!(
+                                        "Nothing to do: {} already has what's in {}.",
+                                        to.1,
+                                        base(&from.1),
+                                    ),
+                                );
                         }
                         if r.same > 0 {
                             lines.push(format!("{} already there.", r.same));
                         }
-                        let kept = r.differ.len() - if m == "copy" { 0 } else { r.changed as usize };
+                        let kept = r.differ.len()
+                            - if m == "copy" { 0 } else { r.changed as usize };
                         if m == "copy" && kept > 0 {
-                            lines.push(format!("{} Left as they are.", list("differ in size", &r.differ)));
+                            lines
+                                .push(
+                                    format!(
+                                        "{} Left as they are.",
+                                        list("differ in size", &r.differ),
+                                    ),
+                                );
                         } else if kept > 0 {
-                            lines.push(format!("{kept} {} a file on one side and a folder on the other. Left as {}.", if kept == 1 { "is" } else { "are" }, if kept == 1 { "it is" } else { "they are" }));
+                            lines
+                                .push(
+                                    format!(
+                                        "{kept} {} a file on one side and a folder on the other. Left as {}.",
+                                        if kept == 1 { "is" } else { "are" },
+                                        if kept == 1 { "it is" } else { "they are" },
+                                    ),
+                                );
                         }
                         if !r.extra.is_empty() {
                             if m == "mirror" {
-                                lines.push(format!("Remove {} only in {} (folders with everything in them). Files are backed up first:", r.extra.len(), to.1));
+                                lines
+                                    .push(
+                                        format!(
+                                            "Remove {} only in {} (folders with everything in them). Files are backed up first:",
+                                            r.extra.len(),
+                                            to.1,
+                                        ),
+                                    );
                             } else {
-                                lines.push(format!("{} Left as they are.", list("only in the other pane", &r.extra)));
+                                lines
+                                    .push(
+                                        format!(
+                                            "{} Left as they are.",
+                                            list("only in the other pane", &r.extra),
+                                        ),
+                                    );
                             }
                         }
                         lines.join("\n")
@@ -281,11 +464,21 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
                 };
                 let go = move || {
                     let m = mode.get();
-                    r.with_value(|r| r.files + r.folders > 0 || (m != "copy" && r.changed > 0) || (m == "mirror" && !r.extra.is_empty()))
+                    r.with_value(|r| {
+                        r.files + r.folders > 0 || (m != "copy" && r.changed > 0)
+                            || (m == "mirror" && !r.extra.is_empty())
+                    })
                 };
-                let ready = move || go() && (!must_type() || typed.with(|x| x.trim().eq_ignore_ascii_case("remove")));
+                let ready = move || {
+                    go()
+                        && (!must_type() || typed.with(|x| x.trim().eq_ignore_ascii_case("remove")))
+                };
                 let run = move || {
-                    let remove = if removing() { r.with_value(|r| r.extra.clone()) } else { vec![] };
+                    let remove = if removing() {
+                        r.with_value(|r| r.extra.clone())
+                    } else {
+                        vec![]
+                    };
                     ctx.sync(p, f.get_value(), t.get_value(), mode.get_untracked(), remove);
                 };
                 let label = move || match mode.get().as_str() {
@@ -293,66 +486,170 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
                     "mirror" => "Mirror",
                     _ => "Copy",
                 };
+                // Many removals need the word typed, so a mirror isn't run by a stray click.
                 view! {
-                    <div class="notice sync"><span class="text">{lines}</span>
-                        <select aria-label="How to sync" title="Copy: only what's missing. Update: also replace files that differ. Mirror: also remove what's only in the target."
-                            on:change=move |e| { mode.set(event_target_value(&e)); typed.set(String::new()); }>
-                            {SYNC_MODES.iter().map(|(v, l)| view! { <option value=*v selected=move || mode.with(|m| m == v)>{*l}</option> }).collect_view()}
+                    <div class="notice sync">
+                        <span class="text">{lines}</span>
+                        <select
+                            aria-label="How to sync"
+                            title="Copy: only what's missing. Update: also replace files that differ. Mirror: also remove what's only in the target."
+                            on:change=move |e| {
+                                mode.set(event_target_value(&e));
+                                typed.set(String::new());
+                            }
+                        >
+                            {SYNC_MODES
+                                .iter()
+                                .map(|(v, l)| {
+                                    view! {
+                                        <option value=*v selected=move || mode.with(|m| m == v)>
+                                            {*l}
+                                        </option>
+                                    }
+                                })
+                                .collect_view()}
                         </select>
-                        {move || must_type().then(|| view! {
-                            <input class="confirm" placeholder="Type remove" aria-label="Type remove to confirm"
-                                prop:value=move || typed.get() on:input=move |e| typed.set(event_target_value(&e))
-                                on:keydown=move |e| if e.key() == "Enter" && ready() { run() }/>
-                        })}
-                        <button class="btn primary" class:danger=removing class:solid=removing disabled=move || !ready()
-                            on:click=move |_| run()>{ico(Icon::Copy)}{label}</button>
-                        <button class="btn" title="Keep this sync in the sidebar, to run again"
-                            on:click=move |_| { ctx.save_pair(f.get_value(), t.get_value(), mode.get_untracked()); p.notice.set(Notice::Ok("Saved under Sync pairs in the sidebar.".into())); }>"Save"</button>
-                        <button class="btn" on:click=dismiss>"Cancel"</button>
-                        {move || removing().then(|| view! {
-                            <ul class="sync-remove">{r.with_value(|r| r.extra.iter().map(|x| view! { <li>{x.clone()}</li> }).collect_view())}</ul>
-                        })}
+                        {move || {
+                            must_type()
+                                .then(|| {
+                                    view! {
+                                        <input
+                                            class="confirm"
+                                            placeholder="Type remove"
+                                            aria-label="Type remove to confirm"
+                                            prop:value=move || typed.get()
+                                            on:input=move |e| typed.set(event_target_value(&e))
+                                            on:keydown=move |e| {
+                                                if e.key() == "Enter" && ready() {
+                                                    run()
+                                                }
+                                            }
+                                        />
+                                    }
+                                })
+                        }}
+                        <button
+                            class="btn primary"
+                            class:danger=removing
+                            class:solid=removing
+                            disabled=move || !ready()
+                            on:click=move |_| run()
+                        >
+                            {ico(Icon::Copy)}
+                            {label}
+                        </button>
+                        <button
+                            class="btn"
+                            title="Keep this sync in the sidebar, to run again"
+                            on:click=move |_| {
+                                ctx.save_pair(f.get_value(), t.get_value(), mode.get_untracked());
+                                p.notice
+                                    .set(
+                                        Notice::Ok("Saved under Sync pairs in the sidebar.".into()),
+                                    );
+                            }
+                        >
+                            "Save"
+                        </button>
+                        <button class="btn" on:click=dismiss>
+                            "Cancel"
+                        </button>
+                        {move || {
+                            removing()
+                                .then(|| {
+                                    view! {
+                                        <ul class="sync-remove">
+                                            {r
+                                                .with_value(|r| {
+                                                    r.extra
+                                                        .iter()
+                                                        .map(|x| view! { <li>{x.clone()}</li> })
+                                                        .collect_view()
+                                                })}
+                                        </ul>
+                                    }
+                                })
+                        }}
                     </div>
-                }.into_any()
+                }
+                    .into_any()
             }
             Notice::ScriptRunning { name, trial } => super::scripts::running(ctx, name, trial),
             Notice::Working { id, text, done, total, stopping } => {
-                let count = if total > 1 { format!(" · {} of {total}", (done + 1).min(total)) } else { String::new() };
+                let count = if total > 1 {
+                    format!(" · {} of {total}", (done + 1).min(total))
+                } else {
+                    String::new()
+                };
                 let stop = move |_| {
-                    if let Notice::Working { id: i, text, done, total, .. } = p.notice.get_untracked() {
+                    if let Notice::Working { id: i, text, done, total, .. } = p
+                        .notice
+                        .get_untracked()
+                    {
                         if i == id {
-                            p.notice.set(Notice::Working { id, text, done, total, stopping: true });
+                            p.notice
+                                .set(Notice::Working {
+                                    id,
+                                    text,
+                                    done,
+                                    total,
+                                    stopping: true,
+                                });
                         }
                     }
                 };
                 view! {
-                    <div class="notice working"><span class="spin"></span>
+                    <div class="notice working">
+                        <span class="spin"></span>
                         <span class="text">{format!("{text}{count}…")}</span>
-                        {(total > 1).then(|| super::transfer::meter(done as f64 * 100.0 / total as f64, "Done so far"))}
-                        <button class="btn" disabled=stopping title="Stop after the item it's on now" on:click=stop>
-                            {ico(Icon::Stop)}{if stopping { "Stopping…" } else { "Stop" }}</button>
+                        {(total > 1)
+                            .then(|| super::transfer::meter(
+                                done as f64 * 100.0 / total as f64,
+                                "Done so far",
+                            ))}
+                        <button
+                            class="btn"
+                            disabled=stopping
+                            title="Stop after the item it's on now"
+                            on:click=stop
+                        >
+                            {ico(Icon::Stop)}
+                            {if stopping { "Stopping…" } else { "Stop" }}
+                        </button>
                     </div>
-                }.into_any()
+                }
+                    .into_any()
             }
-            Notice::ScriptDone { script, items, report, trial } => super::scripts::done(ctx, p, script, items, report, trial),
+            Notice::ScriptDone { script, items, report, trial } => {
+                super::scripts::done(ctx, p, script, items, report, trial)
+            }
             Notice::NewItem { folder } => {
                 name.set(String::new());
                 let submit = move || ctx.create(p, name.get_untracked(), folder);
                 view! {
                     <div class="notice">
                         <span>{if folder { "New folder:" } else { "New text file:" }}</span>
-                        <input autofocus placeholder=if folder { "Folder name" } else { "notes.txt" }
+                        <input
+                            autofocus
+                            placeholder=if folder { "Folder name" } else { "notes.txt" }
                             prop:value=move || name.get()
                             on:input=move |ev| name.set(event_target_value(&ev))
                             on:keydown=move |ev| match ev.key().as_str() {
                                 "Enter" => submit(),
                                 "Escape" => p.notice.set(Notice::None),
                                 _ => {}
-                            }/>
-                        <button class="btn primary" on:click=move |_| submit()>{ico(Icon::Plus)}"Create"</button>
-                        <button class="btn" on:click=dismiss>"Cancel"</button>
+                            }
+                        />
+                        <button class="btn primary" on:click=move |_| submit()>
+                            {ico(Icon::Plus)}
+                            "Create"
+                        </button>
+                        <button class="btn" on:click=dismiss>
+                            "Cancel"
+                        </button>
                     </div>
-                }.into_any()
+                }
+                    .into_any()
             }
         }}
     }
@@ -364,10 +661,17 @@ pub(super) fn Notices(pane: Pane) -> impl IntoView {
 /// always shown. A folder's, or one with no short extension, as it is.
 pub(super) fn split_name(name: &str, dir: bool) -> AnyView {
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !dir && !stem.is_empty() && !ext.is_empty() && ext.chars().count() <= 10 => view! {
-            <span class="split" title=name.to_string() data-ext=format!(".{ext}")><span class="stem">{stem.to_string()}</span><span class="ext">"."{ext.to_string()}</span></span>
+        Some((stem, ext))
+            if !dir && !stem.is_empty() && !ext.is_empty() && ext.chars().count() <= 10 =>
+        {
+            view! {
+                <span class="split" title=name.to_string() data-ext=format!(".{ext}")>
+                    <span class="stem">{stem.to_string()}</span>
+                    <span class="ext">"."{ext.to_string()}</span>
+                </span>
+            }
+            .into_any()
         }
-        .into_any(),
         _ => name.to_string().into_any(),
     }
 }
@@ -387,12 +691,14 @@ pub(super) fn Name(pane: Pane, entry: Entry, #[prop(optional)] split: bool) -> i
     });
     move || {
         if editing.get() {
-            view! { <NameEdit pane=p entry=e.get_value()/> }.into_any()
+            view! { <NameEdit pane=p entry=e.get_value() /> }.into_any()
         } else if let Some((name, problem)) = new.get() {
             let bad = problem.is_some();
             view! {
                 <span class="renaming-to" title=problem>
-                    <s>{e.with_value(|e| e.name.clone())}</s>" → "<b class:bad=bad>{name}</b>
+                    <s>{e.with_value(|e| e.name.clone())}</s>
+                    " → "
+                    <b class:bad=bad>{name}</b>
                 </span>
             }
             .into_any()
@@ -439,17 +745,30 @@ pub(super) fn NameEdit(pane: Pane, entry: Entry) -> impl IntoView {
         }
     };
     view! {
-        <input class="rename" node_ref=input value=name spellcheck="false" autocomplete="off"
+        <input
+            class="rename"
+            node_ref=input
+            value=name
+            spellcheck="false"
+            autocomplete="off"
             on:click=|ev| ev.stop_propagation()
             on:dblclick=|ev| ev.stop_propagation()
             on:mousedown=|ev| ev.stop_propagation()
             on:contextmenu=|ev| ev.stop_propagation()
             on:keydown=move |ev| match ev.key().as_str() {
-                "Enter" => { ev.prevent_default(); finish(true) }
-                "Escape" => { ev.prevent_default(); ev.stop_propagation(); finish(false) }
+                "Enter" => {
+                    ev.prevent_default();
+                    finish(true)
+                }
+                "Escape" => {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    finish(false)
+                }
                 _ => {}
             }
-            on:blur=move |_| finish(true)/>
+            on:blur=move |_| finish(true)
+        />
     }
 }
 
@@ -462,56 +781,112 @@ pub(super) fn PaneView(pane: Pane) -> impl IntoView {
     let active = move || ctx.active.get() == p.id;
     let coding = Memo::new(move |_| p.view.get() == ViewMode::Code);
     view! {
-        <section class="pane" class:active=active data-pane=p.id.to_string() on:mousedown=move |_| ctx.active.set(p.id)
+        <section
+            class="pane"
+            class:active=active
+            data-pane=p.id.to_string()
+            on:mousedown=move |_| ctx.active.set(p.id)
             // The left pane keeps the width it was dragged to; the right one takes the rest.
             style=move || match ctx.pane_w.get() {
                 w if w > 0.0 && p.id == 0 && ctx.split.get() => format!("flex: 0 1 {w}px"),
                 _ => String::new(),
-            }>
-            <Tabs pane=p/>
+            }
+        >
+            <Tabs pane=p />
             <div class="bar">
-                <button class="btn icon-only" title=move || ctx.with_key("Up", "up") aria-label="Up" disabled=move || p.cwd.get() == "/" on:click=move |_| ctx.go_up(p)>{ico(Icon::Up)}</button>
-                <Crumbs pane=p/>
+                <button
+                    class="btn icon-only"
+                    title=move || ctx.with_key("Up", "up")
+                    aria-label="Up"
+                    disabled=move || p.cwd.get() == "/"
+                    on:click=move |_| ctx.go_up(p)
+                >
+                    {ico(Icon::Up)}
+                </button>
+                <Crumbs pane=p />
                 {move || p.loading.get().then(|| view! { <span class="spin"></span> })}
-                <button class="btn icon-only search-toggle" class:hidden=move || p.view.get() == ViewMode::Code class:active=move || p.filters_open.get() || !p.filter.with(String::is_empty) || p.filtering()
-                    title=move || ctx.with_key("Filter and search", "filter") aria-label="Filter and search"
+                <button
+                    class="btn icon-only search-toggle"
+                    class:hidden=move || p.view.get() == ViewMode::Code
+                    class:active=move || {
+                        p.filters_open.get() || !p.filter.with(String::is_empty) || p.filtering()
+                    }
+                    title=move || ctx.with_key("Filter and search", "filter")
+                    aria-label="Filter and search"
                     aria-expanded=move || p.filters_open.get().to_string()
-                    on:click=move |_| if p.filters_open.get_untracked() { ctx.close_search(p) } else { ctx.open_search(p, false) }>{ico(Icon::Search)}</button>
-                {move || (ctx.has_shell(p.src.get()) || p.term_id.get().is_some()).then(|| view! {
-                    <button class="btn icon-only" class:active=move || p.term.get()
-                        title=move || ctx.with_key("Terminal", "terminal") aria-label="Terminal"
-                        aria-expanded=move || p.term.get().to_string()
-                        on:click=move |_| ctx.toggle_terminal(p)>{ico(Icon::Terminal)}</button>
-                })}
+                    on:click=move |_| {
+                        if p.filters_open.get_untracked() {
+                            ctx.close_search(p)
+                        } else {
+                            ctx.open_search(p, false)
+                        }
+                    }
+                >
+                    {ico(Icon::Search)}
+                </button>
+                {move || {
+                    (ctx.has_shell(p.src.get()) || p.term_id.get().is_some())
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn icon-only"
+                                    class:active=move || p.term.get()
+                                    title=move || ctx.with_key("Terminal", "terminal")
+                                    aria-label="Terminal"
+                                    aria-expanded=move || p.term.get().to_string()
+                                    on:click=move |_| ctx.toggle_terminal(p)
+                                >
+                                    {ico(Icon::Terminal)}
+                                </button>
+                            }
+                        })
+                }}
             </div>
-            <CompareBar pane=p/>
-            {move || if coding.get() {
-                view! { <CodeView pane=p/> }.into_any()
-            } else {
-                view! {
-                    <div class="body">
-                        <div class="files" class:beside=move || p.preview.get()>
-                            // Filter and search are the files', so they go over them, not the preview.
-                            <SearchPane pane=p/>
-                            {move || match p.view.get() {
-                                ViewMode::List => view! { <ListView pane=p/> }.into_any(),
-                                ViewMode::Thumbs => view! { <ThumbView pane=p/> }.into_any(),
-                                ViewMode::Columns | ViewMode::Code => view! { <ColumnView pane=p/> }.into_any(),
+            <CompareBar pane=p />
+            {move || {
+                if coding.get() {
+                    view! { <CodeView pane=p /> }.into_any()
+                } else {
+                    view! {
+                        <div class="body">
+                            <div class="files" class:beside=move || p.preview.get()>
+                                // Filter and search are the files', so they go over them, not the preview.
+                                <SearchPane pane=p />
+                                {move || match p.view.get() {
+                                    ViewMode::List => view! { <ListView pane=p /> }.into_any(),
+                                    ViewMode::Thumbs => view! { <ThumbView pane=p /> }.into_any(),
+                                    ViewMode::Columns | ViewMode::Code => {
+                                        view! { <ColumnView pane=p /> }.into_any()
+                                    }
+                                }}
+                            </div>
+                            {move || {
+                                p.preview
+                                    .get()
+                                    .then(|| {
+                                        view! {
+                                            <Grip
+                                                size=p.preview_w
+                                                key=format!("ferry-files.preview-w.{}", p.id)
+                                                min=PREVIEW_MIN
+                                                target=Target::Next
+                                                room=200.0
+                                                half=true
+                                            />
+                                            <Preview pane=p />
+                                        }
+                                    })
                             }}
                         </div>
-                        {move || p.preview.get().then(|| view! {
-                            <Grip size=p.preview_w key=format!("ferry-files.preview-w.{}", p.id) min=PREVIEW_MIN target=Target::Next room=200.0 half=true/>
-                            <Preview pane=p/>
-                        })}
-                    </div>
+                    }
+                        .into_any()
                 }
-                .into_any()
             }}
             // Messages and questions about this pane, above its status bar.
-            <Notices pane=p/>
+            <Notices pane=p />
             // The Editor view shows it inside, above its status bar.
-            {move || (p.term.get() && !coding.get()).then(|| view! { <Terminal pane=p/> })}
-            {move || (!coding.get()).then(|| view! { <ListStatus pane=p/> })}
+            {move || (p.term.get() && !coding.get()).then(|| view! { <Terminal pane=p /> })}
+            {move || (!coding.get()).then(|| view! { <ListStatus pane=p /> })}
         </section>
     }
 }
@@ -693,9 +1068,7 @@ pub(super) fn moves(ev: &web_sys::DragEvent, from: Src, to: Src) -> bool {
 pub(super) fn empty_note(p: Pane) -> impl IntoView {
     move || {
         (p.entries.with(|e| e.is_empty()) && !p.loading.get()).then(|| {
-            view! {
-                <div class="empty">"This folder is empty."</div>
-            }
+            view! { <div class="empty">"This folder is empty."</div> }
         })
     }
 }
@@ -708,7 +1081,12 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
     // Counts with a folder or file icon; the words are in the tooltip and for screen readers.
     let count = |icon: Icon, c: usize, one: &'static str, many: &'static str| {
         let words = format!("{c} {}", if c == 1 { one } else { many });
-        view! { <span class="count" title=words.clone() aria-label=words>{ico(icon)}{c}</span> }
+        view! {
+            <span class="count" title=words.clone() aria-label=words>
+                {ico(icon)}
+                {c}
+            </span>
+        }
     };
     let summary = move || {
         if p.loading.get() {
@@ -723,7 +1101,13 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
             }
             view! {
                 {(folders > 0).then(|| count(Icon::Folder, folders, "folder", "folders"))}
-                {(files > 0).then(|| view! { {count(Icon::File, files, "file", "files")}<span class="size">{format!("· {}", human_size(bytes))}</span> })}
+                {(files > 0)
+                    .then(|| {
+                        view! {
+                            {count(Icon::File, files, "file", "files")}
+                            <span class="size">{format!("· {}", human_size(bytes))}</span>
+                        }
+                    })}
             }
             .into_any()
         })
@@ -765,10 +1149,23 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
     let search = move || {
         p.found.get().map(|(q, complete)| {
             let n = p.all.with(|a| a.len());
-            let more = if complete { "" } else { " (the first ones only: add to the search to see the rest)" };
+            let more = if complete {
+                ""
+            } else {
+                " (the first ones only: add to the search to see the rest)"
+            };
             view! {
                 <span class="search">{format!("{n} found for {q}{more}")}</span>
-                <button class="btn small back" title="Back to folder" aria-label="Back to folder" on:click=move |_| ctx.reload(p)><svg class="back-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7.5 3.5 3 8l4.5 4.5"/></svg></button>
+                <button
+                    class="btn small back"
+                    title="Back to folder"
+                    aria-label="Back to folder"
+                    on:click=move |_| ctx.reload(p)
+                >
+                    <svg class="back-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M13 8H3M7.5 3.5 3 8l4.5 4.5" />
+                    </svg>
+                </button>
             }
         })
     };
@@ -795,29 +1192,33 @@ pub(super) fn ListStatus(pane: Pane) -> impl IntoView {
         job.or_else(work).map(|(verb, pct)| {
             view! {
                 <span class="progress" title=format!("{verb}: {pct:.0}% done")>
-                    {super::transfer::meter(pct, verb)}<span>{format!("{pct:.0}%")}</span>
+                    {super::transfer::meter(pct, verb)}
+                    <span>{format!("{pct:.0}%")}</span>
                 </span>
             }
         })
     };
     view! {
         <div class="statusbar">
-            {search}
-            <span class="summary">{summary}</span>
-            <span class="sel">{selection}</span>
-            <span class="spacer"></span>
-            {progress}
-            <span class="free">{move || ctx.free_text(p)}</span>
-            <span>{place}</span>
-            <ViewSeg pane=p/>
-            <button class="btn small preview-toggle" class:active=move || p.preview.get()
-                title=move || if p.preview.get() { "Hide the preview" } else { "Show the preview" } aria-label="Preview"
+            {search} <span class="summary">{summary}</span> <span class="sel">{selection}</span>
+            <span class="spacer"></span> {progress}
+            <span class="free">{move || ctx.free_text(p)}</span> <span>{place}</span>
+            <ViewSeg pane=p />
+            <button
+                class="btn small preview-toggle"
+                class:active=move || p.preview.get()
+                title=move || if p.preview.get() { "Hide the preview" } else { "Show the preview" }
+                aria-label="Preview"
                 on:click=move |_| {
                     let on = !p.preview.get_untracked();
                     p.preview.set(on);
                     store(&format!("ferry-files.preview.{}", p.id), if on { "1" } else { "0" });
-                }>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M9.5 2.5v11"/></svg>
+                }
+            >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                    <path d="M9.5 2.5v11" />
+                </svg>
             </button>
         </div>
     }
@@ -830,15 +1231,33 @@ pub(super) fn ViewSeg(pane: Pane) -> impl IntoView {
     let p = pane;
     view! {
         <span class="btn-group view-seg" role="group" aria-label="View">
-            {ViewMode::ALL.map(|m| view! {
-                <button class="btn small" title=match m {
-                        ViewMode::List => "View as list (right-click to choose its columns)".to_string(),
-                        ViewMode::Code => "Editor: a folder tree and text files in tabs".to_string(),
-                        m => format!("View as {}", m.label()),
+            {ViewMode::ALL
+                .map(|m| {
+                    view! {
+                        <button
+                            class="btn small"
+                            title=match m {
+                                ViewMode::List => {
+                                    "View as list (right-click to choose its columns)".to_string()
+                                }
+                                ViewMode::Code => {
+                                    "Editor: a folder tree and text files in tabs".to_string()
+                                }
+                                m => format!("View as {}", m.label()),
+                            }
+                            aria-label=m.label()
+                            class:active=move || p.view.get() == m
+                            on:click=move |_| ctx.set_view(p, m)
+                            on:contextmenu=move |ev| {
+                                if m == ViewMode::List {
+                                    ctx.show_columns_menu(p, &ev)
+                                }
+                            }
+                        >
+                            {m.glyph()}
+                        </button>
                     }
-                    aria-label=m.label() class:active=move || p.view.get() == m on:click=move |_| ctx.set_view(p, m)
-                    on:contextmenu=move |ev| if m == ViewMode::List { ctx.show_columns_menu(p, &ev) }>{m.glyph()}</button>
-            })}
+                })}
         </span>
     }
 }
@@ -876,80 +1295,159 @@ fn Tabs(pane: Pane) -> impl IntoView {
     };
     let marked = move |at: usize| ctx.tab_drop.get() == Some((p.id, at));
     view! {
-        <div class="tabs" role="tablist"
+        <div
+            class="tabs"
+            role="tablist"
             on:dragover=move |ev| over(ev, n())
-            on:drop=move |ev| drop(ev, n())>
-            {move || (0..n()).map(|i| {
-                let shown = move || p.tab.get() == i;
-                // The shown tab follows the pane; the others are where they were left.
-                let place = move || {
-                    if shown() {
-                        (p.src.get(), p.cwd.get())
-                    } else {
-                        p.tabs.with(|ts| ts.get(i).map(|t| (t.src, t.cwd.clone())).unwrap_or((Src::Mac, String::new())))
-                    }
-                };
-                let name = move || {
-                    let (src, cwd) = place();
-                    match cwd.as_str() {
-                        "" => "…".to_string(),
-                        "/" => ctx.src_info(src).map_or_else(|| "/".into(), |i| i.label),
-                        _ => base(&cwd),
-                    }
-                };
-                let title = move || {
-                    let (src, cwd) = place();
-                    let label = ctx.src_info(src).map_or_else(String::new, |i| i.label);
-                    if src == Src::Mac { crate::os::native_path(&cwd) } else { format!("{label}: {cwd}") }
-                };
-                // Over a tab's left half the drop goes before it, over its right half after it.
-                let place = move |ev: &web_sys::DragEvent| {
-                    let half = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).is_some_and(|el| {
-                        let r = el.get_bounding_client_rect();
-                        ev.client_x() as f64 > r.left() + r.width() / 2.0
-                    });
-                    i + half as usize
-                };
-                view! {
-                    <div class="tab" class:shown=shown role="tab" aria-selected=move || shown().to_string() title=title
-                        draggable="true"
-                        class:drop-before=move || marked(i)
-                        class:drop-after=move || i + 1 == n() && marked(i + 1)
-                        on:dragstart=move |ev: web_sys::DragEvent| {
-                            if let Some(dt) = ev.data_transfer() {
-                                let _ = dt.set_data("text/plain", &title());
-                                dt.set_effect_allowed("move");
+            on:drop=move |ev| drop(ev, n())
+        >
+            {move || {
+                (0..n())
+                    .map(|i| {
+                        let shown = move || p.tab.get() == i;
+                        let place = move || {
+                            if shown() {
+                                (p.src.get(), p.cwd.get())
+                            } else {
+                                p.tabs
+                                    .with(|ts| {
+                                        ts.get(i)
+                                            .map(|t| (t.src, t.cwd.clone()))
+                                            .unwrap_or((Src::Mac, String::new()))
+                                    })
                             }
-                            ctx.tab_drag.set_value(Some((p.id, i)));
+                        };
+                        let name = move || {
+                            let (src, cwd) = place();
+                            match cwd.as_str() {
+                                "" => "…".to_string(),
+                                "/" => ctx.src_info(src).map_or_else(|| "/".into(), |i| i.label),
+                                _ => base(&cwd),
+                            }
+                        };
+                        let title = move || {
+                            let (src, cwd) = place();
+                            let label = ctx.src_info(src).map_or_else(String::new, |i| i.label);
+                            if src == Src::Mac {
+                                crate::os::native_path(&cwd)
+                            } else {
+                                format!("{label}: {cwd}")
+                            }
+                        };
+                        let place = move |ev: &web_sys::DragEvent| {
+                            let half = ev
+                                .current_target()
+                                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                                .is_some_and(|el| {
+                                    let r = el.get_bounding_client_rect();
+                                    ev.client_x() as f64 > r.left() + r.width() / 2.0
+                                });
+                            i + half as usize
+                        };
+                        // The shown tab follows the pane; the others are where they were left.
+                        // Over a tab's left half the drop goes before it, over its right half after it.
+                        view! {
+                            <div
+                                class="tab"
+                                class:shown=shown
+                                role="tab"
+                                aria-selected=move || shown().to_string()
+                                title=title
+                                draggable="true"
+                                class:drop-before=move || marked(i)
+                                class:drop-after=move || i + 1 == n() && marked(i + 1)
+                                on:dragstart=move |ev: web_sys::DragEvent| {
+                                    if let Some(dt) = ev.data_transfer() {
+                                        let _ = dt.set_data("text/plain", &title());
+                                        dt.set_effect_allowed("move");
+                                    }
+                                    ctx.tab_drag.set_value(Some((p.id, i)));
+                                }
+                                on:dragend=move |_| {
+                                    ctx.tab_drag.set_value(None);
+                                    ctx.tab_drop.set(None);
+                                }
+                                on:dragover=move |ev: web_sys::DragEvent| {
+                                    let at = place(&ev);
+                                    over(ev, at)
+                                }
+                                on:drop=move |ev: web_sys::DragEvent| {
+                                    let at = place(&ev);
+                                    drop(ev, at)
+                                }
+                                on:click=move |_| ctx.show_tab(p, i)
+                                // A middle click closes it.
+                                on:mousedown=middle_down
+                                on:mouseup=move |ev| {
+                                    if ev.button() == 1 {
+                                        ev.prevent_default();
+                                        ctx.close_tab(p, i)
+                                    }
+                                }
+                            >
+                                <span class="name">{name}</span>
+                                <button
+                                    class="close"
+                                    title=move || ctx.with_key("Close tab", "close_tab")
+                                    aria-label="Close tab"
+                                    hidden=move || p.tabs.with(Vec::len) < 2
+                                    on:click=move |ev| {
+                                        ev.stop_propagation();
+                                        ctx.close_tab(p, i)
+                                    }
+                                >
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
                         }
-                        on:dragend=move |_| {
-                            ctx.tab_drag.set_value(None);
-                            ctx.tab_drop.set(None);
-                        }
-                        on:dragover=move |ev: web_sys::DragEvent| { let at = place(&ev); over(ev, at) }
-                        on:drop=move |ev: web_sys::DragEvent| { let at = place(&ev); drop(ev, at) }
-                        on:click=move |_| ctx.show_tab(p, i)
-                        // A middle click closes it.
-                        on:mousedown=middle_down on:mouseup=move |ev| if ev.button() == 1 { ev.prevent_default(); ctx.close_tab(p, i) }>
-                        <span class="name">{name}</span>
-                        <button class="close" title=move || ctx.with_key("Close tab", "close_tab") aria-label="Close tab"
-                            hidden=move || p.tabs.with(Vec::len) < 2
-                            on:click=move |ev| { ev.stop_propagation(); ctx.close_tab(p, i) }>{ico(Icon::Close)}</button>
-                    </div>
-                }
-            }).collect_view()}
-            <button class="add" title=move || ctx.with_key("New tab", "new_tab") aria-label="New tab"
-                on:click=move |_| ctx.new_tab(p, p.src.get_untracked(), p.cwd.get_untracked())>{ico(Icon::Plus)}</button>
+                    })
+                    .collect_view()
+            }}
+            <button
+                class="add"
+                title=move || ctx.with_key("New tab", "new_tab")
+                aria-label="New tab"
+                on:click=move |_| ctx.new_tab(p, p.src.get_untracked(), p.cwd.get_untracked())
+            >
+                {ico(Icon::Plus)}
+            </button>
             <span class="tabs-gap"></span>
-            {(p.id == 0).then(|| view! {
-                <button class="btn icon-only tab-tool" class:active=move || ctx.split.get()
-                    title=move || ctx.with_key(if ctx.split.get() { "Hide the second pane" } else { "Show a second pane" }, "split")
-                    aria-label="Second pane" on:click=move |_| ctx.set_split(!ctx.split.get_untracked())>{ico(Icon::Split)}</button>
-            })}
-            {(p.id == 1).then(|| view! {
-                <button class="btn icon-only tab-tool" title=move || ctx.with_key("Hide this pane", "split") aria-label="Hide this pane"
-                    on:click=move |_| ctx.set_split(false)>{ico(Icon::Close)}</button>
-            })}
+            {(p.id == 0)
+                .then(|| {
+                    view! {
+                        <button
+                            class="btn icon-only tab-tool"
+                            class:active=move || ctx.split.get()
+                            title=move || {
+                                ctx.with_key(
+                                    if ctx.split.get() {
+                                        "Hide the second pane"
+                                    } else {
+                                        "Show a second pane"
+                                    },
+                                    "split",
+                                )
+                            }
+                            aria-label="Second pane"
+                            on:click=move |_| ctx.set_split(!ctx.split.get_untracked())
+                        >
+                            {ico(Icon::Split)}
+                        </button>
+                    }
+                })}
+            {(p.id == 1)
+                .then(|| {
+                    view! {
+                        <button
+                            class="btn icon-only tab-tool"
+                            title=move || ctx.with_key("Hide this pane", "split")
+                            aria-label="Hide this pane"
+                            on:click=move |_| ctx.set_split(false)
+                        >
+                            {ico(Icon::Close)}
+                        </button>
+                    }
+                })}
         </div>
     }
 }

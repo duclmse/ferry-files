@@ -266,18 +266,38 @@ pub(super) fn HexPeek(
     view! {
         <div class="peek hex">
             <div class="peek-tools">
-                <span class="hex-at" title="The offset of the top row, in hex">{at}</span>
-                <input class="hex-go" type="text" spellcheck="false" placeholder="Go to offset" aria-label="Go to offset"
-                    title="An offset in hex (0x1f0) or a number; Enter goes there" on:keydown=goto/>
+                <span class="hex-at" title="The offset of the top row, in hex">
+                    {at}
+                </span>
+                <input
+                    class="hex-go"
+                    type="text"
+                    spellcheck="false"
+                    placeholder="Go to offset"
+                    aria-label="Go to offset"
+                    title="An offset in hex (0x1f0) or a number; Enter goes there"
+                    on:keydown=goto
+                />
             </div>
-            <div class="hex-scroll" node_ref=scroller tabindex="0" hidden=empty
-                on:scroll=scrolled on:wheel=wheel on:keydown=keys>
+            <div
+                class="hex-scroll"
+                node_ref=scroller
+                tabindex="0"
+                hidden=empty
+                on:scroll=scrolled
+                on:wheel=wheel
+                on:keydown=keys
+            >
                 <div class="hex-space" style:height=move || format!("{}px", geom.get().space)>
                     <pre style:height=move || format!("{}px", view_h.get())>{text}</pre>
                 </div>
             </div>
             {move || empty().then(|| view! { <span class="hint">"Empty"</span> })}
-            {move || error.get().map(|e| retry_line(e, chunks.with(HashMap::is_empty), move || error.set(None)))}
+            {move || {
+                error
+                    .get()
+                    .map(|e| retry_line(e, chunks.with(HashMap::is_empty), move || error.set(None)))
+            }}
         </div>
     }
 }

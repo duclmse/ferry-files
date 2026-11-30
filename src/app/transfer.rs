@@ -699,8 +699,14 @@ pub(super) fn job_pct(j: &Job) -> f64 {
 pub(super) fn meter(pct: f64, what: &str) -> impl IntoView {
     let pct = pct.clamp(0.0, 100.0);
     view! {
-        <div class="meter" role="progressbar" aria-label=what.to_string() aria-valuemin="0" aria-valuemax="100"
-            aria-valuenow=format!("{pct:.0}")>
+        <div
+            class="meter"
+            role="progressbar"
+            aria-label=what.to_string()
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow=format!("{pct:.0}")
+        >
             <div style=format!("width:{pct:.1}%")></div>
         </div>
     }
@@ -716,53 +722,99 @@ pub(super) fn TransferBar() -> impl IntoView {
         (!jobs.is_empty()).then(|| {
             view! {
                 <div class="transfers">
-                    {jobs.into_iter().map(|j| {
-                        let id = j.id;
-                        let title = job_title(&j.work);
-                        match j.state {
-                            JobState::Running => {
-                                let (verb, pct) = (job_verb(&j.work), job_pct(&j));
-                                let text = match &j.progress {
-                                    None => format!("{verb}: looking at what to copy…"),
-                                    Some(pr) => {
-                                        let now = if pr.current.is_empty() { String::new() } else { format!(" {}", pr.current) };
-                                        format!("{verb}{now} · {} of {} files · {} of {}", pr.files_done, pr.files_total,
-                                            human_size(pr.bytes_done), human_size(pr.bytes_total))
+                    {jobs
+                        .into_iter()
+                        .map(|j| {
+                            let id = j.id;
+                            let title = job_title(&j.work);
+                            match j.state {
+                                JobState::Running => {
+                                    let (verb, pct) = (job_verb(&j.work), job_pct(&j));
+                                    let text = match &j.progress {
+                                        None => format!("{verb}: looking at what to copy…"),
+                                        Some(pr) => {
+                                            let now = if pr.current.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(" {}", pr.current)
+                                            };
+                                            format!(
+                                                "{verb}{now} · {} of {} files · {} of {}",
+                                                pr.files_done,
+                                                pr.files_total,
+                                                human_size(pr.bytes_done),
+                                                human_size(pr.bytes_total),
+                                            )
+                                        }
+                                    };
+                                    view! {
+                                        <div class="transfer">
+                                            <span class="spin"></span>
+                                            <span class="text" title=title>
+                                                {text}
+                                            </span>
+                                            {meter(pct, verb)}
+                                            <button
+                                                class="btn icon-only"
+                                                title="Cancel: stops after the file being copied now"
+                                                aria-label="Cancel"
+                                                on:click=move |_| ctx.cancel_job(id)
+                                            >
+                                                {ico(Icon::Stop)}
+                                            </button>
+                                        </div>
                                     }
-                                };
-                                view! {
-                                    <div class="transfer">
-                                        <span class="spin"></span>
-                                        <span class="text" title=title>{text}</span>
-                                        {meter(pct, verb)}
-                                        <button class="btn icon-only" title="Cancel: stops after the file being copied now" aria-label="Cancel"
-                                            on:click=move |_| ctx.cancel_job(id)>{ico(Icon::Stop)}</button>
-                                    </div>
-                                }.into_any()
+                                        .into_any()
+                                }
+                                state => {
+                                    let (what, retry) = match state {
+                                        JobState::Queued => ("Waiting".to_string(), None),
+                                        JobState::Paused => {
+                                            (
+                                                "Not finished when the app quit".to_string(),
+                                                Some("Resume"),
+                                            )
+                                        }
+                                        JobState::Stopped(why) => (why, Some("Retry")),
+                                        JobState::Failed(why) => (why, Some("Retry")),
+                                        JobState::Running => unreachable!(),
+                                    };
+                                    let tip = format!("{title}: {what}");
+                                    view! {
+                                        <div class="transfer queued">
+                                            <span class="text" title=tip>
+                                                <b>{title}</b>
+                                                " · "
+                                                {what}
+                                            </span>
+                                            {retry
+                                                .map(|label| {
+                                                    view! {
+                                                        <button
+                                                            class="btn small"
+                                                            title="Run it again: files already copied are kept, the rest is copied"
+                                                            on:click=move |_| ctx.retry_job(id)
+                                                        >
+                                                            {ico(Icon::Refresh)}
+                                                            {label}
+                                                        </button>
+                                                    }
+                                                })}
+                                            <button
+                                                class="btn small"
+                                                title="Take it off the list"
+                                                aria-label="Remove"
+                                                on:click=move |_| ctx.cancel_job(id)
+                                            >
+                                                {ico(Icon::Close)}
+                                            </button>
+                                        </div>
+                                    }
+                                        .into_any()
+                                }
                             }
-                            state => {
-                                let (what, retry) = match state {
-                                    JobState::Queued => ("Waiting".to_string(), None),
-                                    JobState::Paused => ("Not finished when the app quit".to_string(), Some("Resume")),
-                                    JobState::Stopped(why) => (why, Some("Retry")),
-                                    JobState::Failed(why) => (why, Some("Retry")),
-                                    JobState::Running => unreachable!(),
-                                };
-                                let tip = format!("{title}: {what}");
-                                view! {
-                                    <div class="transfer queued">
-                                        <span class="text" title=tip><b>{title}</b>" · "{what}</span>
-                                        {retry.map(|label| view! {
-                                            <button class="btn small" title="Run it again: files already copied are kept, the rest is copied"
-                                                on:click=move |_| ctx.retry_job(id)>{ico(Icon::Refresh)}{label}</button>
-                                        })}
-                                        <button class="btn small" title="Take it off the list" aria-label="Remove"
-                                            on:click=move |_| ctx.cancel_job(id)>{ico(Icon::Close)}</button>
-                                    </div>
-                                }.into_any()
-                            }
-                        }
-                    }).collect_view()}
+                        })
+                        .collect_view()}
                 </div>
             }
         })

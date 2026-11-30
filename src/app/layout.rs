@@ -117,7 +117,11 @@ pub(crate) fn Grip(
         "Drag to resize · double-click for the default"
     };
     view! {
-        <div class=class node_ref=el role="separator" aria-orientation="vertical"
+        <div
+            class=class
+            node_ref=el
+            role="separator"
+            aria-orientation="vertical"
             title=title
             on:mousedown=down
             on:click=|ev| ev.stop_propagation()
@@ -129,7 +133,8 @@ pub(crate) fn Grip(
                 };
                 size.set(w);
                 save(&w.to_string());
-            }></div>
+            }
+        ></div>
     }
 }
 
@@ -151,10 +156,23 @@ pub(crate) fn tab_pick(tabs: Vec<SideTab>) -> impl IntoView {
         }
     };
     view! {
-        <select class="outline-pick" title="What the pane shows" aria-label="What the pane shows" on:change=pick>
-            {tabs.into_iter().enumerate().map(|(i, (name, on, _))| view! {
-                <option value=i.to_string() prop:selected=move || on.get()>{name}</option>
-            }).collect_view()}
+        <select
+            class="outline-pick"
+            title="What the pane shows"
+            aria-label="What the pane shows"
+            on:change=pick
+        >
+            {tabs
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, on, _))| {
+                    view! {
+                        <option value=i.to_string() prop:selected=move || on.get()>
+                            {name}
+                        </option>
+                    }
+                })
+                .collect_view()}
         </select>
     }
 }

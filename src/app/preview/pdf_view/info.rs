@@ -15,16 +15,37 @@ pub(super) fn info_list(info: RwSignal<Option<Result<PdfInfo, String>>>) -> impl
             let files = i.attachments.clone();
             view! {
                 <dl class="pdf-info">
-                    {rows.into_iter().map(|(k, v)| view! { <dt>{k}</dt><dd>{v}</dd> }).collect_view()}
+                    {rows
+                        .into_iter()
+                        .map(|(k, v)| {
+                            view! {
+                                <dt>{k}</dt>
+                                <dd>{v}</dd>
+                            }
+                        })
+                        .collect_view()}
                 </dl>
-                {(!files.is_empty()).then(|| view! {
-                    <div class="pdf-info-files">
-                        <div class="pdf-info-head">"Attached files"</div>
-                        <ul>{files.into_iter().map(|(name, n)| view! {
-                            <li><span class="name">{name}</span><span class="size">{crate::app::util::human_size(n)}</span></li>
-                        }).collect_view()}</ul>
-                    </div>
-                })}
+                {(!files.is_empty())
+                    .then(|| {
+                        view! {
+                            <div class="pdf-info-files">
+                                <div class="pdf-info-head">"Attached files"</div>
+                                <ul>
+                                    {files
+                                        .into_iter()
+                                        .map(|(name, n)| {
+                                            view! {
+                                                <li>
+                                                    <span class="name">{name}</span>
+                                                    <span class="size">{crate::app::util::human_size(n)}</span>
+                                                </li>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                            </div>
+                        }
+                    })}
             }
             .into_any()
         }

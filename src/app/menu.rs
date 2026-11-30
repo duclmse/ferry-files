@@ -228,8 +228,15 @@ pub(super) fn ContextMenu() -> impl IntoView {
                 }
             });
             view! {
-                <div class="menu" role="menu" style=format!("left:{}px;top:{}px", m.x, m.y)
-                    on:contextmenu=|e| { e.prevent_default(); e.stop_propagation(); }>
+                <div
+                    class="menu"
+                    role="menu"
+                    style=format!("left:{}px;top:{}px", m.x, m.y)
+                    on:contextmenu=|e| {
+                        e.prevent_default();
+                        e.stop_propagation();
+                    }
+                >
                     {rows(ctx, items, run)}
                 </div>
             }
@@ -253,7 +260,13 @@ fn rows(ctx: Ctx, items: Vec<MenuItem>, run: Callback<Act>) -> AnyView {
         .into_iter()
         .map(|it| match it {
             MenuItem::Sep => view! { <div class="sep"></div> }.into_any(),
-            MenuItem::Do { label, key, act, danger, enabled } => {
+            MenuItem::Do {
+                label,
+                key,
+                act,
+                danger,
+                enabled,
+            } => {
                 // A shortcut written after a tab in the label (a script's) shows like a command's.
                 let (label, own) = match label.split_once('\t') {
                     Some((l, k)) => (l.to_string(), Some(k.to_string())),
@@ -261,13 +274,27 @@ fn rows(ctx: Ctx, items: Vec<MenuItem>, run: Callback<Act>) -> AnyView {
                 };
                 let tip = long_title(&label);
                 view! {
-                    <button role="menuitem" class:danger=danger disabled=!enabled on:click=move |_| run.run(act)>
-                        <span title=tip>{label}</span><span class="key">{move || own.clone().unwrap_or_else(|| ctx.key_label(key))}</span>
+                    <button
+                        role="menuitem"
+                        class:danger=danger
+                        disabled=!enabled
+                        on:click=move |_| run.run(act)
+                    >
+                        <span title=tip>{label}</span>
+                        <span class="key">
+                            {move || own.clone().unwrap_or_else(|| ctx.key_label(key))}
+                        </span>
                     </button>
                 }
                 .into_any()
             }
-            MenuItem::Pair { label, act, alt, alt_icon, alt_label } => {
+            MenuItem::Pair {
+                label,
+                act,
+                alt,
+                alt_icon,
+                alt_label,
+            } => {
                 let (label, own) = match label.split_once('\t') {
                     Some((l, k)) => (l.to_string(), k.to_string()),
                     None => (label, String::new()),
@@ -277,10 +304,18 @@ fn rows(ctx: Ctx, items: Vec<MenuItem>, run: Callback<Act>) -> AnyView {
                 view! {
                     <div class="pair">
                         <button role="menuitem" on:click=move |_| run.run(act)>
-                            <span title=tip>{label}</span><span class="key">{own}</span>
+                            <span title=tip>{label}</span>
+                            <span class="key">{own}</span>
                         </button>
-                        <button role="menuitem" class="alt" title=title.clone() aria-label=title
-                            on:click=move |_| run.run(alt)>{ico(alt_icon)}</button>
+                        <button
+                            role="menuitem"
+                            class="alt"
+                            title=title.clone()
+                            aria-label=title
+                            on:click=move |_| run.run(alt)
+                        >
+                            {ico(alt_icon)}
+                        </button>
                     </div>
                 }
                 .into_any()
@@ -289,15 +324,29 @@ fn rows(ctx: Ctx, items: Vec<MenuItem>, run: Callback<Act>) -> AnyView {
                 let tip = long_title(&label);
                 let left = RwSignal::new(false);
                 let enter = move |ev: web_sys::MouseEvent| {
-                    let Some(row) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
+                    let Some(row) = ev
+                        .current_target()
+                        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                    else {
+                        return;
+                    };
                     let r = row.get_bounding_client_rect();
-                    let vw = window().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
+                    let vw = window()
+                        .inner_width()
+                        .ok()
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(800.0);
                     left.set(r.right() + MENU_MAX > vw);
                 };
                 view! {
                     <div class="sub" class:left=left on:mouseenter=enter>
-                        <button role="menuitem" aria-haspopup="menu"><span title=tip>{label}</span><span class="key">"›"</span></button>
-                        <div class="menu submenu" role="menu">{rows(ctx, items, run)}</div>
+                        <button role="menuitem" aria-haspopup="menu">
+                            <span title=tip>{label}</span>
+                            <span class="key">"›"</span>
+                        </button>
+                        <div class="menu submenu" role="menu">
+                            {rows(ctx, items, run)}
+                        </div>
                     </div>
                 }
                 .into_any()

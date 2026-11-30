@@ -701,19 +701,27 @@ pub fn App() -> impl IntoView {
     });
 
     view! {
-        <Browser/>
-        <ContextMenu/>
-        {move || ctx.settings.get().then(|| view! { <Settings/> })}
-        {move || ctx.wifi.get().then(|| view! { <WifiDialog/> })}
-        {move || ctx.panel.get().map(|w| match w {
-            Panel::Backups => view! { <Backups/> }.into_any(),
-            Panel::History => view! { <History/> }.into_any(),
-            Panel::Rename(pane, items) => view! { <BatchRename pane=pane items=items/> }.into_any(),
-            Panel::Dupes(folders) => view! { <Duplicates folders=folders/> }.into_any(),
-            Panel::Import(pane, from, targets) => view! { <ImportPhotos pane from targets/> }.into_any(),
-            Panel::Library(src, dir) => view! { <Library src=src dir=dir/> }.into_any(),
-            Panel::Palette(start) => view! { <Palette start=start/> }.into_any(),
-        })}
+        <Browser />
+        <ContextMenu />
+        {move || ctx.settings.get().then(|| view! { <Settings /> })}
+        {move || ctx.wifi.get().then(|| view! { <WifiDialog /> })}
+        {move || {
+            ctx.panel
+                .get()
+                .map(|w| match w {
+                    Panel::Backups => view! { <Backups /> }.into_any(),
+                    Panel::History => view! { <History /> }.into_any(),
+                    Panel::Rename(pane, items) => {
+                        view! { <BatchRename pane=pane items=items /> }.into_any()
+                    }
+                    Panel::Dupes(folders) => view! { <Duplicates folders=folders /> }.into_any(),
+                    Panel::Import(pane, from, targets) => {
+                        view! { <ImportPhotos pane from targets /> }.into_any()
+                    }
+                    Panel::Library(src, dir) => view! { <Library src=src dir=dir /> }.into_any(),
+                    Panel::Palette(start) => view! { <Palette start=start /> }.into_any(),
+                })
+        }}
     }
 }
 
@@ -724,26 +732,63 @@ fn Browser() -> impl IntoView {
     let editing = Memo::new(move |_| ctx.editor.with(Option::is_some));
     move || {
         view! {
-            <div class="app browse" class:no-side=move || !ctx.side.get() style=move || match ctx.side_w.get() {
-                w if w > 0.0 && ctx.side.get() => format!("grid-template-columns: auto {}px auto 1fr", w.max(SIDE_MIN)),
-                _ => String::new(),
-            }>
-                <ActivityBar/>
-                {move || ctx.side.get().then(|| view! {
-                    <Sidebar/>
-                    <Grip size=ctx.side_w key=SIDE_W_KEY.into() min=SIDE_MIN max=480.0 room=480.0 class="grip side-grip"/>
-                })}
+            <div
+                class="app browse"
+                class:no-side=move || !ctx.side.get()
+                style=move || match ctx.side_w.get() {
+                    w if w > 0.0 && ctx.side.get() => {
+                        format!("grid-template-columns: auto {}px auto 1fr", w.max(SIDE_MIN))
+                    }
+                    _ => String::new(),
+                }
+            >
+                <ActivityBar />
+                {move || {
+                    ctx.side
+                        .get()
+                        .then(|| {
+                            view! {
+                                <Sidebar />
+                                <Grip
+                                    size=ctx.side_w
+                                    key=SIDE_W_KEY.into()
+                                    min=SIDE_MIN
+                                    max=480.0
+                                    room=480.0
+                                    class="grip side-grip"
+                                />
+                            }
+                        })
+                }}
                 <div class="main">
-                    {move || if editing.get() { view! { <TextEditor file=ctx.full_slot()/> }.into_any() } else { view! {
-                        <div class="panes">
-                            <PaneView pane=ctx.panes[0]/>
-                            {move || ctx.split.get().then(|| view! {
-                                <Grip size=ctx.pane_w key=PANE_W_KEY.into() min=240.0 room=RIGHT_PANE_MIN class="grip pane-grip"/>
-                                <PaneView pane=ctx.panes[1]/>
-                            })}
-                        </div>
-                    }.into_any() }}
-                    <TransferBar/>
+                    {move || {
+                        if editing.get() {
+                            view! { <TextEditor file=ctx.full_slot() /> }.into_any()
+                        } else {
+                            view! {
+                                <div class="panes">
+                                    <PaneView pane=ctx.panes[0] />
+                                    {move || {
+                                        ctx.split
+                                            .get()
+                                            .then(|| {
+                                                view! {
+                                                    <Grip
+                                                        size=ctx.pane_w
+                                                        key=PANE_W_KEY.into()
+                                                        min=240.0
+                                                        room=RIGHT_PANE_MIN
+                                                        class="grip pane-grip"
+                                                    />
+                                                    <PaneView pane=ctx.panes[1] />
+                                                }
+                                            })
+                                    }}
+                                </div>
+                            }
+                                .into_any()
+                        }
+                    }} <TransferBar />
                 </div>
             </div>
         }

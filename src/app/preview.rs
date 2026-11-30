@@ -53,8 +53,8 @@ fn peek_as_buttons(
     view! {
         <div class="peek-as">
             {match now {
-                Some(now) => view! { <OpenAs now zip small=true pick/> }.into_any(),
-                None => view! { <OpenAs zip small=true pick/> }.into_any(),
+                Some(now) => view! { <OpenAs now zip small=true pick /> }.into_any(),
+                None => view! { <OpenAs zip small=true pick /> }.into_any(),
             }}
         </div>
     }
@@ -101,22 +101,79 @@ fn OpenAs(
     };
     view! {
         <span class="open-as" class:small=small node_ref=wrap>
-            <button class="btn open-text" class:small=small title="Open as text" on:click=move |_| pick.run(PeekAs::Text)>{ico(Icon::Text)}"Open as…"</button>
-            <button class="btn open-list" class:small=small title="Open as…" aria-label="Other ways to open it" aria-haspopup="menu"
-                aria-expanded=move || at.get().is_some().to_string() on:click=toggle>{ico(Icon::Chevron)}</button>
-            {move || at.get().map(|(x, y)| {
-                let ways = ways.clone();
-                view! {
-                    <div class="menu-backdrop" on:click=move |_| at.set(None) on:contextmenu=move |ev| { ev.prevent_default(); at.set(None) }></div>
-                    <div class="menu open-as-list" role="menu" style=format!("left: {x}px; top: {y}px; min-width: {}px", wrap.get_untracked().map_or(140.0, |w| w.get_bounding_client_rect().width().max(140.0)))
-                        on:keydown=move |ev| if ev.key() == "Escape" { at.set(None) }>
-                        {ways.into_iter().map(|w| view! {
-                            <button role="menuitemradio" aria-checked=(now == Some(w)).to_string() class:on=now == Some(w)
-                                on:click=move |_| { at.set(None); pick.run(w) }>{w.label()}</button>
-                        }).collect_view()}
-                    </div>
-                }
-            })}
+            <button
+                class="btn open-text"
+                class:small=small
+                title="Open as text"
+                on:click=move |_| pick.run(PeekAs::Text)
+            >
+                {ico(Icon::Text)}
+                "Open as…"
+            </button>
+            <button
+                class="btn open-list"
+                class:small=small
+                title="Open as…"
+                aria-label="Other ways to open it"
+                aria-haspopup="menu"
+                aria-expanded=move || at.get().is_some().to_string()
+                on:click=toggle
+            >
+                {ico(Icon::Chevron)}
+            </button>
+            {move || {
+                at.get()
+                    .map(|(x, y)| {
+                        let ways = ways.clone();
+                        view! {
+                            <div
+                                class="menu-backdrop"
+                                on:click=move |_| at.set(None)
+                                on:contextmenu=move |ev| {
+                                    ev.prevent_default();
+                                    at.set(None)
+                                }
+                            ></div>
+                            <div
+                                class="menu open-as-list"
+                                role="menu"
+                                style=format!(
+                                    "left: {x}px; top: {y}px; min-width: {}px",
+                                    wrap
+                                        .get_untracked()
+                                        .map_or(
+                                            140.0,
+                                            |w| w.get_bounding_client_rect().width().max(140.0),
+                                        ),
+                                )
+                                on:keydown=move |ev| {
+                                    if ev.key() == "Escape" {
+                                        at.set(None)
+                                    }
+                                }
+                            >
+                                {ways
+                                    .into_iter()
+                                    .map(|w| {
+                                        view! {
+                                            <button
+                                                role="menuitemradio"
+                                                aria-checked=(now == Some(w)).to_string()
+                                                class:on=now == Some(w)
+                                                on:click=move |_| {
+                                                    at.set(None);
+                                                    pick.run(w)
+                                                }
+                                            >
+                                                {w.label()}
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                    })
+            }}
         </span>
     }
 }
@@ -214,38 +271,55 @@ pub(super) fn Preview(
         }
     });
     view! {
-        <div class="preview" style=move || match p.preview_w.get() {
-            w if w > 0.0 && !alone => format!("flex-basis: {w}px"),
-            _ => String::new(),
-        }>
+        <div
+            class="preview"
+            style=move || match p.preview_w.get() {
+                w if w > 0.0 && !alone => format!("flex-basis: {w}px"),
+                _ => String::new(),
+            }
+        >
             {move || match shown.get() {
-                None => view! { <span class="hint">{move || match p.marked.with(HashSet::len) {
-                    0 | 1 => "Pick an item to see it here.".to_string(),
-                    n => format!("{n} items picked."),
-                }}</span> }.into_any(),
-                Some((zip, None, Some((name, size, stored)))) => view! { <Zipped pane=p src=p.src.get_untracked() zip name size stored/> }.into_any(),
+                None => {
+                    view! {
+                        <span class="hint">
+                            {move || match p.marked.with(HashSet::len) {
+                                0 | 1 => "Pick an item to see it here.".to_string(),
+                                n => format!("{n} items picked."),
+                            }}
+                        </span>
+                    }
+                        .into_any()
+                }
+                Some((zip, None, Some((name, size, stored)))) => {
+                    view! { <Zipped pane=p src=p.src.get_untracked() zip name size stored /> }
+                        .into_any()
+                }
                 Some((e, forced, _)) => {
                     let what = match kind(&e) {
-                        Kind::Folder => "Folder", Kind::Epub => "EPUB book", Kind::Text => "Text file", Kind::Other => "File",
+                        Kind::Folder => "Folder",
+                        Kind::Epub => "EPUB book",
+                        Kind::Text => "Text file",
+                        Kind::Other => "File",
                     };
                     let src = src_of.unwrap_or_else(|| p.src.get_untracked());
-                    // Width, height and length, from the file's header; the picture or player
-                    // fills in what the header didn't give (an SVG's size, an MP3's length).
                     let info = RwSignal::new(MediaInfo::default());
                     if media(&e).is_some() && forced.is_none() {
                         let path = e.path.clone();
                         spawn_local(async move {
-                            if let Ok(h) = call::<MediaInfo>("media_info", json!({ "src": src.key(), "path": path })).await {
-                                let _ = info.try_update(|i| {
-                                    i.width = h.width.or(i.width);
-                                    i.height = h.height.or(i.height);
-                                    i.duration = h.duration.or(i.duration);
-                                });
+                            if let Ok(h) = call::<
+                                MediaInfo,
+                            >("media_info", json!({ "src": src.key(), "path": path }))
+                                .await
+                            {
+                                let _ = info
+                                    .try_update(|i| {
+                                        i.width = h.width.or(i.width);
+                                        i.height = h.height.or(i.height);
+                                        i.duration = h.duration.or(i.duration);
+                                    });
                             }
                         });
                     }
-                    // Name with its size, width × height and length beside it, then kind, date
-                    // and folder, on one line above.
                     let size = (!e.dir).then(|| human_size(e.size));
                     let modified = (e.mtime > 0).then(|| when(e.mtime));
                     let folder = parent(&e.path);
@@ -257,70 +331,187 @@ pub(super) fn Preview(
                         v.join(" · ")
                     };
                     let facts = Signal::derive(facts);
-                    // The name and facts as a view, for the line above what's shown. An EPUB puts
-                    // its own buttons at the end of it, so it takes the line (None here after).
-                    let mut line = Some(view! {
-                        <span class="head">
-                            <b class="name" title=e.path.clone()>{e.name.clone()}</b>
-                            <span class="measures">{move || measures.get()}</span>
-                        </span>
-                        <span class="sub" title=move || facts.get()>{move || facts.get()}</span>
-                    }.into_any());
-                    let thumb = |e: &Entry| view! { <div class="pic"><Thumbnail src=src entry=e.clone()/></div> };
-                    // The pane's columns show what's in a ZIP already: not in a preview of its own.
-                    let columns = Signal::derive(move || !alone && p.view.get() == ViewMode::Columns);
-                    // Set when the body is text, which puts the wrap and line-number toggles in the line.
+                    let mut line = Some(
+                        // Width, height and length, from the file's header; the picture or player
+                        // fills in what the header didn't give (an SVG's size, an MP3's length).
+                        // Name with its size, width × height and length beside it, then kind, date
+                        // and folder, on one line above.
+                        // The name and facts as a view, for the line above what's shown. An EPUB puts
+                        // its own buttons at the end of it, so it takes the line (None here after).
+                        view! {
+                            <span class="head">
+                                <b class="name" title=e.path.clone()>
+                                    {e.name.clone()}
+                                </b>
+                                <span class="measures">{move || measures.get()}</span>
+                            </span>
+                            <span class="sub" title=move || facts.get()>
+                                {move || facts.get()}
+                            </span>
+                        }
+                            .into_any(),
+                    );
+                    let thumb = |e: &Entry| {
+                        view! {
+                            <div class="pic">
+                                <Thumbnail src=src entry=e.clone() />
+                            </div>
+                        }
+                    };
+                    let columns = Signal::derive(move || {
+                        !alone && p.view.get() == ViewMode::Columns
+                    });
                     let mut text = false;
-                    // Set when the preview can't tell how to show it: "Open as…" goes under its
-                    // icon then, not in the line.
                     let mut unknown = e.dir;
                     let body = match (forced, media(&e)) {
-                        (Some(PeekAs::Text), _) => { text = true; view! { <TextPeek src entry=e.clone()/> }.into_any() }
-                        (Some(PeekAs::Hex), _) => view! { <HexPeek src entry=e.clone()/> }.into_any(),
-                        (Some(PeekAs::Image), _) => view! { <FullImage pane=p src entry=e.clone() info turn=pic_turn url=stream_url(src, &e)/> }.into_any(),
-                        (Some(PeekAs::Video), _) => view! { <Player pane=p entry=e.clone() url=stream_url(src, &e) video=true info turn=video_turn alone/> }.into_any(),
-                        (Some(PeekAs::Zip), _) => view! { <ZipList src entry=e.clone() columns/> }.into_any(),
-                        (None, Some(Media::Image)) if alone => view! { <FullImage pane=p src entry=e.clone() info turn=pic_turn url=stream_url(src, &e)/> }.into_any(),
-                        (None, Some(Media::Image)) => view! { <FullImage pane=p src entry=e.clone() info turn=pic_turn/> }.into_any(),
-                        (None, Some(Media::Video)) => view! { <Player pane=p entry=e.clone() url=stream_url(src, &e) video=true info turn=video_turn alone/> }.into_any(),
-                        (None, Some(Media::Audio)) => view! {
-                            {thumb(&e)}
-                            <Player pane=p entry=e.clone() url=stream_url(src, &e) video=false info turn=video_turn alone/>
-                        }.into_any(),
-                        _ if has_ext(&e, PDF_EXTS) && e.size <= WHOLE_MAX => view! { <PdfView pane=p src entry=e.clone() url=stream_url(src, &e)/> }.into_any(),
-                        _ if has_ext(&e, FONT_EXTS) && e.size <= WHOLE_MAX => view! { <FontSample src entry=e.clone()/> }.into_any(),
+                        (Some(PeekAs::Text), _) => {
+                            text = true;
+                            // The pane's columns show what's in a ZIP already: not in a preview of its own.
+                            // Set when the body is text, which puts the wrap and line-number toggles in the line.
+                            // Set when the preview can't tell how to show it: "Open as…" goes under its
+                            // icon then, not in the line.
+                            view! { <TextPeek src entry=e.clone() /> }
+                                .into_any()
+                        }
+                        (Some(PeekAs::Hex), _) => {
+                            view! { <HexPeek src entry=e.clone() /> }.into_any()
+                        }
+                        (Some(PeekAs::Image), _) => {
+                            view! {
+                                <FullImage
+                                    pane=p
+                                    src
+                                    entry=e.clone()
+                                    info
+                                    turn=pic_turn
+                                    url=stream_url(src, &e)
+                                />
+                            }
+                                .into_any()
+                        }
+                        (Some(PeekAs::Video), _) => {
+                            view! {
+                                <Player
+                                    pane=p
+                                    entry=e.clone()
+                                    url=stream_url(src, &e)
+                                    video=true
+                                    info
+                                    turn=video_turn
+                                    alone
+                                />
+                            }
+                                .into_any()
+                        }
+                        (Some(PeekAs::Zip), _) => {
+                            view! { <ZipList src entry=e.clone() columns /> }.into_any()
+                        }
+                        (None, Some(Media::Image)) if alone => {
+                            view! {
+                                <FullImage
+                                    pane=p
+                                    src
+                                    entry=e.clone()
+                                    info
+                                    turn=pic_turn
+                                    url=stream_url(src, &e)
+                                />
+                            }
+                                .into_any()
+                        }
+                        (None, Some(Media::Image)) => {
+                            view! { <FullImage pane=p src entry=e.clone() info turn=pic_turn /> }
+                                .into_any()
+                        }
+                        (None, Some(Media::Video)) => {
+                            view! {
+                                <Player
+                                    pane=p
+                                    entry=e.clone()
+                                    url=stream_url(src, &e)
+                                    video=true
+                                    info
+                                    turn=video_turn
+                                    alone
+                                />
+                            }
+                                .into_any()
+                        }
+                        (None, Some(Media::Audio)) => {
+                            view! {
+                                {thumb(&e)}
+                                <Player
+                                    pane=p
+                                    entry=e.clone()
+                                    url=stream_url(src, &e)
+                                    video=false
+                                    info
+                                    turn=video_turn
+                                    alone
+                                />
+                            }
+                                .into_any()
+                        }
+                        _ if has_ext(&e, PDF_EXTS) && e.size <= WHOLE_MAX => {
+                            view! { <PdfView pane=p src entry=e.clone() url=stream_url(src, &e) /> }
+                                .into_any()
+                        }
+                        _ if has_ext(&e, FONT_EXTS) && e.size <= WHOLE_MAX => {
+                            view! { <FontSample src entry=e.clone() /> }.into_any()
+                        }
                         _ if has_ext(&e, &["epub"]) => {
                             let line = line.take().unwrap_or_else(|| ().into_any());
-                            view! { <EpubView pane=p src entry=e.clone() line/> }.into_any()
+                            view! { <EpubView pane=p src entry=e.clone() line /> }.into_any()
                         }
-                        _ if has_ext(&e, ZIP_EXTS) => view! { <ZipList src entry=e.clone() columns/> }.into_any(),
-                        _ if is_text(&e) => { text = true; view! { <TextPeek src entry=e.clone()/> }.into_any() }
+                        _ if has_ext(&e, ZIP_EXTS) => {
+                            view! { <ZipList src entry=e.clone() columns /> }.into_any()
+                        }
+                        _ if is_text(&e) => {
+                            text = true;
+                            view! { <TextPeek src entry=e.clone() /> }.into_any()
+                        }
                         _ if e.dir => thumb(&e).into_any(),
-                        // A type the preview doesn't know: offer to look inside anyway.
                         _ => {
                             unknown = true;
                             let path = e.path.clone();
+                            // A type the preview doesn't know: offer to look inside anyway.
                             view! {
                                 {thumb(&e)}
-                                <OpenAs zip=true pick=move |h| p.peek_as.set(Some((path.clone(), h)))/>
-                            }.into_any()
+                                <OpenAs
+                                    zip=true
+                                    pick=move |h| p.peek_as.set(Some((path.clone(), h)))
+                                />
+                            }
+                                .into_any()
                         }
                     };
                     let path = e.path.clone();
-                    let open_as = (!unknown).then(|| peek_as_buttons(forced, true, move |how| p.peek_as.set(how.map(|h| (path.clone(), h)))));
-                    // Shown another way: "Open as…" under it; otherwise at the end of the line.
-                    let (in_line, below) = if forced.is_some() { (None, open_as) } else { (open_as, None) };
+                    let open_as = (!unknown)
+                        .then(|| peek_as_buttons(
+                            forced,
+                            true,
+                            move |how| p.peek_as.set(how.map(|h| (path.clone(), h))),
+                        ));
+                    let (in_line, below) = if forced.is_some() {
+                        (None, open_as)
+                    } else {
+                        (open_as, None)
+                    };
                     match line {
-                        Some(line) => view! {
-                            <div class="meta">
-                                <div class="info">{line}</div>
-                                {text.then(text_tools)}
-                                {in_line}
-                            </div>
-                            <div class="view">{body}</div>
-                            {below}
-                        }.into_any(),
-                        // The EPUB drew the line itself.
+                        Some(line) => {
+                            // Shown another way: "Open as…" under it; otherwise at the end of the line.
+                            // (With no line, the EPUB drew the line itself.)
+                            view! {
+                                <div class="meta">
+                                    <div class="info">{line}</div>
+                                    {text.then(text_tools)}
+                                    {in_line}
+                                </div>
+                                <div class="view">{body}</div>
+                                {below}
+                            }
+                                .into_any()
+                        }
                         None => body,
                     }
                 }
@@ -374,10 +565,10 @@ fn Player(
             });
         });
         let near = (!alone).then(|| (pane.src.get_untracked(), entry.path.clone()));
-        view! { <VideoPlayer url key title=entry.name.clone() info turn pane=pane.id pop near/> }
+        view! { <VideoPlayer url key title=entry.name.clone() info turn pane=pane.id pop near /> }
             .into_any()
     } else {
-        view! { <SoundPlayer url key info pane=pane.id/> }.into_any()
+        view! { <SoundPlayer url key info pane=pane.id /> }.into_any()
     };
     view! {
         {player}
@@ -398,13 +589,19 @@ fn FontSample(src: Src, entry: Entry) -> impl IntoView {
     view! {
         <style>{css}</style>
         <div class="font-sample" style=face>
-            <div class="abc">"ABCDEFGHIJKLMNOPQRSTUVWXYZ"<br/>"abcdefghijklmnopqrstuvwxyz"<br/>"0123456789 !?&@#%(){}"</div>
-            {[12, 16, 24, 36, 56].map(|px| view! {
-                <div class="line" style=format!("font-size: {px}px")>
-                    <span class="px">{format!("{px}")}</span>
-                    "The quick brown fox jumps over the lazy dog"
-                </div>
-            })}
+            <div class="abc">
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ"<br />"abcdefghijklmnopqrstuvwxyz"<br />
+                "0123456789 !?&@#%(){}"
+            </div>
+            {[12, 16, 24, 36, 56]
+                .map(|px| {
+                    view! {
+                        <div class="line" style=format!("font-size: {px}px")>
+                            <span class="px">{format!("{px}")}</span>
+                            "The quick brown fox jumps over the lazy dog"
+                        </div>
+                    }
+                })}
         </div>
     }
 }

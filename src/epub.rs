@@ -555,48 +555,148 @@ pub fn EditBar() -> impl IntoView {
     view! {
         // The pane beside the page: its Chapters tab, and its Search tab (find & replace).
         <span class="btn-group" role="group">
-            <button class="btn" class:active=move || ep.outline.get() && !ep.finding.get() title="Chapters" aria-label="Chapters"
-                on:click=move |_| ep.show_chapters()>{ico(Icon::Contents)}</button>
-            <button class="btn" class:active=move || ep.searching() title=crate::os::keys("Find & replace (⌘F)") aria-label="Find & replace"
+            <button
+                class="btn"
+                class:active=move || ep.outline.get() && !ep.finding.get()
+                title="Chapters"
+                aria-label="Chapters"
+                on:click=move |_| ep.show_chapters()
+            >
+                {ico(Icon::Contents)}
+            </button>
+            <button
+                class="btn"
+                class:active=move || ep.searching()
+                title=crate::os::keys("Find & replace (⌘F)")
+                aria-label="Find & replace"
                 aria-pressed=move || ep.searching().to_string()
-                on:click=move |_| if ep.searching() { ep.toggle_outline() } else { ep.open_find(false) }>{ico(Icon::Search)}</button>
+                on:click=move |_| {
+                    if ep.searching() { ep.toggle_outline() } else { ep.open_find(false) }
+                }
+            >
+                {ico(Icon::Search)}
+            </button>
         </span>
         <span class="btn-group" role="group">
-            <button class="btn" title="Smaller text" aria-label="Smaller text" disabled=no_page
-                on:click=move |_| ep.set_zoom(ep.zoom.get_untracked().saturating_sub(10))>{ico(Icon::ZoomOut)}</button>
-            <button class="btn zoom" title="Back to 100%" disabled=no_page on:click=move |_| ep.set_zoom(100)>{move || format!("{}%", ep.zoom.get())}</button>
-            <button class="btn" title="Bigger text" aria-label="Bigger text" disabled=no_page
-                on:click=move |_| ep.set_zoom(ep.zoom.get_untracked() + 10)>{ico(Icon::ZoomIn)}</button>
+            <button
+                class="btn"
+                title="Smaller text"
+                aria-label="Smaller text"
+                disabled=no_page
+                on:click=move |_| ep.set_zoom(ep.zoom.get_untracked().saturating_sub(10))
+            >
+                {ico(Icon::ZoomOut)}
+            </button>
+            <button
+                class="btn zoom"
+                title="Back to 100%"
+                disabled=no_page
+                on:click=move |_| ep.set_zoom(100)
+            >
+                {move || format!("{}%", ep.zoom.get())}
+            </button>
+            <button
+                class="btn"
+                title="Bigger text"
+                aria-label="Bigger text"
+                disabled=no_page
+                on:click=move |_| ep.set_zoom(ep.zoom.get_untracked() + 10)
+            >
+                {ico(Icon::ZoomIn)}
+            </button>
         </span>
-        <select class="epub-chapters grow" aria-label="Part of the book" prop:value=shown
-            on:keydown=|ev| ev.stop_propagation() on:change=pick>
+        <select
+            class="epub-chapters grow"
+            aria-label="Part of the book"
+            prop:value=shown
+            on:keydown=|ev| ev.stop_propagation()
+            on:change=pick
+        >
             <option value="info">"Book info"</option>
             <optgroup label="Chapters">
-                {move || chapters().into_iter().map(|c| view! {
-                    <option value=format!("ch:{}", c.path) title=c.path.clone()>{c.label}</option>
-                }).collect_view()}
+                {move || {
+                    chapters()
+                        .into_iter()
+                        .map(|c| {
+                            view! {
+                                <option value=format!("ch:{}", c.path) title=c.path.clone()>
+                                    {c.label}
+                                </option>
+                            }
+                        })
+                        .collect_view()
+                }}
             </optgroup>
         </select>
-        <span class="epub-of">{move || match (here(), count()) { (Some(k), n) => format!("{} of {n}", k + 1), _ => String::new() }}</span>
+        <span class="epub-of">
+            {move || match (here(), count()) {
+                (Some(k), n) => format!("{} of {n}", k + 1),
+                _ => String::new(),
+            }}
+        </span>
         <span class="btn-group" role="group">
-            <button class="btn" title="Previous chapter" aria-label="Previous chapter"
-                disabled=move || here().is_none_or(|k| k == 0) on:click=move |_| step(-1)>{ico(Icon::Prev)}</button>
-            <button class="btn" title="Next chapter" aria-label="Next chapter"
-                disabled=move || here().map_or(count() == 0, |k| k + 1 >= count()) on:click=move |_| step(1)>{ico(Icon::Next)}</button>
+            <button
+                class="btn"
+                title="Previous chapter"
+                aria-label="Previous chapter"
+                disabled=move || here().is_none_or(|k| k == 0)
+                on:click=move |_| step(-1)
+            >
+                {ico(Icon::Prev)}
+            </button>
+            <button
+                class="btn"
+                title="Next chapter"
+                aria-label="Next chapter"
+                disabled=move || here().map_or(count() == 0, |k| k + 1 >= count())
+                on:click=move |_| step(1)
+            >
+                {ico(Icon::Next)}
+            </button>
         </span>
         // Shown only when something takes a while, so a quick chapter change doesn't flash it.
         <span class="spin bar-spin" class:on=move || ep.busy.get()></span>
         <span class="btn-group epub-save" role="group" node_ref=save_menu>
-            <button class="btn primary" title=save_title aria-label=save_title
-                disabled=move || !dirty.get() on:click=move |_| ep.save()>{ico(Icon::Save)}</button>
-            <button class="btn more" class:active=save_open title="More ways to save" aria-label="More ways to save" aria-haspopup="menu"
+            <button
+                class="btn primary"
+                title=save_title
+                aria-label=save_title
+                disabled=move || !dirty.get()
+                on:click=move |_| ep.save()
+            >
+                {ico(Icon::Save)}
+            </button>
+            <button
+                class="btn more"
+                class:active=save_open
+                title="More ways to save"
+                aria-label="More ways to save"
+                aria-haspopup="menu"
                 aria-expanded=move || save_open.get().to_string()
-                on:click=move |_| save_open.update(|o| *o = !*o)>{ico(Icon::Chevron)}</button>
-            {move || save_open.get().then(|| view! {
-                <span class="save-menu" role="menu">
-                    <button role="menuitem" on:click=move |_| { save_open.set(false); ep.export(); }>{ico(Icon::Copy)}{copy_title.clone()}</button>
-                </span>
-            })}
+                on:click=move |_| save_open.update(|o| *o = !*o)
+            >
+                {ico(Icon::Chevron)}
+            </button>
+            {move || {
+                save_open
+                    .get()
+                    .then(|| {
+                        view! {
+                            <span class="save-menu" role="menu">
+                                <button
+                                    role="menuitem"
+                                    on:click=move |_| {
+                                        save_open.set(false);
+                                        ep.export();
+                                    }
+                                >
+                                    {ico(Icon::Copy)}
+                                    {copy_title.clone()}
+                                </button>
+                            </span>
+                        }
+                    })
+            }}
         </span>
     }
 }
@@ -617,7 +717,12 @@ pub fn EditBody() -> impl IntoView {
         let item = move |v: View, label: String| {
             let here = v.clone();
             view! {
-                <button class="pdf-head" class:here=move || shown(&here) title=label.clone() on:click=move |_| ep.go(v.clone())>
+                <button
+                    class="pdf-head"
+                    class:here=move || shown(&here)
+                    title=label.clone()
+                    on:click=move |_| ep.go(v.clone())
+                >
                     <span class="name">{label.clone()}</span>
                 </button>
             }
@@ -625,58 +730,178 @@ pub fn EditBody() -> impl IntoView {
         view! {
             {item(View::Info, "Book info".into())}
             <div class="epub-outline-rule"></div>
-            {chapters.into_iter().map(|c| view! { <OutlineChapter path=c.path label=c.label/> }).collect_view()}
+            {chapters
+                .into_iter()
+                .map(|c| view! { <OutlineChapter path=c.path label=c.label /> })
+                .collect_view()}
         }
     };
     view! {
         <div class="epub-body book-editor">
-        {move || ep.outline.get().then(|| view! {
-            <nav class="pdf-outline epub-outline" aria-label="Chapters and search" style=move || match side_w.get() { w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"), _ => String::new() }>
-                <div class="outline-tabs many" role="tablist">
-                    {crate::app::tab_pick(vec![
-                        ("Chapters", Signal::derive(move || !ep.finding.get() && !ep.contents.get()), Callback::new(move |_| { ep.finding.set(false); ep.contents.set(false); })),
-                        ("Contents", Signal::derive(move || !ep.finding.get() && ep.contents.get()), Callback::new(move |_| { ep.finding.set(false); ep.contents.set(true); })),
-                        ("Search", Signal::derive(move || ep.finding.get()), Callback::new(move |_| ep.open_find(false))),
-                    ])}
-                    <button role="tab" class:on=move || !ep.finding.get() && !ep.contents.get() aria-selected=move || (!ep.finding.get() && !ep.contents.get()).to_string()
-                        title="The chapters, in reading order" on:click=move |_| { ep.finding.set(false); ep.contents.set(false); }>{ico(Icon::File)}"Chapters"</button>
-                    <button role="tab" class:on=move || !ep.finding.get() && ep.contents.get() aria-selected=move || (!ep.finding.get() && ep.contents.get()).to_string()
-                        title="The table of contents" on:click=move |_| { ep.finding.set(false); ep.contents.set(true); }>{ico(Icon::Contents)}"Contents"</button>
-                    <button role="tab" class:on=move || ep.finding.get() aria-selected=move || ep.finding.get().to_string()
-                        title=crate::os::keys("Find & replace (⌘F)") on:click=move |_| ep.open_find(false)>{ico(Icon::Search)}"Search"</button>
-                </div>
-                {move || if ep.finding.get() {
-                    view! { <FindView/> }.into_any()
-                } else if ep.contents.get() {
-                    view! { <ContentsView/> }.into_any()
-                } else {
-                    outline().into_any()
-                }}
-            </nav>
-            <Grip size=side_w key=EPUB_SIDE_W_KEY.to_string() min=140.0 max=640.0 room=200.0 target=Target::Prev class="grip pdf-grip"/>
-        })}
-        <div class="epub-edit">
-            {move || ep.confirm_close.get().then(|| view! {
-                <div class="notice">
-                    <span class="text">{format!("This book has changes that aren't saved to {}.", ep.place())}</span>
-                    <button class="btn primary" on:click=move |_| ep.save()>"Save"</button>
-                    <button class="btn danger" on:click=move |_| ep.close(true)>"Discard"</button>
-                    <button class="btn" on:click=move |_| ep.confirm_close.set(false)>"Keep editing"</button>
-                </div>
-            })}
             {move || {
-                let (msg, kind) = ep.status.get();
-                (!msg.is_empty()).then(|| view! {
-                    <div class=format!("notice {kind}")>
-                        <span class="text">{msg}</span>
-                        <button class="btn" title="Dismiss" aria-label="Dismiss" on:click=move |_| ep.say("", "")>{ico(Icon::Close)}</button>
-                    </div>
-                })
+                ep.outline
+                    .get()
+                    .then(|| {
+                        view! {
+                            <nav
+                                class="pdf-outline epub-outline"
+                                aria-label="Chapters and search"
+                                style=move || match side_w.get() {
+                                    w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"),
+                                    _ => String::new(),
+                                }
+                            >
+                                <div class="outline-tabs many" role="tablist">
+                                    {crate::app::tab_pick(
+                                        vec![
+                                            (
+                                                "Chapters",
+                                                Signal::derive(move || {
+                                                    !ep.finding.get() && !ep.contents.get()
+                                                }),
+                                                Callback::new(move |_| {
+                                                    ep.finding.set(false);
+                                                    ep.contents.set(false);
+                                                }),
+                                            ),
+                                            (
+                                                "Contents",
+                                                Signal::derive(move || {
+                                                    !ep.finding.get() && ep.contents.get()
+                                                }),
+                                                Callback::new(move |_| {
+                                                    ep.finding.set(false);
+                                                    ep.contents.set(true);
+                                                }),
+                                            ),
+                                            (
+                                                "Search",
+                                                Signal::derive(move || ep.finding.get()),
+                                                Callback::new(move |_| ep.open_find(false)),
+                                            ),
+                                        ],
+                                    )}
+                                    <button
+                                        role="tab"
+                                        class:on=move || !ep.finding.get() && !ep.contents.get()
+                                        aria-selected=move || {
+                                            (!ep.finding.get() && !ep.contents.get()).to_string()
+                                        }
+                                        title="The chapters, in reading order"
+                                        on:click=move |_| {
+                                            ep.finding.set(false);
+                                            ep.contents.set(false);
+                                        }
+                                    >
+                                        {ico(Icon::File)}
+                                        "Chapters"
+                                    </button>
+                                    <button
+                                        role="tab"
+                                        class:on=move || !ep.finding.get() && ep.contents.get()
+                                        aria-selected=move || {
+                                            (!ep.finding.get() && ep.contents.get()).to_string()
+                                        }
+                                        title="The table of contents"
+                                        on:click=move |_| {
+                                            ep.finding.set(false);
+                                            ep.contents.set(true);
+                                        }
+                                    >
+                                        {ico(Icon::Contents)}
+                                        "Contents"
+                                    </button>
+                                    <button
+                                        role="tab"
+                                        class:on=move || ep.finding.get()
+                                        aria-selected=move || ep.finding.get().to_string()
+                                        title=crate::os::keys("Find & replace (⌘F)")
+                                        on:click=move |_| ep.open_find(false)
+                                    >
+                                        {ico(Icon::Search)}
+                                        "Search"
+                                    </button>
+                                </div>
+                                {move || {
+                                    if ep.finding.get() {
+                                        view! { <FindView /> }.into_any()
+                                    } else if ep.contents.get() {
+                                        view! { <ContentsView /> }.into_any()
+                                    } else {
+                                        outline().into_any()
+                                    }
+                                }}
+                            </nav>
+                            <Grip
+                                size=side_w
+                                key=EPUB_SIDE_W_KEY.to_string()
+                                min=140.0
+                                max=640.0
+                                room=200.0
+                                target=Target::Prev
+                                class="grip pdf-grip"
+                            />
+                        }
+                    })
             }}
-            // Drawn anew only between Book info and the chapters: going from one chapter to the
-            // next keeps the chapter's bar and page, so they don't flicker.
-            {move || if in_chapter.get() { view! { <ChapterView/> }.into_any() } else { view! { <InfoView/> }.into_any() }}
-        </div>
+            <div class="epub-edit">
+                {move || {
+                    ep.confirm_close
+                        .get()
+                        .then(|| {
+                            view! {
+                                <div class="notice">
+                                    <span class="text">
+                                        {format!(
+                                            "This book has changes that aren't saved to {}.",
+                                            ep.place(),
+                                        )}
+                                    </span>
+                                    <button class="btn primary" on:click=move |_| ep.save()>
+                                        "Save"
+                                    </button>
+                                    <button class="btn danger" on:click=move |_| ep.close(true)>
+                                        "Discard"
+                                    </button>
+                                    <button
+                                        class="btn"
+                                        on:click=move |_| ep.confirm_close.set(false)
+                                    >
+                                        "Keep editing"
+                                    </button>
+                                </div>
+                            }
+                        })
+                }}
+                {move || {
+                    let (msg, kind) = ep.status.get();
+                    (!msg.is_empty())
+                        .then(|| {
+                            view! {
+                                <div class=format!("notice {kind}")>
+                                    <span class="text">{msg}</span>
+                                    <button
+                                        class="btn"
+                                        title="Dismiss"
+                                        aria-label="Dismiss"
+                                        on:click=move |_| ep.say("", "")
+                                    >
+                                        {ico(Icon::Close)}
+                                    </button>
+                                </div>
+                            }
+                        })
+                }}
+                // Drawn anew only between Book info and the chapters: going from one chapter to the
+                // next keeps the chapter's bar and page, so they don't flicker.
+                {move || {
+                    if in_chapter.get() {
+                        view! { <ChapterView /> }.into_any()
+                    } else {
+                        view! { <InfoView /> }.into_any()
+                    }
+                }}
+            </div>
         </div>
     }
 }

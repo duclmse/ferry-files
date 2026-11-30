@@ -553,13 +553,19 @@ pub(super) fn find_bar(
                     glyph: &'static str,
                     class: &'static str| {
         view! {
-            <button class="filter-opt" class:on=move || q.with(on) aria-pressed=move || q.with(on).to_string() title=label aria-label=label
+            <button
+                class="filter-opt"
+                class:on=move || q.with(on)
+                aria-pressed=move || q.with(on).to_string()
+                title=label
+                aria-label=label
                 on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
                 on:click=move |_| {
                     q.update(flip);
                     dirty.set_value(false);
                     search(true);
-                }>
+                }
+            >
                 <span class=class>{glyph}</span>
             </button>
         }
@@ -651,93 +657,238 @@ pub(super) fn find_bar(
         })
     };
     view! {
-        <div class="read-find" on:keydown=move |e| if e.key() == "Escape" { e.prevent_default(); e.stop_propagation(); close(); }>
+        <div
+            class="read-find"
+            on:keydown=move |e| {
+                if e.key() == "Escape" {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    close();
+                }
+            }
+        >
             <div class="read-find-box">
-                <div class="filter-box find" class:bad=move || found.with(|f| matches!(f, Some(Err(_))) || matches!(f, Some(Ok(f)) if f.total == 0))
-                    title=move || found.with(|f| match f { Some(Err(e)) => e.clone(), _ => String::new() })>
+                <div
+                    class="filter-box find"
+                    class:bad=move || {
+                        found
+                            .with(|f| {
+                                matches!(f, Some(Err(_)))
+                                    || matches!(f, Some(Ok(f)) if f.total == 0)
+                            })
+                    }
+                    title=move || {
+                        found
+                            .with(|f| match f {
+                                Some(Err(e)) => e.clone(),
+                                _ => String::new(),
+                            })
+                    }
+                >
                     {ico(Icon::Search)}
-                    <input class="filter" node_ref=find_box type="text" spellcheck="false" aria-label=words.find
-                        placeholder=move || if q.with(|x| x.regex) { format!("{} (regex)", words.find) } else { words.find.to_string() }
+                    <input
+                        class="filter"
+                        node_ref=find_box
+                        type="text"
+                        spellcheck="false"
+                        aria-label=words.find
+                        placeholder=move || {
+                            if q.with(|x| x.regex) {
+                                format!("{} (regex)", words.find)
+                            } else {
+                                words.find.to_string()
+                            }
+                        }
                         prop:value=move || q.with(|x| x.find.clone())
-                        on:input=move |e| { q.update(|x| x.find = event_target_value(&e)); dirty.set_value(true); search(false); }
-                        on:keydown=move |e| if e.key() == "Enter" { e.prevent_default(); enter(e.shift_key()); }/>
-                    {opt("Match case", |x| x.match_case, |x| x.match_case = !x.match_case, "Aa", "")}
-                    {opt("Match whole word", |x| x.whole_word, |x| x.whole_word = !x.whole_word, "ab", "word")}
+                        on:input=move |e| {
+                            q.update(|x| x.find = event_target_value(&e));
+                            dirty.set_value(true);
+                            search(false);
+                        }
+                        on:keydown=move |e| {
+                            if e.key() == "Enter" {
+                                e.prevent_default();
+                                enter(e.shift_key());
+                            }
+                        }
+                    />
+                    {opt(
+                        "Match case",
+                        |x| x.match_case,
+                        |x| x.match_case = !x.match_case,
+                        "Aa",
+                        "",
+                    )}
+                    {opt(
+                        "Match whole word",
+                        |x| x.whole_word,
+                        |x| x.whole_word = !x.whole_word,
+                        "ab",
+                        "word",
+                    )}
                     {opt("Use regular expression", |x| x.regex, |x| x.regex = !x.regex, ".*", "")}
                     // One above the other, in the room of one button (views.css).
                     <span class="find-steps">
-                        <button class="filter-opt" title="Previous match (⇧↵)" aria-label="Previous match" disabled=move || !has_hits()
-                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default() on:click=move |_| step(-1)>{ico(Icon::PrevMatch)}</button>
-                        <button class="filter-opt" title="Next match (↵)" aria-label="Next match" disabled=move || !has_hits()
-                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default() on:click=move |_| step(1)>{ico(Icon::NextMatch)}</button>
+                        <button
+                            class="filter-opt"
+                            title="Previous match (⇧↵)"
+                            aria-label="Previous match"
+                            disabled=move || !has_hits()
+                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                            on:click=move |_| step(-1)
+                        >
+                            {ico(Icon::PrevMatch)}
+                        </button>
+                        <button
+                            class="filter-opt"
+                            title="Next match (↵)"
+                            aria-label="Next match"
+                            disabled=move || !has_hits()
+                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                            on:click=move |_| step(1)
+                        >
+                            {ico(Icon::NextMatch)}
+                        </button>
                     </span>
                 </div>
                 <div class="find-tools">
                     <span class="count">{count}</span>
                 </div>
             </div>
-            {move || found.get().map(|f| match f {
-                Err(e) => view! { <p class="hint">{e}</p> }.into_any(),
-                Ok(f) => {
-                    let limit = listed.get();
-                    let all: usize = f.hits.iter().map(|h| h.snippets.len()).sum();
-                    let left = all.saturating_sub(limit);
-                    let mut room = limit;
-                    // The parts with a match still listed, each with as many as there's room for.
-                    let hits: Vec<_> = f.hits.into_iter().map_while(|mut h| {
-                        if room == 0 {
-                            return None;
-                        }
-                        let whole = h.snippets.len() <= room;
-                        h.snippets.truncate(room);
-                        room -= h.snippets.len();
-                        Some((h, whole))
-                    }).collect();
-                    view! {
-                    <ul class="hit-tree" role="tree">
-                        {hits.into_iter().map(|(h, whole)| {
-                            let open = RwSignal::new(true);
-                            let path = StoredValue::new(h.path.clone());
-                            // Past the text listed for a part, matches are only counted.
-                            let more = if whole { h.count.saturating_sub(h.snippets.len()) } else { 0 };
+            {move || {
+                found
+                    .get()
+                    .map(|f| match f {
+                        Err(e) => view! { <p class="hint">{e}</p> }.into_any(),
+                        Ok(f) => {
+                            let limit = listed.get();
+                            let all: usize = f.hits.iter().map(|h| h.snippets.len()).sum();
+                            let left = all.saturating_sub(limit);
+                            let mut room = limit;
+                            let hits: Vec<_> = f
+                                .hits
+                                .into_iter()
+                                .map_while(|mut h| {
+                                    if room == 0 {
+                                        return None;
+                                    }
+                                    let whole = h.snippets.len() <= room;
+                                    h.snippets.truncate(room);
+                                    room -= h.snippets.len();
+                                    Some((h, whole))
+                                })
+                                .collect();
+                            // The parts with a match still listed, each with as many as there's room for.
                             view! {
-                                <li role="treeitem" aria-expanded=move || open.get().to_string()>
-                                    <div class="hit-head">
-                                        <button class="twisty" title=move || if open.get() { "Hide the matches" } else { "Show the matches" }
-                                            aria-label="Show or hide the matches" on:click=move |_| open.update(|o| *o = !*o)>{super::sidebar::chev(open.into())}</button>
-                                        <button class="name" title=h.label.clone() on:click=move |_| pick(path.get_value(), 0)>
-                                            <span class="label">{h.label.clone()}</span>
-                                            <span class="kind">{h.count}</span>
-                                        </button>
-                                    </div>
-                                    {move || open.get().then(|| view! {
-                                        <ul role="group">
-                                            {h.snippets.clone().into_iter().enumerate().map(|(k, s)| {
-                                                let here = move || current.with(|c| c.as_ref().is_some_and(|(p, i)| *i == k && path.with_value(|q| q == p)));
-                                                view! {
-                                                    <li role="treeitem">
-                                                        <button class="hit" class:here=here on:click=move |_| pick(path.get_value(), k)>
-                                                            {s.before}<mark>{s.text}</mark>{s.after}
+                                <ul class="hit-tree" role="tree">
+                                    {hits
+                                        .into_iter()
+                                        .map(|(h, whole)| {
+                                            let open = RwSignal::new(true);
+                                            let path = StoredValue::new(h.path.clone());
+                                            let more = if whole {
+                                                h.count.saturating_sub(h.snippets.len())
+                                            } else {
+                                                0
+                                            };
+                                            // Past the text listed for a part, matches are only counted.
+                                            view! {
+                                                <li
+                                                    role="treeitem"
+                                                    aria-expanded=move || open.get().to_string()
+                                                >
+                                                    <div class="hit-head">
+                                                        <button
+                                                            class="twisty"
+                                                            title=move || {
+                                                                if open.get() {
+                                                                    "Hide the matches"
+                                                                } else {
+                                                                    "Show the matches"
+                                                                }
+                                                            }
+                                                            aria-label="Show or hide the matches"
+                                                            on:click=move |_| open.update(|o| *o = !*o)
+                                                        >
+                                                            {super::sidebar::chev(open.into())}
                                                         </button>
-                                                    </li>
-                                                }
-                                            }).collect_view()}
-                                            {(more > 0).then(|| view! { <li class="hint">{format!("{more} more, not listed")}</li> })}
-                                        </ul>
+                                                        <button
+                                                            class="name"
+                                                            title=h.label.clone()
+                                                            on:click=move |_| pick(path.get_value(), 0)
+                                                        >
+                                                            <span class="label">{h.label.clone()}</span>
+                                                            <span class="kind">{h.count}</span>
+                                                        </button>
+                                                    </div>
+                                                    {move || {
+                                                        open.get()
+                                                            .then(|| {
+                                                                view! {
+                                                                    <ul role="group">
+                                                                        {h
+                                                                            .snippets
+                                                                            .clone()
+                                                                            .into_iter()
+                                                                            .enumerate()
+                                                                            .map(|(k, s)| {
+                                                                                let here = move || {
+                                                                                    current
+                                                                                        .with(|c| {
+                                                                                            c.as_ref()
+                                                                                                .is_some_and(|(p, i)| {
+                                                                                                    *i == k && path.with_value(|q| q == p)
+                                                                                                })
+                                                                                        })
+                                                                                };
+                                                                                view! {
+                                                                                    <li role="treeitem">
+                                                                                        <button
+                                                                                            class="hit"
+                                                                                            class:here=here
+                                                                                            on:click=move |_| pick(path.get_value(), k)
+                                                                                        >
+                                                                                            {s.before}
+                                                                                            <mark>{s.text}</mark>
+                                                                                            {s.after}
+                                                                                        </button>
+                                                                                    </li>
+                                                                                }
+                                                                            })
+                                                                            .collect_view()}
+                                                                        {(more > 0)
+                                                                            .then(|| {
+                                                                                view! {
+                                                                                    <li class="hint">{format!("{more} more, not listed")}</li>
+                                                                                }
+                                                                            })}
+                                                                    </ul>
+                                                                }
+                                                            })
+                                                    }}
+                                                </li>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                                {(left > 0)
+                                    .then(|| {
+                                        view! {
+                                            <button
+                                                class="btn small find-more"
+                                                title="List more of the matches"
+                                                aria-label="List more of the matches"
+                                                on:click=move |_| listed.update(|n| *n += FIND_PAGE)
+                                            >
+                                                {format!("Show {} more", left.min(FIND_PAGE))}
+                                            </button>
+                                        }
                                     })}
-                                </li>
                             }
-                        }).collect_view()}
-                    </ul>
-                    {(left > 0).then(|| view! {
-                        <button class="btn small find-more" title="List more of the matches" aria-label="List more of the matches"
-                            on:click=move |_| listed.update(|n| *n += FIND_PAGE)>
-                            {format!("Show {} more", left.min(FIND_PAGE))}
-                        </button>
-                    })}
-                    }.into_any()
-                }
-            })}
+                                .into_any()
+                        }
+                    })
+            }}
         </div>
     }
 }

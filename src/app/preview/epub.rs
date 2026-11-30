@@ -331,7 +331,9 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
     };
     let outline_list = move || {
         contents.with(|c| match c {
-            Some(Ok(c)) if c.chapters.is_empty() => view! { <span class="hint">"This book lists no chapters."</span> }.into_any(),
+            Some(Ok(c)) if c.chapters.is_empty() => {
+                view! { <span class="hint">"This book lists no chapters."</span> }.into_any()
+            }
             Some(Ok(c)) => c
                 .chapters
                 .iter()
@@ -339,7 +341,12 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
                 .map(|(k, ch)| {
                     let label = ch.label.clone();
                     view! {
-                        <button class="pdf-head" class:here=move || at.get() == k title=label.clone() on:click=move |_| at.set(k)>
+                        <button
+                            class="pdf-head"
+                            class:here=move || at.get() == k
+                            title=label.clone()
+                            on:click=move |_| at.set(k)
+                        >
                             <span class="name">{label.clone()}</span>
                         </button>
                     }
@@ -355,15 +362,24 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
     fold_bar(bar, 3);
     let chapter = move || {
         match (contents.get(), page.get()) {
-        (Some(Err(e)), _) | (_, Some(Err(e))) => view! { <p class="hint">{e}</p> }.into_any(),
-        (Some(Ok(c)), _) if c.chapters.is_empty() => view! { <p class="hint">"This book lists no chapters."</p> }.into_any(),
-        (Some(Ok(_)), Some(Ok(_))) => view! {
-            // No allow-scripts: a book's scripts must never run next to the app's commands.
-            <iframe class="epub-page" sandbox="allow-same-origin" node_ref=frame srcdoc=doc title="Chapter" on:load=loaded></iframe>
+            (Some(Err(e)), _) | (_, Some(Err(e))) => view! { <p class="hint">{e}</p> }.into_any(),
+            (Some(Ok(c)), _) if c.chapters.is_empty() => {
+                view! { <p class="hint">"This book lists no chapters."</p> }.into_any()
+            }
+            (Some(Ok(_)), Some(Ok(_))) => view! {
+                // No allow-scripts: a book's scripts must never run next to the app's commands.
+                <iframe
+                    class="epub-page"
+                    sandbox="allow-same-origin"
+                    node_ref=frame
+                    srcdoc=doc
+                    title="Chapter"
+                    on:load=loaded
+                ></iframe>
+            }
+            .into_any(),
+            _ => view! { <p class="hint">"Opening…"</p> }.into_any(),
         }
-        .into_any(),
-        _ => view! { <p class="hint">"Opening…"</p> }.into_any(),
-    }
     };
     view! {
         <div class="meta">
@@ -371,76 +387,241 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
             <div class="meta-tools">
                 {move || opening.get().then(|| view! { <span class="spin"></span> })}
                 <span class="btn-group" role="group">
-                    <button class="btn" class:active=move || reading.get() && !editing.get() title="Read the book here" aria-label="Read the book here" on:click=toggle>{ico(Icon::Book)}</button>
-                    <button class="btn" class:active=editing title="Edit the book" aria-label="Edit the book" disabled=opening on:click=edit>{ico(Icon::Edit)}</button>
+                    <button
+                        class="btn"
+                        class:active=move || reading.get() && !editing.get()
+                        title="Read the book here"
+                        aria-label="Read the book here"
+                        on:click=toggle
+                    >
+                        {ico(Icon::Book)}
+                    </button>
+                    <button
+                        class="btn"
+                        class:active=editing
+                        title="Edit the book"
+                        aria-label="Edit the book"
+                        disabled=opening
+                        on:click=edit
+                    >
+                        {ico(Icon::Edit)}
+                    </button>
                 </span>
             </div>
         </div>
         <div class="view" class:epub-view=move || editing.get() || reading.get()>
-            {move || edit_error.get().map(|e| view! {
-                <div class="notice error">
-                    <span class="text">{e}</span>
-                    <button class="btn" title="Dismiss" aria-label="Dismiss" on:click=move |_| edit_error.set(None)>{ico(Icon::Close)}</button>
-                </div>
-            })}
-            {move || if editing.get() {
-                view! {
-                    <div class="viewer-bar epub-bar book-editor" node_ref=bar><crate::epub::EditBar/></div>
-                    <crate::epub::EditBody/>
-                }
-                .into_any()
-            } else if !reading.get() {
-                view! { <BigCover src entry=entry.clone()/> }.into_any()
-            } else {
-                view! {
-                    <div class="viewer-bar epub-bar book-reader" node_ref=bar>
-                        // The pane beside the page: its Chapters tab, and its Search tab.
-                        <span class="btn-group" role="group">
-                            <button class="btn" class:active=move || outline.get() && !search_tab.get() title="Chapters" aria-label="Chapters"
-                                on:click=move |_| show_chapters()>{ico(Icon::Contents)}</button>
-                            <button class="btn" class:active=finding title=crate::os::keys("Find in the book (⌘F)") aria-label="Find in the book"
-                                aria-pressed=move || finding.get().to_string()
-                                on:click=move |_| if finding.get_untracked() { ep.toggle_outline() } else { open_find() }>{ico(Icon::Search)}</button>
-                        </span>
-                        <span class="btn-group" role="group">
-                            <button class="btn" title="Smaller text" aria-label="Smaller text" on:click=move |_| set_zoom(zoom.get_untracked().saturating_sub(10))>{ico(Icon::ZoomOut)}</button>
-                            <button class="btn zoom" title="Back to 100%" on:click=move |_| set_zoom(100)>{move || format!("{}%", zoom.get())}</button>
-                            <button class="btn" title="Bigger text" aria-label="Bigger text" on:click=move |_| set_zoom(zoom.get_untracked() + 10)>{ico(Icon::ZoomIn)}</button>
-                        </span>
-                        <select class="epub-chapters grow" aria-label="Chapter" prop:value=move || at.get().to_string()
-                            on:keydown=|ev| ev.stop_propagation()
-                            on:change=move |ev| at.set(event_target_value(&ev).parse().unwrap_or(0))>{chapter_list}</select>
-                        <span class="epub-of">{move || match count() { 0 => String::new(), n => format!("{} of {n}", at.get() + 1) }}</span>
-                        <span class="btn-group" role="group">
-                            <button class="btn" title="Previous chapter" aria-label="Previous chapter" disabled=move || {at.get() == 0} on:click=move |_| go(-1)>{ico(Icon::Prev)}</button>
-                            <button class="btn" title="Next chapter" aria-label="Next chapter" disabled=move || {at.get() + 1 >= count()} on:click=move |_| go(1)>{ico(Icon::Next)}</button>
-                        </span>
-                    </div>
-                    <div class="epub-body book-reader">
-                        {move || outline.get().then(|| view! {
-                            <nav class="pdf-outline epub-outline" style=move || match side_w.get() { w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"), _ => String::new() }>
-                                <div class="outline-tabs" role="tablist">
-                                    {tab_pick(vec![
-                                        ("Chapters", Signal::derive(move || !search_tab.get()), Callback::new(move |_| search_tab.set(false))),
-                                        ("Search", search_tab.into(), Callback::new(move |_| open_find())),
-                                    ])}
-                                    <button role="tab" class:on=move || !search_tab.get() aria-selected=move || (!search_tab.get()).to_string()
-                                        title="Chapters" on:click=move |_| search_tab.set(false)>{ico(Icon::Contents)}"Chapters"</button>
-                                    <button role="tab" class:on=search_tab aria-selected=move || search_tab.get().to_string()
-                                        title=crate::os::keys("Search the book (⌘F)") on:click=move |_| open_find()>{ico(Icon::Search)}"Search"</button>
-                                </div>
-                                {move || if search_tab.get() {
-                                    super::reading::find_bar(super::reading::BOOK_WORDS, fq, found, searching, find_focus, search, pick, current, close_find).into_any()
-                                } else {
-                                    outline_list().into_any()
+            {move || {
+                edit_error
+                    .get()
+                    .map(|e| {
+                        view! {
+                            <div class="notice error">
+                                <span class="text">{e}</span>
+                                <button
+                                    class="btn"
+                                    title="Dismiss"
+                                    aria-label="Dismiss"
+                                    on:click=move |_| edit_error.set(None)
+                                >
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
+                        }
+                    })
+            }}
+            {move || {
+                if editing.get() {
+                    view! {
+                        <div class="viewer-bar epub-bar book-editor" node_ref=bar>
+                            <crate::epub::EditBar />
+                        </div>
+                        <crate::epub::EditBody />
+                    }
+                        .into_any()
+                } else if !reading.get() {
+                    view! { <BigCover src entry=entry.clone() /> }.into_any()
+                } else {
+                    view! {
+                        <div class="viewer-bar epub-bar book-reader" node_ref=bar>
+                            // The pane beside the page: its Chapters tab, and its Search tab.
+                            <span class="btn-group" role="group">
+                                <button
+                                    class="btn"
+                                    class:active=move || outline.get() && !search_tab.get()
+                                    title="Chapters"
+                                    aria-label="Chapters"
+                                    on:click=move |_| show_chapters()
+                                >
+                                    {ico(Icon::Contents)}
+                                </button>
+                                <button
+                                    class="btn"
+                                    class:active=finding
+                                    title=crate::os::keys("Find in the book (⌘F)")
+                                    aria-label="Find in the book"
+                                    aria-pressed=move || finding.get().to_string()
+                                    on:click=move |_| {
+                                        if finding.get_untracked() {
+                                            ep.toggle_outline()
+                                        } else {
+                                            open_find()
+                                        }
+                                    }
+                                >
+                                    {ico(Icon::Search)}
+                                </button>
+                            </span>
+                            <span class="btn-group" role="group">
+                                <button
+                                    class="btn"
+                                    title="Smaller text"
+                                    aria-label="Smaller text"
+                                    on:click=move |_| set_zoom(
+                                        zoom.get_untracked().saturating_sub(10),
+                                    )
+                                >
+                                    {ico(Icon::ZoomOut)}
+                                </button>
+                                <button
+                                    class="btn zoom"
+                                    title="Back to 100%"
+                                    on:click=move |_| set_zoom(100)
+                                >
+                                    {move || format!("{}%", zoom.get())}
+                                </button>
+                                <button
+                                    class="btn"
+                                    title="Bigger text"
+                                    aria-label="Bigger text"
+                                    on:click=move |_| set_zoom(zoom.get_untracked() + 10)
+                                >
+                                    {ico(Icon::ZoomIn)}
+                                </button>
+                            </span>
+                            <select
+                                class="epub-chapters grow"
+                                aria-label="Chapter"
+                                prop:value=move || at.get().to_string()
+                                on:keydown=|ev| ev.stop_propagation()
+                                on:change=move |ev| {
+                                    at.set(event_target_value(&ev).parse().unwrap_or(0))
+                                }
+                            >
+                                {chapter_list}
+                            </select>
+                            <span class="epub-of">
+                                {move || match count() {
+                                    0 => String::new(),
+                                    n => format!("{} of {n}", at.get() + 1),
                                 }}
-                            </nav>
-                            <Grip size=side_w key=crate::epub::EPUB_SIDE_W_KEY.to_string() min=140.0 max=640.0 room=200.0 target=Target::Prev class="grip pdf-grip"/>
-                        })}
-                        {chapter}
-                    </div>
+                            </span>
+                            <span class="btn-group" role="group">
+                                <button
+                                    class="btn"
+                                    title="Previous chapter"
+                                    aria-label="Previous chapter"
+                                    disabled=move || { at.get() == 0 }
+                                    on:click=move |_| go(-1)
+                                >
+                                    {ico(Icon::Prev)}
+                                </button>
+                                <button
+                                    class="btn"
+                                    title="Next chapter"
+                                    aria-label="Next chapter"
+                                    disabled=move || { at.get() + 1 >= count() }
+                                    on:click=move |_| go(1)
+                                >
+                                    {ico(Icon::Next)}
+                                </button>
+                            </span>
+                        </div>
+                        <div class="epub-body book-reader">
+                            {move || {
+                                outline
+                                    .get()
+                                    .then(|| {
+                                        view! {
+                                            <nav
+                                                class="pdf-outline epub-outline"
+                                                style=move || match side_w.get() {
+                                                    w if w > 0.0 => {
+                                                        format!("flex-basis: {w}px; max-width: none")
+                                                    }
+                                                    _ => String::new(),
+                                                }
+                                            >
+                                                <div class="outline-tabs" role="tablist">
+                                                    {tab_pick(
+                                                        vec![
+                                                            (
+                                                                "Chapters",
+                                                                Signal::derive(move || !search_tab.get()),
+                                                                Callback::new(move |_| search_tab.set(false)),
+                                                            ),
+                                                            (
+                                                                "Search",
+                                                                search_tab.into(),
+                                                                Callback::new(move |_| open_find()),
+                                                            ),
+                                                        ],
+                                                    )}
+                                                    <button
+                                                        role="tab"
+                                                        class:on=move || !search_tab.get()
+                                                        aria-selected=move || (!search_tab.get()).to_string()
+                                                        title="Chapters"
+                                                        on:click=move |_| search_tab.set(false)
+                                                    >
+                                                        {ico(Icon::Contents)}
+                                                        "Chapters"
+                                                    </button>
+                                                    <button
+                                                        role="tab"
+                                                        class:on=search_tab
+                                                        aria-selected=move || search_tab.get().to_string()
+                                                        title=crate::os::keys("Search the book (⌘F)")
+                                                        on:click=move |_| open_find()
+                                                    >
+                                                        {ico(Icon::Search)}
+                                                        "Search"
+                                                    </button>
+                                                </div>
+                                                {move || {
+                                                    if search_tab.get() {
+                                                        super::reading::find_bar(
+                                                                super::reading::BOOK_WORDS,
+                                                                fq,
+                                                                found,
+                                                                searching,
+                                                                find_focus,
+                                                                search,
+                                                                pick,
+                                                                current,
+                                                                close_find,
+                                                            )
+                                                            .into_any()
+                                                    } else {
+                                                        outline_list().into_any()
+                                                    }
+                                                }}
+                                            </nav>
+                                            <Grip
+                                                size=side_w
+                                                key=crate::epub::EPUB_SIDE_W_KEY.to_string()
+                                                min=140.0
+                                                max=640.0
+                                                room=200.0
+                                                target=Target::Prev
+                                                class="grip pdf-grip"
+                                            />
+                                        }
+                                    })
+                            }} {chapter}
+                        </div>
+                    }
+                        .into_any()
                 }
-                .into_any()
             }}
         </div>
     }
@@ -454,11 +635,20 @@ pub(super) fn ZippedCover(url: String) -> impl IntoView {
         <div class="pic" class:whole=move || state.get() == Some(true)>
             {move || match state.get() {
                 None => view! { <span class="spin"></span> }.into_any(),
-                Some(false) => view! { <span class="hint">"This book has no cover."</span> }.into_any(),
+                Some(false) => {
+                    view! { <span class="hint">"This book has no cover."</span> }.into_any()
+                }
                 Some(true) => ().into_any(),
             }}
-            <img class="full" src=url alt="Book cover" draggable="false" class:pending=move || state.get() != Some(true)
-                on:load=move |_| state.set(Some(true)) on:error=move |_| state.set(Some(false))/>
+            <img
+                class="full"
+                src=url
+                alt="Book cover"
+                draggable="false"
+                class:pending=move || state.get() != Some(true)
+                on:load=move |_| state.set(Some(true))
+                on:error=move |_| state.set(Some(false))
+            />
         </div>
     }
 }
