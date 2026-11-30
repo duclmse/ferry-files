@@ -570,6 +570,53 @@ connection dialog (`app/db/conn.rs`).
   mode is tested against a server whose certificate that CA signed. Run on
   PostgreSQL 17 with TLS on.
 
+## Phase 3 notes
+
+Done: changing rows in the grid, the SQL shown before saving, the warning before
+SQL that destroys data, SQLite's backups and version check, and exporting rows.
+
+- **Allowing changes** is per connection (`allow_changes`, off by default), set
+  in the connection dialog or with the lock in the sidebar, which reconnects.
+  Only a database on this computer can allow changes: a copy read from a phone
+  or a server stays read-only (the lock shows, but can't be clicked), because
+  its changes would be lost with the copy. Reconnecting, closing a tab or
+  removing the connection is refused while a table has changes not saved.
+- **SQLite** opens the file `SQLITE_OPEN_READ_ONLY` unless changes are allowed.
+  Before the session's first change the file is backed up with the online
+  backup API, through `Device::backup_with` (so it's in the Backups panel, and
+  restoring it refuses a database that's open and removes its `-wal`, `-shm`
+  and `-journal` through `Device::remove`). After that, each change first checks
+  the file's size and time against what Ferry's last change left; if another
+  program changed it, the change is refused once and the next one backs up
+  again.
+- **Postgres** keeps reads in the read-only transaction. A statement that may
+  write, and saved edits, run in a read-write transaction of their own,
+  committed only if all of it works. There's no backup on a server; the
+  warning says so. A `SELECT` that writes (`nextval`, a function that changes
+  rows) counts as a read and fails on the read-only path. Edits are
+  refused on a table without a primary key: `ctid` changes when a row is
+  updated, so it can't tell rows apart safely.
+- **Edits are staged** in the grid (`Staged` in `app/db/grid.rs`): changed
+  cells, added rows and rows to delete, shown until saved or discarded. Sort,
+  filter and Refresh are refused while there are any. Save asks `db_apply`
+  for the SQL first (`dry_run`) and shows it; OK runs the same edits in one
+  transaction. Rows are found by their key's values as read, so a row changed
+  meanwhile by someone else is updated by key all the same; a row that's gone
+  makes the save fail and nothing is kept. Views and tables without a key
+  can't be edited. Bytes and values too long to show whole can't be typed.
+- **The warning** (`db/guard.rs`) reads the words of each statement, outside
+  strings and comments: `DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without
+  `WHERE` (also inside `WITH`, and `EXPLAIN ANALYZE`), and `ALTER TABLE … DROP`
+  of a column or constraint. It's a heuristic to confirm, not a
+  boundary; `db_open` refuses such SQL unless it was confirmed.
+- **Export** writes every row (nothing cut) of a table, with its sort and
+  filter, or of a query's statement, as CSV, JSON or SQL `INSERT`s, to a file
+  picked in a save dialog, through `Device::write_from` (a file it replaces is
+  backed up). Bytes are base64 in CSV and JSON and hex literals in SQL.
+- **Still true:** an SQLite query's results that aren't read to the end hold a
+  read transaction, which in a database without WAL keeps other programs from
+  writing until they're let go of (`IDLE`).
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

@@ -78,6 +78,28 @@
   color: var(--muted);
 }
 
+/* Read-only or changes allowed, clicked to switch. */
+button.db-badge {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button.db-badge:hover {
+  color: var(--ink);
+}
+
+button.db-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.db-side .db-badge.open {
+  color: var(--danger);
+}
+
 /* The main area. */
 .db-main {
   flex: 1;
@@ -288,6 +310,31 @@
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+/* Changes not saved yet. */
+.db-grid td.edited {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.db-grid tr.added td:not(.db-rn) {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.db-grid tr.added .db-rn {
+  color: var(--ok);
+}
+
+.db-grid td.default {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.db-grid tr.deleted td:not(.db-rn) {
+  color: var(--muted);
+  text-decoration: line-through;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
 .db-foot {
   display: flex;
   align-items: center;
@@ -299,6 +346,22 @@
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.db-unsaved {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.db-export {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.db-export .ico {
+  color: var(--muted);
 }
 
 /* The picked cell's whole value. */
@@ -329,6 +392,12 @@
   font-size: 12px;
 }
 
+.db-panel-state {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+}
+
 .db-panel-body {
   flex: 1;
   min-height: 0;
@@ -344,6 +413,31 @@
   color: var(--ink);
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* The picked cell's value, typed in. */
+textarea.db-edit {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: var(--panel);
+  color: var(--ink);
+  font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+textarea.db-edit:focus {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+textarea.db-edit::placeholder {
+  color: var(--muted);
+  font-style: italic;
 }
 
 .db-image {
@@ -488,4 +582,38 @@
 
 .dialog.db-connect .row2 > .btn {
   flex: none;
+}
+
+/* Asking before SQL that destroys data, and before saving changed rows. */
+.dialog.db-confirm h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.dialog.db-confirm .hint {
+  margin: 0;
+}
+
+.dialog.db-confirm .error {
+  margin: 0;
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.db-warnings {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dialog.db-save {
+  width: min(720px, 100%);
+}
+
+.db-preview {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre;
 }

@@ -97,7 +97,7 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 keyring = "4"
 # The Databases view's SQLite (docs/DB_BROWSER_PLAN.md): the workspace's, so one bundled
 # libsqlite3-sys with fs. `column_decltype` gives a result's column types.
-rusqlite = { workspace = true, features = ["column_decltype"] }
+rusqlite = { workspace = true, features = ["column_decltype", "backup"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"

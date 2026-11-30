@@ -131,6 +131,9 @@ fn main() {
             "db_cancel",
             "db_cell",
             "db_pick",
+            "db_guard",
+            "db_apply",
+            "db_export",
         ]),
     ))
     .expect("failed to run tauri-build");

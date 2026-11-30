@@ -1,10 +1,11 @@
 //! The Databases view (docs/DB_BROWSER_PLAN.md): a sidebar of connections, each with a tree of
-//! what's in it, and tabs of tables and queries. The backend is src-tauri/src/db.rs; everything
-//! here is read-only so far. SQLite files are opened from the files or with +; database servers
-//! are added in a dialog (`conn.rs`).
+//! what's in it, and tabs of tables and queries. The backend is src-tauri/src/db.rs. A connection
+//! is read-only until changes are allowed on it (the padlock by it); then a table's rows can be
+//! changed in the grid (`grid.rs`) and saved together. SQLite files are opened from the files or
+//! with +; database servers are added in a dialog (`conn.rs`).
 
 use super::*;
-use crate::api::{DbConnected, DbDriver, DbNode, DbStructure};
+use crate::api::{DbApplied, DbConnected, DbDriver, DbExported, DbNode, DbStructure};
 use serde::{Deserialize, Serialize};
 
 mod conn;
@@ -37,6 +38,9 @@ pub(super) struct DbConn {
     /// Its password is in the keychain, as `conn::secret_id(key)`.
     #[serde(default)]
     pub secret: bool,
+    /// Ferry may change it. Never for a copy from a phone or server.
+    #[serde(default)]
+    pub allow_changes: bool,
 }
 
 /// A table or view, as the backend names it.
@@ -56,6 +60,8 @@ enum Mode {
 #[derive(Clone, Copy)]
 pub(super) struct TableTab {
     table: StoredValue<TableRef>,
+    /// A view's rows can't be changed.
+    view: bool,
     mode: RwSignal<Mode>,
     sort: RwSignal<Option<(String, bool)>>,
     filter: RwSignal<String>,
@@ -166,6 +172,7 @@ impl Db {
                     src,
                     saved,
                     secret: false,
+                    allow_changes: false,
                 })
             });
             self.save();
@@ -200,7 +207,13 @@ impl Db {
         let secret = c.secret.then(|| conn::secret_id(key));
         let got = call::<DbConnected>(
             "db_connect",
-            json!({ "driver": c.driver, "fields": c.fields, "src": c.src, "secret": secret }),
+            json!({
+                "driver": c.driver,
+                "fields": c.fields,
+                "src": c.src,
+                "secret": secret,
+                "allow": c.allow_changes,
+            }),
         )
         .await;
         self.opening.update(|o| {
@@ -252,6 +265,52 @@ impl Db {
         self.save();
     }
 
+    /// Allows changes on the connection, or makes it read-only again: it connects again, so its
+    /// tabs close. Not while a tab has changes not saved.
+    /// Whether a table tab picked by `which` holds changes not saved, which closing it would lose.
+    fn unsaved(self, which: impl Fn(&Tab) -> bool) -> bool {
+        self.tabs.with_untracked(|ts| {
+            ts.iter().any(|t| {
+                which(t)
+                    && matches!(t.what, What::Table(tt) if !tt.grid.staged.with_untracked(|s| s.is_empty()))
+            })
+        })
+    }
+
+    /// As `unsaved`, and if a tab does hold changes, `status` says so.
+    fn holds_changes(
+        self,
+        which: impl Fn(&Tab) -> bool,
+        status: RwSignal<(String, &'static str)>,
+    ) -> bool {
+        let held = self.unsaved(which);
+        if held {
+            status.set((UNSAVED.into(), "error"));
+        }
+        held
+    }
+
+    /// Closes tab `id`, unless it holds changes not saved.
+    fn close_kept(self, id: u32, status: RwSignal<(String, &'static str)>) {
+        if !self.holds_changes(|t| t.id == id, status) {
+            self.close_tab(id)
+        }
+    }
+
+    fn set_allow(self, key: u32, on: bool, status: RwSignal<(String, &'static str)>) {
+        if self.holds_changes(|t| t.conn == key, status) {
+            return;
+        }
+        self.conns.update(|cs| {
+            if let Some(c) = cs.iter_mut().find(|c| c.key == key) {
+                c.allow_changes = on;
+            }
+        });
+        self.save();
+        self.disconnect(key);
+        self.connect(key);
+    }
+
     fn pin(self, key: u32) {
         self.conns.update(|cs| {
             if let Some(c) = cs.iter_mut().find(|c| c.key == key) {
@@ -286,7 +345,7 @@ impl Db {
     }
 
     /// Shows the table's tab, opening one for it if there's none.
-    fn open_table(self, conn: u32, table: TableRef, mode: Mode) {
+    fn open_table(self, conn: u32, table: TableRef, view: bool, mode: Mode) {
         let there = self.tabs.with_untracked(|ts| {
             ts.iter().find_map(|t| match t.what {
                 What::Table(tt) if t.conn == conn && tt.table.with_value(|r| *r == table) => {
@@ -304,6 +363,7 @@ impl Db {
         self.add_tab(conn, title, move || {
             What::Table(TableTab {
                 table: StoredValue::new(table),
+                view,
                 mode: RwSignal::new(mode),
                 sort: RwSignal::new(None),
                 filter: RwSignal::new(String::new()),
@@ -368,6 +428,9 @@ impl Ctx {
         }
     }
 }
+
+/// What's said when closing a tab would lose changes not saved.
+const UNSAVED: &str = "A table has changes not saved. Save or discard them first.";
 
 /// Whether a file is opened as a database.
 pub(super) fn is_db_name(name: &str) -> bool {
@@ -503,12 +566,41 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
             }}
             {move || {
                 live.get()
-                    .filter(|s| s.read_only)
-                    .map(|_| {
-                        view! {
-                            <span class="db-badge" title="Read-only: nothing here can change it">
-                                {ico(Icon::Lock)}
-                            </span>
+                    .map(|s| {
+                        if s.copy {
+                            view! {
+                                <span
+                                    class="db-badge"
+                                    title="Read-only: it's a copy, made to browse it, so changes to it would be lost"
+                                >
+                                    {ico(Icon::Lock)}
+                                </span>
+                            }
+                                .into_any()
+                        } else if s.read_only {
+                            view! {
+                                <button
+                                    class="db-badge"
+                                    title="Read-only. Click to allow changes (it connects again, closing its tabs)"
+                                    aria-label="Allow changes"
+                                    on:click=move |_| db.set_allow(key, true, ctx.status)
+                                >
+                                    {ico(Icon::Lock)}
+                                </button>
+                            }
+                                .into_any()
+                        } else {
+                            view! {
+                                <button
+                                    class="db-badge open"
+                                    title="Changes allowed. Click to make it read-only (it connects again, closing its tabs)"
+                                    aria-label="Make it read-only"
+                                    on:click=move |_| db.set_allow(key, false, ctx.status)
+                                >
+                                    {ico(Icon::Unlock)}
+                                </button>
+                            }
+                                .into_any()
                         }
                     })
             }}
@@ -557,7 +649,11 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
                 class="row-btn"
                 title="Close it and take it out of the list"
                 aria-label="Remove"
-                on:click=move |_| db.forget(key)
+                on:click=move |_| {
+                    if !db.holds_changes(|t| t.conn == key, ctx.status) {
+                        db.forget(key)
+                    }
+                }
             >
                 {ico(Icon::Close)}
             </button>
@@ -634,7 +730,8 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
     let mut below = at.clone();
     below.push(node.name.clone());
     let below = StoredValue::new(below);
-    let table = (node.kind == "table" || node.kind == "view").then(|| TableRef {
+    let is_view = node.kind == "view";
+    let table = (node.kind == "table" || is_view).then(|| TableRef {
         schema: at.first().cloned().unwrap_or_default(),
         name: node.name.clone(),
     });
@@ -653,7 +750,7 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
         }
     };
     let activate = move |_| match table.get_value() {
-        Some(t) => db.open_table(conn, t, Mode::Rows),
+        Some(t) => db.open_table(conn, t, is_view, Mode::Rows),
         None => open.update(|o| *o = !*o),
     };
     let kind_name = node.kind.clone();
@@ -689,7 +786,9 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
                                 class="row-btn"
                                 title="Structure: columns, keys and indexes"
                                 aria-label="Structure"
-                                on:click=move |_| db.open_table(conn, t.clone(), Mode::Structure)
+                                on:click=move |_| {
+                                    db.open_table(conn, t.clone(), is_view, Mode::Structure)
+                                }
                             >
                                 {ico(Icon::Info)}
                             </button>
@@ -707,7 +806,8 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
 /// The Databases view's main area: its tabs, and the one shown.
 #[component]
 pub(super) fn DbMain() -> impl IntoView {
-    let db = expect_context::<Ctx>().db;
+    let ctx = expect_context::<Ctx>();
+    let db = ctx.db;
     let shown = Memo::new(move |_| {
         let id = db.shown.get()?;
         db.tabs.with(|ts| ts.iter().find(|t| t.id == id).copied())
@@ -741,7 +841,7 @@ pub(super) fn DbMain() -> impl IntoView {
                                                     on:click=move |_| db.shown.set(Some(id))
                                                     on:mouseup=move |ev| {
                                                         if ev.button() == 1 {
-                                                            db.close_tab(id)
+                                                            db.close_kept(id, ctx.status)
                                                         }
                                                     }
                                                 >
@@ -753,7 +853,7 @@ pub(super) fn DbMain() -> impl IntoView {
                                                         aria-label="Close the tab"
                                                         on:click=move |ev| {
                                                             ev.stop_propagation();
-                                                            db.close_tab(id)
+                                                            db.close_kept(id, ctx.status)
                                                         }
                                                     >
                                                         {ico(Icon::Close)}
@@ -784,7 +884,8 @@ pub(super) fn DbMain() -> impl IntoView {
                     Some(t) => {
                         match t.what {
                             What::Table(tt) => {
-                                view! { <TableView tab=tt session=t.session /> }.into_any()
+                                view! { <TableView tab=tt conn=t.conn session=t.session /> }
+                                    .into_any()
                             }
                             What::Query(q) => {
                                 view! { <QueryView tab=q session=t.session /> }.into_any()
@@ -797,11 +898,52 @@ pub(super) fn DbMain() -> impl IntoView {
     }
 }
 
-/// A table's tab: Rows (filter, sort, count) or Structure.
+/// Writes every row of `query` (a `db_open` query) to a file the user picks, as `format`.
+pub(super) fn export_rows(
+    ctx: Ctx,
+    session: u32,
+    query: serde_json::Value,
+    format: &'static str,
+    name: String,
+) {
+    spawn_local(async move {
+        let got = call::<Option<DbExported>>(
+            "db_export",
+            json!({ "id": session, "query": query, "format": format, "name": name }),
+        )
+        .await;
+        match got {
+            Ok(Some(e)) => ctx.status.set((
+                format!(
+                    "{} {} exported to {}",
+                    thousands(e.rows),
+                    if e.rows == 1 { "row" } else { "rows" },
+                    e.path
+                ),
+                "",
+            )),
+            Ok(None) => {}
+            Err(e) => ctx.status.set((e, "error")),
+        }
+    });
+}
+
+/// The SQL that saving the changes runs, as `db_apply` shows it.
+#[derive(Clone)]
+enum Preview {
+    Reading,
+    Sql(Vec<String>),
+    Failed(String),
+}
+
+/// A table's tab: Rows (filter, sort, count; changed when allowed) or Structure.
 #[component]
-fn TableView(tab: TableTab, session: u32) -> impl IntoView {
+fn TableView(tab: TableTab, conn: u32, session: u32) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let db = ctx.db;
     let TableTab {
         table,
+        view,
         mode,
         sort,
         filter,
@@ -810,8 +952,12 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
         counting,
         structure,
     } = tab;
+    let allowed = Memo::new(move |_| db.live.with(|l| l.get(&conn).is_some_and(|s| !s.read_only)));
+    Effect::new(move |_| grid.editable.set(allowed.get() && !view));
+    let editable = move || grid.editable.get();
+    let unsaved = Memo::new(move |_| grid.staged.with(|s| !s.is_empty()));
     let typed = RwSignal::new(filter.get_untracked());
-    let load = move || {
+    let query = move || {
         let mut q = json!({ "kind": "table", "table": table.get_value() });
         if let Some((column, desc)) = sort.get_untracked() {
             q["sort"] = json!({ "column": column, "desc": desc });
@@ -820,7 +966,19 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
         if !f.trim().is_empty() {
             q["filter"] = json!(f);
         }
-        grid.start(session, q);
+        q
+    };
+    let load = move || grid.start(session, query());
+    // Reading the rows again would lose the changes not saved.
+    let blocked = move || {
+        let b = unsaved.get_untracked();
+        if b {
+            ctx.status.set((
+                "Save or discard the changes first: reading the rows again would lose them.".into(),
+                "error",
+            ));
+        }
+        b
     };
     // Read again when the sort or filter changes (the first rows are read below).
     Effect::new(move |prev: Option<()>| {
@@ -857,8 +1015,15 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
             let _ = counting.try_set(false);
         });
     };
-    let apply = move || filter.set(typed.get_untracked());
+    let apply = move || {
+        if !blocked() {
+            filter.set(typed.get_untracked())
+        }
+    };
     let on_sort = Callback::new(move |col: String| {
+        if blocked() {
+            return;
+        }
         sort.update(|s| {
             *s = match s.take() {
                 Some((c, false)) if c == col => Some((c, true)),
@@ -867,6 +1032,133 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
             }
         })
     });
+    let export = Callback::new(move |format: &'static str| {
+        export_rows(
+            ctx,
+            session,
+            query(),
+            format,
+            table.with_value(|t| t.name.clone()),
+        );
+    });
+    let preview = RwSignal::new(None::<Preview>);
+    let saving = RwSignal::new(false);
+    let save_error = RwSignal::new(None::<String>);
+    // Save shows the SQL first; its OK runs it.
+    let save = move |_| {
+        let Some(cursor) = grid.cursor() else {
+            return;
+        };
+        let edits = grid.staged.with_untracked(|s| s.edits());
+        preview.set(Some(Preview::Reading));
+        save_error.set(None);
+        spawn_local(async move {
+            let got = call::<DbApplied>(
+                "db_apply",
+                json!({ "id": session, "cursor": cursor, "edits": edits, "dry_run": true }),
+            )
+            .await;
+            if preview.with_untracked(|p| matches!(p, Some(Preview::Reading))) {
+                let _ = preview.try_set(Some(match got {
+                    Ok(a) => Preview::Sql(a.sql),
+                    Err(e) => Preview::Failed(e),
+                }));
+            }
+        });
+    };
+    let commit = Callback::new(move |()| {
+        let Some(cursor) = grid.cursor() else {
+            return;
+        };
+        if saving.get_untracked() {
+            return;
+        }
+        let edits = grid.staged.with_untracked(|s| s.edits());
+        saving.set(true);
+        save_error.set(None);
+        spawn_local(async move {
+            let got = call::<DbApplied>(
+                "db_apply",
+                json!({ "id": session, "cursor": cursor, "edits": edits, "dry_run": false }),
+            )
+            .await;
+            let _ = saving.try_set(false);
+            match got {
+                Ok(a) => {
+                    let backup = a
+                        .backup
+                        .map(|b| format!(" The database was backed up first, to {b}."))
+                        .unwrap_or_default();
+                    ctx.status.set((
+                        format!(
+                            "Saved: {} {} changed.{backup}",
+                            thousands(a.changed),
+                            if a.changed == 1 { "row" } else { "rows" },
+                        ),
+                        "",
+                    ));
+                    let _ = preview.try_set(None);
+                    let _ = count.try_set(None);
+                    if grid.staged.try_get_untracked().is_some() {
+                        load();
+                    }
+                }
+                Err(e) => {
+                    let _ = save_error.try_set(Some(e));
+                }
+            }
+        });
+    });
+    let edit_bar = move || {
+        editable().then(|| {
+            view! {
+                <div class="db-seg" role="group" aria-label="Changes">
+                    <button
+                        class="btn small"
+                        title="Add a row"
+                        aria-label="Add a row"
+                        on:click=move |_| grid.add_row()
+                    >
+                        {ico(Icon::RowPlus)}
+                    </button>
+                    <button
+                        class="btn small"
+                        class:on=move || grid.picked_deleted()
+                        disabled=move || !grid.has_pick()
+                        title=move || {
+                            if grid.picked_deleted() {
+                                "Keep the row: don't delete it"
+                            } else {
+                                "Delete the picked cell's row when you save"
+                            }
+                        }
+                        aria-label="Delete the row"
+                        on:click=move |_| grid.delete_picked()
+                    >
+                        {ico(Icon::Trash)}
+                    </button>
+                    <button
+                        class="btn small"
+                        disabled=move || !unsaved.get()
+                        title="Discard the changes not saved"
+                        aria-label="Discard the changes"
+                        on:click=move |_| grid.discard()
+                    >
+                        {ico(Icon::Restore)}
+                    </button>
+                    <button
+                        class="btn small primary"
+                        disabled=move || !unsaved.get()
+                        title="Save the changes: shows the SQL first"
+                        aria-label="Save the changes"
+                        on:click=save
+                    >
+                        {ico(Icon::Save)}
+                    </button>
+                </div>
+            }
+        })
+    };
     view! {
         <div class="db-table">
             <div class="bar db-bar">
@@ -907,8 +1199,10 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
                                     on:keydown=move |ev| match ev.key().as_str() {
                                         "Enter" => apply(),
                                         "Escape" => {
-                                            typed.set(String::new());
-                                            filter.set(String::new());
+                                            if !blocked() {
+                                                typed.set(String::new());
+                                                filter.set(String::new());
+                                            }
                                         }
                                         _ => {}
                                     }
@@ -917,10 +1211,15 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
                                     class="btn small"
                                     title="Read the rows again"
                                     aria-label="Read the rows again"
-                                    on:click=move |_| load()
+                                    on:click=move |_| {
+                                        if !blocked() {
+                                            load()
+                                        }
+                                    }
                                 >
                                     {ico(Icon::Refresh)}
                                 </button>
+                                {edit_bar}
                                 <span class="db-grow"></span>
                                 <span class="db-count">
                                     {move || match count.get() {
@@ -945,11 +1244,94 @@ fn TableView(tab: TableTab, session: u32) -> impl IntoView {
             </div>
             {move || match mode.get() {
                 Mode::Rows => {
-                    view! { <GridView grid session sort=Some(sort) on_sort=Some(on_sort) /> }
+                    view! {
+                        <GridView
+                            grid
+                            session
+                            sort=Some(sort)
+                            on_sort=Some(on_sort)
+                            export=Some(export)
+                        />
+                    }
                         .into_any()
                 }
                 Mode::Structure => view! { <StructureView structure /> }.into_any(),
             }}
+            {move || {
+                preview
+                    .get()
+                    .map(|p| view! { <SaveDialog preview p saving error=save_error commit /> })
+            }}
+        </div>
+    }
+}
+
+/// The SQL that saving runs, to read before it's run.
+#[component]
+fn SaveDialog(
+    preview: RwSignal<Option<Preview>>,
+    p: Preview,
+    saving: RwSignal<bool>,
+    error: RwSignal<Option<String>>,
+    commit: Callback<()>,
+) -> impl IntoView {
+    let close = move || {
+        if !saving.get_untracked() {
+            preview.set(None)
+        }
+    };
+    let ready = matches!(p, Preview::Sql(_));
+    let body = match p {
+        Preview::Reading => view! { <p class="hint">"Reading…"</p> }.into_any(),
+        Preview::Failed(e) => view! { <p class="error">{e}</p> }.into_any(),
+        Preview::Sql(sql) => {
+            let n = sql.len();
+            let text = sql
+                .iter()
+                .map(|s| format!("{s};"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            view! {
+                <p class="hint">
+                    {format!(
+                        "{} {}, run together: if one fails, none of them is kept.",
+                        thousands(n as u64),
+                        if n == 1 { "statement" } else { "statements" },
+                    )}
+                </p>
+                <pre class="db-create db-preview">{text}</pre>
+            }
+            .into_any()
+        }
+    };
+    view! {
+        <div
+            class="overlay"
+            on:click=move |_| close()
+            on:keydown=move |e| {
+                if e.key() == "Escape" {
+                    close()
+                }
+            }
+        >
+            <div class="dialog db-confirm db-save" on:click=|e| e.stop_propagation()>
+                <h2>"Save the changes?"</h2>
+                {body}
+                {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+                <div class="actions">
+                    <span class="grow"></span>
+                    <button class="btn" disabled=move || saving.get() on:click=move |_| close()>
+                        "Cancel"
+                    </button>
+                    <button
+                        class="btn primary"
+                        disabled=move || !ready || saving.get()
+                        on:click=move |_| commit.run(())
+                    >
+                        {move || if saving.get() { "Saving…" } else { "Save" }}
+                    </button>
+                </div>
+            </div>
         </div>
     }
 }

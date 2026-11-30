@@ -652,7 +652,37 @@ impl Device {
         self.t.version(&path)
     }
 
+    /// Backs up a file on the computer that changes in place (an SQLite database), which can't
+    /// go through `write`: `copy` writes the backup to the path it's given. Noted as "replaced",
+    /// so the Backups panel can put it back.
+    pub fn backup_with(
+        &self,
+        path: &str,
+        copy: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<PathBuf> {
+        if self.t.kind() != "mac" {
+            return err("Only files on the computer are backed up this way.");
+        }
+        let path = norm(path)?;
+        let _g = self.lock();
+        self.backup_by(&path, "replaced", copy)
+    }
+
     fn backup(&self, path: &str, reason: &str) -> Result<PathBuf> {
+        // Copied straight into the backup, so a big file isn't held in memory.
+        self.backup_by(path, reason, |dest| {
+            self.t
+                .read_to(path, dest, &mut |_| {}, &AtomicBool::new(false))
+                .map(drop)
+        })
+    }
+
+    fn backup_by(
+        &self,
+        path: &str,
+        reason: &str,
+        copy: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<PathBuf> {
         let dir = backup_dir();
         std::fs::create_dir_all(&dir)
             .map_err(|e| DevError::Msg(format!("Can't create {}: {e}", dir.display())))?;
@@ -664,11 +694,7 @@ impl Device {
             dest = dir.join(format!("{stamp}-{n}-{name}"));
             n += 1;
         }
-        // Copied straight into the backup, so a big file isn't held in memory.
-        if let Err(e) = self
-            .t
-            .read_to(path, &dest, &mut |_| {}, &AtomicBool::new(false))
-        {
+        if let Err(e) = copy(&dest) {
             let _ = std::fs::remove_file(&dest);
             return Err(e);
         }

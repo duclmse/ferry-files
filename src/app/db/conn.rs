@@ -46,6 +46,7 @@ impl Db {
             src: "mac".into(),
             saved: true,
             secret: false,
+            allow_changes: false,
         }));
     }
 
@@ -71,6 +72,11 @@ impl Db {
     /// opens it. Gives back the connection as it now is (with its key), and why it couldn't be
     /// opened: it's saved even so, to be fixed.
     async fn save_server(self, mut c: DbConn, password: String) -> (DbConn, Result<(), String>) {
+        // Saving reconnects, which closes the connection's tabs.
+        let key = c.key;
+        if key != 0 && self.unsaved(|t| t.conn == key) {
+            return (c, Err(UNSAVED.into()));
+        }
         if c.key == 0 {
             c.key = self.next_id();
         }
@@ -156,6 +162,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
             choose(&d)
         }
     });
+    let allow = Memo::new(move |_| editing.with(|e| e.as_ref().is_some_and(|c| c.allow_changes)));
     let close = move || editing.set(None);
     let save = move || {
         let Some(c) = editing.get_untracked() else {
@@ -397,8 +404,30 @@ pub(super) fn ConnDialog() -> impl IntoView {
                         on:keydown=enter
                     />
                 </label>
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || allow.get()
+                        on:change=move |e| {
+                            let on = event_target_checked(&e);
+                            editing
+                                .update(|x| {
+                                    if let Some(c) = x {
+                                        c.allow_changes = on;
+                                    }
+                                })
+                        }
+                    />
+                    "Allow changes"
+                </label>
                 <p class="hint">
-                    "Ferry connects read-only: it asks the server for read-only transactions and runs nothing that changes the database. For certainty, connect as a user that may only read."
+                    {move || {
+                        if allow.get() {
+                            "Ferry may change this database: edited rows, and SQL that writes, which it warns about first. A server keeps no backup for Ferry, so make one yourself before big changes."
+                        } else {
+                            "Ferry connects read-only: it asks the server for read-only transactions and runs nothing that changes the database. For certainty, connect as a user that may only read."
+                        }
+                    }}
                 </p>
             }
                 .into_any()

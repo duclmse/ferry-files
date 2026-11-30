@@ -1,8 +1,11 @@
 //! The Databases view's backend (docs/DB_BROWSER_PLAN.md): drivers, the sessions open on them,
 //! and the commands the view calls. Each driver is a `Driver`; what it opens is a `Session`, so
 //! the commands never ask which database they're talking to. There are SQLite (a file) and
-//! PostgreSQL (a server); both open read-only so far.
+//! PostgreSQL (a server). Both open read-only unless the connection allows changes; a database
+//! file copied from a phone or server is always read-only.
 
+mod export;
+mod guard;
 mod postgres;
 mod sqlite;
 #[cfg(test)]
@@ -11,6 +14,7 @@ pub(crate) mod testdb;
 use crate::{blocking, AppState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -44,11 +48,25 @@ pub(crate) struct Field {
     pub choices: Vec<(&'static str, &'static str)>,
 }
 
+/// Makes a backup of a database file on the computer before it's first changed: it's given the
+/// file, and something that writes the backup to the path it's given. Returns the backup's path.
+pub(crate) type Backup =
+    Arc<dyn Fn(&Path, &mut dyn FnMut(&Path) -> Result<()>) -> Result<String> + Send + Sync>;
+
+/// How a session is opened.
+#[derive(Clone, Default)]
+pub(crate) struct Opts {
+    /// Changes are allowed; otherwise the driver makes sure none can be made.
+    pub allow: bool,
+    /// For a file on the computer: how to back it up before it's changed.
+    pub backup: Option<Backup>,
+}
+
 pub(crate) trait Driver: Send + Sync {
     fn info(&self) -> DriverInfo;
     /// Opens a session. `fields` follow `info().fields`; a "file" field holds a path on this
     /// computer.
-    fn connect(&self, fields: &HashMap<String, String>) -> Result<Box<dyn Session>>;
+    fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>>;
 }
 
 /// An open connection. Its calls may come from several threads at once: `cancel` in particular
@@ -67,6 +85,56 @@ pub(crate) trait Session: Send + Sync {
     /// The whole value of a cell that was cut in a page: `row` counts from the cursor's first.
     fn cell(&self, cursor: u32, row: u64, col: usize) -> Result<Full>;
     fn cancel(&self);
+    /// Makes staged edits to the table a cursor browses, in one transaction: each must change
+    /// exactly one row, or none is made. With `dry_run`, only says the SQL it would run.
+    fn apply(&self, cursor: u32, edits: Vec<Edit>, dry_run: bool) -> Result<Applied>;
+    /// Writes every row of a query, whole, to the file `to`; returns how many.
+    fn export(&self, query: Query, format: export::Format, to: &Path) -> Result<u64>;
+    /// Changes are backed up first (an SQLite file on the computer).
+    fn backs_up(&self) -> bool {
+        false
+    }
+    /// The database file on the computer, when the session has one open.
+    fn file(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// A staged edit to a table's rows. `row` counts from the cursor's first row; a column is its
+/// place in the cursor's columns, and a value is text (the database turns it into the column's
+/// type) or None for NULL.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub(crate) enum Edit {
+    Update {
+        row: u64,
+        set: Vec<(usize, Option<String>)>,
+    },
+    Insert {
+        values: Vec<(usize, Option<String>)>,
+    },
+    Delete {
+        row: u64,
+    },
+}
+
+/// What `apply` did, or with `dry_run` would do.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(crate) struct Applied {
+    /// The statements, with their values written in.
+    pub sql: Vec<String>,
+    pub changed: u64,
+    /// The backup made first, the first time the session changed the file.
+    pub backup: Option<String>,
+}
+
+/// The confirmation a statement that destroys data needs.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(crate) struct Warning {
+    /// What it destroys, a sentence each.
+    pub what: Vec<String>,
+    /// Ferry backs the database up before changing it (SQLite on the computer).
+    pub backup: bool,
 }
 
 /// A value, as the grid shows it. Numbers are strings, so 64-bit integers reach the UI whole.
@@ -264,6 +332,10 @@ pub(crate) struct ForeignKey {
 pub(crate) enum Query {
     Sql {
         sql: String,
+        /// The user confirmed what it destroys (`db_guard`); without it, such a statement is
+        /// refused.
+        #[serde(default)]
+        confirmed: bool,
     },
     Table {
         table: TableRef,
@@ -318,34 +390,57 @@ fn drivers() -> Vec<Box<dyn Driver>> {
 /// `db_cancel` can reach the session while it works.
 #[derive(Default)]
 pub(crate) struct Sessions {
-    open: Mutex<HashMap<u32, Arc<dyn Session>>>,
+    open: Mutex<HashMap<u32, Open>>,
     next: AtomicU32,
 }
 
+struct Open {
+    s: Arc<dyn Session>,
+    allow: bool,
+}
+
 impl Sessions {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Open>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn get(&self, id: u32) -> Result<Arc<dyn Session>> {
-        self.open
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.open(id).map(|(s, _)| s)
+    }
+
+    /// The session, and whether it allows changes.
+    fn open(&self, id: u32) -> Result<(Arc<dyn Session>, bool)> {
+        self.table()
             .get(&id)
-            .cloned()
+            .map(|o| (o.s.clone(), o.allow))
             .ok_or_else(|| "That database isn't open any more. Open it again.".to_string())
     }
 
-    fn add(&self, s: Box<dyn Session>) -> u32 {
+    fn add(&self, s: Box<dyn Session>, allow: bool) -> u32 {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.open
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::from(s));
+        self.table().insert(
+            id,
+            Open {
+                s: Arc::from(s),
+                allow,
+            },
+        );
         id
     }
 
     fn remove(&self, id: u32) -> Option<Arc<dyn Session>> {
-        self.open
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id)
+        self.table().remove(&id).map(|o| o.s)
+    }
+
+    /// Whether a session has the database file `f` open (restoring it then is refused).
+    pub(crate) fn has_file(&self, f: &Path) -> bool {
+        let same = |p: &Path| match (p.canonicalize(), f.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => p == f,
+        };
+        self.table()
+            .values()
+            .any(|o| o.s.file().is_some_and(|p| same(&p)))
     }
 }
 
@@ -353,7 +448,7 @@ impl Sessions {
 #[derive(Serialize, Clone, Debug)]
 pub(crate) struct Connected {
     pub id: u32,
-    /// Changes are refused (so far always).
+    /// Changes are refused.
     pub read_only: bool,
     /// The database is a copy of a file on a phone or server, made for browsing.
     pub copy: bool,
@@ -392,7 +487,8 @@ pub(crate) fn db_drivers() -> Vec<DriverInfo> {
 
 /// Opens a session. With `src` other than "mac", a "file" field names a file there: it's copied
 /// to the computer first, and the copy is browsed. `secret` names the keychain entry holding the
-/// "secret" field (the password), which the view never sends.
+/// "secret" field (the password), which the view never sends. With `allow`, changes are allowed,
+/// except to a copy.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn db_connect(
     state: State<'_, AppState>,
@@ -400,6 +496,7 @@ pub(crate) async fn db_connect(
     mut fields: HashMap<String, String>,
     src: Option<String>,
     secret: Option<String>,
+    allow: Option<bool>,
 ) -> Result<Connected> {
     let d = drivers()
         .into_iter()
@@ -407,6 +504,24 @@ pub(crate) async fn db_connect(
         .ok_or_else(|| format!("Ferry has no driver called “{driver}”."))?;
     let mac = src.as_deref().is_none_or(|s| s == "mac");
     let dev = state.source(Some(src.as_deref().unwrap_or("mac")))?;
+    // A copy's changes would be lost with it, so it isn't changed (see the plan's phase 3 notes).
+    let allow = allow.unwrap_or(false) && mac;
+    let opts = Opts {
+        allow,
+        backup: mac.then(|| {
+            let dev = dev.clone();
+            let b: Backup = Arc::new(
+                move |file: &Path, copy: &mut dyn FnMut(&Path) -> Result<()>| {
+                    dev.backup_with(&crate::platform::app_path(file), |dest| {
+                        copy(dest).map_err(crate::device::DevError::Msg)
+                    })
+                    .map(|p| crate::platform::app_path(&p))
+                    .map_err(|e| e.to_string())
+                },
+            );
+            b
+        }),
+    };
     let info = d.info();
     let files: Vec<&'static str> = info
         .fields
@@ -435,13 +550,13 @@ pub(crate) async fn db_connect(
                 *path = crate::platform::app_path(&local);
             }
         }
-        d.connect(&fields)
+        d.connect(&fields, opts)
     })
     .await?;
-    let id = state.dbs.add(session);
+    let id = state.dbs.add(session, allow);
     Ok(Connected {
         id,
-        read_only: true,
+        read_only: !allow,
         copy: !mac,
     })
 }
@@ -493,9 +608,111 @@ pub(crate) async fn db_open(
     query: Query,
     rows: usize,
 ) -> Result<Opened> {
-    let s = state.dbs.get(id)?;
+    let (s, allow) = state.dbs.open(id)?;
+    if let Query::Sql {
+        sql,
+        confirmed: false,
+    } = &query
+    {
+        // A read-only session refuses the change anyway, in its own words.
+        let w = guard::warnings(sql);
+        if allow && !w.is_empty() {
+            return Err(format!("{} Confirm it to run it.", w.join(" ")));
+        }
+    }
     blocking(move || s.open(query, rows.clamp(1, 5000))).await
 }
+
+/// What the SQL would destroy, which needs confirming before `db_open` runs it; None when nothing
+/// (or when the session allows no changes).
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) fn db_guard(
+    state: State<'_, AppState>,
+    id: u32,
+    sql: String,
+) -> Result<Option<Warning>> {
+    let (s, allow) = state.dbs.open(id)?;
+    let what = guard::warnings(&sql);
+    Ok((allow && !what.is_empty()).then(|| Warning {
+        what,
+        backup: s.backs_up(),
+    }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn db_apply(
+    state: State<'_, AppState>,
+    id: u32,
+    cursor: u32,
+    edits: Vec<Edit>,
+    dry_run: bool,
+) -> Result<Applied> {
+    let (s, allow) = state.dbs.open(id)?;
+    if !allow && !dry_run {
+        return Err("This connection is read-only. Allow changes on it first.".into());
+    }
+    if edits.is_empty() {
+        return Err("There are no changes to save.".into());
+    }
+    blocking(move || s.apply(cursor, edits, dry_run)).await
+}
+
+/// What `db_export` wrote.
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct Exported {
+    pub path: String,
+    pub rows: u64,
+}
+
+/// Asks where to save, then writes every row of `query` there as `format` (csv, json or sql),
+/// through `Device::write_from`, so a file it replaces is backed up. None when cancelled.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn db_export(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u32,
+    query: Query,
+    format: export::Format,
+    name: String,
+) -> Result<Option<Exported>> {
+    use tauri_plugin_dialog::DialogExt;
+    let s = state.dbs.get(id)?;
+    let dev = state.source(Some("mac"))?;
+    blocking(move || {
+        let ext = format.ext();
+        let clean: String = name
+            .chars()
+            .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
+            .collect();
+        let Some(to) = app
+            .dialog()
+            .file()
+            .set_file_name(format!("{clean}.{ext}"))
+            .add_filter(ext.to_uppercase(), &[ext])
+            .blocking_save_file()
+            .and_then(|f| f.into_path().ok())
+        else {
+            return Ok(None);
+        };
+        let path = crate::platform::app_path(&to);
+        let tmp = std::env::temp_dir().join(format!(
+            "ferry-export-{}-{}.{ext}",
+            std::process::id(),
+            EXPORTS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let done = s.export(query, format, &tmp).and_then(|rows| {
+            let now = dev.version(&path).map_err(|e| e.to_string())?;
+            dev.write_from(&path, &tmp, now.as_deref(), now.is_none())
+                .map_err(|e| e.to_string())?;
+            Ok(rows)
+        });
+        let _ = std::fs::remove_file(&tmp);
+        Ok(Some(Exported { path, rows: done? }))
+    })
+    .await
+}
+
+static EXPORTS: AtomicU32 = AtomicU32::new(0);
 
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn db_fetch(

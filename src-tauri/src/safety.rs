@@ -93,6 +93,15 @@ pub(super) async fn restore(
     path: String,
 ) -> Result<WriteResult, String> {
     let dev = state.source(Some(&src))?;
+    // An SQLite database goes back with its journal files gone, or SQLite would apply the newer
+    // ones to the older file. While Ferry has it open, it can't go back at all.
+    let sqlite = src == "mac" && is_sqlite(&crate::platform::native(&file));
+    if sqlite && state.dbs.has_file(&crate::platform::native(&path)) {
+        return Err(
+            "That database is open in Databases. Disconnect it there first, then restore it."
+                .into(),
+        );
+    }
     blocking(move || {
         let dir = device::backup_dir();
         let f = crate::platform::native(&file);
@@ -108,11 +117,29 @@ pub(super) async fn restore(
                 "The folder {parent} isn't there any more. Restore it into another folder."
             ));
         }
+        if sqlite {
+            for end in ["-wal", "-shm", "-journal"] {
+                let side = format!("{path}{end}");
+                if dev.stat(&side).map_err(msg)?.is_some() {
+                    dev.remove(&side).map_err(msg)?;
+                }
+            }
+        }
         let now = dev.version(&path).map_err(msg)?;
         dev.write_from(&path, &f, now.as_deref(), now.is_none())
             .map_err(msg)
     })
     .await
+}
+
+/// Whether the file starts as an SQLite database does.
+fn is_sqlite(f: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 16];
+    std::fs::File::open(f)
+        .and_then(|mut h| h.read_exact(&mut head))
+        .is_ok()
+        && &head == b"SQLite format 3\0"
 }
 
 /// Moves the whole backups folder to the Trash, so it can still be got back from there. The app

@@ -234,6 +234,10 @@ impl Scratch {
     fn session(&self) -> PgSession {
         tauri::async_runtime::block_on(PgSession::open(self.settings.clone())).unwrap()
     }
+
+    fn writable(&self) -> PgSession {
+        tauri::async_runtime::block_on(PgSession::open_with(self.settings.clone(), true)).unwrap()
+    }
 }
 
 impl Drop for Scratch {
@@ -402,6 +406,7 @@ fn typed_sql_pages_from_a_portal() {
         .open(
             Query::Sql {
                 sql: "SELECT id, body FROM notes ORDER BY id".into(),
+                confirmed: false,
             },
             500,
         )
@@ -415,6 +420,7 @@ fn typed_sql_pages_from_a_portal() {
         .open(
             Query::Sql {
                 sql: "SELECT 1\nFROM nowhere".into(),
+                confirmed: false,
             },
             10,
         )
@@ -430,6 +436,7 @@ fn typed_sql_pages_from_a_portal() {
         .open(
             Query::Sql {
                 sql: "SELECT * FROM other.kinds".into(),
+                confirmed: false,
             },
             10,
         )
@@ -453,7 +460,15 @@ fn nothing_is_changed() {
         return;
     };
     let s = db.session();
-    let run = |sql: &str| s.open(Query::Sql { sql: sql.into() }, 10);
+    let run = |sql: &str| {
+        s.open(
+            Query::Sql {
+                sql: sql.into(),
+                confirmed: false,
+            },
+            10,
+        )
+    };
     let e = run("INSERT INTO loose VALUES (99)").unwrap_err();
     assert_eq!(
         e,
@@ -479,6 +494,7 @@ fn a_long_query_is_stopped() {
         s2.open(
             Query::Sql {
                 sql: "SELECT pg_sleep(30)".into(),
+                confirmed: false,
             },
             10,
         )
@@ -522,4 +538,152 @@ fn tls_modes() {
     }
     let e = open(Tls::Verify, Some("/no/such/ca.pem".into())).unwrap_err();
     assert!(e.starts_with("Can't read the CA certificate"), "{e}");
+}
+
+#[test]
+fn changes_are_committed_when_allowed() {
+    let Some(db) = Scratch::new(SETUP) else {
+        return;
+    };
+    let s = db.writable();
+    let run = |sql: &str| {
+        s.open(
+            Query::Sql {
+                sql: sql.into(),
+                confirmed: true,
+            },
+            10,
+        )
+    };
+    // An open portal doesn't stop a change, which ends it.
+    let reading = run("SELECT * FROM loose").unwrap().cursor.unwrap();
+    assert_eq!(
+        run("INSERT INTO loose VALUES (99)").unwrap().changed,
+        Some(1)
+    );
+    assert!(s.fetch(reading, 10).is_err());
+    assert_eq!(s.count(&table("public", "loose")).unwrap(), 31);
+    // A failing change is rolled back whole.
+    assert!(run("INSERT INTO loose SELECT 1/0").is_err());
+    assert!(run("COMMIT")
+        .unwrap_err()
+        .contains("transaction of its own"));
+    let o = run("DELETE FROM loose WHERE v > 25 RETURNING v").unwrap();
+    assert_eq!(o.page.rows.len(), 6);
+    assert_eq!(s.count(&table("public", "loose")).unwrap(), 25);
+    // Grid edits.
+    run("DELETE FROM tags WHERE note_id = 2").unwrap();
+    let o = s
+        .open(
+            Query::Table {
+                table: table("public", "notes"),
+                sort: None,
+                filter: None,
+            },
+            10,
+        )
+        .unwrap();
+    let c = o.cursor.unwrap();
+    let edits = vec![
+        Edit::Update {
+            row: 0,
+            set: vec![(1, Some("new".into())), (3, Some("2.5".into()))],
+        },
+        Edit::Delete { row: 1 },
+        Edit::Insert {
+            values: vec![(0, Some("5000".into())), (5, Some("{x,y}".into()))],
+        },
+    ];
+    let dry = s.apply(c, edits.clone(), true).unwrap();
+    assert_eq!(
+        dry.sql[0],
+        "UPDATE \"public\".\"notes\" SET \"title\" = 'new', \"n\" = '2.5' WHERE \"id\" = 1;"
+    );
+    assert_eq!(s.apply(c, edits, false).unwrap().changed, 3);
+    let n: String = tauri::async_runtime::block_on(async {
+        let mut cfg = tokio_postgres::Config::new();
+        let st = &db.settings;
+        cfg.host(&st.host)
+            .port(st.port)
+            .user(&st.user)
+            .dbname(&db.name);
+        if !st.password.is_empty() {
+            cfg.password(&st.password);
+        }
+        let (c, conn) = cfg.connect(tokio_postgres::NoTls).await.unwrap();
+        tauri::async_runtime::spawn(conn);
+        c.query_one(
+            "SELECT title || n || (SELECT count(*) FROM notes WHERE id = 2) || \
+             (SELECT tags[2] FROM notes WHERE id = 5000) FROM notes WHERE id = 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+    });
+    assert_eq!(n, "new2.500y");
+    // A row that changed under it: nothing saved.
+    let e = s
+        .apply(
+            c,
+            vec![Edit::Update {
+                row: 1,
+                set: vec![(1, None)],
+            }],
+            false,
+        )
+        .unwrap_err();
+    assert!(e.contains("isn't there any more"), "{e}");
+    // ctid tables are refused.
+    let o = s
+        .open(
+            Query::Table {
+                table: table("public", "loose"),
+                sort: None,
+                filter: None,
+            },
+            10,
+        )
+        .unwrap();
+    let e = s
+        .apply(o.cursor.unwrap(), vec![Edit::Delete { row: 0 }], false)
+        .unwrap_err();
+    assert!(e.contains("no primary key"), "{e}");
+}
+
+#[test]
+fn rows_are_exported() {
+    let Some(db) = Scratch::new(SETUP) else {
+        return;
+    };
+    let s = db.session();
+    let to = std::env::temp_dir().join(format!("ferry-pg-export-{}.csv", std::process::id()));
+    let n = s
+        .export(
+            Query::Table {
+                table: table("public", "loose"),
+                sort: None,
+                filter: Some("v <= 3".into()),
+            },
+            Format::Csv,
+            &to,
+        )
+        .unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(
+        std::fs::read_to_string(&to).unwrap(),
+        "v\r\n1\r\n2\r\n3\r\n"
+    );
+    let _ = std::fs::remove_file(&to);
+    let e = s
+        .export(
+            Query::Sql {
+                sql: "DELETE FROM loose RETURNING v".into(),
+                confirmed: false,
+            },
+            Format::Csv,
+            &to,
+        )
+        .unwrap_err();
+    assert!(e.contains("reads rows"), "{e}");
 }

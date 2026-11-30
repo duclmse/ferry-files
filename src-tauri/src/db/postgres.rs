@@ -3,10 +3,14 @@
 //! a channel, so typed SQL's results can be read a page at a time from a portal that lives in the
 //! task's transaction.
 //!
-//! Sessions are read-only. The server is told so (`SET SESSION CHARACTERISTICS AS TRANSACTION READ
-//! ONLY`), and besides, everything runs in a transaction started `READ ONLY` and ended with
-//! ROLLBACK, and typed statements that would end that transaction (COMMIT, ROLLBACK, BEGIN, …) are
-//! refused. Only one statement goes in a request (the extended protocol takes no more), so
+//! Sessions are read-only unless the connection allows changes. A read-only one tells the server
+//! so (`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`), and besides, everything runs in a
+//! transaction started `READ ONLY` and ended with ROLLBACK, and typed statements that would end
+//! that transaction (COMMIT, ROLLBACK, BEGIN, …) are refused. When changes are allowed, reads still
+//! go that way, but a statement that may write (one `guard::reads` doesn't know as a read) and
+//! saved grid edits each run in a read-write transaction of their own, committed when they work and
+//! rolled back when they don't; the read transaction (and its unread results) is ended first.
+//! Only one statement goes in a request (the extended protocol takes no more), so
 //! `SELECT 1; COMMIT` is refused by the server. That isn't a security boundary: a function that
 //! opens a connection of its own (dblink) isn't stopped. A role that may only read is.
 //!
@@ -19,9 +23,10 @@
 //! Values come in Postgres's binary format and are turned into text here (`decode`); a type that
 //! isn't known is shown as its bytes.
 
+use super::export::{self, Dialect, Format, Val, Writer};
 use super::{
-    Cell, Column, ColumnInfo, Driver, DriverInfo, Field, ForeignKey, Full, IndexInfo, Node, Opened,
-    Page, Query, Result, Session, Sort, Structure, TableRef,
+    guard, Applied, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
+    IndexInfo, Node, Opened, Opts, Page, Query, Result, Session, Sort, Structure, TableRef,
 };
 use bytes::BytesMut;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -32,7 +37,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
@@ -86,11 +91,11 @@ impl Driver for Postgres {
         }
     }
 
-    fn connect(&self, fields: &HashMap<String, String>) -> Result<Box<dyn Session>> {
+    fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>> {
         let s = Settings::from_fields(fields)?;
-        Ok(Box::new(tauri::async_runtime::block_on(PgSession::open(
-            s,
-        ))?))
+        Ok(Box::new(tauri::async_runtime::block_on(
+            PgSession::open_with(s, opts.allow),
+        )?))
     }
 }
 
@@ -173,9 +178,20 @@ enum Req {
     Fetch(u32, usize, Reply<Page>),
     Close(u32),
     Cell(u32, u64, usize, Reply<Full>),
+    Apply(u32, Vec<Edit>, bool, Reply<Applied>),
+    Export(Query, Format, PathBuf, Reply<u64>),
 }
 
 impl Req {
+    /// Whether it may change data, so it needs a transaction that can write.
+    fn writes(&self) -> bool {
+        match self {
+            Req::Open(Query::Sql { sql, .. }, _, _) => !guard::reads(sql),
+            Req::Apply(_, _, dry_run, _) => !dry_run,
+            _ => false,
+        }
+    }
+
     fn fail(self, e: String) {
         match self {
             Req::Tree(_, r) => drop(r.send(Err(e))),
@@ -185,6 +201,8 @@ impl Req {
             Req::Fetch(_, _, r) => drop(r.send(Err(e))),
             Req::Close(_) => {}
             Req::Cell(_, _, _, r) => drop(r.send(Err(e))),
+            Req::Apply(_, _, _, r) => drop(r.send(Err(e))),
+            Req::Export(_, _, _, r) => drop(r.send(Err(e))),
         }
     }
 }
@@ -196,7 +214,12 @@ pub(crate) struct PgSession {
 }
 
 impl PgSession {
+    #[cfg(test)]
     pub(crate) async fn open(s: Settings) -> Result<PgSession> {
+        PgSession::open_with(s, false).await
+    }
+
+    pub(crate) async fn open_with(s: Settings, allow: bool) -> Result<PgSession> {
         let mut cfg = tokio_postgres::Config::new();
         cfg.host(&s.host)
             .port(s.port)
@@ -227,13 +250,15 @@ impl PgSession {
         tauri::async_runtime::spawn(async move {
             let _ = conn.await;
         });
-        client
-            .batch_execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-            .await
-            .map_err(|e| plain(&e))?;
+        if !allow {
+            client
+                .batch_execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+                .await
+                .map_err(|e| plain(&e))?;
+        }
         let cancel = client.cancel_token();
         let (reqs, rx) = mpsc::unbounded_channel();
-        tauri::async_runtime::spawn(serve(client, rx));
+        tauri::async_runtime::spawn(serve(client, rx, allow));
         Ok(PgSession { reqs, cancel, tls })
     }
 
@@ -279,6 +304,15 @@ impl Session for PgSession {
         self.ask(|r| Req::Cell(cursor, row, col, r))
     }
 
+    fn apply(&self, cursor: u32, edits: Vec<Edit>, dry_run: bool) -> Result<Applied> {
+        self.ask(|r| Req::Apply(cursor, edits, dry_run, r))
+    }
+
+    fn export(&self, query: Query, format: Format, to: &Path) -> Result<u64> {
+        let to = to.to_path_buf();
+        self.ask(|r| Req::Export(query, format, to, r))
+    }
+
     fn cancel(&self) {
         // Postgres stops whatever the connection is running when this arrives, over a new
         // connection of its own.
@@ -292,9 +326,24 @@ impl Session for PgSession {
 
 /// The session's task: does each request in turn until the session is dropped. Every request
 /// runs in a read-only transaction, kept open while typed SQL's results are still to be read.
-async fn serve(mut client: Client, mut rx: mpsc::UnboundedReceiver<Req>) {
-    let mut st = State::default();
-    while let Some(first) = rx.recv().await {
+async fn serve(mut client: Client, mut rx: mpsc::UnboundedReceiver<Req>, allow: bool) {
+    let mut st = State {
+        allow,
+        ..State::default()
+    };
+    let mut waiting = None;
+    loop {
+        let first = match waiting.take() {
+            Some(r) => r,
+            None => match rx.recv().await {
+                Some(r) => r,
+                None => break,
+            },
+        };
+        if allow && first.writes() {
+            st.write(&mut client, first).await;
+            continue;
+        }
         let tx = match client.build_transaction().read_only(true).start().await {
             Ok(tx) => tx,
             Err(e) => {
@@ -311,6 +360,12 @@ async fn serve(mut client: Client, mut rx: mpsc::UnboundedReceiver<Req>) {
                 break;
             }
             match tokio::time::timeout(TICK, rx.recv()).await {
+                // A change can't be made in this transaction: it ends, and the change has one of
+                // its own.
+                Ok(Some(r)) if allow && r.writes() => {
+                    waiting = Some(r);
+                    break;
+                }
                 Ok(Some(r)) => req = Some(r),
                 Ok(None) => break,
                 Err(_) => st.let_go_idle(),
@@ -325,6 +380,10 @@ async fn serve(mut client: Client, mut rx: mpsc::UnboundedReceiver<Req>) {
 struct State {
     cursors: HashMap<u32, Cursor>,
     next: u32,
+    /// The connection may change data.
+    allow: bool,
+    /// The request being handled runs in a transaction of its own that's committed after it.
+    writing: bool,
 }
 
 enum Cursor {
@@ -352,8 +411,12 @@ struct TableCursor {
     after: Option<Vec<RawParam>>,
     rows: u64,
     done: bool,
-    /// The key of each row read, for `cell` (empty when the plan has no key).
+    /// The key of each row read, for `cell` and `apply` (empty when the plan has no key).
     keys: Vec<Vec<RawParam>>,
+    /// The table's oid, and the columns' names and types (the key's first), from the first page.
+    oid: u32,
+    names: Vec<String>,
+    types: Vec<Type>,
     kept: Kept,
 }
 
@@ -621,6 +684,47 @@ impl State {
         }
     }
 
+    /// Runs a request that may change data in a read-write transaction of its own: committed
+    /// when it works, rolled back when it doesn't.
+    async fn write(&mut self, client: &mut Client, req: Req) {
+        let tx = match client.transaction().await {
+            Ok(tx) => tx,
+            Err(e) => return req.fail(plain(&e)),
+        };
+        /// The answer is sent once the change is committed, so a failed commit isn't reported
+        /// as a change made.
+        async fn end<T>(tx: Transaction<'_>, r: Reply<T>, v: Result<T>) {
+            let v = match v {
+                Ok(v) => tx.commit().await.map(|_| v).map_err(|e| plain(&e)),
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    Err(e)
+                }
+            };
+            let _ = r.send(v);
+        }
+        self.writing = true;
+        match req {
+            Req::Open(Query::Sql { sql, .. }, n, r) => {
+                let t0 = Instant::now();
+                let o = self.open_sql(&tx, &sql, n).await.map(|mut o| {
+                    o.ms = t0.elapsed().as_millis() as u64;
+                    o
+                });
+                end(tx, r, o).await
+            }
+            Req::Apply(c, edits, _, r) => {
+                let a = self.apply(&tx, c, edits, false).await;
+                end(tx, r, a).await
+            }
+            other => {
+                let _ = tx.rollback().await;
+                other.fail("Ferry can't make that change.".into())
+            }
+        }
+        self.writing = false;
+    }
+
     async fn handle(&mut self, tx: &Transaction<'_>, req: Req) {
         // While other results hold the transaction, a request that fails mustn't end it.
         let guard = self.holding();
@@ -642,7 +746,7 @@ impl State {
             Req::Open(q, n, r) => {
                 let t0 = Instant::now();
                 let o = match q {
-                    Query::Sql { sql } => self.open_sql(tx, &sql, n).await,
+                    Query::Sql { sql, .. } => self.open_sql(tx, &sql, n).await,
                     Query::Table {
                         table,
                         sort,
@@ -663,6 +767,8 @@ impl State {
                 true
             }
             Req::Cell(c, row, col, r) => send(r, self.cell(tx, c, row, col).await),
+            Req::Apply(c, edits, dry_run, r) => send(r, self.apply(tx, c, edits, dry_run).await),
+            Req::Export(q, f, to, r) => send(r, export_rows(tx, q, f, &to).await),
         };
         if guard {
             let end = if ok {
@@ -785,9 +891,11 @@ impl State {
             return Err("There's no SQL to run.".into());
         }
         if let Some(w) = ends_transaction(sql) {
-            return Err(format!(
-                "{w} isn't run here: this connection is read-only, and Ferry keeps the transaction it reads in."
-            ));
+            return Err(if self.allow {
+                format!("{w} isn't run here: Ferry runs each change in a transaction of its own, and commits it when it works.")
+            } else {
+                format!("{w} isn't run here: this connection is read-only, and Ferry keeps the transaction it reads in.")
+            });
         }
         let stmt = tx.prepare(sql).await.map_err(|e| plain_in(&e, sql))?;
         if !stmt.params().is_empty() {
@@ -831,6 +939,12 @@ impl State {
             kept: Kept::default(),
         };
         let page = c.fetch(tx, n).await?;
+        if self.writing {
+            // The transaction is committed after this, which ends the portal.
+            c.stop(
+                "The change is made. Only its first rows were kept: run a query to see the rest.",
+            );
+        }
         let cursor = self.add(Cursor::Sql(c));
         Ok(Opened {
             cursor: Some(cursor),
@@ -879,6 +993,9 @@ impl State {
             rows: 0,
             done: false,
             keys: Vec::new(),
+            oid,
+            names: Vec::new(),
+            types: Vec::new(),
             kept: Kept::default(),
         };
         let (page, columns) = c.fetch(tx, n).await?;
@@ -934,6 +1051,265 @@ impl State {
             None => Err(gone_cursor()),
         }
     }
+}
+
+impl State {
+    async fn apply(
+        &mut self,
+        tx: &Transaction<'_>,
+        cursor: u32,
+        edits: Vec<Edit>,
+        dry_run: bool,
+    ) -> Result<Applied> {
+        let Some(Cursor::Table(c)) = self.cursors.get(&cursor) else {
+            return Err("Only a table's rows can be changed here. Open the table again.".into());
+        };
+        let p = &c.plan;
+        if p.key.is_empty() {
+            return Err(
+                "A view's rows can't be changed. Change the table it shows instead.".into(),
+            );
+        }
+        if p.key == ["ctid"] {
+            return Err("This table has no primary key, so Ferry can't tell its rows apart safely. Change it with SQL instead.".into());
+        }
+        // Each column's type as SQL writes it, without its length (the column checks that).
+        let rows = tx
+            .query(
+                "SELECT attname::text, format_type(atttypid, NULL) FROM pg_attribute \
+                 WHERE attrelid = $1 AND attnum > 0 AND NOT attisdropped",
+                &[&c.oid],
+            )
+            .await
+            .map_err(|e| plain(&e))?;
+        let types: HashMap<String, String> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+        let nkey = p.key.len();
+        let col = |i: usize| -> Result<(String, String)> {
+            let name = c
+                .names
+                .get(i)
+                .ok_or("That column isn't there any more. Open the table again.")?;
+            let ty = types
+                .get(name)
+                .ok_or("That column isn't there any more. Open the table again.")?;
+            Ok((quote(name), ty.clone()))
+        };
+        let text = |v: &Option<String>| v.clone().map_or(Val::Null, Val::Text);
+        let shown = |v: &Val| export::literal(v, Dialect::Postgres);
+        // Each statement, its values (text, then the key as it came), how it's shown, and the
+        // row it's for.
+        let mut todo: Vec<(String, Vec<Option<String>>, Vec<RawParam>, String, String)> =
+            Vec::new();
+        let mut new_rows = 0;
+        for e in &edits {
+            let key_of = |row: u64| {
+                c.keys.get(row as usize).ok_or_else(|| {
+                    format!(
+                        "Row {} isn't loaded any more. Refresh, then make the change again.",
+                        row + 1
+                    )
+                })
+            };
+            // The key's test, its marks starting after `from` values; and how it's shown.
+            let where_ = |key: &[RawParam], from: usize| {
+                let marks: Vec<String> = (1..=nkey).map(|i| format!("${}", from + i)).collect();
+                let shown: Vec<String> = p
+                    .key
+                    .iter()
+                    .zip(key)
+                    .zip(&c.types)
+                    .map(|((k, v), ty)| {
+                        let v = value(ty, v.0.as_deref());
+                        format!("{k} = {}", shown(&val(v)))
+                    })
+                    .collect();
+                (
+                    format!("({}) = ({})", p.key.join(", "), marks.join(", ")),
+                    shown.join(" AND "),
+                )
+            };
+            match e {
+                Edit::Update { row, set } => {
+                    if set.is_empty() {
+                        continue;
+                    }
+                    let key = key_of(*row)?;
+                    let mut sets = Vec::new();
+                    let mut shown_sets = Vec::new();
+                    let mut vals = Vec::new();
+                    for (n, (i, v)) in set.iter().enumerate() {
+                        let (c, ty) = col(*i)?;
+                        sets.push(format!("{c} = CAST(${}::text AS {ty})", n + 1));
+                        shown_sets.push(format!("{c} = {}", shown(&text(v))));
+                        vals.push(v.clone());
+                    }
+                    let (w, sw) = where_(key, vals.len());
+                    todo.push((
+                        format!("UPDATE {} SET {} WHERE {w}", p.from, sets.join(", ")),
+                        vals,
+                        key.clone(),
+                        format!(
+                            "UPDATE {} SET {} WHERE {sw};",
+                            p.from,
+                            shown_sets.join(", ")
+                        ),
+                        format!("Row {}", row + 1),
+                    ));
+                }
+                Edit::Insert { values } => {
+                    new_rows += 1;
+                    let what = format!("New row {new_rows}");
+                    if values.is_empty() {
+                        let sql = format!("INSERT INTO {} DEFAULT VALUES", p.from);
+                        todo.push((sql.clone(), Vec::new(), Vec::new(), format!("{sql};"), what));
+                        continue;
+                    }
+                    let mut cols = Vec::new();
+                    let mut marks = Vec::new();
+                    for (n, (i, _)) in values.iter().enumerate() {
+                        let (c, ty) = col(*i)?;
+                        cols.push(c);
+                        marks.push(format!("CAST(${}::text AS {ty})", n + 1));
+                    }
+                    let vals: Vec<Option<String>> = values.iter().map(|(_, v)| v.clone()).collect();
+                    let shown_vals: Vec<String> = vals.iter().map(|v| shown(&text(v))).collect();
+                    todo.push((
+                        format!(
+                            "INSERT INTO {} ({}) VALUES ({})",
+                            p.from,
+                            cols.join(", "),
+                            marks.join(", ")
+                        ),
+                        vals,
+                        Vec::new(),
+                        format!(
+                            "INSERT INTO {} ({}) VALUES ({});",
+                            p.from,
+                            cols.join(", "),
+                            shown_vals.join(", ")
+                        ),
+                        what,
+                    ));
+                }
+                Edit::Delete { row } => {
+                    let key = key_of(*row)?;
+                    let (w, sw) = where_(key, 0);
+                    todo.push((
+                        format!("DELETE FROM {} WHERE {w}", p.from),
+                        Vec::new(),
+                        key.clone(),
+                        format!("DELETE FROM {} WHERE {sw};", p.from),
+                        format!("Row {}", row + 1),
+                    ));
+                }
+            }
+        }
+        let sql: Vec<String> = todo.iter().map(|t| t.3.clone()).collect();
+        if dry_run {
+            return Ok(Applied {
+                sql,
+                changed: 0,
+                backup: None,
+            });
+        }
+        let mut changed = 0;
+        for (q, vals, key, _, what) in &todo {
+            let mut params: Vec<&(dyn ToSql + Sync)> =
+                vals.iter().map(|v| v as &(dyn ToSql + Sync)).collect();
+            params.extend(key.iter().map(|k| k as &(dyn ToSql + Sync)));
+            let n = tx
+                .execute(q.as_str(), &params)
+                .await
+                .map_err(|e| format!("{what}: {}", plain(&e)))?;
+            if n != 1 {
+                return Err(if n == 0 {
+                    format!("{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now.")
+                } else {
+                    format!("{what} matches {n} rows, so nothing was saved.")
+                });
+            }
+            changed += 1;
+        }
+        Ok(Applied {
+            sql,
+            changed,
+            backup: None,
+        })
+    }
+}
+
+/// A value as `export` writes it.
+fn val(v: V) -> Val {
+    match v {
+        V::Null => Val::Null,
+        V::Int(s) | V::Num(s) => Val::Num(s),
+        V::Text(s) => Val::Text(s),
+        V::Bytes(b) => Val::Bytes(b),
+    }
+}
+
+/// Writes a table's rows, or a query's, to `to`, a thousand at a time.
+async fn export_rows(tx: &Transaction<'_>, q: Query, format: Format, to: &Path) -> Result<u64> {
+    let (sql, table) = match q {
+        Query::Sql { sql, .. } => {
+            if !guard::reads(&sql) || ends_transaction(&sql).is_some() {
+                return Err("Only a query that reads rows can be exported.".into());
+            }
+            (sql, vec!["results".to_string()])
+        }
+        Query::Table {
+            table,
+            sort,
+            filter,
+        } => {
+            let mut sql = format!("SELECT * FROM {}", from(&table));
+            if let Some(f) = filter.filter(|f| !f.trim().is_empty()) {
+                sql.push_str(&format!(" WHERE ({f})"));
+            }
+            if let Some(s) = sort {
+                sql.push_str(&format!(
+                    " ORDER BY {}{}",
+                    quote(&s.column),
+                    if s.desc { " DESC" } else { "" }
+                ));
+            }
+            (sql, vec![table.schema, table.name])
+        }
+    };
+    let stmt = tx.prepare(&sql).await.map_err(|e| plain_in(&e, &sql))?;
+    if stmt.columns().is_empty() || !stmt.params().is_empty() {
+        return Err("Only a query that reads rows can be exported.".into());
+    }
+    let names = stmt
+        .columns()
+        .iter()
+        .map(|c| c.name().to_string())
+        .collect();
+    let f = std::fs::File::create(to).map_err(|e| format!("Couldn't write the file: {e}"))?;
+    let mut out = Writer::new(
+        std::io::BufWriter::new(f),
+        format,
+        Dialect::Postgres,
+        names,
+        &table,
+    )?;
+    let portal = tx.bind(&stmt, &[]).await.map_err(|e| plain_in(&e, &sql))?;
+    loop {
+        let rows = tx
+            .query_portal(&portal, 1000)
+            .await
+            .map_err(|e| plain(&e))?;
+        for r in &rows {
+            let vals = (0..r.len())
+                .map(|i| Ok(val(value(r.columns()[i].type_(), raw(r, i)?))))
+                .collect::<Result<Vec<_>>>()?;
+            out.row(&vals)?;
+        }
+        if rows.len() < 1000 {
+            break;
+        }
+    }
+    out.finish()
 }
 
 impl SqlCursor {
@@ -997,6 +1373,15 @@ impl TableCursor {
         let (sql, params) = self.plan.page_sql(self.after.as_deref(), self.rows, n);
         let stmt = tx.prepare(&sql).await.map_err(|e| plain(&e))?;
         let nkey = self.plan.key.len();
+        if self.types.is_empty() {
+            self.types = stmt.columns().iter().map(|c| c.type_().clone()).collect();
+            self.names = stmt
+                .columns()
+                .iter()
+                .skip(nkey)
+                .map(|c| c.name().to_string())
+                .collect();
+        }
         let columns: Vec<Column> = stmt
             .columns()
             .iter()

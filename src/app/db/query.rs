@@ -1,6 +1,7 @@
 //! A query tab: SQL typed in an editor, and a result tab per statement run.
 
 use super::*;
+use crate::api::DbWarning;
 use crate::app::{code_html, shift_runs, type_text, LAYER_MAX};
 
 /// How long typing pauses before the SQL is coloured again.
@@ -15,12 +16,23 @@ struct Ran {
     grid: Grid,
 }
 
+/// Statements that destroy data, waiting for the user to confirm them.
+#[derive(Clone)]
+struct Confirm {
+    sql: String,
+    ranges: Vec<std::ops::Range<usize>>,
+    /// What each destroys, with its line.
+    what: Vec<String>,
+    backup: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct QueryTab {
     text: RwSignal<String>,
     results: RwSignal<Vec<Ran>>,
     shown: RwSignal<usize>,
     running: RwSignal<bool>,
+    confirm: RwSignal<Option<Confirm>>,
     /// Set by Stop, so Run all doesn't go on to the next statement.
     stopped: StoredValue<bool>,
     /// What the shown results' grids belong to: let go of at the next run.
@@ -35,6 +47,7 @@ impl QueryTab {
             results: RwSignal::new(vec![]),
             shown: RwSignal::new(0),
             running: RwSignal::new(false),
+            confirm: RwSignal::new(None),
             stopped: StoredValue::new(false),
             run_owner: StoredValue::new(None),
             owner: StoredValue::new(Owner::current().unwrap_or_default()),
@@ -50,10 +63,45 @@ impl QueryTab {
     }
 
     /// Runs the statements in `sql[range]` one after another, stopping at the first that fails.
+    /// Those that destroy data (`db_guard`) are confirmed first.
     fn run(self, session: u32, sql: String, ranges: Vec<std::ops::Range<usize>>) {
         if self.running.get_untracked() || ranges.is_empty() {
             return;
         }
+        self.running.set(true);
+        spawn_local(async move {
+            let mut what = Vec::new();
+            let mut backup = false;
+            for r in &ranges {
+                let got = call::<Option<DbWarning>>(
+                    "db_guard",
+                    json!({ "id": session, "sql": &sql[r.clone()] }),
+                )
+                .await;
+                // When it can't be asked, running the statement says why.
+                if let Ok(Some(w)) = got {
+                    backup = w.backup;
+                    let line = split::line_of(&sql, r.start);
+                    what.extend(w.what.into_iter().map(|x| format!("Line {line}: {x}")));
+                }
+            }
+            if self.running.try_set(false).is_some() {
+                return;
+            }
+            if what.is_empty() {
+                self.go(session, sql, ranges, false);
+            } else {
+                self.confirm.set(Some(Confirm {
+                    sql,
+                    ranges,
+                    what,
+                    backup,
+                }));
+            }
+        });
+    }
+
+    fn go(self, session: u32, sql: String, ranges: Vec<std::ops::Range<usize>>, confirmed: bool) {
         self.close(session);
         let owner = self.owner.with_value(Owner::child);
         let ran: Vec<Ran> = owner.with(|| {
@@ -83,7 +131,7 @@ impl QueryTab {
                     break;
                 }
                 let _ = self.shown.try_set(i);
-                let q = json!({ "kind": "sql", "sql": r.sql });
+                let q = json!({ "kind": "sql", "sql": r.sql, "confirmed": confirmed });
                 if let Err(e) = r.grid.open(session, q).await {
                     // Lines in the error count from the statement's; the editor's are wanted.
                     let _ = r.grid.error.try_set(Some(in_editor(&e, r.line)));
@@ -138,6 +186,7 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
         results,
         shown,
         running,
+        confirm,
         ..
     } = tab;
     let ta = NodeRef::<html::Textarea>::new();
@@ -357,7 +406,17 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
             </div>
             {result_tabs}
             {move || match shown_result.get() {
-                Some(grid) => view! { <GridView grid session sort=None on_sort=None /> }.into_any(),
+                Some(grid) => {
+                    let sql = results
+                        .with_untracked(|rs| rs.get(shown.get_untracked()).map(|r| r.sql.clone()))
+                        .unwrap_or_default();
+                    let export = Callback::new(move |format: &'static str| {
+                        let q = json!({ "kind": "sql", "sql": sql.clone() });
+                        export_rows(ctx, session, q, format, "query".into());
+                    });
+                    view! { <GridView grid session sort=None on_sort=None export=Some(export) /> }
+                        .into_any()
+                }
                 None => {
                     view! {
                         <p class="db-note db-hint">
@@ -369,6 +428,58 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
                         .into_any()
                 }
             }}
+            {move || confirm.get().map(|c| view! { <ConfirmRun tab session c /> })}
+        </div>
+    }
+}
+
+/// Asks before running statements that destroy data, naming what each destroys.
+#[component]
+fn ConfirmRun(tab: QueryTab, session: u32, c: Confirm) -> impl IntoView {
+    let close = move || tab.confirm.set(None);
+    let Confirm {
+        sql,
+        ranges,
+        what,
+        backup,
+    } = c;
+    let sql = StoredValue::new(sql);
+    let ranges = StoredValue::new(ranges);
+    let ok = move || {
+        tab.confirm.set(None);
+        tab.go(session, sql.get_value(), ranges.get_value(), true);
+    };
+    let after = if backup {
+        "The database file is backed up before Ferry first changes it, so it can be put back from Backups."
+    } else {
+        "There's no backup of a server's database: once run, this can't be undone here."
+    };
+    view! {
+        <div
+            class="overlay"
+            on:click=move |_| close()
+            on:keydown=move |e| {
+                if e.key() == "Escape" {
+                    close()
+                }
+            }
+        >
+            <div class="dialog db-confirm" on:click=|e| e.stop_propagation()>
+                <h2>"Run statements that destroy data?"</h2>
+                <ul class="db-warnings">
+                    {what.into_iter().map(|w| view! { <li>{w}</li> }).collect_view()}
+                </ul>
+                <p class="hint">{after}</p>
+                <div class="actions">
+                    <span class="grow"></span>
+                    <button class="btn" on:click=move |_| close()>
+                        "Cancel"
+                    </button>
+                    <button class="btn danger solid" on:click=move |_| ok()>
+                        "Run"
+                    </button>
+                </div>
+            </div>
         </div>
     }
 }

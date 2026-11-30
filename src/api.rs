@@ -780,3 +780,44 @@ pub struct DbForeign {
     pub table: String,
     pub to: Vec<String>,
 }
+
+/// A staged change to a table's rows (`db_apply`). `row` is its place among the rows read; a
+/// column is its place in the grid; a value is text, or None for NULL.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum DbEdit {
+    Update {
+        row: u64,
+        set: Vec<(usize, Option<String>)>,
+    },
+    Insert {
+        values: Vec<(usize, Option<String>)>,
+    },
+    Delete {
+        row: u64,
+    },
+}
+
+/// What `db_apply` did, or with `dry_run` would do.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbApplied {
+    pub sql: Vec<String>,
+    pub changed: u64,
+    /// The backup made first, the first time the session changed the file.
+    pub backup: Option<String>,
+}
+
+/// What a statement would destroy (`db_guard`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbWarning {
+    pub what: Vec<String>,
+    /// Ferry backs the database up before changing it.
+    pub backup: bool,
+}
+
+/// Where `db_export` wrote, and how many rows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbExported {
+    pub path: String,
+    pub rows: u64,
+}

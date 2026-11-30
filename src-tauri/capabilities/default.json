@@ -126,6 +126,9 @@
     "allow-db-close",
     "allow-db-cancel",
     "allow-db-cell",
-    "allow-db-pick"
+    "allow-db-pick",
+    "allow-db-guard",
+    "allow-db-apply",
+    "allow-db-export"
   ]
 }

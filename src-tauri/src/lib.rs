@@ -311,6 +311,9 @@ pub fn run() {
             db::db_cancel,
             db::db_cell,
             db::db_pick,
+            db::db_guard,
+            db::db_apply,
+            db::db_export,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Ferry Files");

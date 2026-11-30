@@ -2,8 +2,12 @@
 //! does the session's work in turn, sent to it over a channel: a rusqlite `Statement` borrows its
 //! connection, so a query's results being read a page at a time stay on that thread.
 //!
-//! Sessions are read-only: the file is opened with `SQLITE_OPEN_READ_ONLY`, so SQLite itself
-//! refuses changes, whatever the UI lets through.
+//! A session is read-only unless its connection allows changes: the file is then opened with
+//! `SQLITE_OPEN_READ_ONLY`, so SQLite itself refuses changes, whatever the UI lets through. When
+//! changes are allowed, the file is backed up (with SQLite's online backup API, so the copy is
+//! whole even with WAL) before the session first changes it, and before each later change its
+//! size and time are checked against what Ferry's last change left: if another program changed
+//! it in between, the change is refused once and a fresh backup made the next time.
 //!
 //! A table is paged by its key (the rowid, or a WITHOUT ROWID table's primary key), each page a
 //! query of its own that starts after the last row of the one before, so between pages nothing
@@ -12,14 +16,15 @@
 //! statement keeps a read transaction open, which in a database without WAL makes other programs
 //! wait to write. So unfinished results are let go of after `IDLE` without being read.
 
+use super::export::{self, Dialect, Format, Val, Writer};
 use super::{
-    Cell, Column, ColumnInfo, Driver, DriverInfo, Field, ForeignKey, Full, IndexInfo, Node, Opened,
-    Page, Query, Result, Session, Sort, Structure, TableRef,
+    Applied, Backup, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
+    IndexInfo, Node, Opened, Opts, Page, Query, Result, Session, Sort, Structure, TableRef,
 };
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, ErrorCode, InterruptHandle, OpenFlags, Statement};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -46,14 +51,15 @@ impl Driver for Sqlite {
         }
     }
 
-    fn connect(&self, fields: &HashMap<String, String>) -> Result<Box<dyn Session>> {
+    fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>> {
         let path = fields
             .get("path")
             .filter(|p| !p.is_empty())
             .ok_or("Choose the database file.")?;
-        Ok(Box::new(SqliteSession::open(&crate::platform::native(
-            path,
-        ))?))
+        Ok(Box::new(SqliteSession::open_with(
+            &crate::platform::native(path),
+            opts,
+        )?))
     }
 }
 
@@ -65,18 +71,53 @@ pub(crate) struct SqliteSession {
     /// Set by `cancel`: the worker then lets go of unfinished results, since SQLite would
     /// otherwise stop every statement after them too (see `Worker::settle`).
     cancelled: Arc<AtomicBool>,
+    file: PathBuf,
+    backs_up: bool,
+}
+
+/// What a session that may change its file needs for that.
+struct Writes {
+    file: PathBuf,
+    backup: Option<Backup>,
+    /// The backup made before the session's first change.
+    backed_up: Option<String>,
+    /// The file as Ferry's last change left it.
+    stamp: Stamp,
+}
+
+/// The size and modification time of the file and its WAL.
+type Stamp = Vec<Option<(u64, std::time::SystemTime)>>;
+
+fn stamp(file: &Path) -> Stamp {
+    let mut wal = file.as_os_str().to_owned();
+    wal.push("-wal");
+    [file.to_path_buf(), PathBuf::from(wal)]
+        .iter()
+        .map(|p| {
+            std::fs::metadata(p)
+                .ok()
+                .and_then(|m| Some((m.len(), m.modified().ok()?)))
+        })
+        .collect()
 }
 
 impl SqliteSession {
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<SqliteSession> {
+        SqliteSession::open_with(path, Opts::default())
+    }
+
+    pub(crate) fn open_with(path: &Path, opts: Opts) -> Result<SqliteSession> {
         if !path.is_file() {
             return Err(format!("There's no file at {}.", path.display()));
         }
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(plain)?;
+        let mode = if opts.allow {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        };
+        let conn = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(plain)?;
         // Another program writing: wait for it a little, rather than fail at once.
         conn.busy_timeout(Duration::from_secs(5)).map_err(plain)?;
         // Reading the schema is the first thing that finds a file isn't a database.
@@ -86,14 +127,23 @@ impl SqliteSession {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (jobs, rx) = mpsc::channel::<Job>();
         let flag = cancelled.clone();
+        let backs_up = opts.allow && opts.backup.is_some();
+        let writes = opts.allow.then(|| Writes {
+            file: path.to_path_buf(),
+            backup: opts.backup,
+            backed_up: None,
+            stamp: Vec::new(),
+        });
         std::thread::Builder::new()
             .name("sqlite session".into())
-            .spawn(move || serve(conn, rx, flag))
+            .spawn(move || serve(conn, rx, flag, writes))
             .map_err(|e| format!("Can't start reading the database: {e}"))?;
         Ok(SqliteSession {
             jobs,
             interrupt,
             cancelled,
+            file: path.to_path_buf(),
+            backs_up,
         })
     }
 
@@ -139,7 +189,7 @@ impl Session for SqliteSession {
         self.ask(move |w| {
             let t0 = Instant::now();
             let mut o = match query {
-                Query::Sql { sql } => w.open_sql(&sql, rows),
+                Query::Sql { sql, .. } => w.open_sql(&sql, rows),
                 Query::Table {
                     table,
                     sort,
@@ -170,15 +220,38 @@ impl Session for SqliteSession {
         self.cancelled.store(true, Ordering::SeqCst);
         self.interrupt.interrupt();
     }
+
+    fn apply(&self, cursor: u32, edits: Vec<Edit>, dry_run: bool) -> Result<Applied> {
+        self.ask(move |w| w.apply(cursor, edits, dry_run))
+    }
+
+    fn export(&self, query: Query, format: Format, to: &Path) -> Result<u64> {
+        let to = to.to_path_buf();
+        self.ask(move |w| w.export(query, format, &to))
+    }
+
+    fn backs_up(&self) -> bool {
+        self.backs_up
+    }
+
+    fn file(&self) -> Option<PathBuf> {
+        Some(self.file.clone())
+    }
 }
 
 /// The session's thread: does each job in turn until the session is dropped.
-fn serve(conn: Connection, rx: mpsc::Receiver<Job>, cancelled: Arc<AtomicBool>) {
+fn serve(
+    conn: Connection,
+    rx: mpsc::Receiver<Job>,
+    cancelled: Arc<AtomicBool>,
+    writes: Option<Writes>,
+) {
     let mut w = Worker {
         conn: &conn,
         cursors: HashMap::new(),
         next: 0,
         cancelled,
+        writes,
     };
     loop {
         match rx.recv_timeout(Duration::from_secs(15)) {
@@ -200,6 +273,8 @@ struct Worker<'c> {
     cursors: HashMap<u32, Cursor<'c>>,
     next: u32,
     cancelled: Arc<AtomicBool>,
+    /// None when the session is read-only.
+    writes: Option<Writes>,
 }
 
 enum Cursor<'c> {
@@ -227,8 +302,10 @@ struct TableCursor {
     after: Option<Vec<Value>>,
     rows: u64,
     done: bool,
-    /// The key of each row read, for `cell` (empty when the plan has no key).
+    /// The key of each row read, for `cell` and `apply` (empty when the plan has no key).
     keys: Vec<Vec<Value>>,
+    /// The columns' names, from the first page.
+    names: Vec<String>,
     kept: Kept,
 }
 
@@ -630,9 +707,17 @@ impl<'c> Worker<'c> {
         }
         let mut stmt = self.conn.prepare(sql).map_err(|e| plain_in(e, sql))?;
         let width = stmt.column_count();
+        let writes = !stmt.readonly();
+        if writes {
+            self.before_write()?;
+        }
         if width == 0 {
-            stmt.raw_execute().map_err(|e| plain_in(e, sql))?;
-            let changed = (!stmt.readonly()).then(|| self.conn.changes());
+            let done = stmt.raw_execute().map_err(|e| plain_in(e, sql));
+            if writes {
+                self.after_write();
+            }
+            done?;
+            let changed = writes.then(|| self.conn.changes());
             return Ok(Opened {
                 cursor: None,
                 columns: Vec::new(),
@@ -662,7 +747,16 @@ impl<'c> Worker<'c> {
             used: Instant::now(),
             kept: Kept::default(),
         };
-        let page = c.fetch(n)?;
+        let page = c.fetch(n);
+        if writes {
+            // SQLite makes the whole change at the first step (RETURNING's rows are read after),
+            // but holds the write until the statement ends: so it ends here.
+            c.stop(
+                "The change is made. Only its first rows were kept: run a query to see the rest.",
+            );
+            self.after_write();
+        }
+        let page = page?;
         let cursor = self.add(Cursor::Sql(c));
         Ok(Opened {
             cursor: Some(cursor),
@@ -712,9 +806,11 @@ impl<'c> Worker<'c> {
             rows: 0,
             done: false,
             keys: Vec::new(),
+            names: Vec::new(),
             kept: Kept::default(),
         };
         let (page, columns) = c.fetch(self.conn, n)?;
+        c.names = columns.iter().map(|c| c.name.clone()).collect();
         let paging = Some(if c.plan.by_key() { "key" } else { "offset" });
         let cursor = self.add(Cursor::Table(c));
         Ok(Opened {
@@ -725,6 +821,240 @@ impl<'c> Worker<'c> {
             paging,
             ms: 0,
         })
+    }
+
+    /// Before the session changes the file: backs it up the first time, and after that checks
+    /// that nothing else changed it since Ferry's last change. Returns the backup made now.
+    fn before_write(&mut self) -> Result<Option<String>> {
+        let conn = self.conn;
+        let Some(w) = self.writes.as_mut() else {
+            // Read-only: SQLite refuses the change, in `plain`'s words.
+            return Ok(None);
+        };
+        if w.backed_up.is_some() {
+            if stamp(&w.file) != w.stamp {
+                w.backed_up = None;
+                return Err("Another program changed the database since Ferry last changed it, so nothing was changed. Run it again to go on: Ferry backs the file up again first.".into());
+            }
+            return Ok(None);
+        }
+        let Some(backup) = &w.backup else {
+            return Ok(None);
+        };
+        let made = backup(&w.file, &mut |dest| {
+            conn.backup(
+                rusqlite::MAIN_DB,
+                dest,
+                None::<fn(rusqlite::backup::Progress)>,
+            )
+            .map_err(plain)
+        })
+        .map_err(|e| format!("Couldn't back the database up, so it wasn't changed: {e}"))?;
+        w.backed_up = Some(made.clone());
+        w.stamp = stamp(&w.file);
+        Ok(Some(made))
+    }
+
+    /// After a change (or a try at one): what it left is what the next change expects.
+    fn after_write(&mut self) {
+        if let Some(w) = self.writes.as_mut() {
+            w.stamp = stamp(&w.file);
+        }
+    }
+
+    fn apply(&mut self, cursor: u32, edits: Vec<Edit>, dry_run: bool) -> Result<Applied> {
+        let Some(Cursor::Table(c)) = self.cursors.get(&cursor) else {
+            return Err("Only a table's rows can be changed here. Open the table again.".into());
+        };
+        let p = &c.plan;
+        if p.key.is_empty() {
+            return Err(
+                "A view's rows can't be changed. Change the table it shows instead.".into(),
+            );
+        }
+        let col = |i: usize| {
+            c.names.get(i).map(|n| quote(n)).ok_or_else(|| {
+                "That column isn't there any more. Open the table again.".to_string()
+            })
+        };
+        let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
+        let marks = |n: usize| vec!["?"; n].join(", ");
+        // Each statement, its values, how it's shown, and the row it's for.
+        let mut todo: Vec<(String, Vec<Value>, String, String)> = Vec::new();
+        let mut new_rows = 0;
+        for e in &edits {
+            let key_of = |row: u64| {
+                c.keys.get(row as usize).cloned().ok_or_else(|| {
+                    format!(
+                        "Row {} isn't loaded any more. Refresh, then make the change again.",
+                        row + 1
+                    )
+                })
+            };
+            let where_ = |key: &[Value]| {
+                let shown: Vec<String> = p
+                    .key
+                    .iter()
+                    .zip(key)
+                    .map(|(k, v)| format!("{k} = {}", shown(v)))
+                    .collect();
+                (
+                    format!("({}) = ({})", p.key.join(", "), marks(key.len())),
+                    shown.join(" AND "),
+                )
+            };
+            match e {
+                Edit::Update { row, set } => {
+                    if set.is_empty() {
+                        continue;
+                    }
+                    let key = key_of(*row)?;
+                    let mut sets = Vec::new();
+                    let mut shown_sets = Vec::new();
+                    let mut vals = Vec::new();
+                    for (i, v) in set {
+                        let c = col(*i)?;
+                        sets.push(format!("{c} = ?"));
+                        shown_sets.push(format!("{c} = {}", shown(&text(v))));
+                        vals.push(text(v));
+                    }
+                    let (w, sw) = where_(&key);
+                    vals.extend(key);
+                    todo.push((
+                        format!("UPDATE {} SET {} WHERE {w}", p.from, sets.join(", ")),
+                        vals,
+                        format!(
+                            "UPDATE {} SET {} WHERE {sw};",
+                            p.from,
+                            shown_sets.join(", ")
+                        ),
+                        format!("Row {}", row + 1),
+                    ));
+                }
+                Edit::Insert { values } => {
+                    new_rows += 1;
+                    let what = format!("New row {new_rows}");
+                    if values.is_empty() {
+                        let sql = format!("INSERT INTO {} DEFAULT VALUES", p.from);
+                        todo.push((sql.clone(), Vec::new(), format!("{sql};"), what));
+                        continue;
+                    }
+                    let cols = values
+                        .iter()
+                        .map(|(i, _)| col(*i))
+                        .collect::<Result<Vec<_>>>()?;
+                    let vals: Vec<Value> = values.iter().map(|(_, v)| text(v)).collect();
+                    let shown_vals: Vec<String> = vals.iter().map(shown).collect();
+                    todo.push((
+                        format!(
+                            "INSERT INTO {} ({}) VALUES ({})",
+                            p.from,
+                            cols.join(", "),
+                            marks(vals.len())
+                        ),
+                        vals,
+                        format!(
+                            "INSERT INTO {} ({}) VALUES ({});",
+                            p.from,
+                            cols.join(", "),
+                            shown_vals.join(", ")
+                        ),
+                        what,
+                    ));
+                }
+                Edit::Delete { row } => {
+                    let key = key_of(*row)?;
+                    let (w, sw) = where_(&key);
+                    todo.push((
+                        format!("DELETE FROM {} WHERE {w}", p.from),
+                        key,
+                        format!("DELETE FROM {} WHERE {sw};", p.from),
+                        format!("Row {}", row + 1),
+                    ));
+                }
+            }
+        }
+        let sql: Vec<String> = todo.iter().map(|t| t.2.clone()).collect();
+        if dry_run {
+            return Ok(Applied {
+                sql,
+                changed: 0,
+                backup: None,
+            });
+        }
+        let backup = self.before_write()?;
+        let done = (|| {
+            let tx = self.conn.unchecked_transaction().map_err(plain)?;
+            let mut changed = 0;
+            for (q, vals, _, what) in &todo {
+                let n = tx
+                    .execute(q, rusqlite::params_from_iter(vals.iter()))
+                    .map_err(|e| format!("{what}: {}", plain(e)))?;
+                if n != 1 {
+                    return Err(if n == 0 {
+                        format!("{what} isn't there any more, so nothing was saved. Refresh to see the table as it is now.")
+                    } else {
+                        format!("{what} matches {n} rows, so nothing was saved.")
+                    });
+                }
+                changed += 1;
+            }
+            tx.commit().map_err(plain)?;
+            Ok(changed)
+        })();
+        self.after_write();
+        Ok(Applied {
+            sql,
+            changed: done?,
+            backup,
+        })
+    }
+
+    fn export(&self, query: Query, format: Format, to: &Path) -> Result<u64> {
+        let (sql, table) = match query {
+            Query::Sql { sql, .. } => (sql, vec!["results".to_string()]),
+            Query::Table {
+                table,
+                sort,
+                filter,
+            } => {
+                let mut sql = format!("SELECT * FROM {}", from(&table));
+                if let Some(f) = filter.filter(|f| !f.trim().is_empty()) {
+                    sql.push_str(&format!(" WHERE ({f})"));
+                }
+                if let Some(s) = sort {
+                    sql.push_str(&format!(
+                        " ORDER BY {}{}",
+                        quote(&s.column),
+                        if s.desc { " DESC" } else { "" }
+                    ));
+                }
+                (sql, vec![table.schema, table.name])
+            }
+        };
+        let mut st = self.conn.prepare(&sql).map_err(|e| plain_in(e, &sql))?;
+        if !st.readonly() || st.column_count() == 0 {
+            return Err("Only a query that reads rows can be exported.".into());
+        }
+        let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
+        let width = names.len();
+        let f = std::fs::File::create(to).map_err(|e| format!("Couldn't write the file: {e}"))?;
+        let mut out = Writer::new(
+            std::io::BufWriter::new(f),
+            format,
+            Dialect::Sqlite,
+            names,
+            &table,
+        )?;
+        let mut rows = st.query([]).map_err(plain)?;
+        while let Some(r) = rows.next().map_err(plain)? {
+            let vals = (0..width)
+                .map(|i| r.get_ref(i).map(val))
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(plain)?;
+            out.row(&vals)?;
+        }
+        out.finish()
     }
 
     fn fetch(&mut self, cursor: u32, n: usize) -> Result<Page> {
@@ -910,6 +1240,25 @@ fn full(v: ValueRef<'_>) -> Full {
     }
 }
 
+/// A whole value, for `export`.
+fn val(v: ValueRef<'_>) -> Val {
+    match v {
+        ValueRef::Null => Val::Null,
+        ValueRef::Integer(i) => Val::Num(i.to_string()),
+        ValueRef::Real(f) => match Cell::float(f) {
+            Cell::Float { v } => Val::Num(v),
+            _ => unreachable!(),
+        },
+        ValueRef::Text(b) => Val::Text(String::from_utf8_lossy(b).into_owned()),
+        ValueRef::Blob(b) => Val::Bytes(b.to_vec()),
+    }
+}
+
+/// A value written as SQL, for the statements `apply` shows.
+fn shown(v: &Value) -> String {
+    export::literal(&val(v.into()), Dialect::Sqlite)
+}
+
 /// A value as it is, kept past its row.
 fn owned(v: ValueRef<'_>) -> Value {
     match v {
@@ -1004,7 +1353,10 @@ mod tests {
     }
 
     fn sql(s: &str) -> Query {
-        Query::Sql { sql: s.into() }
+        Query::Sql {
+            sql: s.into(),
+            confirmed: false,
+        }
     }
 
     fn int(c: &Cell) -> i64 {
@@ -1324,5 +1676,234 @@ mod tests {
         );
         assert_eq!(params.len(), 3);
         assert_eq!(quote("we\"ird"), "\"we\"\"ird\"");
+    }
+
+    /// A session that may change the file, backing it up into the test's folder.
+    fn writable(t: &testdb::TestDb) -> SqliteSession {
+        let dir = t.path.parent().unwrap().to_path_buf();
+        let n = std::sync::atomic::AtomicU32::new(0);
+        let backup: Backup = Arc::new(
+            move |_file: &Path, copy: &mut dyn FnMut(&Path) -> Result<()>| {
+                let dest = dir.join(format!("backup{}.db", n.fetch_add(1, Ordering::Relaxed)));
+                copy(&dest)?;
+                Ok(dest.display().to_string())
+            },
+        );
+        SqliteSession::open_with(
+            &t.path,
+            Opts {
+                allow: true,
+                backup: Some(backup),
+            },
+        )
+        .unwrap()
+    }
+
+    /// Lets notes go without their tags (the foreign key would refuse it): the tags are kept
+    /// for notes 1 and 10 only.
+    fn unhook_tags(t: &testdb::TestDb) {
+        Connection::open(&t.path)
+            .unwrap()
+            .execute("DELETE FROM tags WHERE note_id NOT IN (1, 10)", [])
+            .unwrap();
+    }
+
+    fn count_in(path: &Path) -> i64 {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        db.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn changes_are_backed_up_first() {
+        let t = testdb::sample();
+        unhook_tags(&t);
+        let s = writable(&t);
+        assert!(s.backs_up());
+        let backup0 = t.path.with_file_name("backup0.db");
+        assert_eq!(
+            s.open(sql("DELETE FROM notes WHERE id > 1000"), 10)
+                .unwrap()
+                .changed,
+            Some(234)
+        );
+        assert_eq!(count_in(&backup0), NOTES);
+        assert_eq!(count_in(&t.path), 1000);
+        // Only the first change is backed up.
+        s.open(sql("DELETE FROM notes WHERE id > 900"), 10).unwrap();
+        assert!(!t.path.with_file_name("backup1.db").exists());
+        // Reading doesn't count as a change. (Unread results hold a lock that keeps other
+        // programs from writing, so they're closed here.)
+        let o = s.open(sql("SELECT * FROM notes"), 10).unwrap();
+        s.close_cursor(o.cursor.unwrap());
+        // Another program changes it: the next change is refused, then backed up afresh.
+        {
+            let other = Connection::open(&t.path).unwrap();
+            other
+                .execute(
+                    "INSERT INTO notes (id, body) VALUES (5000, ?1)",
+                    [testdb::long_text().repeat(4)],
+                )
+                .unwrap();
+        }
+        let e = s
+            .open(sql("DELETE FROM notes WHERE id = 5"), 10)
+            .unwrap_err();
+        assert!(e.contains("Another program changed"), "{e}");
+        assert_eq!(count_in(&t.path), 901);
+        s.open(sql("DELETE FROM notes WHERE id = 5"), 10).unwrap();
+        assert_eq!(count_in(&t.path.with_file_name("backup1.db")), 901);
+        assert_eq!(count_in(&t.path), 900);
+        // RETURNING's first rows come back; the change is whole.
+        let o = s
+            .open(sql("DELETE FROM notes WHERE id > 800 RETURNING id"), 10)
+            .unwrap();
+        assert_eq!(o.page.rows.len(), 10);
+        assert!(s.fetch(o.cursor.unwrap(), 10).is_err());
+        // 1 to 800 but 5.
+        assert_eq!(count_in(&t.path), 799);
+    }
+
+    #[test]
+    fn grid_edits_are_saved_together() {
+        let t = testdb::sample();
+        unhook_tags(&t);
+        let s = writable(&t);
+        let o = s.open(table(notes()), 10).unwrap();
+        let c = o.cursor.unwrap();
+        let edits = vec![
+            Edit::Update {
+                row: 0,
+                set: vec![(1, Some("new".into())), (3, None)],
+            },
+            Edit::Delete { row: 1 },
+            Edit::Insert {
+                values: vec![(0, Some("5000".into())), (1, Some("it's".into()))],
+            },
+        ];
+        let dry = s.apply(c, edits.clone(), true).unwrap();
+        assert_eq!(dry.sql.len(), 3);
+        assert!(
+            dry.sql[0].starts_with(
+                "UPDATE \"main\".\"notes\" SET \"title\" = 'new', \"score\" = NULL WHERE "
+            ),
+            "{}",
+            dry.sql[0]
+        );
+        assert!(dry.sql[0].ends_with(" = 1;"), "{}", dry.sql[0]);
+        assert!(
+            dry.sql[2].ends_with("VALUES ('5000', 'it''s');"),
+            "{}",
+            dry.sql[2]
+        );
+        assert!(dry.backup.is_none());
+        assert!(!t.path.with_file_name("backup0.db").exists());
+        let a = s.apply(c, edits, false).unwrap();
+        assert_eq!(a.changed, 3);
+        assert!(a.backup.unwrap().ends_with("backup0.db"));
+        let db = Connection::open_with_flags(&t.path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let one = |q: &str| -> String { db.query_row(q, [], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            one("SELECT title || ifnull(score, '-') FROM notes WHERE id = 1"),
+            "new-"
+        );
+        assert_eq!(one("SELECT title FROM notes WHERE id = 5000"), "it's");
+        assert_eq!(count_in(&t.path), NOTES);
+        // Row 2 is gone now: nothing in this batch is saved.
+        let e = s
+            .apply(
+                c,
+                vec![
+                    Edit::Update {
+                        row: 2,
+                        set: vec![(1, Some("kept?".into()))],
+                    },
+                    Edit::Delete { row: 1 },
+                ],
+                false,
+            )
+            .unwrap_err();
+        assert!(e.starts_with("Row 2 isn't there any more"), "{e}");
+        assert_eq!(one("SELECT title FROM notes WHERE id = 3"), "Note 3");
+        // A view can't be changed; a WITHOUT ROWID table can, by its key.
+        let v = s
+            .open(
+                table(TableRef {
+                    schema: "main".into(),
+                    name: "titled".into(),
+                }),
+                10,
+            )
+            .unwrap();
+        let e = s
+            .apply(v.cursor.unwrap(), vec![Edit::Delete { row: 0 }], false)
+            .unwrap_err();
+        assert!(e.contains("view"), "{e}");
+        let g = s.open(table(tags()), 10).unwrap();
+        s.apply(g.cursor.unwrap(), vec![Edit::Delete { row: 0 }], false)
+            .unwrap();
+        let n: i64 = db
+            .query_row("SELECT count(*) FROM tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn read_only_sessions_save_nothing() {
+        let t = testdb::sample();
+        let s = session(&t);
+        assert!(!s.backs_up());
+        let o = s.open(table(notes()), 10).unwrap();
+        let e = s
+            .apply(o.cursor.unwrap(), vec![Edit::Delete { row: 0 }], false)
+            .unwrap_err();
+        assert!(e.contains("read-only"), "{e}");
+        assert_eq!(count_in(&t.path), NOTES);
+    }
+
+    #[test]
+    fn rows_are_exported_whole() {
+        let t = testdb::sample();
+        let s = session(&t);
+        let to = t.path.with_file_name("out.csv");
+        let n = s
+            .export(
+                Query::Table {
+                    table: notes(),
+                    sort: Some(Sort {
+                        column: "id".into(),
+                        desc: true,
+                    }),
+                    filter: Some("id <= 2".into()),
+                },
+                Format::Csv,
+                &to,
+            )
+            .unwrap();
+        assert_eq!(n, 2);
+        let text = std::fs::read_to_string(&to).unwrap();
+        assert!(
+            text.starts_with("id,title,body,score,data\r\n2,Note 2,"),
+            "{text}"
+        );
+        // Nothing is cut.
+        assert!(text.contains(&testdb::long_text()));
+        let to = t.path.with_file_name("out.sql");
+        s.export(
+            sql("SELECT id, data FROM notes WHERE id = 2"),
+            Format::Sql,
+            &to,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&to).unwrap();
+        assert!(
+            text.starts_with("INSERT INTO \"results\" (\"id\", \"data\") VALUES (2, X'000102"),
+            "{text}"
+        );
+        let e = s
+            .export(sql("DELETE FROM notes"), Format::Json, &to)
+            .unwrap_err();
+        assert!(e.contains("reads rows"), "{e}");
+        assert_eq!(count_in(&t.path), NOTES);
     }
 }
