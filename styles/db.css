@@ -617,3 +617,75 @@ textarea.db-edit::placeholder {
   overflow: auto;
   white-space: pre;
 }
+
+/* The diagram of a schema's foreign keys. */
+.db-diagram {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.db-diagram-svg {
+  display: block;
+  font-size: 12px;
+}
+
+.db-box {
+  cursor: pointer;
+}
+
+.db-box rect.body {
+  fill: var(--panel);
+  stroke: var(--line);
+}
+
+.db-box rect.head {
+  fill: var(--hover);
+  stroke: var(--line);
+}
+
+.db-box .rule {
+  stroke: var(--line);
+}
+
+.db-box:hover rect.body,
+.db-box:focus-visible rect.body {
+  stroke: var(--accent);
+}
+
+.db-box:focus {
+  outline: none;
+}
+
+.db-box-name {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+.db-col {
+  fill: var(--ink);
+}
+
+.db-col.pk {
+  font-weight: 600;
+}
+
+.db-col.more,
+.db-col-mark {
+  fill: var(--muted);
+}
+
+.db-col-mark {
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.db-edge {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+
+.db-arrow {
+  fill: var(--muted);
+}

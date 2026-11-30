@@ -123,6 +123,7 @@
     "allow-db-tree",
     "allow-db-structure",
     "allow-db-count",
+    "allow-db-diagram",
     "allow-db-open",
     "allow-db-fetch",
     "allow-db-close",

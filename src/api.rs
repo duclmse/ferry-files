@@ -769,6 +769,20 @@ pub struct DbStructure {
     pub rowid: bool,
 }
 
+/// The tables of a schema with their foreign keys (`db_diagram`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbDiagram {
+    pub tables: Vec<DbDiagramTable>,
+    pub left_out: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbDiagramTable {
+    pub name: String,
+    pub columns: Vec<DbColumnInfo>,
+    pub foreign: Vec<DbForeign>,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct DbColumnInfo {
     pub name: String,

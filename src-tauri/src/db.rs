@@ -367,6 +367,58 @@ pub(crate) async fn db_structure(
     blocking(move || s.structure(&table)).await
 }
 
+/// Most tables a diagram shows.
+const DIAGRAM_MAX: usize = 150;
+
+/// A table as the diagram of foreign keys draws it.
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct DiagramTable {
+    pub name: String,
+    pub columns: Vec<ColumnInfo>,
+    pub foreign: Vec<ForeignKey>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct Diagram {
+    pub tables: Vec<DiagramTable>,
+    /// Tables past DIAGRAM_MAX, left out.
+    pub left_out: usize,
+}
+
+/// The tables of `schema` (not its views), with their columns and foreign keys.
+fn diagram(s: &dyn Session, schema: &str) -> Result<Diagram> {
+    let names: Vec<String> = s
+        .tree(&[schema.to_string()])?
+        .into_iter()
+        .filter(|n| n.kind == "table")
+        .map(|n| n.name)
+        .collect();
+    let left_out = names.len().saturating_sub(DIAGRAM_MAX);
+    let mut tables = Vec::new();
+    for name in names.into_iter().take(DIAGRAM_MAX) {
+        let st = s.structure(&TableRef {
+            schema: schema.to_string(),
+            name: name.clone(),
+        })?;
+        tables.push(DiagramTable {
+            name,
+            columns: st.columns,
+            foreign: st.foreign,
+        });
+    }
+    Ok(Diagram { tables, left_out })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn db_diagram(
+    state: State<'_, AppState>,
+    id: u32,
+    schema: String,
+) -> Result<Diagram> {
+    let s = state.dbs.get(id)?;
+    blocking(move || diagram(&*s, &schema)).await
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn db_count(state: State<'_, AppState>, id: u32, table: TableRef) -> Result<u64> {
     let s = state.dbs.get(id)?;
@@ -527,4 +579,27 @@ pub(crate) async fn db_cell(
 ) -> Result<Full> {
     let s = state.dbs.get(id)?;
     blocking(move || s.cell(cursor, row, col)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diagram_has_the_tables_and_their_keys() {
+        let t = testdb::sample();
+        let s = open_read_only(&t.path).unwrap();
+        let d = diagram(&*s, "main").unwrap();
+        let names: Vec<&str> = d.tables.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["notes", "tags"], "tables only, not the view");
+        assert_eq!(d.left_out, 0);
+        let tags = &d.tables[1];
+        assert_eq!(tags.foreign.len(), 1);
+        assert_eq!(tags.foreign[0].from, ["note_id"]);
+        assert_eq!(tags.foreign[0].table, "notes");
+        assert!(d.tables[0]
+            .columns
+            .iter()
+            .any(|c| c.name == "id" && c.pk == 1));
+    }
 }

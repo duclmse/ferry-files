@@ -87,6 +87,8 @@ pub(crate) enum Icon {
     Database,
     /// A grid of cells: a table's rows.
     Table,
+    /// Two boxes, one above left and one below right, joined: the diagram of foreign keys.
+    Diagram,
     /// Two ▶s: run every statement.
     PlayAll,
     /// A pin: keep it in the list.
@@ -223,6 +225,9 @@ impl Icon {
             Icon::Night => r#"<path d="M13.5 9.5A5.75 5.75 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z"/>"#,
             Icon::Lock => {
                 r#"<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 10v1.5"/>"#
+            }
+            Icon::Diagram => {
+                r#"<rect x="1.5" y="2" width="5.5" height="4.5" rx="1"/><rect x="9" y="9.5" width="5.5" height="4.5" rx="1"/><path d="M7 4.25h2.5a1.5 1.5 0 0 1 1.5 1.5V9.5"/>"#
             }
             Icon::Database => {
                 r#"<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/>"#

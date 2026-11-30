@@ -127,6 +127,7 @@ fn main() {
             "db_tree",
             "db_structure",
             "db_count",
+            "db_diagram",
             "db_open",
             "db_fetch",
             "db_close",

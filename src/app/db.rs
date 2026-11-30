@@ -9,12 +9,14 @@ use crate::api::{DbApplied, DbConnected, DbDriver, DbExported, DbNode, DbStructu
 use serde::{Deserialize, Serialize};
 
 mod conn;
+mod diagram;
 mod drivers;
 mod grid;
 mod query;
 mod split;
 
 use conn::ConnDialog;
+use diagram::{DiagramTab, DiagramView};
 pub(super) use drivers::DriverSettings;
 use grid::{Grid, GridView};
 use query::{QueryTab, QueryView};
@@ -81,6 +83,7 @@ pub(super) struct TableTab {
 enum What {
     Table(TableTab),
     Query(QueryTab),
+    Diagram(DiagramTab),
 }
 
 /// A tab in the main area, on one open session.
@@ -418,6 +421,24 @@ impl Db {
         self.add_tab(conn, title, move || What::Query(QueryTab::new(sql)));
     }
 
+    /// Shows the diagram of a schema's foreign keys, opening a tab for it if there's none.
+    fn open_diagram(self, conn: u32, schema: String) {
+        let there = self.tabs.with_untracked(|ts| {
+            ts.iter().find_map(|t| match t.what {
+                What::Diagram(d) if t.conn == conn && d.schema.with_value(|s| *s == schema) => {
+                    Some(t.id)
+                }
+                _ => None,
+            })
+        });
+        if let Some(id) = there {
+            self.shown.set(Some(id));
+            return;
+        }
+        let title = format!("Diagram · {schema}");
+        self.add_tab(conn, title, move || What::Diagram(DiagramTab::new(schema)));
+    }
+
     fn close_tab(self, id: u32) {
         let Some(t) = self
             .tabs
@@ -428,6 +449,7 @@ impl Db {
         match t.what {
             What::Table(tt) => tt.grid.close(t.session),
             What::Query(q) => q.close(t.session),
+            What::Diagram(_) => {}
         }
         let at = self
             .tabs
@@ -772,6 +794,7 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
         _ => None,
     };
     let leaf = node.leaf;
+    let schema = (node.kind == "schema" && at.is_empty()).then(|| node.name.clone());
     let fold_tip = move || {
         if open.get() {
             "Hide what's in it"
@@ -825,6 +848,19 @@ fn NodeRow(conn: u32, node: DbNode, at: Vec<String>, depth: usize) -> impl IntoV
                         }
                     })
             }}
+            {schema
+                .map(|s| {
+                    view! {
+                        <button
+                            class="row-btn"
+                            title="Diagram of foreign keys"
+                            aria-label="Diagram of foreign keys"
+                            on:click=move |_| db.open_diagram(conn, s.clone())
+                        >
+                            {ico(Icon::Diagram)}
+                        </button>
+                    }
+                })}
         </div>
         {move || {
             (open.get() && !leaf)
@@ -860,6 +896,7 @@ pub(super) fn DbMain() -> impl IntoView {
                                             let icon = match t.what {
                                                 What::Table(_) => Icon::Table,
                                                 What::Query(_) => Icon::Code,
+                                                What::Diagram(_) => Icon::Diagram,
                                             };
                                             let title = t.title.get_value();
                                             view! {
@@ -919,6 +956,10 @@ pub(super) fn DbMain() -> impl IntoView {
                             }
                             What::Query(q) => {
                                 view! { <QueryView tab=q session=t.session /> }.into_any()
+                            }
+                            What::Diagram(d) => {
+                                view! { <DiagramView tab=d conn=t.conn session=t.session /> }
+                                    .into_any()
                             }
                         }
                     }

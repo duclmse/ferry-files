@@ -307,6 +307,7 @@ pub fn run() {
             db::db_tree,
             db::db_structure,
             db::db_count,
+            db::db_diagram,
             db::db_open,
             db::db_fetch,
             db::db_close,

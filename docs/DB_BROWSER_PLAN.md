@@ -714,6 +714,27 @@ Done: `ferry.db(path)` opens an SQLite file on the script's device, with
 - **Stop** cancels a running query (a thread watches the flag and calls
   `Session::cancel`), tested with an endless recursive query.
 
+### Foreign key diagram
+
+Done: the diagram button by a schema opens a tab with its tables as boxes of
+columns and a line from each foreign key to the column it refers to
+(`db_diagram` in `db.rs`, `app/db/diagram.rs`). Clicking a box opens the table.
+
+- **Backend:** one call reads the schema's tables and each one's structure
+  (the same `structure()` as the Structure tab). At most 150 tables; the rest
+  are counted and the note says so.
+- **Layout** is plain Rust, no library: a table stands one column right of the
+  tables it refers to (longest path; a cycle stops growing after n rounds),
+  tables with no keys either way come last in wrapped columns. Lines cross
+  where the schema's keys cross; there's no crossing reduction. Boxes list 40
+  columns, then "and N more".
+- **Names:** Postgres gives the referred table as `regclass` text, so "name"
+  or "schema.name", perhaps quoted; both are matched. Keys to another schema
+  are listed in the note, not drawn. A key that names no columns goes to the
+  primary key.
+- Drawn as SVG with the theme's tokens, so it follows light and dark mode.
+  No zoom or dragging yet.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept
