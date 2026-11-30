@@ -78,6 +78,7 @@ pub(super) fn api(
     )?;
     t.set("device", dev.label())?;
     t.set("trial", pretend.is_some())?;
+    t.set("db", db::open_fn(lua, dev.clone(), stop)?)?;
     let d = dev.clone();
     t.set(
         "list",

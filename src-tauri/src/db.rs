@@ -163,6 +163,16 @@ impl Sessions {
     }
 }
 
+/// An SQLite file on the computer, opened read-only, for a script (`ferry.db`): not one of the
+/// view's sessions, and never allowed changes.
+pub(crate) fn open_read_only(file: &Path) -> Result<Box<dyn Session>> {
+    let path = crate::platform::app_path(file);
+    sqlite::Sqlite.connect(
+        &HashMap::from([("path".to_string(), path)]),
+        Opts::default(),
+    )
+}
+
 /// The SFTP connection a server is reached through, as `sftp_connect` takes it.
 #[derive(serde::Deserialize, Clone, Debug)]
 pub(crate) struct Ssh {

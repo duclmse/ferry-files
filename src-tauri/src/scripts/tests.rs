@@ -835,3 +835,75 @@ fn zip_dates_are_the_files_own() {
     // Before 1980 a ZIP can't say: its first day instead.
     assert_eq!(zip_time(0).year(), 1980);
 }
+
+#[test]
+fn scripts_read_a_database_and_cannot_change_it() {
+    use crate::db::testdb;
+    let t = testdb::sample();
+    let before = std::fs::read(&t.path).unwrap();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let path = crate::platform::app_path(&t.path);
+    let dir = device::dirname(&path);
+    let code = r#"
+        local db = ferry.db(ferry.items[1])
+        for _, e in ipairs(db:tables()) do print(e.kind, e.name) end
+        local rows = db:query("SELECT id, title, score, body, data FROM notes ORDER BY id")
+        print(#rows, math.type(rows[1].id), rows[7].title == ferry.null, rows[4].score)
+        print(#rows[1].body, #rows[2].data, rows[2].data:byte(2))
+        print(#db:query("SELECT * FROM notes WHERE id < 0"))
+        print(pcall(db.query, db, "DELETE FROM notes"))
+        print(pcall(ferry.db, ferry.dir))
+    "#;
+    let r = run(dev, &dir, &[path.clone()], "t", code, &NEVER);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    let out: Vec<&str> = r.output.iter().map(String::as_str).collect();
+    assert!(out.contains(&"table\tnotes"), "{out:?}");
+    assert!(out.contains(&"view\ttitled"), "{out:?}");
+    let n = testdb::NOTES;
+    assert!(
+        out.contains(&format!("{n}\tinteger\ttrue\t2").as_str()),
+        "{out:?}"
+    );
+    let long = testdb::long_text().len();
+    assert!(
+        out.contains(&format!("{long}\t6000\t1").as_str()),
+        "{out:?}"
+    );
+    assert!(out.contains(&"0"), "{out:?}");
+    assert!(out.contains(&"false\tThis database is open read-only, so it can't be changed here."));
+    assert!(
+        out.last()
+            .unwrap()
+            .ends_with("is a folder, not a database."),
+        "{out:?}"
+    );
+    assert_eq!(r.changed, 0);
+    assert_eq!(std::fs::read(&t.path).unwrap(), before);
+}
+
+#[test]
+fn stop_ends_a_query_that_is_running() {
+    static STOP_DB: AtomicBool = AtomicBool::new(false);
+    let t = crate::db::testdb::sample();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let path = crate::platform::app_path(&t.path);
+    let code = r#"
+        ferry.db(ferry.items[1]):query(
+          "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c")
+    "#;
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        STOP_DB.store(true, Ordering::SeqCst);
+    });
+    let started = std::time::Instant::now();
+    let r = run(
+        dev,
+        &device::dirname(&path),
+        &[path.clone()],
+        "t",
+        code,
+        &STOP_DB,
+    );
+    assert!(r.error.is_some());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}

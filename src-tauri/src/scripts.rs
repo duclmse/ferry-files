@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod api;
 mod config;
+mod db;
 mod files;
 #[cfg(test)]
 mod tests;

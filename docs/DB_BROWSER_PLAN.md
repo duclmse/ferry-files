@@ -693,6 +693,27 @@ connections in Settings > Connections (`db/tunnel.rs`).
   `FERRY_TEST_SSH_KEY`; it hasn't been run, nor has a Postgres reached through
   a tunnel.
 
+### `ferry.db` in scripts
+
+Done: `ferry.db(path)` opens an SQLite file on the script's device, with
+`db:query(sql)` and `db:tables()` (`scripts/db.rs`, documented in
+`docs/scripting.md`).
+
+- **Read-only, through `Session`:** it's the SQLite driver's session, opened
+  with no changes allowed (`db::open_read_only`), not a raw connection, so a
+  write is refused by the same read-only connection as in the view. It isn't
+  one of the view's sessions and isn't listed there.
+- **Files only.** Server connections need the view's saved fields and
+  passwords, which live in the frontend and the keychain under the view's ids;
+  giving scripts those is left for later. A phone's or server's file is copied
+  first (`files::local_copy`), as the view does.
+- **Values:** integers and floats become Lua numbers, text and blobs whole
+  strings (fetched with `Session::cell` when the page cut them), NULL
+  `ferry.null`. Every row is read into memory; the script's memory limit is
+  what stops a huge result.
+- **Stop** cancels a running query (a thread watches the flag and calls
+  `Session::cancel`), tested with an endless recursive query.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

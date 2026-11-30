@@ -210,6 +210,30 @@ naming the line, as does a mistake in a file.
 
 An error says which line: `YAML line 4: the key "port" is there twice`.
 
+### Databases
+
+`ferry.db(path)` opens an SQLite database file to read, as the Databases view
+does. A file on a phone or server is copied to the computer first, and the copy
+is read. A script can't change a database: anything but reading is refused.
+
+| Function           | What it does                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ferry.db(path)`   | Opens the database file at `path`.                                                                                                                 |
+| `db:query(sql)`    | Runs `sql` and gives every row, as a list of tables by column name. Numbers are numbers, text and blobs are strings (whole), and NULL is `ferry.null`. |
+| `db:tables()`      | The tables and views, each `{schema, name, kind}`, with `kind` "table" or "view".                                                                  |
+
+```lua
+local db = ferry.db(ferry.items[1])
+for _, t in ipairs(db:tables()) do print(t.kind, t.name) end
+for _, r in ipairs(db:query("SELECT name, size FROM files ORDER BY size DESC LIMIT 10")) do
+  print(r.name, r.size)
+end
+```
+
+Rows come all at once, so a query for millions of them can use up the script's
+memory: ask for what you need, with `WHERE` and `LIMIT`. **Stop** ends a query
+that's running.
+
 ### Folders
 
 | Function                  | What it does                                                                                     |
