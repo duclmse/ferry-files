@@ -89,6 +89,9 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # Saved passwords go in the system's keychain: Keychain on macOS, Credential Manager on Windows, and
 # the Secret Service over zbus elsewhere, so no C library. keyring 4 names them as 3 did.
 keyring = "4"
+# The Databases view's SQLite (docs/DB_BROWSER_PLAN.md): the workspace's, so one bundled
+# libsqlite3-sys with fs. `column_decltype` gives a result's column types.
+rusqlite = { workspace = true, features = ["column_decltype"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
@@ -116,3 +119,4 @@ windows = { version = "0.62", features = [
 lopdf = { version = "0.47.0", default-features = false }
 # The fsd service test reads back the settings it writes for fsd.
 toml = "0.8"
+tempfile = "3"

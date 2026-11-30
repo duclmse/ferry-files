@@ -8,7 +8,7 @@ mod highlight;
 mod open;
 
 use highlight::*;
-pub(crate) use highlight::{code_html, shift_runs, LAYER_MAX};
+pub(crate) use highlight::{code_html, shift_runs, type_text, LAYER_MAX};
 
 /// The text editor: code colours, line numbers, wrap, the current line, and find (⌘F). Full width
 /// for `Ctx::full_slot`, or in a pane's Editor view, where the find box is always shown. The text

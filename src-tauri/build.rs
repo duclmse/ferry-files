@@ -119,6 +119,18 @@ fn main() {
             "epub_save",
             "epub_export",
             "epub_close",
+            "db_drivers",
+            "db_connect",
+            "db_disconnect",
+            "db_tree",
+            "db_structure",
+            "db_count",
+            "db_open",
+            "db_fetch",
+            "db_close",
+            "db_cancel",
+            "db_cell",
+            "db_pick",
         ]),
     ))
     .expect("failed to run tauri-build");

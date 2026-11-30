@@ -645,3 +645,116 @@ pub struct Listing {
     pub items: Vec<Packed>,
     pub total: u64,
 }
+
+// ----- Databases view (src-tauri/src/db.rs) -----
+
+/// A session just opened (`db_connect`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbConnected {
+    pub id: u32,
+    pub read_only: bool,
+    /// A copy of a file on a phone or server, made for browsing.
+    pub copy: bool,
+}
+
+/// An item in a database's tree: a schema, table, view, column, index or trigger.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbNode {
+    pub name: String,
+    pub kind: String,
+    pub detail: String,
+    pub leaf: bool,
+}
+
+/// A value as the grid shows it. Numbers are strings, so 64-bit integers arrive whole.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum DbCell {
+    Null,
+    Int {
+        v: String,
+    },
+    Float {
+        v: String,
+    },
+    Text {
+        v: String,
+        /// The whole length in bytes, when `v` was cut.
+        #[serde(default)]
+        len: Option<usize>,
+    },
+    Bytes {
+        len: usize,
+        #[serde(default)]
+        mime: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbColumn {
+    pub name: String,
+    #[serde(default)]
+    pub decl: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbPage {
+    pub rows: Vec<Vec<DbCell>>,
+    pub done: bool,
+}
+
+/// What `db_open` did.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbOpened {
+    pub cursor: Option<u32>,
+    pub columns: Vec<DbColumn>,
+    pub page: DbPage,
+    pub changed: Option<u64>,
+    /// "key" or "offset" for a table; None for SQL.
+    pub paging: Option<String>,
+    pub ms: u64,
+}
+
+/// A whole value (`db_cell`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbFull {
+    pub text: Option<String>,
+    pub base64: Option<String>,
+    pub len: usize,
+    pub mime: Option<String>,
+    pub cut: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbStructure {
+    pub kind: String,
+    pub columns: Vec<DbColumnInfo>,
+    pub indexes: Vec<DbIndex>,
+    pub foreign: Vec<DbForeign>,
+    pub create: Vec<String>,
+    pub rowid: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbColumnInfo {
+    pub name: String,
+    pub decl: String,
+    pub not_null: bool,
+    pub default: Option<String>,
+    pub pk: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbIndex {
+    pub name: String,
+    pub unique: bool,
+    pub columns: Vec<String>,
+    pub origin: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DbForeign {
+    pub from: Vec<String>,
+    pub table: String,
+    pub to: Vec<String>,
+}

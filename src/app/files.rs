@@ -22,6 +22,7 @@ impl Ctx {
             }
             Kind::Text if p.view.get_untracked() == ViewMode::Code => self.open_doc(p, e.path),
             Kind::Text => self.open_text(p, e.path),
+            Kind::Other if super::db::is_db_name(&e.name) => self.open_db(src, e.path),
             Kind::Other => self.open_in_app(p, e.path),
         }
     }

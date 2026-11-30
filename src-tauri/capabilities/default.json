@@ -114,6 +114,18 @@
     "allow-epub-toc-remove",
     "allow-epub-save",
     "allow-epub-export",
-    "allow-epub-close"
+    "allow-epub-close",
+    "allow-db-drivers",
+    "allow-db-connect",
+    "allow-db-disconnect",
+    "allow-db-tree",
+    "allow-db-structure",
+    "allow-db-count",
+    "allow-db-open",
+    "allow-db-fetch",
+    "allow-db-close",
+    "allow-db-cancel",
+    "allow-db-cell",
+    "allow-db-pick"
   ]
 }

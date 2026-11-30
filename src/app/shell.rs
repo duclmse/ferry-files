@@ -95,6 +95,7 @@ pub fn App() -> impl IntoView {
             || ctx.settings.get_untracked()
             || ctx.panel.get_untracked().is_some()
             || ctx.editor.get_untracked().is_some()
+            || ctx.view.get_untracked() == View::Databases
         {
             return;
         }
@@ -227,6 +228,22 @@ pub fn App() -> impl IntoView {
                 }
                 return;
             }
+        }
+        // The Databases view has its own keys (db.rs); of the app's, only the palette and the
+        // sidebar work there.
+        if ctx.view.get_untracked() == View::Databases {
+            match bound.map(|b| b.id) {
+                Some("palette") if !e.default_prevented() => {
+                    e.prevent_default();
+                    ctx.panel.set(Some(Panel::Palette("")));
+                }
+                Some("sidebar") if !e.default_prevented() => {
+                    e.prevent_default();
+                    ctx.set_side(!ctx.side.get_untracked());
+                }
+                _ => {}
+            }
+            return;
         }
         if ctx.editor.get_untracked().is_some() {
             if meta && e.key() == "s" {
@@ -730,6 +747,7 @@ fn Browser() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     // Only opening and closing the editor rebuilds the main area, not saving in it.
     let editing = Memo::new(move |_| ctx.editor.with(Option::is_some));
+    let dbs = Memo::new(move |_| ctx.view.get() == View::Databases);
     move || {
         view! {
             <div
@@ -748,7 +766,13 @@ fn Browser() -> impl IntoView {
                         .get()
                         .then(|| {
                             view! {
-                                <Sidebar />
+                                {move || {
+                                    if dbs.get() {
+                                        view! { <db::DbSidebar /> }.into_any()
+                                    } else {
+                                        view! { <Sidebar /> }.into_any()
+                                    }
+                                }}
                                 <Grip
                                     size=ctx.side_w
                                     key=SIDE_W_KEY.into()
@@ -762,7 +786,9 @@ fn Browser() -> impl IntoView {
                 }}
                 <div class="main">
                     {move || {
-                        if editing.get() {
+                        if dbs.get() {
+                            view! { <db::DbMain /> }.into_any()
+                        } else if editing.get() {
                             view! { <TextEditor file=ctx.full_slot() /> }.into_any()
                         } else {
                             view! {

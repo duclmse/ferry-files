@@ -20,6 +20,7 @@ mod code;
 mod compare;
 mod connections;
 mod context;
+mod db;
 mod devices;
 mod dupes;
 mod editor;
@@ -67,7 +68,7 @@ use devices::*;
 use dupes::*;
 use editor::*;
 /// For the EPUB editor's Source view.
-pub(crate) use editor::{code_html, shift_runs, LAYER_MAX};
+pub(crate) use editor::{code_html, shift_runs, type_text, LAYER_MAX};
 use filetype::*;
 pub(crate) use icons::{ico, Icon};
 use import::*;
@@ -1068,6 +1069,17 @@ struct Ctx {
     settings_tab: RwSignal<&'static str>,
     /// Whether the Connect over Wi-Fi dialog is shown.
     wifi: RwSignal<bool>,
+    /// What the window shows: files, or databases.
+    view: RwSignal<View>,
+    /// The Databases view's connections and tabs.
+    db: db::Db,
+}
+
+/// The views the activity bar switches between.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Files,
+    Databases,
 }
 
 /// A chapter's HTML for the EPUB editor's visual view at `zoom` percent, in the colours of the

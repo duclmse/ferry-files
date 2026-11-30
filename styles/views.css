@@ -526,67 +526,67 @@
 }
 
 /* Code colours in the text preview and the editor (kinds from the backend's highlight.rs). */
-:is(.peek, .code-layer) .tok-comment {
+:is(.peek, .code-layer, .db-create) .tok-comment {
   color: var(--tok-comment);
   font-style: italic;
 }
 
-:is(.peek, .code-layer) .tok-string {
+:is(.peek, .code-layer, .db-create) .tok-string {
   color: var(--tok-string);
 }
 
-:is(.peek, .code-layer) .tok-number {
+:is(.peek, .code-layer, .db-create) .tok-number {
   color: var(--tok-number);
 }
 
-:is(.peek, .code-layer) .tok-keyword {
+:is(.peek, .code-layer, .db-create) .tok-keyword {
   color: var(--tok-keyword);
 }
 
-:is(.peek, .code-layer) .tok-type {
+:is(.peek, .code-layer, .db-create) .tok-type {
   color: var(--tok-type);
 }
 
-:is(.peek, .code-layer) .tok-function {
+:is(.peek, .code-layer, .db-create) .tok-function {
   color: var(--tok-function);
 }
 
-:is(.peek, .code-layer) .tok-tag {
+:is(.peek, .code-layer, .db-create) .tok-tag {
   color: var(--tok-tag);
 }
 
-:is(.peek, .code-layer) .tok-attr {
+:is(.peek, .code-layer, .db-create) .tok-attr {
   color: var(--tok-attr);
 }
 
-:is(.peek, .code-layer) .tok-heading {
+:is(.peek, .code-layer, .db-create) .tok-heading {
   font-weight: 600;
 }
 
-:is(.peek, .code-layer) .tok-link,
-:is(.peek, .code-layer) .tok-list {
+:is(.peek, .code-layer, .db-create) .tok-link,
+:is(.peek, .code-layer, .db-create) .tok-list {
   color: var(--accent);
 }
 
-:is(.peek, .code-layer) .tok-url {
+:is(.peek, .code-layer, .db-create) .tok-url {
   color: var(--accent);
   text-decoration: underline;
 }
 
-:is(.peek, .code-layer) .tok-bold {
+:is(.peek, .code-layer, .db-create) .tok-bold {
   font-weight: 600;
 }
 
-:is(.peek, .code-layer) .tok-italic {
+:is(.peek, .code-layer, .db-create) .tok-italic {
   font-style: italic;
 }
 
-:is(.peek, .code-layer) .tok-quote {
+:is(.peek, .code-layer, .db-create) .tok-quote {
   color: var(--muted);
   font-style: italic;
 }
 
-:is(.peek, .code-layer) .tok-code {
+:is(.peek, .code-layer, .db-create) .tok-code {
   color: var(--tok-string);
   background: var(--hover);
   border-radius: 3px;

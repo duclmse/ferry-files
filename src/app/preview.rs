@@ -211,6 +211,7 @@ pub(super) fn Preview(
     #[prop(optional)] entry: Option<Entry>,
     #[prop(optional)] src: Option<Src>,
 ) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
     let src_of = src;
     let p = pane;
     let alone = entry.is_some();
@@ -465,6 +466,21 @@ pub(super) fn Preview(
                         }
                         _ if has_ext(&e, ZIP_EXTS) => {
                             view! { <ZipList src entry=e.clone() columns /> }.into_any()
+                        }
+                        _ if !e.dir && has_ext(&e, super::db::DB_EXTS) => {
+                            let path = e.path.clone();
+                            view! {
+                                {thumb(&e)}
+                                <button
+                                    class="btn"
+                                    title="Browse its tables and run queries in the Databases view"
+                                    on:click=move |_| ctx.open_db(src, path.clone())
+                                >
+                                    {ico(Icon::Database)}
+                                    "Open in Databases"
+                                </button>
+                            }
+                                .into_any()
                         }
                         _ if is_text(&e) => {
                             text = true;

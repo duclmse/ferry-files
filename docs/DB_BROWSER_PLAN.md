@@ -1,0 +1,540 @@
+# Plan: database browser
+
+A second view next to the file browser, reached from the activity bar. You can
+browse a database's schemas and tables, page through rows, run SQL and, when you
+allow it, change data. SQLite and PostgreSQL are built in. Other databases come
+as driver extensions. Sizes are rough: S is under a day, M a few days, L a week
+or more.
+
+## What the user sees
+
+- **Activity bar.** The top group becomes a view switcher, as in VS Code:
+  - Files (the file browser as it is now);
+  - Databases (a new 16×16 `Icon::Database`, a cylinder). Clicking the view
+    that's already on shows or hides the sidebar, which is what the Sidebar
+    button does today. So that button turns into the Files button and the bar
+    stays the same length. Commands, Backups, History and Settings stay where
+    they are.
+- **Sidebar in the Databases view:**
+  - The connections, each with a lock badge when it is read-only.
+  - Under an open connection, a tree that loads as you expand it: schemas, then
+    tables, views and indexes, then columns. Postgres shows schemas. SQLite
+    shows `main` plus any attached databases.
+  - A + button adds a connection.
+- **Main area:** tabs, like the text editor's.
+  - **Table tab:** a grid of rows that only draws what's in view. Sort by
+    clicking a column. A filter box takes a `WHERE` clause. Paging uses keyset
+    when the table has a primary key (no `OFFSET`), and `LIMIT`/`OFFSET`
+    otherwise. Cells are cut at 4 KB, and the full value opens in the preview on
+    the right. Blobs show their size and open as a hex view or as a file whose
+    type is sniffed (an image shows as the image).
+  - **Query tab:** the SQL editor from the text editor (its editing box and its
+    colours; the colours come from the backend's syntect,
+    `preview/highlight.rs`, so check that syntect's default SQL syntax is good
+    enough). Cmd+Enter runs the statement at the cursor, Shift+Cmd+Enter runs
+    them all, and Esc cancels. Results show in the same grid below the editor,
+    with one result tab per statement, rows affected, and the time taken. Each
+    connection keeps its own query history.
+  - **Structure tab:**
+    - columns, types, defaults, keys and indexes;
+    - the `CREATE` statement;
+    - row count: Postgres's estimate from `pg_class.reltuples`, or an exact
+      count only when you click it.
+- **From the file browser:** a `.sqlite`, `.sqlite3` or `.db` file opens in the
+  Databases view, either by Open as… (a new `PeekAs::Database` in
+  `app/preview.rs`, beside Text, Hex, Image, Video and Zip) or by the preview
+  noticing the `SQLite format 3\0` header. That adds a temporary connection,
+  kept only for the session unless you pin it.
+- **Export.** A result or a table can be saved as CSV, JSON or SQL `INSERT`
+  statements. The file is written to any place Ferry can write (a phone or a
+  server too) through `Device::write`.
+
+## Backend (`src-tauri/src/db/`)
+
+```
+db.rs            Driver / Session traits, the value model, the session table, Tauri commands
+db/sqlite.rs     rusqlite (the workspace's 0.42, bundled, plus `backup`; new to src-tauri)
+db/postgres.rs   tokio-postgres + rustls
+db/ext.rs        a Driver that talks to an extension executable (below)
+db/guard.rs      read-only checks, the warning for statements that destroy data, SQLite backups
+```
+
+### The driver interface
+
+Built-in and extension drivers use the same trait, so the commands and the UI
+never ask which kind they're talking to.
+
+```rust
+pub trait Driver: Send + Sync {
+    fn info(&self) -> DriverInfo;              // name, title, connection form fields, caps
+    fn connect(&self, spec: &Spec, secret: Option<&str>) -> Result<Box<dyn Session>>;
+}
+
+pub trait Session: Send {
+    fn tree(&mut self, at: &[String]) -> Result<Vec<Node>>;         // lazy, one level
+    fn structure(&mut self, table: &TableRef) -> Result<Structure>;
+    fn open(&mut self, q: Query) -> Result<Cursor>;                 // SQL or table browse
+    fn fetch(&mut self, c: CursorId, rows: usize) -> Result<Page>;  // paging
+    fn close_cursor(&mut self, c: CursorId);
+    fn apply(&mut self, edits: &[Edit]) -> Result<Applied>;         // one transaction
+    fn cancel_handle(&self) -> Box<dyn Fn() + Send + Sync>;         // usable while busy
+}
+```
+
+- **`Caps`** lists what the UI may offer:
+  - schemas;
+  - transactions;
+  - cancel;
+  - row edits (they need a primary key or rowid);
+  - explain;
+  - keyset paging. The UI hides whatever the driver lacks.
+- **The value model** is `Cell`, one of these:
+  - Null, Bool, Int(i64), Float(f64), Decimal(String), Text(String), Bytes {
+    len, head };
+  - Json(String), Date/Time/Timestamp as ISO strings;
+  - Other { type_name, text }. Each column carries its database type name. Text
+    and bytes are cut to 4 KB in pages, and `db_cell` fetches the whole value.
+    That keeps an IPC page small, about 500 rows by default.
+- **Sessions** live in `AppState` keyed by id, as the open books do
+  (`books: Mutex<HashMap<u32, Book>>` with `next_book`). Every SQLite call runs
+  in `blocking()`.
+  - SQLite: one thread per session owns the `Connection` and gets requests over
+    a channel. A rusqlite `Statement` borrows its connection, so an open cursor
+    has to stay on that thread.
+  - Postgres runs on Tauri's tokio runtime (`tauri::async_runtime`). src-tauri's
+    `tokio` has only `rt` and `io-util`; the `fsd` feature adds `net`, `time`
+    and `sync`, so Postgres needs those three in the plain dependency, or a
+    build without `fsd` breaks.
+- **Cancel:**
+  - SQLite: rusqlite's `Connection::get_interrupt_handle()`.
+  - Postgres: `Client::cancel_token()` then `CancelToken::cancel_query(tls)`.
+    Both work from another thread while a query runs.
+- **Cursors:**
+  - SQLite steps a prepared statement.
+  - Postgres binds a portal inside a transaction (`Transaction::bind`, then
+    `query_portal(&portal, n)`), so a `SELECT` of 50 million rows streams. It
+    doesn't load everything.
+  - A cursor that isn't read for 10 minutes is closed.
+
+### Choosing the Postgres crate
+
+|                     | tokio-postgres (+ tokio-postgres-rustls)                               | sqlx                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Size                | small, no macros                                                       | large: macros, its own pool and runtime glue                                                                                                                   |
+| Portals / streaming | yes, `query_portal`                                                    | `fetch` streams rows; no row-count control per portal                                                                                                          |
+| Cancel              | `CancelToken`                                                          | none for a running query that I know of                                                                                                                        |
+| TLS                 | rustls through a connector, so no OpenSSL (as ftp and ureq already do) | rustls feature                                                                                                                                                 |
+| SQLite              | –                                                                      | its sqlite driver pins its own `libsqlite3-sys`; with rusqlite 0.42 that may not link (only one `links = "sqlite3"` crate per build). Check before choosing it |
+
+Recommendation: tokio-postgres. Cancel and portals are the two things a browser
+needs, and sqlx's single API for both databases doesn't help here, because the
+`Driver` trait already is that API.
+
+Connection fields:
+
+- host, port, database, user;
+- TLS: `require` by default for anything that isn't localhost, and `prefer` for
+  localhost. libpq's own default is `prefer`, but a browser that sends passwords
+  should not drop to plain text silently.
+- an optional CA file.
+- Later: an SSH tunnel through one of the SFTP connections, using the system's
+  `ssh -L` with the same askpass as now (`secrets::ssh_asks`).
+
+### Connections and passwords
+
+- Connections are saved in localStorage (`util::storage()`), like the server
+  connections (`app/servers.rs` `Conn`, saved by `save_conn`), as
+  `DbConn { id, driver, title, fields, read_only, pinned, saved }`. `saved` says
+  a password is in the keychain, as `Conn::saved` does.
+- `fields` is a string map that the driver's `DriverInfo` describes: a label, a
+  kind (text, number, file, choice, secret) and a default for each field. So an
+  extension's form is built without new UI code.
+- The password goes in the keychain through `secret_set`, under `db:<id>`. The
+  backend reads it with `secrets::get`, and nothing sends it back to the
+  frontend.
+
+## Safety
+
+User data comes first, as everywhere else in Ferry.
+
+- **Read-only by default.** A new connection is read-only until you turn on
+  "Allow changes" for it. The driver enforces this, so the UI isn't the only
+  guard:
+  - SQLite opens with `SQLITE_OPEN_READ_ONLY`;
+  - Postgres runs `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY` after
+    connecting. A statement that tries to write then fails with Postgres's own
+    error, which we put in plain words.
+- **Grid edits are staged.** Changed cells, new rows and deleted rows are marked
+  in the grid. Save shows the SQL it will run, then runs it in one transaction.
+  Any error rolls the whole save back and names the row.
+- **Typed SQL** on a connection that allows changes runs as typed. A statement
+  that destroys data needs a second confirmation that names what it touches:
+  - `DROP`, `TRUNCATE`;
+  - `DELETE` or `UPDATE` without a `WHERE`;
+  - `ALTER … DROP`. `guard.rs` finds these by tokenizing the leading keywords.
+    That is a heuristic, a warning only, not a security boundary.
+- **SQLite files get backups.** A database file can't go through
+  `Device::write`, because SQLite changes the file in place, with journals and
+  WAL files beside it. So:
+  - **On the computer:** before the first change in a session, copy the database
+    into Ferry's backup store with SQLite's online backup API (rusqlite's
+    `backup` feature), so the copy is consistent even with WAL. Record it as a
+    backup so the Backups panel can restore it. Before each save, check the
+    file's size and modification time against the backup's, as `Device::write`
+    checks versions. If they differ, stop and ask. `Device::backup` and
+    `BackupNote::append` are private to `device.rs`, so this needs a new public
+    function there that makes the copy and notes it (`place` "mac", `reason`
+    "replaced"). Restoring from the Backups panel puts back the main file only;
+    it must also remove a stale `-wal` and `-shm` beside it, or SQLite replays
+    the old WAL over the restored file.
+  - **On a phone or a server:** download a working copy and browse that. Save
+    writes it back with `Device::write_from` (the file on disk, not read into
+    memory), which checks the version and makes a backup, the same as any other
+    file.
+- **Postgres has no backup.** The confirmation says so.
+- **Tests** use `:memory:` and `tempfile` databases (fs's rule, "no mocks for
+  SQLite"). The Postgres tests need a server: they run only when `FERRY_TEST_PG`
+  names one, against a throwaway database they create and drop.
+
+## Extensions (other databases)
+
+### Choosing how extensions run
+
+|                                     | Executable over stdio (recommended) | Dynamic library                   | WASM (wasmtime)             | Lua script |
+| ----------------------------------- | ----------------------------------- | --------------------------------- | --------------------------- | ---------- |
+| Crash isolation                     | yes, its own process                | none: a crash takes Ferry down    | yes                         | yes        |
+| Can use native client libs, sockets | yes                                 | yes                               | only through host functions | no sockets |
+| Written in                          | any language                        | Rust/C, with an unstable Rust ABI | Rust etc.                   | Lua        |
+| Cost to Ferry                       | small                               | small, but `unsafe`               | a large dependency          | –          |
+
+Executables fit what is already there. fsd's extensions use the same JSON-lines
+pattern (`fs-common/extension_stdio.rs`). Ferry's will be a separate protocol,
+though, because Ferry depends on no fs crate except `fs-protocol`.
+
+### The protocol (`crates/ferry-db-protocol`, a new workspace member)
+
+The root `Cargo.toml` lists `members = ["src-tauri", "fs/crates/*"]` with
+`default-members = ["."]`, so the crate needs adding to `members`, and src-tauri
+takes it as a path dependency, as it does `fs-protocol`.
+
+- Ferry starts `<exe> serve`. Each line on stdin is a `Request` with an id. Each
+  line on stdout is a `Reply` with the same id, or `Event { id, page }` for rows
+  that stream.
+- Stdout is for the protocol only, so logs go to stderr, which Ferry forwards to
+  its log. Stdin closing means shut down.
+- The first exchange is `Hello { version }`, answered with
+  `Info { name, title, fields, caps }`. `DB_PROTOCOL_VERSION` changes whenever
+  the wire format does. When the versions don't match, Ferry says which side to
+  update.
+- The other requests follow the `Session` trait one to one: `Connect`, `Tree`,
+  `Structure`, `Open`, `Fetch`, `CloseCursor`, `Apply`, `Cancel { id }`,
+  `Close`.
+  - `Cancel` arrives while another request is running, so an extension has to
+    keep reading stdin while it works. The SDK does that for it.
+- The password is sent in `Connect` over stdin. It is never put on the command
+  line or in the environment, the same rule `ssh`'s askpass follows.
+- The crate also carries a small SDK: implement `Driver` and `Session`, then
+  call `ferry_db_protocol::serve(driver)`. So `db/ext.rs` (the client) and an
+  extension (the server) share one set of types.
+- An example driver goes in the repo as a test of the SDK, for example DuckDB or
+  MySQL.
+
+### Finding and trusting extensions
+
+- **Where:** only executables named `ferry-db-*` in Ferry's extensions folder, a
+  new `platform::db_ext_dir()` beside `scripts_dir()` (the app's data, so
+  `ferry-files/db-drivers`). It also goes in `settings::app_folder`, so Settings
+  can show and open it. Nothing on `PATH`.
+- **When it runs:** none runs until you turn it on by name in Settings >
+  Databases > Drivers. That page shows the file's path. It refuses a file that
+  is writable by others or not owned by you, as fsd's `extensions/trust.rs`
+  does.
+- **What it may do:** a driver runs with your rights. The Settings page says so
+  in plain words. That's the trade-off for letting drivers use native client
+  libraries.
+
+## Tauri commands
+
+Each command goes in four places: the function with
+`#[tauri::command(rename_all = "snake_case")]`, `generate_handler!` as
+`db::name`, `build.rs`, and `capabilities/default.json`. Its types are mirrored
+in `src/api.rs`.
+
+- `db_drivers`: what's built in and turned on, with their forms and caps.
+- `db_connect` / `db_disconnect`
+- `db_tree`, `db_structure`
+- `db_open` (SQL or a table browse with sort, filter and key) / `db_fetch` /
+  `db_close`
+- `db_cancel`
+- `db_cell`: one whole value.
+- `db_apply`: staged edits; returns what changed, or the row that failed.
+- `db_export`: a cursor written as CSV, JSON or SQL to a path, through
+  `Device::write`.
+- `db_ext_list` / `db_ext_enable`
+
+## Frontend
+
+- **`Ctx`:**
+  - `view: RwSignal<View>`, where `View` is `Files` or `Databases`. The activity
+    bar sets it. `Browser` (`shell.rs`) shows `<Sidebar/>` and the panes, or
+    `<DbSidebar/>` and `<DbMain/>`.
+  - `Browser` already swaps its main area: with `ctx.editor` set, it shows the
+    full-window `TextEditor` in place of the panes, and the panes unmount. Their
+    state is in `Ctx` signals, so folders and tabs come back, but scroll
+    positions don't. The Databases view can do the same at first; keeping the
+    panes mounted and hidden is a separate change.
+- **`Db`:** a `Copy` struct of signals, like `Ep`, holding the open sessions,
+  the tabs, staged edits and history. Contexts are got when a component is
+  created.
+- **Files:**
+  - `app/db.rs`: the view and `Db`;
+  - `app/db/tree.rs`;
+  - `app/db/grid.rs`: virtual rows; reuse the row virtualization in `rows.rs` if
+    it fits;
+  - `app/db/sql.rs`: the editor, run and cancel;
+  - `app/db/conn.rs`: the connection form, built from `DriverInfo.fields`.
+- **Buttons** are icons with `title` and `aria-label`: run, run all, cancel,
+  save edits, discard, add row, delete row, export, refresh.
+- **Styles** use the `base.css` tokens, in light and dark mode. The grid's NULL
+  is shown in a muted colour, never as the text "NULL", so it can't be confused
+  with the string.
+
+## Phases
+
+0. **Preparation (S–M).** Checks first, then groundwork that changes nothing the
+   user sees. The checks' findings go into this plan, so the later phases start
+   from facts.
+   - **Checks:**
+     - **SQL colours.** src-tauri's syntect has `default-syntaxes`, which
+       includes Sublime's SQL syntax. Try it in the preview on SQLite and
+       Postgres samples (a CTE, `RETURNING`, `$1` parameters, `$$`-quoted
+       function bodies, `--` and `/* */` comments). Say whether it's good enough
+       or a `.sublime-syntax` of our own is needed.
+     - **rusqlite.** The workspace pins 0.42 with `bundled` (one
+       `libsqlite3-sys`, because of `r2d2_sqlite`). Add it to src-tauri from the
+       workspace with `backup` as well. Check that it builds on macOS, Linux and
+       Windows (`cargo check --target x86_64-pc-windows-gnu`), with and without
+       `--features fsd`, and note how much it adds to the bundle.
+     - **tokio and TLS for Postgres.** src-tauri's `tokio` has `rt` and
+       `io-util`; `fs-protocol` adds `net`. On a scratch branch (Postgres itself
+       is phase 2), add `net`, `time` and `sync` to the plain dependency, and
+       tokio-postgres with tokio-postgres-rustls. Check that a build without
+       `fsd` still works, and that `cargo tree -d` shows one `rustls`, the one
+       ureq and ftp already use.
+     - **SQLite backups.** `Device::backup` and `BackupNote::append` are private
+       to `device.rs`. Write the signature of the public function that copies a
+       database with the backup API and notes it (`place` "mac", `reason`
+       "replaced"), and how the Backups panel's restore removes a stale `-wal`
+       and `-shm`.
+     - **Open decisions 1 and 2.** Decide them, or say which phase needs the
+       answer: phase 1's layout depends on 2 (a view or a pane kind), phase 3 on
+       1 (in place or a working copy).
+   - **Groundwork.** Builds stay free of warnings both ways, so add only what is
+     used or tested:
+     - a test helper that builds a `tempfile` SQLite database for phase 1's
+       tests: a rowid table, a `WITHOUT ROWID` table, a blob, text over 4 KB,
+       NULLs, and enough rows to page. Done: `db/testdb.rs`.
+     - `Icon::Database` and `View { Files, Databases }` were meant to come here
+       too. An unused enum variant warns (`dead_code`) in the UI's build, and
+       nothing in the file browser would use either yet, so they come with
+       phase 1.
+   - Done when the plan holds the findings (below) and the groundwork is
+     committed.
+1. **The view and SQLite, read-only (L).**
+   - `Icon::Database` (a 16×16 cylinder), `View` and `ctx.view`, the activity
+     bar view switch, the Databases sidebar.
+   - rusqlite moves from `[dev-dependencies]` to `[dependencies]`.
+   - `Driver`/`Session`, `db/sqlite.rs`, tree, structure, the table grid with
+     paging, the query tab with cancel.
+   - Open `.sqlite` files from the file browser.
+   - Tests: paging, keyset over a rowid table and a `WITHOUT ROWID` table,
+     interrupt, cell truncation.
+2. **PostgreSQL (M).** tokio-postgres with rustls, portals, cancel token,
+   read-only sessions, the keychain. Tests behind `FERRY_TEST_PG`.
+3. **Changing data (M).** Staged edits, the SQL preview, transactions, the
+   warning for statements that destroy data, SQLite backups and the version
+   check, export.
+4. **Extensions (L).**
+   - The `ferry-db-protocol` crate and SDK, `db/ext.rs`, Settings > Drivers, the
+     trust checks.
+   - One example driver.
+   - The protocol's own tests: a round trip through a test driver, cancel
+     arriving mid-query, a version mismatch.
+5. **Later (M each):**
+   - SSH tunnels;
+   - `ferry.db` in Lua scripts (read-only queries, through `Session`, never raw
+     connections);
+   - a diagram of foreign keys;
+   - a Databases section in the command palette.
+
+## Phase 0 findings
+
+Checked on macOS (arm64) on 2026-11-30.
+
+### SQL colours
+
+syntect's default SQL grammar is good enough for phase 1, not for long:
+
+- **Right:** keywords, including multi-word ones (`ORDER BY`, `INSERT INTO`,
+  `PRIMARY KEY`, `IS NOT NULL`); `'…'` strings with `''` inside; `--` and
+  `/* */` comments, also over several lines; `$$` bodies, coloured as SQL; `NULL`.
+- **Wrong:**
+  - `"quoted identifiers"` come out as strings, and in SQLite and Postgres they
+    are names. That's the one that misleads.
+  - Not keywords: `RETURNING`, `TRUNCATE`, `EXPLAIN`, `PRAGMA`, `IF EXISTS`,
+    `WITHOUT ROWID`, `LANGUAGE`, `TRUE`; nor `DROP` after `ALTER TABLE t`.
+  - `$1`: only the `1` is a number. `1.5e3`, `0x1F` and `-2` are coloured only
+    in part, or not at all.
+- **Fix (S):** our own `sql.sublime-syntax`, added to the defaults with
+  `SyntaxSet::into_builder()`. Loading a grammar from text needs syntect's
+  `yaml-load` feature, which src-tauri doesn't have; or the grammar is compiled
+  to a dump in `build.rs`, with `yaml-load` only as a build dependency. Do it in
+  phase 1, after the grid.
+
+### rusqlite
+
+- `rusqlite = { workspace = true, features = ["backup"] }` builds with and
+  without `--features fsd`, with no new warnings. There is still one
+  `libsqlite3-sys` (0.40, bundled), shared with fs. The root
+  `.cargo/config.toml`'s `LIBSQLITE3_FLAGS` (`SQLITE_DEFAULT_MEMSTATUS=0`) now
+  applies to Ferry's SQLite too; nothing in the browser needs memory statistics.
+- Cargo warns about unused dependencies (`unused dependency rusqlite`), so it is
+  a dev-dependency until phase 1 uses it.
+- **Windows:** SQLite and rusqlite compile for `x86_64-pc-windows-gnu`. It was
+  first checked with zig as the C compiler; now MinGW is installed
+  (`brew install mingw-w64`, which cargo and cc-rs find on their own), and the
+  whole `cargo check --target x86_64-pc-windows-gnu` passes with no warnings
+  once `libs/pdfium/pdfium.dll` exists (tauri-build checks its resources; an
+  empty file does for a check, removed afterwards). CI builds Windows for real.
+- **Linux:** not checked here; CI builds it.
+- **Size:** SQLite's compiled code is about 1.7 MB (`__TEXT`, release, arm64),
+  next to a 21.2 MB `ferry-files` binary today, so at most about 8% more.
+  `ferry-fsd` has its own copy already, since they are separate executables.
+
+### tokio and TLS for Postgres
+
+Tried and taken out again: tokio's `net`, `time` and `sync` in the plain
+dependency, plus `tokio-postgres = "0.7"` (0.7.18) and
+`tokio-postgres-rustls = "0.13"`.
+
+- Builds without `fsd`.
+- One `rustls` (0.23.46), the one ureq, suppaftp and idevice use, with `ring`;
+  no `aws-lc-rs`.
+- 20 new crates: `tokio-postgres`, `postgres-protocol`, `postgres-types`, `md-5`,
+  `stringprep` and its Unicode tables, `whoami` (the default user name), and
+  `x509-cert`, `der` and `spki` from tokio-postgres-rustls (channel binding).
+  Two new duplicates: `fallible-iterator` 0.2 beside 0.3, and `const-oid` 0.9
+  beside 0.10. Both are small.
+
+### SQLite backups
+
+The copy shares the naming and the index line with `Device::backup`, so that
+splits in two: the private `backup` keeps reading through the transport, and a
+new public function makes the copy with a closure, which keeps rusqlite out of
+`device.rs`:
+
+```rust
+impl Device {
+    /// Backs up the SQLite database at `path` before it's changed in place. `copy` writes a
+    /// consistent copy to the path it's given (SQLite's online backup, so a database in WAL mode
+    /// is copied whole). The copy is named and noted like any other backup ("mac", "replaced").
+    /// Refused anywhere but on this computer.
+    pub fn backup_with(&self, path: &str, copy: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf>;
+}
+```
+
+Restoring is `safety::restore`, which puts the backup back with
+`Device::write_from`. When the backup starts with `SQLite format 3\0`, it:
+
+1. refuses while a database session has that file open;
+2. removes `<path>-wal`, `<path>-shm` and `<path>-journal` where they exist,
+   with `Device::remove`, so they are backed up too. A stale `-journal` is as
+   bad as a stale WAL: SQLite rolls a hot journal back into the restored file.
+3. Then it writes the main file.
+
+The sidecar files go first: if the restore stops in between, the old database
+is missing its WAL, which was backed up and can be put back. In the other
+order, the restored file would sit next to the old WAL, and SQLite would replay
+it into the file without a word.
+
+### Decisions 1 and 2
+
+Decided on 2026-11-30, as recommended:
+
+- **2: a separate view**, as planned. A pane kind can come after phase 3.
+- **1: in place on the computer**, with `backup_with` and the size and time
+  check, as planned. A working copy doubles the disk used and the time taken on
+  a large database. Phones and servers use a working copy either way.
+
+## Phase 1 notes
+
+Done: the backend (`db.rs`, `db/sqlite.rs`) with its tests, and the frontend
+(`app/db.rs`, `app/db/grid.rs`, `app/db/query.rs`, `app/db/split.rs`,
+`styles/db.css`).
+
+- **rusqlite features:** `column_decltype` (a result's declared column types).
+  `backup` comes with phase 3, which uses it.
+- **Commands:** as listed above, plus `db_count` (a table's row count, asked for
+  apart, since `count(*)` reads the whole table).
+- **Cells:** only what SQLite gives: NULL, integer, float, text and bytes.
+  Numbers travel as strings, so an i64 isn't rounded by JavaScript, and a float
+  reads as SQLite writes it (`2.0`, not `2`).
+- **One thread per session** owns the `Connection` (a `Statement` borrows it),
+  and does the session's work in turn.
+- **Tables page by key, with nothing held between pages.** Each page is its own
+  query, `… WHERE (keys) > (last) ORDER BY keys LIMIT n`, by the rowid or a
+  `WITHOUT ROWID` table's primary key. Sorted by a column, or a view: `OFFSET`.
+- **Typed SQL is read from its statement, a page at a time.** A part-read
+  statement keeps a read transaction open, which without WAL makes other
+  programs wait to write, so results unread for two minutes are let go of with a
+  plain message.
+- **Cancel** is `sqlite3_interrupt`. SQLite keeps stopping new statements while
+  any statement is part-read, so after Cancel the session lets go of part-read
+  results too; the next query then runs as usual (tested).
+- **Splitting SQL into statements** is the frontend's job: rusqlite's `Batch`
+  doesn't give statement offsets, and the editor needs them anyway for
+  Cmd+Enter (the statement at the cursor).
+- **`db_pick`:** the + in the Databases sidebar picks an SQLite file on the
+  computer with the system's open dialog.
+- **Frontend files:** the tree is in `app/db.rs` (it's small), and the editor is
+  `app/db/query.rs`, not `sql.rs`; `conn.rs` comes with phase 2's form.
+- **A table's tab** shows Rows or Structure, switched in its bar; the tree's ⓘ
+  button opens Structure straight away. Rows has a WHERE box (Enter applies it),
+  sorting by a header (up, down, off), and Count rows, asked for apart.
+- **The grid** draws only the rows in view (24px each), reads the next page
+  when two screens from the end, and keeps its place when its tab is shown
+  again. A picked cell's whole value shows below it, read with `db_cell` when
+  the grid has only its start; pictures in blobs show as pictures. Arrows, Page
+  Up/Down, Home/End move; Cmd+C copies the whole value. NULL shows as a muted ∅.
+- **The query tab** runs the statement at the caret or those selected
+  (Cmd+Enter), or all in turn (Shift+Cmd+Enter), stopping at the first error,
+  with a result tab per statement. Esc or Stop cancels. Errors name the line in
+  the editor, not in the statement.
+- **Opening from the files:** double-clicking a `.sqlite`, `.sqlite3`, `.db` or
+  `.db3` file, or the preview's "Open in Databases", adds it to the sidebar for
+  the session (the pin keeps it) and switches to the view.
+- **Left for later:** our own `sql.sublime-syntax` (see the Phase 0 findings);
+  until then quoted identifiers are coloured as strings. Saved connections keep
+  no open tabs across launches.
+
+## Open decisions
+
+1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept
+here.
+
+1. **Editing a local SQLite file.** The plan edits it in place, after a backup
+   made with the backup API. The other way is to always edit a working copy and
+   save it back with `Device::write`. A working copy is simpler and matches
+   every other write in Ferry, but it doubles the disk used and the time taken
+   on a large database. It also hides the changes from other programs that have
+   the file open until you save.
+2. **A view or a pane kind.** The plan makes Databases a separate view. A
+   database could instead open inside a pane, next to a file pane in a split.
+   The Editor view shows this is possible: it is `ViewMode::Code`, and
+   `PaneView` (`pane.rs`) puts `CodeView` in place of the file body. But a
+   database isn't a folder, and a pane's `src`/`cwd`, tabs, history and filter
+   all assume one, so it still touches `pane_state.rs` widely. It could come
+   after phase 3.
+3. **The extension trust model.** A driver runs with your rights once you turn
+   it on. The safer alternative is WASM, but that costs a large dependency and
+   rules out native client libraries.

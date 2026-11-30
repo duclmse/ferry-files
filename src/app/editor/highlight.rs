@@ -297,7 +297,7 @@ pub(super) fn indent_unit(t: &str) -> &'static str {
 }
 
 /// Types `s` into the box where the selection is, as typing would (so ⌘Z undoes it).
-pub(super) fn type_text(el: &web_sys::HtmlTextAreaElement, s: &str) {
+pub(crate) fn type_text(el: &web_sys::HtmlTextAreaElement, s: &str) {
     let typed = document()
         .dyn_into::<web_sys::HtmlDocument>()
         .ok()

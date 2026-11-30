@@ -83,6 +83,14 @@ pub(crate) enum Icon {
     /// A folder with an arrow round to it: use another folder.
     FolderSwap,
     Lock,
+    /// A cylinder: the Databases view.
+    Database,
+    /// A grid of cells: a table's rows.
+    Table,
+    /// Two ▶s: run every statement.
+    PlayAll,
+    /// A pin: keep it in the list.
+    Pin,
 }
 
 impl Icon {
@@ -206,6 +214,14 @@ impl Icon {
             Icon::Lock => {
                 r#"<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 10v1.5"/>"#
             }
+            Icon::Database => {
+                r#"<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/>"#
+            }
+            Icon::Table => {
+                r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12M2 9.75h12M6.5 6v7.5"/>"#
+            }
+            Icon::PlayAll => r#"<path d="M2.5 3.5v9l5-4.5zM8.5 3.5v9l5-4.5z"/>"#,
+            Icon::Pin => r#"<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5v4"/>"#,
             Icon::Info => r#"<circle cx="8" cy="8" r="6"/><path d="M8 7.5v4M8 5v.5"/>"#,
             Icon::LineNumbers => {
                 r#"<path d="M2.5 3.5l1-.75V6.5M2 9.5h2l-2 3h2M7 4h7M7 8h7M7 12h7"/>"#

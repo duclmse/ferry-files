@@ -1,4 +1,5 @@
 pub mod books;
+mod db;
 pub mod device;
 pub mod devices;
 mod dupes;
@@ -61,6 +62,8 @@ pub struct AppState {
     jobs: Mutex<HashMap<u32, Arc<std::sync::atomic::AtomicBool>>>,
     /// Connected devices not on USB at the last look, by id: gone at the second (see `devices`).
     missing: Mutex<HashSet<String>>,
+    /// Open database sessions (the Databases view).
+    dbs: db::Sessions,
 }
 
 impl Default for AppState {
@@ -76,6 +79,7 @@ impl Default for AppState {
             thumb_lock: Mutex::default(),
             jobs: Mutex::default(),
             missing: Mutex::default(),
+            dbs: db::Sessions::default(),
         }
     }
 }
@@ -295,6 +299,18 @@ pub fn run() {
             books::editor::epub_save,
             books::editor::epub_export,
             books::editor::epub_close,
+            db::db_drivers,
+            db::db_connect,
+            db::db_disconnect,
+            db::db_tree,
+            db::db_structure,
+            db::db_count,
+            db::db_open,
+            db::db_fetch,
+            db::db_close,
+            db::db_cancel,
+            db::db_cell,
+            db::db_pick,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Ferry Files");

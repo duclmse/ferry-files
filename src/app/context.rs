@@ -117,6 +117,20 @@ impl Ctx {
             capturing: RwSignal::new(None),
             settings_tab: RwSignal::new("general"),
             wifi: RwSignal::new(false),
+            view: RwSignal::new(View::Files),
+            db: db::Db::new(),
+        }
+    }
+
+    /// Shows `v`; asked for the view that's shown, shows or hides the sidebar instead.
+    pub(super) fn switch_view(self, v: View) {
+        if self.view.get_untracked() == v {
+            self.set_side(!self.side.get_untracked());
+        } else {
+            self.view.set(v);
+            if !self.side.get_untracked() {
+                self.set_side(true);
+            }
         }
     }
 

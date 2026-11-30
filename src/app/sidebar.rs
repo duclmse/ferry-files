@@ -1019,33 +1019,45 @@ pub(super) fn Sidebar() -> impl IntoView {
     }
 }
 
-/// The bar down the window's left edge, as in VS Code: the sidebar and commands at the top;
+/// The bar down the window's left edge, as in VS Code: the views (files, databases) and commands
+/// at the top;
 /// backups, history and settings at the bottom.
 #[component]
 pub(super) fn ActivityBar() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
-    let side_title = move || {
-        ctx.with_key(
-            &format!(
-                "{} the {}",
-                if ctx.side.get() { "Hide" } else { "Show" },
-                crate::os::sidebar()
-            ),
-            "sidebar",
-        )
+    // The view's button: shows it, or, when it's shown, shows or hides the sidebar.
+    let view_button = move |v: View, name: &'static str, icon: Icon| {
+        let title = move || {
+            if ctx.view.get() != v {
+                name.to_string()
+            } else {
+                ctx.with_key(
+                    &format!(
+                        "{} the {}",
+                        if ctx.side.get() { "hide" } else { "show" },
+                        crate::os::sidebar()
+                    ),
+                    "sidebar",
+                )
+            }
+        };
+        view! {
+            <button
+                class="act"
+                class:on=move || ctx.view.get() == v
+                title=title
+                aria-label=name
+                aria-pressed=move || (ctx.view.get() == v).to_string()
+                on:click=move |_| ctx.switch_view(v)
+            >
+                {ico(icon)}
+            </button>
+        }
     };
     view! {
         <nav class="activity" aria-label="Tools">
-            <button
-                class="act"
-                class:on=move || ctx.side.get()
-                title=side_title
-                aria-label="Sidebar"
-                aria-pressed=move || ctx.side.get().to_string()
-                on:click=move |_| ctx.set_side(!ctx.side.get_untracked())
-            >
-                {ico(Icon::Sidebar)}
-            </button>
+            {view_button(View::Files, "Files", Icon::Sidebar)}
+            {view_button(View::Databases, "Databases", Icon::Database)}
             <button
                 class="act"
                 title=move || ctx.with_key("Commands", "palette")
