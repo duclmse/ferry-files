@@ -139,7 +139,7 @@ fn os_hint(s: &FsdStatus, os: Os) -> Option<&'static str> {
     Some(match os {
         // Not once fsd has shown it can look in them.
         Os::Mac if s.sees_protected == Some(true) => return None,
-        Os::Mac => "fsd stays out of Desktop, Documents and Downloads until it has Full Disk Access, so macOS doesn't ask about them. To search them: open Full Disk Access (the lock button), turn on the program above or drag it in from Finder, then install fsd again to restart it.",
+        Os::Mac => "fsd stays out of Desktop, Documents, Downloads, other apps' data and the Photos and Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To search them: open Full Disk Access (the lock button), turn on the program above or drag it in from Finder, then install fsd again to restart it.",
         Os::Windows => "It runs for the whole PC: anyone who signs in can search the names it indexes.",
         Os::Linux => return None,
     })

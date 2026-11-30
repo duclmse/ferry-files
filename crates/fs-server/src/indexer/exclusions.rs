@@ -134,11 +134,26 @@ impl ExclusionEngine {
     }
 }
 
-/// On macOS without Full Disk Access: Desktop, Documents and Downloads.
-/// Reading in them has macOS ask the user to let fsd in (or refuse it
-/// quietly), so fsd stays out of them, and the user gives it Full Disk
-/// Access in System Settings instead. Checked once per start, so fsd is
-/// restarted after that: a crawl is what would index them.
+/// The folders under home that macOS asks the user about before a program
+/// reads in them: Desktop, Documents and Downloads, other apps' data
+/// (containers), and the Photos and Music libraries.
+const ASKED_ABOUT: [&str; 8] = [
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library/Containers",
+    "Library/Group Containers",
+    "Pictures/Photos Library.photoslibrary",
+    "Music/Music",
+    "Music/iTunes",
+];
+
+/// On macOS without Full Disk Access: the folders macOS asks about
+/// (`ASKED_ABOUT`). Reading in them has macOS ask the user to let fsd in
+/// (or refuse it quietly), and ask again whenever fsd is rebuilt, so fsd
+/// stays out of them, and the user gives it Full Disk Access in System
+/// Settings instead. Checked once per start, so fsd is restarted after
+/// that: a crawl is what would index them.
 pub fn kept_out() -> &'static [PathBuf] {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     DIRS.get_or_init(|| {
@@ -151,7 +166,7 @@ pub fn kept_out() -> &'static [PathBuf] {
         if full_disk_access(&home) {
             return Vec::new();
         }
-        resolve_own(&["Desktop", "Documents", "Downloads"].map(|d| home.join(d)))
+        resolve_own(&ASKED_ABOUT.map(|d| home.join(d)))
     })
 }
 
@@ -171,7 +186,7 @@ fn full_disk_access(home: &Path) -> bool {
 /// start: it is left out of the index. So is each folder macOS keeps fsd
 /// out of (`kept_out`).
 pub fn log_own_dirs_under(cfg: &Config) {
-    for dir in kept_out() {
+    for dir in kept_out().iter().filter(|d| d.exists()) {
         if cfg
             .watch_paths
             .iter()
