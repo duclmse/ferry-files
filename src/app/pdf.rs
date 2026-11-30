@@ -8,7 +8,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 /// How many device pixels across a page's rough drawing is.
@@ -123,6 +123,46 @@ pub(super) fn put_pixels(
     canvas.set_width(img.width());
     canvas.set_height(img.height());
     pen.put_image_data(img, 0.0, 0.0)
+}
+
+fn ratio_now() -> f64 {
+    window().device_pixel_ratio().max(0.25)
+}
+
+type RatioWatch = StoredValue<Option<(web_sys::MediaQueryList, Closure<dyn Fn()>)>, LocalStorage>;
+
+/// Device pixels to a CSS pixel, kept up to date while the component lives: it changes when the
+/// window moves to a display with another, or the view is zoomed. A media query for the ratio now
+/// says when it stops matching, and is then asked again for the new ratio.
+pub(super) fn device_ratio() -> ReadSignal<f64> {
+    let ratio = RwSignal::new(ratio_now());
+    let held: RatioWatch = StoredValue::new_local(None);
+    fn watch(ratio: RwSignal<f64>, held: RatioWatch) {
+        let Ok(Some(q)) = window().match_media(&format!("(resolution: {}dppx)", ratio_now()))
+        else {
+            return;
+        };
+        let cb = Closure::<dyn Fn()>::new(move || {
+            let _ = ratio.try_set(ratio_now());
+            // Later, not in here: the new watch drops this closure.
+            set_timeout(move || watch(ratio, held), std::time::Duration::ZERO);
+        });
+        if q.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())
+            .is_err()
+        {
+            return;
+        }
+        if let Some((q, cb)) = held.try_update_value(|h| h.replace((q, cb))).flatten() {
+            let _ = q.remove_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        }
+    }
+    watch(ratio, held);
+    on_cleanup(move || {
+        if let Some((q, cb)) = held.try_update_value(Option::take).flatten() {
+            let _ = q.remove_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        }
+    });
+    ratio.read_only()
 }
 
 /// Lets a canvas's pixels go now, not when it's collected.

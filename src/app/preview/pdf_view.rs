@@ -16,9 +16,12 @@ const PDF_PLAIN: &str = "toolbar=0&navpanes=0";
 /// Around and between the pages drawn, in CSS pixels.
 const PDF_PAD: f64 = 12.0;
 const PDF_GAP: f64 = 10.0;
-/// Pages are drawn this many device pixels wider at a time, so resizing the preview draws them
-/// again only now and then (they're scaled to fit in between).
-const PDF_RES_STEP: f64 = 128.0;
+
+/// Where the column of pages starts across a stage `room` wide (CSS pixels), for pages `cw`
+/// wide: in the middle, on a whole device pixel (`d` to a CSS pixel).
+fn col_left(room: f64, cw: f64, d: f64) -> f64 {
+    (((room - (cw + 2.0 * PDF_PAD)) / 2.0).max(0.0) * d).floor() / d
+}
 
 /// How the pages are sized: as wide as the stage, a whole page in view, at their printed size
 /// (72 dpi points as CSS pixels), or as zoomed. The first three are kept through a resize.
@@ -249,14 +252,22 @@ pub(super) fn PdfView(
     let room = RwSignal::new(None::<(f64, f64)>);
     // The stage scrolled to (top, height shown), for which pages to draw.
     let scrolled = RwSignal::new((0.0f64, 0.0f64));
-    // The pages drawn: their width, each one's top and height, and the height of them all.
+    let dpr = super::pdf::device_ratio();
+    // The pages drawn: their width, each one's top and height, and the height of them all. All
+    // in whole device pixels, so a page drawn as many pixels as it's shown across is put on the
+    // screen's pixels as it is, not scaled (which blurs its text).
     let layout = Memo::new(move |_| {
         let Some((w, _)) = room.get() else {
             return (0.0, vec![], 0.0);
         };
-        let cw = (w - 2.0 * PDF_PAD).max(50.0) * zoom.get();
+        let d = dpr.get();
+        let snap = |v: f64| (v * d).round() / d;
+        let cw = ((w - 2.0 * PDF_PAD).max(50.0) * zoom.get() * d)
+            .floor()
+            .max(1.0)
+            / d;
         let odd = turns.get() % 2 == 1;
-        let mut y = PDF_PAD;
+        let mut y = snap(PDF_PAD);
         let mut at = vec![];
         sizes.with(|s| {
             for &[pw, ph] in s
@@ -265,9 +276,9 @@ pub(super) fn PdfView(
                 .map_or(&[][..], |s| &s[..])
             {
                 let (pw, ph) = (pw.max(1.0), ph.max(1.0));
-                let h = cw * if odd { pw / ph } else { ph / pw };
+                let h = snap(cw * if odd { pw / ph } else { ph / pw }).max(1.0 / d);
                 at.push((y, h));
-                y += h + PDF_GAP;
+                y = snap(y + h + PDF_GAP);
             }
         });
         (cw, at, y - PDF_GAP + PDF_PAD)
@@ -511,8 +522,9 @@ pub(super) fn PdfView(
             ro.disconnect();
         }
     });
-    // The device pixels a page is drawn across, in steps (`PDF_RES_STEP`), and only once the
-    // preview has stopped changing size for a moment: the pages are scaled to fit until then.
+    // The device pixels a page is drawn across: as many as it's shown across, so they're put on
+    // the screen one for one. Changed only once the preview has stopped changing size (or
+    // moved to another display) for a moment: the pages are scaled to fit until then.
     let res = RwSignal::new(0.0f64);
     let res_timer = StoredValue::new_local(None::<TimeoutHandle>);
     Effect::new(move |_| {
@@ -520,8 +532,7 @@ pub(super) fn PdfView(
         if cw <= 0.0 {
             return;
         }
-        let want =
-            (cw * window().device_pixel_ratio().max(1.0) / PDF_RES_STEP).ceil() * PDF_RES_STEP;
+        let want = (cw * dpr.get()).round();
         if let Some(h) = res_timer.try_update_value(Option::take).flatten() {
             h.clear();
         }
@@ -948,7 +959,8 @@ pub(super) fn PdfView(
                                 let Some((ly, lh)) = leaf else { return };
                                 let (top, ch) = (s.scroll_top() as f64, s.client_height() as f64);
                                 let (left, sw) = (s.scroll_left() as f64, s.client_width() as f64);
-                                let lx = ((sw - (cw + 2.0 * PDF_PAD)) / 2.0).max(0.0) + PDF_PAD;
+                                let d = dpr.get_untracked();
+                                let lx = col_left(sw, cw, d) + PDF_PAD;
                                 let view = |m: f64| [
                                     (left - m * sw - lx).max(0.0),
                                     (top - m * ch - ly).max(0.0),
@@ -989,8 +1001,7 @@ pub(super) fn PdfView(
                                         .max(16.0)
                                 };
                                 let k = px / iw.max(1.0);
-                                let dpr = window().device_pixel_ratio().max(1.0);
-                                let whole = px * ih * k <= 3.0 * sw * ch * dpr * dpr;
+                                let whole = px * ih * k <= 3.0 * sw * ch * d * d;
                                 let to_px = |b: [f64; 4]| {
                                     let [x0, y0, x1, y1] = super::pdf::leaf_to_sheet(t, cw, lh, b);
                                     [
@@ -1205,9 +1216,15 @@ pub(super) fn PdfView(
             <div
                 class="pdf-col"
                 style=move || {
+                    let room_w = room.with(|r| r.map_or(0.0, |r| r.0));
+                    let d = dpr.get();
                     layout
                         .with(|(cw, _, total)| {
-                            format!("width: {}px; height: {total}px", cw + 2.0 * PDF_PAD)
+                            format!(
+                                "width: {}px; height: {total}px; margin-left: {}px",
+                                cw + 2.0 * PDF_PAD,
+                                col_left(room_w, *cw, d),
+                            )
                         })
                 }
             >
