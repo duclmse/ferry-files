@@ -369,13 +369,18 @@ impl IndexState {
     /// On top of room already reserved and not yet used: crawls of roots on
     /// different disks run at once, and each reserves for its own volume
     /// while another is still filling its room.
+    ///
+    /// The index takes the entry list's room still unused, not its own: a
+    /// hash table rounds its room up to a power of two, so adding its own
+    /// spare room each time compounded the rounding (the path index took
+    /// 160 MB for 4M entries crawled one disk after another, against 80 MB).
     pub(super) fn reserve(&mut self, entries: usize, tail_bytes: usize) {
         let spare = |cap: usize, len: usize| cap.saturating_sub(len);
-        let more = spare(self.entries.capacity(), self.entries.len()) + entries;
-        self.entries.reserve_exact(more);
+        let unused = spare(self.entries.capacity(), self.entries.len());
+        self.entries.reserve_exact(unused + entries);
         let more_tails = spare(self.tails.capacity(), self.tails.len()) + tail_bytes;
         self.tails.reserve_exact(more_tails);
-        let more_index = spare(self.index.capacity(), self.index.len()) + entries;
+        let more_index = unused + entries;
         let (list, tails, hasher) = (&self.entries, &self.tails, &self.hasher);
         self.index
             .reserve(more_index, |&j| hash_entry(list, tails, hasher, j));

@@ -515,9 +515,11 @@ pub struct IndexerConfig {
     pub use_mft: MftMode,
 
     /// A full crawl reads roots on different physical disks at the same time,
-    /// one disk's roots in turn (`indexer::disks`). Over five disks of 4.2M
-    /// entries, read one after another the crawl took the sum of each disk's
-    /// time (63 s); the slowest alone was 31 s. Off: every root in turn.
+    /// one disk's roots in turn (`indexer::disks`). Over five disks of 4.1M
+    /// entries, from their file tables, the crawl took 19 s at once against
+    /// 46 s in turn: about the slowest disk's time instead of the sum, with
+    /// the same memory once done (peak 616 MB against 756 MB held by fsd).
+    /// Off: every root in turn.
     #[serde(default = "default_true")]
     pub disks_at_once: bool,
 }

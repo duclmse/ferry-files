@@ -1080,6 +1080,26 @@ fn a_reserved_store_takes_a_crawl_without_growing() {
 }
 
 #[test]
+fn reserving_disk_after_disk_does_not_compound_the_index() {
+    // Each disk filled before the next reserves: the index ends near the
+    // size one reservation for all of them would give, not doubled per disk.
+    let store = make_store();
+    let mut total = 0;
+    for (d, n) in [("a", 20_000), ("b", 1_000), ("c", 25_000), ("d", 5_000)] {
+        let paths: Vec<String> = (0..n).map(|i| format!("/{d}/file{i}.rs")).collect();
+        let tails: usize = paths.iter().map(|p| p.len()).sum();
+        store.reserve(paths.len() + 1, tails + 8);
+        store.upsert_file(&sample(&format!("/{d}")));
+        for p in &paths {
+            store.upsert_file(&sample(p));
+        }
+        total += n + 1;
+    }
+    let (_, _, index) = store.read_state().capacities();
+    assert!(index < total * 2, "index room {index} for {total} entries");
+}
+
+#[test]
 fn two_crawls_reserving_at_once_both_fit() {
     // As when two disks are crawled at the same time: the second reserves
     // while the first has filled only part of its room.
