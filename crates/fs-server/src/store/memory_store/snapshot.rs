@@ -1,4 +1,4 @@
-//! Streaming encode and decode of the `index.bin` v3 and v4 bodies.
+//! Streaming encode and decode of the `index.fsid` v3 and v4 bodies.
 //!
 //! The body is the postcard encoding of [`Snapshot`]. Decoding it with
 //! `postcard::from_bytes` needed the whole file in memory next to the decoded

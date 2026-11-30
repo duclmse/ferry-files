@@ -22,7 +22,7 @@ load, 15 s idle, 5 iterations); C:\Windows is 348,615 entries.
 | Crawl                                  |           **4.8 s** (73.3k entries/s) |           6.8 s (51.3k entries/s) |
 | Peak working set, whole run            |                            **105 MB** |                            185 MB |
 | Working set, idle after crawl          |                                 71 MB |                     35–148 MB [^1] |
-| Index on disk                          | **6.2 MB** `index.bin` (18.7 B/entry) |   264 MB `index.db` (794 B/entry) |
+| Index on disk                          | **6.2 MB** `index.fsid` (18.7 B/entry) |   264 MB `index.db` (794 B/entry) |
 | Restart catch-up, all 9 checks visible |                             **3.0 s** |                         **3.0 s** |
 | Clean stop (Ctrl+C)                    |                                 1.1 s |                             1.1 s |
 | 8-client load, 20 s                    |                 211 req/s, p50 2.8 ms |         **157 req/s**, p50 0.8 ms |
@@ -97,15 +97,15 @@ Sizes in MiB.
 | `fs-ext-sftpd.exe`   |  6.47 |
 | `fs.exe`             |  1.80 |
 
-## `index.bin` size
+## `index.fsid` size
 
-| Index                                 |   Entries | `index.bin` | Per entry |            Save |             Load |
+| Index                                 |   Entries | `index.fsid` | Per entry |            Save |             Load |
 | ------------------------------------- | --------: | ----------: | --------: | --------------: | ---------------: |
 | Real tree, `C:\Windows` + fixture     |   348,610 |      6.2 MB |    18.7 B | (in 1.1 s stop) | (in 0.5 s start) |
 | Synthetic, `benches/memory_search.rs` | 2,000,000 |    28.5 MiB |    14.9 B |          555 ms |           272 ms |
 
 Format version 5 compresses the body as one zstd frame
-([index-bin-format.md](reference/index-bin-format.md)); against the
+([index-fsid-format.md](reference/index-fsid-format.md)); against the
 uncompressed version 4 the synthetic file went from 107.2 MiB to 28.5 MiB,
 saving from 248 ms to 555 ms and loading from 342 ms to 272 ms (two threads).
 Saving only runs at shutdown and every `store.snapshot_interval_secs`.
@@ -232,5 +232,5 @@ what changed.
 6. **Benchmark harness:** when `bench-windows.ps1` is started from Git Bash
    (or another host that ignores Ctrl+C), the daemon inherits "ignore Ctrl+C",
    the clean stop fails and the script kills it. The memory store then never
-   writes `index.bin`. Run it from a normal PowerShell or Windows Terminal
+   writes `index.fsid`. Run it from a normal PowerShell or Windows Terminal
    window.

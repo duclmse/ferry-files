@@ -366,7 +366,7 @@ fn corrupt_v3_snapshot_is_rejected() {
         store.upsert_file(&sample("/a/b.rs"));
         store.flush_to_disk(dir.path()).unwrap();
     }
-    let p = dir.path().join("index.bin");
+    let p = dir.path().join("index.fsid");
     let mut bytes = std::fs::read(&p).unwrap();
     bytes.truncate(bytes.len() - 3);
     std::fs::write(&p, bytes).unwrap();
@@ -1092,7 +1092,11 @@ fn a_v4_snapshot_from_before_compression_still_loads() {
     assert_eq!(loaded.get_usn_checkpoint(), 42);
     // Saved again, it is v5 and still loads.
     loaded.flush_to_disk(dir.path()).unwrap();
-    let saved = std::fs::read(dir.path().join("index.bin")).unwrap();
+    let saved = std::fs::read(dir.path().join("index.fsid")).unwrap();
+    assert!(
+        !dir.path().join("index.bin").exists(),
+        "an index.bin from before is renamed"
+    );
     assert_eq!(u16::from_le_bytes([saved[4], saved[5]]), 5);
     let again = MemoryStore::new(dir.path()).unwrap();
     assert!(again.get_by_path("/a/b.rs").unwrap().is_some());
@@ -1126,7 +1130,7 @@ fn a_truncated_compressed_snapshot_is_refused() {
         store.upsert_file(&sample(&format!("/a/f{i}.rs")));
     }
     store.flush_to_disk(dir.path()).unwrap();
-    let path = dir.path().join("index.bin");
+    let path = dir.path().join("index.fsid");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.truncate(bytes.len() - 10);
     std::fs::write(&path, bytes).unwrap();

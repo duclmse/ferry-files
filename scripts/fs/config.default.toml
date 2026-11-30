@@ -25,7 +25,7 @@ watch_paths = []
 #   content   = false             # no full-text content under it
 #   exclude   = ["**/@eaDir/**"]  # globs skipped under it only
 
-# The index (index.bin or index.db, and the Tantivy full-text index). Created
+# The index (index.fsid or index.db, and the Tantivy full-text index). Created
 # on first run.
 data_dir = "data"
 
@@ -50,7 +50,7 @@ mode = "auto"
 # "attrib". Each speeds up queries on its column and slows writes. Applied on
 # restart: missing ones are built, unlisted ones dropped.
 indexes = ["name", "extension", "mtime", "size", "attrib"]
-# Memory store: seconds between saves of index.bin while files change, so a
+# Memory store: seconds between saves of index.fsid while files change, so a
 # crash costs a catch-up rather than a full crawl. 0 saves only on a clean stop.
 snapshot_interval_secs = 300
 

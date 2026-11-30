@@ -238,7 +238,7 @@ function Start-Daemon([string]$label) {
 }
 
 # tokio's ctrl_c is the daemon's only clean-shutdown trigger on Windows, and
-# the memory store writes index.bin only then. A process can only send
+# the memory store writes index.fsid only then. A process can only send
 # Ctrl+C to a console it is attached to, so a helper process detaches from
 # its own console, attaches to the daemon's and sends it there, ignoring it
 # itself.
@@ -672,7 +672,7 @@ try {
     if ($fallback) { Say "Fallback:     $fallback" }
     Say "Decision:     $decision2"
     $heap2 = Find-Log $d2 '^memory store: \d+ MB for'
-    if ($heap2) { Say "Store heap:   $($heap2 -replace '^memory store: ', '') after loading index.bin" }
+    if ($heap2) { Say "Store heap:   $($heap2 -replace '^memory store: ', '') after loading index.fsid" }
     Say ("Timing:       /health {0:N2}s, decision logged {1:N2}s, all changes visible {2}" -f `
         $d2.Ready, $decisionAt, $(if ($allOk) { "{0:N2}s" -f $verifiedAt } else { "NEVER (timed out)" }))
     $loadedAt = Find-LogTime $d2 '^memory store: loaded|^sqlite store opened'
@@ -710,7 +710,7 @@ try {
     Say "Peak working set over the whole run: $peak MB"
 
     # Measured after the clean stop, when the memory store has written
-    # index.bin and SQLite has checkpointed its WAL.
+    # index.fsid and SQLite has checkpointed its WAL.
     Say ""
     Say "---- index on disk ----"
     $dataDir = Join-Path $workDir "data"

@@ -15,7 +15,7 @@ an unprivileged user.
 | Area | State |
 | ---- | ----- |
 | `fsd` daemon, `fs` client, query engine | Everything-compatible syntax incl. `dupe:<property>`; `*.ext` answered from the extension index, sorted or not |
-| Stores | `store.mode = "auto"` (default) is the memory store, kept as `index.bin`; SQLite on request, or when only an old `index.db` exists |
+| Stores | `store.mode = "auto"` (default) is the memory store, kept as `index.fsid`; SQLite on request, or when only an old `index.db` exists |
 | Archive service (`.zidx`, `.dzx`, scheduler, SIMD inflate) | Done; formats in [archive-formats.md](reference/archive-formats.md) |
 | Restart catch-up | FSEvents (macOS), USN journal (Windows), timestamp scan (Linux, Windows fallback) |
 | NTFS file table crawl (`indexer.use_mft`) | `auto` (default) uses it for whole-drive roots, the walk elsewhere; slower than the walk for a small root |
@@ -53,7 +53,7 @@ falls back to the walk.
   file lists, stores, extensions, scripts
 - [Development guide](DEVELOPMENT.md) - toolchain, build, run, test, lint,
   change checklists, benchmarks, helper scripts
-- [Benchmarks](BENCHMARKS.md) - crawl, memory, query latency, `index.bin`
+- [Benchmarks](BENCHMARKS.md) - crawl, memory, query latency, `index.fsid`
   and binary sizes
 - [Overview](overview.md) - workspace crates (`fs-common`, `fs-protocol`,
   `fs-server` daemon, `fs-cli` client, `rar2zip` and `sftpd` extensions),
@@ -65,7 +65,7 @@ falls back to the walk.
   schema, Tantivy, indexer, crawler, archive, APIs, TUI, daemon
 - [Query Language](reference/query-language.md) - Everything-compatible
   syntax, AST, parser, evaluator, `fuzzy:`, archive modifiers, acceptance tests
-- [index.bin Format](reference/index-bin-format.md) - the memory store's
+- [index.fsid Format](reference/index-fsid-format.md) - the memory store's
   snapshot file
 - [Archive Sidecar Formats](reference/archive-formats.md) - `.zidx` and
   `.dzx` layouts, and how ranges are read

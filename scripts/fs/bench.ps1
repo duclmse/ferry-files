@@ -17,7 +17,7 @@
 #
 # -Store defaults to sqlite, not the daemon's default (auto, the memory
 # store): the daemon is hard-killed below, and the memory store writes
-# index.bin only on a clean stop, so a kept memory index would be empty.
+# index.fsid only on a clean stop, so a kept memory index would be empty.
 #
 # -KeepDb leaves the scratch config/data/logs directory in place instead of
 # deleting it on exit (its path is printed at the end). -DataDir <path> uses a

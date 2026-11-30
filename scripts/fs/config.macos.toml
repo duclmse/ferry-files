@@ -14,7 +14,7 @@
 # Privacy & Security), then restart fsd.
 #
 # Stop the daemon with Ctrl+C or SIGTERM (launchctl bootout), not kill -9: the
-# memory store writes index.bin on a clean shutdown, and without it the next
+# memory store writes index.fsid on a clean shutdown, and without it the next
 # start crawls everything again. A launchd agent should set ExitTimeOut to a
 # minute or so for the same reason.
 
@@ -26,7 +26,7 @@ watch_paths = [
     "/Users/<you>/projects",
 ]
 
-# Memory store snapshot (index.bin) and Tantivy full-text index.
+# Memory store snapshot (index.fsid) and Tantivy full-text index.
 # Created automatically on first run. Must be writable.
 data_dir = "/Users/<you>/Library/Application Support/fs"
 
@@ -49,7 +49,7 @@ mode = "auto"
 # Optional SQLite indexes (sqlite mode only). Each one makes queries on its
 # column fast and slows every write.
 indexes = ["name", "extension", "mtime", "size", "attrib"]
-# Memory mode: seconds between index.bin saves while files change, so a crash
+# Memory mode: seconds between index.fsid saves while files change, so a crash
 # does not cost a full crawl. 0 saves only on clean shutdown.
 snapshot_interval_secs = 300
 

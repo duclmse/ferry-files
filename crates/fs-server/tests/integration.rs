@@ -604,7 +604,7 @@ async fn test_own_folders_under_a_watch_path_are_ignored() {
     let before = daemon.stats().await.events_processed;
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(daemon.stats().await.events_processed, before);
-    assert_eq!(daemon.search("index.bin").await.total, 0);
+    assert_eq!(daemon.search("index.fsid").await.total, 0);
 }
 
 /// A watch path removed with `forget` leaves the index; one removed without

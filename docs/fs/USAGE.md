@@ -369,7 +369,7 @@ On macOS, read the notes at the top of `config.macos.toml` (Full Disk
 Access) first.
 
 Stopping the service is a clean stop: fsd applies pending changes, commits
-the full-text index and saves `index.bin`. A background fsd from
+the full-text index and saves `index.fsid`. A background fsd from
 `start.ps1` / `start.sh` can only be killed, so it relies on the periodic
 snapshot instead (`store.snapshot_interval_secs`).
 
@@ -574,7 +574,7 @@ open it (File > Open File List) or include it in its own index.
 
 | Store | On disk | Best at |
 | ----- | ------- | ------- |
-| memory (default via `"auto"`) | `data_dir/index.bin`, ~19 B per entry | substring, `parent:`, `dupe:` searches; less disk |
+| memory (default via `"auto"`) | `data_dir/index.fsid`, ~19 B per entry | substring, `parent:`, `dupe:` searches; less disk |
 | `sqlite` | `data_dir/index.db`, ~800 B per entry | less process memory; cheapest indexed lookups (`ext:`) |
 
 `"auto"` keeps an existing SQLite index rather than crawling again. Full

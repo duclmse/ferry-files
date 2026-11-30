@@ -149,7 +149,7 @@ async fn the_data_and_log_folders_are_not_crawled() {
     let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap());
     std::fs::create_dir_all(root.join("data")).unwrap();
     std::fs::create_dir_all(root.join("logs")).unwrap();
-    std::fs::write(root.join("data").join("index.bin"), b"x").unwrap();
+    std::fs::write(root.join("data").join("index.fsid"), b"x").unwrap();
     std::fs::write(root.join("logs").join("fs.log"), b"x").unwrap();
     std::fs::write(root.join("kept.txt"), b"x").unwrap();
     let store = make_store(&dir);
@@ -167,7 +167,7 @@ async fn the_data_and_log_folders_are_not_crawled() {
     let has = |p: &Path| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
     assert!(has(&root.join("kept.txt")));
     assert!(!has(&root.join("data")));
-    assert!(!has(&root.join("data").join("index.bin")));
+    assert!(!has(&root.join("data").join("index.fsid")));
     assert!(!has(&root.join("logs").join("fs.log")));
 }
 

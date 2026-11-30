@@ -390,14 +390,14 @@ log_dir = '{data_dir}/logs'"
         let cfg = config(&[], &root.join("data").to_string_lossy());
         let eng = ExclusionEngine::for_config(&cfg).unwrap();
         assert!(eng.should_exclude(&root.join("data"), false));
-        assert!(eng.should_exclude(&root.join("data").join("index.bin"), false));
+        assert!(eng.should_exclude(&root.join("data").join("index.fsid"), false));
         assert!(eng.should_exclude(&root.join("data").join("logs").join("x.log"), false));
         assert!(!eng.should_exclude(&root.join("database.txt"), false));
         assert!(!eng.should_exclude(&root.join("src").join("data"), false));
         // The pattern-only engine leaves them in.
         assert!(!ExclusionEngine::new(&cfg.exclusions)
             .unwrap()
-            .should_exclude(&root.join("data").join("index.bin"), false));
+            .should_exclude(&root.join("data").join("index.fsid"), false));
     }
 
     #[test]

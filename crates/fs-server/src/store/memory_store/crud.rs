@@ -65,6 +65,32 @@ fn read_up_to(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
+/// The snapshot's file name in `data_dir`.
+pub const SNAPSHOT: &str = "index.fsid";
+/// Its earlier name, renamed to [`SNAPSHOT`] the first time it is opened.
+pub const OLD_SNAPSHOT: &str = "index.bin";
+
+/// Where the snapshot is, renaming an `index.bin` from before to
+/// `index.fsid` first. If the rename fails the old file is read, and the
+/// next save writes the new one and removes it.
+pub fn snapshot_path(data_dir: &Path) -> std::path::PathBuf {
+    let path = data_dir.join(SNAPSHOT);
+    let old = data_dir.join(OLD_SNAPSHOT);
+    if path.exists() || !old.exists() {
+        return path;
+    }
+    match std::fs::rename(&old, &path) {
+        Ok(()) => {
+            tracing::info!("memory store: renamed {} to {SNAPSHOT}", old.display());
+            path
+        }
+        Err(e) => {
+            tracing::warn!("memory store: cannot rename {}: {e}", old.display());
+            old
+        }
+    }
+}
+
 impl MemoryStore {
     /// See `IndexState::reserve`.
     pub fn reserve(&self, entries: usize, tail_bytes: usize) {
@@ -75,9 +101,9 @@ impl MemoryStore {
         self.read_state().heap_summary()
     }
 
-    /// Create a new store, loading a snapshot from `data_dir/index.bin` when one exists.
+    /// Create a new store, loading a snapshot from `data_dir/index.fsid` when one exists.
     pub fn new(data_dir: &Path) -> Result<Self> {
-        let bin = data_dir.join("index.bin");
+        let bin = snapshot_path(data_dir);
         let state = if bin.exists() {
             match Self::load_snapshot(&bin) {
                 Ok(s) => {
@@ -106,13 +132,13 @@ impl MemoryStore {
         let mut header = [0u8; HEADER_V5];
         let got = read_up_to(&mut file, &mut header).map_err(AppError::Io)?;
         if got < HEADER_V1 {
-            return Err(AppError::Index("corrupt index.bin: too short".into()));
+            return Err(AppError::Index("corrupt snapshot: too short".into()));
         }
         if &header[..4] != MAGIC {
-            return Err(AppError::Index("corrupt index.bin: bad magic".into()));
+            return Err(AppError::Index("corrupt snapshot: bad magic".into()));
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
-        let short = || AppError::Index("corrupt index.bin: header too short".into());
+        let short = || AppError::Index("corrupt snapshot: header too short".into());
         let (data_offset, usn_checkpoint) = match version {
             1 => (HEADER_V1, 0u64),
             2..=4 if got < HEADER_V2 => return Err(short()),
@@ -124,12 +150,12 @@ impl MemoryStore {
         // data_len is always the last 8 bytes of the header.
         let data_len = le_u64(&header[data_offset - 8..data_offset]);
         if file_len - (data_offset as u64) < data_len {
-            return Err(AppError::Index("corrupt index.bin: truncated data".into()));
+            return Err(AppError::Index("corrupt snapshot: truncated data".into()));
         }
         file.seek(SeekFrom::Start(data_offset as u64))
             .map_err(AppError::Io)?;
         let decode = |e: std::io::Error| AppError::Index(format!("snapshot decode: {e}"));
-        let corrupt = |e: String| AppError::Index(format!("corrupt index.bin: {e}"));
+        let corrupt = |e: String| AppError::Index(format!("corrupt snapshot: {e}"));
         if version == 5 {
             let raw_len = le_u64(&header[HEADER_V5 - 16..HEADER_V5 - 8]);
             let (snap, wides) = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
@@ -154,13 +180,13 @@ impl MemoryStore {
         Ok(state)
     }
 
-    /// Serialize the index to `data_dir/index.bin` in v5 format.
+    /// Serialize the index to `data_dir/index.fsid` in v5 format.
     pub fn flush_to_disk(&self, data_dir: &Path) -> Result<()> {
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let state = self.read_state();
         // Write-then-rename so a crash mid-write keeps the previous snapshot.
-        let path = data_dir.join("index.bin");
-        let tmp = data_dir.join("index.bin.tmp");
+        let path = data_dir.join(SNAPSHOT);
+        let tmp = data_dir.join(format!("{SNAPSHOT}.tmp"));
         let write = || -> std::io::Result<()> {
             let mut w = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
             w.write_all(MAGIC)?;
@@ -180,6 +206,9 @@ impl MemoryStore {
         };
         write().map_err(AppError::Io)?;
         std::fs::rename(&tmp, &path).map_err(AppError::Io)?;
+        // An `index.bin` that could not be renamed at startup was loaded from;
+        // it is out of date now.
+        let _ = std::fs::remove_file(data_dir.join(OLD_SNAPSHOT));
         self.saved_revision
             .store(state.revision(), Ordering::Release);
         tracing::info!(

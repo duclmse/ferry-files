@@ -41,7 +41,7 @@ pub(super) const NO_PARENT: u32 = u32::MAX;
 const COMPACT_MIN_DEAD: usize = 4096;
 const COMPACT_DEAD_DIVISOR: usize = 4;
 
-/// One entry in memory: 48 bytes. The fields `index.bin` keeps at full
+/// One entry in memory: 48 bytes. The fields `index.fsid` keeps at full
 /// width ([`WireEntry`]) are narrowed to what nearly every file needs, and a
 /// value that does not fit (`WIDE16`/`WIDE32`) is kept in the entry's
 /// [`Extra`] instead. At 72 bytes, entries were 280 of the 406 MB an index of
@@ -75,7 +75,7 @@ pub(super) struct Entry {
 
 const _: () = assert!(std::mem::size_of::<Entry>() == 48);
 
-/// An entry as `index.bin` (v4 and v5) stores it.
+/// An entry as `index.fsid` (v4 and v5) stores it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(super) struct WireEntry {
     tail_off: u64,
@@ -198,7 +198,7 @@ impl Entry {
         }
     }
 
-    /// The entry as `index.bin` stores it, given its `Extra` if it has one.
+    /// The entry as `index.fsid` stores it, given its `Extra` if it has one.
     pub(super) fn to_wire(self, extra: Option<&Extra>) -> WireEntry {
         let f = self.fields(&extra.map(|x| x.wide).unwrap_or_default());
         let mut flags = f.flags & !F_EXTRA;

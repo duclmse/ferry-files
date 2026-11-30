@@ -26,7 +26,7 @@
 # at the end, whatever happens. Stopping a service needs an elevated prompt.
 #
 # Ctrl+C: tokio's ctrl_c is the daemon's clean stop on Windows, and the memory store writes
-# index.bin only then. Started from Git Bash, the daemon inherits "ignore Ctrl+C", the clean
+# index.fsid only then. Started from Git Bash, the daemon inherits "ignore Ctrl+C", the clean
 # stop fails, and the on-disk size is left out.
 #
 # Results go to -OutDir, default target\bench-drives\<timestamp> at the repo root:

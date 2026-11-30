@@ -4,7 +4,7 @@
 //! the path's tail (the last component, stored once in a shared string
 //! arena), so a full path is rebuilt by walking the parent chain. Names are
 //! slices of the tail, and the path index is a hash table of entry numbers.
-//! Snapshots (`index.bin`) hold those arrays plus the key-value metadata, so a
+//! Snapshots (`index.fsid`) hold those arrays plus the key-value metadata, so a
 //! restart reloads the index without rebuilding strings or re-crawling.
 //!
 //! This store is single-writer: all mutating methods take an exclusive lock.

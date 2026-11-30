@@ -30,7 +30,7 @@ mode = "auto"
 # fast and slows every write.
 # Changes apply on restart: missing indexes are built, unlisted ones dropped.
 indexes = ["name", "extension", "mtime", "size", "attrib"]
-# Memory mode: seconds between index.bin saves while files change, so a crash
+# Memory mode: seconds between index.fsid saves while files change, so a crash
 # does not cost a full crawl. 0 saves only on clean shutdown.
 snapshot_interval_secs = 300
 

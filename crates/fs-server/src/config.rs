@@ -210,7 +210,7 @@ pub enum StoreMode {
     /// `parent:`, `depth:`, `dupe:`), about 12x the disk.
     Sqlite,
     /// Packed entries with parent pointers and a shared name buffer, saved
-    /// to `index.bin` on shutdown and periodically; single-writer only.
+    /// to `index.fsid` on shutdown and periodically; single-writer only.
     Memory,
 }
 
@@ -219,7 +219,9 @@ impl StoreMode {
     pub fn resolve(self, data_dir: &Path) -> StoreMode {
         match self {
             StoreMode::Auto
-                if data_dir.join("index.db").exists() && !data_dir.join("index.bin").exists() =>
+                if data_dir.join("index.db").exists()
+                    && !data_dir.join("index.fsid").exists()
+                    && !data_dir.join("index.bin").exists() =>
             {
                 StoreMode::Sqlite
             }
@@ -240,7 +242,7 @@ pub struct StoreConfig {
     /// dropped.
     #[serde(default = "default_sqlite_indexes")]
     pub indexes: Vec<SqliteIndex>,
-    /// Memory mode: seconds between saves of `index.bin` while files are
+    /// Memory mode: seconds between saves of `index.fsid` while files are
     /// changing, so a crash costs at most this much catch-up rather than a
     /// full crawl. 0 saves only on clean shutdown.
     #[serde(default = "default_snapshot_interval")]
@@ -1213,7 +1215,7 @@ log_dir     = "{dir}/logs"
         std::fs::write(d.join("index.db"), b"").unwrap();
         assert_eq!(StoreMode::Auto.resolve(d), StoreMode::Sqlite);
         assert_eq!(StoreMode::Memory.resolve(d), StoreMode::Memory);
-        std::fs::write(d.join("index.bin"), b"").unwrap();
+        std::fs::write(d.join("index.fsid"), b"").unwrap();
         assert_eq!(StoreMode::Auto.resolve(d), StoreMode::Memory);
         assert_eq!(StoreMode::Sqlite.resolve(d), StoreMode::Sqlite);
         let cfg: StoreConfig = toml::from_str("").unwrap();

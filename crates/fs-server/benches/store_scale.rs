@@ -8,7 +8,7 @@
 //!
 //! The tree is `memory_search`'s: nested folders of 40 files with
 //! mixed-case names and ten extensions. Names are shorter than a real
-//! volume's (C:\Windows averaged 80 B/entry in `index.bin` against 56 here).
+//! volume's (C:\Windows averaged 80 B/entry in `index.fsid` against 56 here).
 //!
 //! Build once, then run the binary directly so the OS can report its peak
 //! memory (macOS `/usr/bin/time -l`, Linux `/usr/bin/time -v`):

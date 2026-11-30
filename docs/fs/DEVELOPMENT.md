@@ -77,14 +77,14 @@ and `strip = true`.
 
 Logs are JSON, daily-rolling, under `log_dir`; set `RUST_LOG=debug` (or
 `RUST_LOG=fs_server::indexer=trace`) for more. Stop with Ctrl+C: that is the
-clean shutdown, and the memory store only writes `index.bin` on it (or every
+clean shutdown, and the memory store only writes `index.fsid` on it (or every
 `store.snapshot_interval_secs`).
 
 Useful settings while developing:
 
 | Setting                                             | Effect                                                   |
 | --------------------------------------------------- | -------------------------------------------------------- |
-| `[store] mode = "memory"`                           | in-memory store + `index.bin` snapshot instead of SQLite |
+| `[store] mode = "memory"`                           | in-memory store + `index.fsid` snapshot instead of SQLite |
 | `[archive_index] enabled = false`                   | skip ZIP inner files                                     |
 | `[content.extension_limits]` empty                  | no full-text extraction; crawl measures metadata only    |
 | `[api] grpc_enabled = false`, `ipc_enabled = false` | fewer ports to collide with                              |
@@ -144,7 +144,7 @@ unprivileged user.
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
 | `fs-protocol/src/ipc_protocol.rs`          | bump `PROTOCOL_VERSION`; client and daemon must match                                |
 | Tantivy schema (`tantivy_store.rs`)        | migrate existing indices; never just add a field                                     |
-| `index.bin` layout (`store/memory_store/`) | bump the header version; update [index-bin-format.md](reference/index-bin-format.md) |
+| `index.fsid` layout (`store/memory_store/`) | bump the header version; update [index-fsid-format.md](reference/index-fsid-format.md) |
 | rar2zip job states                         | update `queue::recover_stale`                                                        |
 | rar2zip `shell_quote` / sftpd `exec.rs`    | change both together                                                                 |
 | a new `/fs/*` route that writes            | put it in the `mutating` router; call `ensure_unprotected`                           |
@@ -171,7 +171,7 @@ cargo bench -p fs-server --bench search -- --quick
 | Bench                                         | Measures                                                                             |
 | --------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `search`                                      | SQLite-store query latency                                                           |
-| `memory_search`                               | memory-store queries, REST/IPC overhead, `index.bin` save/load and size (2M entries) |
+| `memory_search`                               | memory-store queries, REST/IPC overhead, `index.fsid` save/load and size (2M entries) |
 | `reconcile`                                   | full re-crawl over 1M existing rows (peak RSS printed on Unix)                       |
 | `archive`, `archive_inflate`, `archive_range` | ZIP streaming, SIMD inflate, `.dzx` range reads                                      |
 | `scheduler_load`                              | archive request scheduler under contention                                           |
@@ -194,7 +194,7 @@ empty.
 ```powershell
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
 # restart catch-up, all while sampling CPU, working set and private bytes;
-# ends with the size of every file in the data dir (index.db, index.bin, tantivy).
+# ends with the size of every file in the data dir (index.db, index.fsid, tantivy).
 .\scripts\bench-windows.ps1 -TargetDir C:\Windows\System32 -Store sqlite
 .\scripts\bench-windows.ps1 -TargetDir C:\Windows\System32 -Store memory
 .\scripts\bench-windows.ps1 -TargetDir C:\ -UseMft -NoContent   # elevated
@@ -224,7 +224,7 @@ Results go to `target\bench-windows\<timestamp>\` (`summary.txt`, `samples.csv`,
 USN-journal catch-up and the file table crawl; otherwise the timestamp scan and
 the walk run. Start it from PowerShell or Windows Terminal, not Git Bash: a
 daemon launched under Git Bash ignores Ctrl+C, so the clean stop turns into a
-kill and the memory store never writes `index.bin`. Latest numbers are in
+kill and the memory store never writes `index.fsid`. Latest numbers are in
 [BENCHMARKS.md](BENCHMARKS.md).
 
 ## 9. Helper scripts
