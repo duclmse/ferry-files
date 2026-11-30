@@ -69,6 +69,7 @@ pub(super) fn api(
     stop: &'static AtomicBool,
     pretend: Option<Arc<Pretend>>,
     ask: Asker,
+    dbs: Arc<db::Ctx>,
 ) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("dir", dir)?;
@@ -78,7 +79,7 @@ pub(super) fn api(
     )?;
     t.set("device", dev.label())?;
     t.set("trial", pretend.is_some())?;
-    t.set("db", db::open_fn(lua, dev.clone(), stop)?)?;
+    t.set("db", db::open_fn(lua, dbs)?)?;
     let d = dev.clone();
     t.set(
         "list",

@@ -13,6 +13,8 @@ pub(super) enum Would {
     Rename(String, String),
     Remove(String, bool),
     Pack(Vec<String>, String),
+    /// An SQL statement on the database at the path.
+    Sql(String, String),
 }
 
 /// A trial's changes, none of them made: what would be at a path (true: a folder), and what
@@ -159,6 +161,7 @@ impl Pretend {
                     device::basename(&to)
                 )
             }
+            Would::Sql(p, sql) => format!("Would change {}: {sql}", self.shown(&p)),
             Would::Pack(from, to) => {
                 for f in &from {
                     self.there(t, f)?.ok_or_else(|| missing(f))?;

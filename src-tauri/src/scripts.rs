@@ -4,7 +4,8 @@
 //!
 //! A script sees only what `ferry` gives it: no `io`, `os` or `require`, so every change it makes
 //! goes through `Device::write`, `Device::remove` and the rest, and is checked and backed up like
-//! any other. It runs on a thread of its own, and Stop ends it at its next few instructions.
+//! any other. A database it opens to change goes through the Databases view's session, backed up
+//! first (`scripts/db.rs`). It runs on a thread of its own, and Stop ends it at its next few instructions.
 
 use super::*;
 use mlua::{HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Table, Value, VmState};
@@ -468,7 +469,25 @@ fn lua_run(
                 changed: changed.clone(),
             })
         });
-        let ferry = api(&lua, dev, dir, items, changed, stop, pretend, ask)?;
+        let dbs = Arc::new(db::Ctx {
+            dev: dev.clone(),
+            stop,
+            changed: changed.clone(),
+            pretend: pretend.clone(),
+            ask: ask.clone(),
+            opened: db::Opened::default(),
+        });
+        let ferry = api(
+            &lua,
+            dev,
+            dir,
+            items,
+            changed,
+            stop,
+            pretend,
+            ask,
+            dbs.clone(),
+        )?;
         let g = lua.globals();
         g.set("ferry", ferry)?;
         let out = output.clone();
@@ -480,7 +499,17 @@ fn lua_run(
             })?,
         )?;
         // "@": named as a file, so errors say "name.lua:3:".
-        lua.load(code).set_name(format!("@{name}.lua")).exec()
+        let ran = lua.load(code).set_name(format!("@{name}.lua")).exec();
+        // Databases changed on a phone or server go back, whether or not the script finished:
+        // what it changed is changed, as on the computer.
+        match (ran, db::finish(&dbs)) {
+            (ran, Ok(())) => ran,
+            (Ok(()), Err(e)) => Err(mlua::Error::runtime(e)),
+            (Err(ran), Err(e)) => {
+                output.push(e);
+                Err(ran)
+            }
+        }
     }
 }
 

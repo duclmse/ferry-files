@@ -5,7 +5,7 @@
 //! file copied from a phone or server is always read-only.
 
 pub(crate) mod ext;
-mod guard;
+pub(crate) mod guard;
 mod postgres;
 mod sqlite;
 #[cfg(test)]
@@ -166,11 +166,14 @@ impl Sessions {
 /// An SQLite file on the computer, opened read-only, for a script (`ferry.db`): not one of the
 /// view's sessions, and never allowed changes.
 pub(crate) fn open_read_only(file: &Path) -> Result<Box<dyn Session>> {
+    open_file(file, Opts::default())
+}
+
+/// An SQLite file on the computer, for a script, opened as `opts` say (`ferry.db` with
+/// `{write = true}` allows changes, with a backup before the first).
+pub(crate) fn open_file(file: &Path, opts: Opts) -> Result<Box<dyn Session>> {
     let path = crate::platform::app_path(file);
-    sqlite::Sqlite.connect(
-        &HashMap::from([("path".to_string(), path)]),
-        Opts::default(),
-    )
+    sqlite::Sqlite.connect(&HashMap::from([("path".to_string(), path)]), opts)
 }
 
 /// The SFTP connection a server is reached through, as `sftp_connect` takes it.

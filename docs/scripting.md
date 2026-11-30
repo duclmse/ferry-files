@@ -213,14 +213,28 @@ An error says which line: `YAML line 4: the key "port" is there twice`.
 ### Databases
 
 `ferry.db(path)` opens an SQLite database file to read, as the Databases view
-does. A file on a phone or server is copied to the computer first, and the copy
-is read. A script can't change a database: anything but reading is refused.
+does. `ferry.db(path, {write = true})` opens it to change as well.
 
-| Function           | What it does                                                                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ferry.db(path)`   | Opens the database file at `path`.                                                                                                                 |
-| `db:query(sql)`    | Runs `sql` and gives every row, as a list of tables by column name. Numbers are numbers, text and blobs are strings (whole), and NULL is `ferry.null`. |
-| `db:tables()`      | The tables and views, each `{schema, name, kind}`, with `kind` "table" or "view".                                                                  |
+- **On the computer**, the database is changed where it is. It's backed up just
+  before the script first changes it, and the backup is in **Backups**.
+- **On a phone or server**, the file is copied to the computer and the copy is
+  changed. When the script ends (or calls `db:close()`), the copy goes back in
+  place of the file there, which is backed up first. If the file there changed
+  while the script ran, the copy doesn't go back and the script says so.
+- A statement that destroys data (`DELETE` or `UPDATE` without `WHERE`,
+  `DROP TABLE` and the like) first asks you, saying what it destroys. If you say
+  no, the statement isn't run and the script gets an error.
+- In a trial, nothing is changed: `db:exec` says what it would run, and gives 0.
+
+| Function                          | What it does                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ferry.db(path)`                  | Opens the database file at `path` to read.                                                                                                         |
+| `ferry.db(path, {write = true})`  | Opens it to read and change.                                                                                                                       |
+| `db:query(sql)`                   | Runs `sql` and gives every row, as a list of tables by column name. Numbers are numbers, text and blobs are strings (whole), and NULL is `ferry.null`. |
+| `db:exec(sql)`                    | Runs one statement that changes the database, and gives how many rows it changed.                                                                  |
+| `db:quote(value)`                 | `value` written as SQL: `'text'` (with `'` doubled), a number, `NULL` for nil or `ferry.null`, `X'…'` for bytes that aren't text.                     |
+| `db:tables()`                     | The tables and views, each `{schema, name, kind}`, with `kind` "table" or "view".                                                                  |
+| `db:close()`                      | Closes the database; a copy from a phone or server goes back now.                                                                                  |
 
 ```lua
 local db = ferry.db(ferry.items[1])
@@ -229,6 +243,17 @@ for _, r in ipairs(db:query("SELECT name, size FROM files ORDER BY size DESC LIM
   print(r.name, r.size)
 end
 ```
+
+```lua
+-- Marks the notes called "Shopping" as read.
+local db = ferry.db(ferry.items[1], {write = true})
+local n = db:exec("UPDATE notes SET read = 1 WHERE title = " .. db:quote("Shopping"))
+print(n .. " notes marked")
+```
+
+Put values into SQL with `db:quote`, never as they are, so a `'` in them can't
+end the text early. `BEGIN` and `COMMIT` work as in SQL, each with `db:exec`,
+for changes that go together.
 
 Rows come all at once, so a query for millions of them can use up the script's
 memory: ask for what you need, with `WHERE` and `LIMIT`. **Stop** ends a query

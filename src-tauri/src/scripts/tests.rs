@@ -907,3 +907,218 @@ fn stop_ends_a_query_that_is_running() {
     assert!(r.error.is_some());
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
+
+/// The computer's files as a phone would be: changed only through `Device::write`, so a database
+/// is a copy that goes back.
+struct Phone;
+
+impl crate::device::Transport for Phone {
+    fn kind(&self) -> &'static str {
+        "test-phone"
+    }
+    fn label(&self) -> String {
+        "Test phone".into()
+    }
+    fn default_dir(&self) -> String {
+        "/".into()
+    }
+    fn quick_dirs(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn listdir(&self, path: &str) -> crate::device::Result<Vec<Entry>> {
+        crate::local::Local.listdir(path)
+    }
+    fn stat(&self, path: &str) -> crate::device::Result<Option<Entry>> {
+        crate::local::Local.stat(path)
+    }
+    fn read(&self, path: &str) -> crate::device::Result<(Vec<u8>, String)> {
+        crate::local::Local.read(path)
+    }
+    fn read_range(&self, path: &str, start: u64, len: u64) -> crate::device::Result<Vec<u8>> {
+        crate::local::Local.read_range(path, start, len)
+    }
+    fn version(&self, path: &str) -> crate::device::Result<Option<String>> {
+        crate::local::Local.version(path)
+    }
+    fn replace(&self, path: &str, data: &[u8], exists: bool) -> crate::device::Result<String> {
+        crate::local::Local.replace(path, data, exists)
+    }
+    fn delete(&self, path: &str, is_dir: bool) -> crate::device::Result<()> {
+        crate::local::Local.delete(path, is_dir)
+    }
+    fn make_dir(&self, path: &str) -> crate::device::Result<()> {
+        crate::local::Local.make_dir(path)
+    }
+    fn rename(&self, path: &str, new_name: &str) -> crate::device::Result<()> {
+        crate::local::Local.rename(path, new_name)
+    }
+}
+
+/// The sample database copied to `dir` under a name of its own, so its backups can be found
+/// and taken away afterwards.
+fn scratch_db(dir: &str, name: &str) -> (String, std::path::PathBuf) {
+    let t = crate::db::testdb::sample();
+    let path = device::join(dir, &format!("{name}-{}.db", std::process::id()));
+    let native = crate::platform::native(&path);
+    std::fs::copy(&t.path, &native).unwrap();
+    (path, native)
+}
+
+/// Removes the backups made of `path` (by its name), and says how many there were.
+fn drop_backups(path: &str) -> usize {
+    let name = device::basename(path).to_string();
+    let Ok(all) = std::fs::read_dir(crate::device::backup_dir()) else {
+        return 0;
+    };
+    let mine: Vec<_> = all
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(&name))
+        .collect();
+    for e in &mine {
+        let _ = std::fs::remove_file(e.path());
+    }
+    mine.len()
+}
+
+fn count(file: &std::path::Path, sql: &str) -> i64 {
+    rusqlite::Connection::open(file)
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn scripts_change_a_database_on_the_computer_with_a_backup() {
+    let (_s, dir) = scratch("db-write");
+    let (path, native) = scratch_db(&dir, "ferry-script-db");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local ro = ferry.db(ferry.items[1])
+        print(pcall(ro.exec, ro, "UPDATE notes SET score = 0"))
+        local db = ferry.db(ferry.items[1], {write = true})
+        print(db:exec("UPDATE notes SET score = 1 WHERE id <= 10"))
+        print(db:exec("INSERT INTO notes (id, title) VALUES (5000, " .. db:quote("it's") .. ")"))
+        print(db:query("SELECT title FROM notes WHERE id = 5000")[1].title)
+        print(db:quote(nil), db:quote(ferry.null), db:quote(2.5), db:quote("\255"))
+        print(pcall(db.exec, db, "DELETE FROM notes"))
+        print(db:exec("DELETE FROM tags"))
+    "#;
+    let asked = Arc::new(Mutex::new(vec![]));
+    let r = super::run(
+        dev,
+        &dir,
+        std::slice::from_ref(&path),
+        "t",
+        code,
+        &NEVER,
+        false,
+        &|_| {},
+        answering(&[None, Some("")], asked.clone()),
+    );
+    let backups = drop_backups(&path);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    let out: Vec<&str> = r.output.iter().map(String::as_str).collect();
+    assert!(
+        out[0].starts_with("false\tOpen the database with"),
+        "{out:?}"
+    );
+    assert_eq!(&out[1..4], ["10", "1", "it's"], "{out:?}");
+    assert_eq!(out[4], "NULL\tNULL\t2.5\tX'FF'");
+    assert!(
+        out[5].starts_with("false\tNot run, as you said:"),
+        "{out:?}"
+    );
+    assert_eq!(out[6], crate::db::testdb::TAGS.to_string());
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].contains("backed up first"), "{asked:?}");
+    assert_eq!(r.changed, 1);
+    assert_eq!(backups, 1, "one backup, before the first change");
+    assert_eq!(
+        count(&native, "SELECT count(*) FROM notes WHERE score = 1"),
+        10
+    );
+    assert_eq!(count(&native, "SELECT count(*) FROM tags"), 0);
+    assert_eq!(
+        count(&native, "SELECT count(*) FROM notes"),
+        crate::db::testdb::NOTES + 1
+    );
+}
+
+#[test]
+fn a_trial_says_what_it_would_run_and_changes_no_database() {
+    let (_s, dir) = scratch("db-trial");
+    let (path, native) = scratch_db(&dir, "ferry-script-db-trial");
+    let before = std::fs::read(&native).unwrap();
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local db = ferry.db(ferry.items[1], {write = true})
+        print(db:exec("DELETE   FROM notes\n WHERE id > 3"))
+        print(#db:query("SELECT * FROM notes"))
+    "#;
+    let r = super::run(
+        dev,
+        &dir,
+        std::slice::from_ref(&path),
+        "t",
+        code,
+        &NEVER,
+        true,
+        &|_| {},
+        quiet(),
+    );
+    assert_eq!(drop_backups(&path), 0);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    let name = device::basename(&path);
+    assert_eq!(
+        r.output,
+        [
+            format!("Would change {name}: DELETE FROM notes WHERE id > 3"),
+            "0".into(),
+            crate::db::testdb::NOTES.to_string()
+        ]
+    );
+    assert_eq!(std::fs::read(&native).unwrap(), before);
+}
+
+#[test]
+fn a_database_on_a_phone_is_changed_as_a_copy_that_goes_back() {
+    let (_s, dir) = scratch("db-phone");
+    let (path, native) = scratch_db(&dir, "ferry-script-db-phone");
+    let dev = Arc::new(Device::new(Box::new(Phone)));
+    let code = r#"
+        local db = ferry.db(ferry.items[1], {write = true})
+        db:exec("UPDATE notes SET title = 'changed' WHERE id = 1")
+        print(db:query("SELECT title FROM notes WHERE id = 1")[1].title)
+    "#;
+    let r = run(
+        dev.clone(),
+        &dir,
+        std::slice::from_ref(&path),
+        "t",
+        code,
+        &NEVER,
+    );
+    let backups = drop_backups(&path);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(r.output, ["changed"]);
+    let title: String = rusqlite::Connection::open(&native)
+        .unwrap()
+        .query_row("SELECT title FROM notes WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(title, "changed");
+    assert_eq!(r.changed, 1);
+    assert_eq!(backups, 1, "the file there is backed up as it's replaced");
+
+    // Changed there while the script ran: the copy doesn't go back, and the script says so.
+    let code = r#"
+        local db = ferry.db(ferry.items[1], {write = true})
+        db:exec("UPDATE notes SET title = 'mine' WHERE id = 1")
+        ferry.write(ferry.items[1], "not a database any more")
+    "#;
+    let r = run(dev, &dir, std::slice::from_ref(&path), "t", code, &NEVER);
+    drop_backups(&path);
+    let e = r.error.unwrap_or_default();
+    assert!(e.contains("weren't written back"), "{e}");
+    assert_eq!(std::fs::read(&native).unwrap(), b"not a database any more");
+}
