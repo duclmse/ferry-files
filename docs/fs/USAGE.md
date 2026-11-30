@@ -99,7 +99,7 @@ platform.
 | `[archive_index]` | indexing the files inside ZIPs |
 | `[api]` | REST, gRPC and IPC switches, ports, binds, CORS, token, IPC path |
 | `[search]` | default and maximum limits, fuzzy settings, candidate caps |
-| `[indexer]` | crawl and content threads, commit interval, event batch, NTFS file table |
+| `[indexer]` | crawl and content threads, commit interval, event batch, NTFS file table, disks crawled at once |
 | `[watcher]` | live change backend, debounce, buffer |
 | `[file_lists]` | Everything `.efu` lists to search |
 | `[archive_service]` | the `/archive` routes, `.zidx` / `.dzx` sidecars, scheduler |
@@ -598,7 +598,11 @@ journal. Whenever a backend loses changes, a timestamp scan finds them.
 
 **Large drives.** On Windows, `indexer.use_mft = "auto"` crawls a whole-drive
 root from the NTFS file table, given administrator rights: 33 s against
-650 s for all of `C:\` (1.43M entries).
+650 s for all of `C:\` (1.43M entries). With roots on several physical disks,
+`indexer.disks_at_once = true` (the default) crawls each disk on its own
+thread, one disk's roots in turn, so a crawl takes about as long as its
+slowest disk rather than all of them together. Which disk a root is on is
+known only on Windows; elsewhere every root is crawled in turn.
 
 `fs reindex` crawls every watch path again.
 

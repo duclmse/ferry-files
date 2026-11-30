@@ -89,6 +89,7 @@ Useful settings while developing:
 | `[content.extension_limits]` empty                  | no full-text extraction; crawl measures metadata only    |
 | `[api] grpc_enabled = false`, `ipc_enabled = false` | fewer ports to collide with                              |
 | `[indexer] use_mft = false`                         | Windows: force the directory walk (default `"auto"`)     |
+| `[indexer] disks_at_once = false`                   | Windows: crawl every root in turn, not each disk at once |
 | `[watcher] backend = "native"`                      | Windows: own ReadDirectoryChangesW watcher (`"usn"`: journal, elevated) |
 
 To try an extension, build it, copy the executable and its `extension.toml` into
@@ -198,6 +199,18 @@ empty.
 .\scripts\bench-windows.ps1 -TargetDir C:\Windows\System32 -Store memory
 .\scripts\bench-windows.ps1 -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
+
+Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`) per store, sampling CPU,
+working set and private bytes, then the idle memory and the index on disk after a clean stop.
+Names only unless `-Content`, as Ferry sets fsd up. Elevated, NTFS drives are read from their
+file table (`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
+
+```powershell
+.\scripts\fs\bench-drives.ps1                                # every fixed drive, memory store
+.\scripts\fs\bench-drives.ps1 -Store memory,sqlite -Roots C:\,D:\
+```
+
+Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`, `roots.csv`).
 
 Live changes, per watcher backend (each gets a fresh daemon on a temp folder;
 `usn` needs an elevated prompt, `--es` also polls a running Everything):

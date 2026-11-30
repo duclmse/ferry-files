@@ -159,6 +159,10 @@ crawl_threads = 4
 # Unlike the walk, it does not honour .ignore files.
 use_mft = "auto"
 
+# Crawl roots on different physical disks at the same time, one disk's roots
+# in turn (two crawls on one spinning disk lose more to seeking than they gain).
+disks_at_once = true
+
 # Number of threads for parallel content extraction during crawl.
 content_threads = 4
 

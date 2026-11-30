@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod content;
 pub mod crawler;
+pub mod disks;
 pub mod exclusions;
 pub mod file_lists;
 pub mod mft;

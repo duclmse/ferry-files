@@ -1079,6 +1079,38 @@ fn a_reserved_store_takes_a_crawl_without_growing() {
     assert_eq!(sizes(&store), before);
 }
 
+#[test]
+fn two_crawls_reserving_at_once_both_fit() {
+    // As when two disks are crawled at the same time: the second reserves
+    // while the first has filled only part of its room.
+    let store = make_store();
+    let disk =
+        |root: &str| -> Vec<String> { (0..5_000).map(|i| format!("/{root}/file{i}.rs")).collect() };
+    let (a, b) = (disk("a"), disk("b"));
+    let tails = |v: &[String]| {
+        v.iter()
+            .map(|p| p.len() - p.rfind('/').unwrap())
+            .sum::<usize>()
+    };
+    let sizes = |s: &MemoryStore| s.read_state().capacities();
+    store.reserve(a.len() + 1, tails(&a) + 3);
+    store.upsert_file(&sample("/a"));
+    for p in &a[..1_000] {
+        store.upsert_file(&sample(p));
+    }
+    store.reserve(b.len() + 1, tails(&b) + 3);
+    let before = sizes(&store);
+    store.upsert_file(&sample("/b"));
+    for (x, y) in a[1_000..].iter().zip(&b) {
+        store.upsert_file(&sample(x));
+        store.upsert_file(&sample(y));
+    }
+    for p in &b[4_000..] {
+        store.upsert_file(&sample(p));
+    }
+    assert_eq!(sizes(&store), before);
+}
+
 // ---------------------------------------------------------------------------
 // Name filters
 // ---------------------------------------------------------------------------

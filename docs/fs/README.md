@@ -19,6 +19,7 @@ an unprivileged user.
 | Archive service (`.zidx`, `.dzx`, scheduler, SIMD inflate) | Done; formats in [archive-formats.md](reference/archive-formats.md) |
 | Restart catch-up | FSEvents (macOS), USN journal (Windows), timestamp scan (Linux, Windows fallback) |
 | NTFS file table crawl (`indexer.use_mft`) | `auto` (default) uses it for whole-drive roots, the walk elsewhere; slower than the walk for a small root |
+| Crawling disks at once (`indexer.disks_at_once`) | Windows: roots on different physical disks crawl at the same time, one disk's roots in turn; elsewhere every root in turn |
 | Services | Windows Service, systemd unit, launchd job (`install-service`, `--user` or `--system`); runs the extensions. User units and LaunchAgents are not tested in CI |
 | `rar2zip` extension | Host keys checked (`strict` by default); moved-in and pre-existing archives picked up |
 | `sftpd` extension | Public-key SFTP server confined to one folder |

@@ -365,12 +365,20 @@ impl IndexState {
     /// allocation per buffer: growing in steps while a crawl adds a whole
     /// volume briefly held each buffer's old and new copy, about 100 MB above
     /// the end state at 1.4M entries.
+    ///
+    /// On top of room already reserved and not yet used: crawls of roots on
+    /// different disks run at once, and each reserves for its own volume
+    /// while another is still filling its room.
     pub(super) fn reserve(&mut self, entries: usize, tail_bytes: usize) {
-        self.entries.reserve_exact(entries);
-        self.tails.reserve_exact(tail_bytes);
+        let spare = |cap: usize, len: usize| cap.saturating_sub(len);
+        let more = spare(self.entries.capacity(), self.entries.len()) + entries;
+        self.entries.reserve_exact(more);
+        let more_tails = spare(self.tails.capacity(), self.tails.len()) + tail_bytes;
+        self.tails.reserve_exact(more_tails);
+        let more_index = spare(self.index.capacity(), self.index.len()) + entries;
         let (list, tails, hasher) = (&self.entries, &self.tails, &self.hasher);
         self.index
-            .reserve(entries, |&j| hash_entry(list, tails, hasher, j));
+            .reserve(more_index, |&j| hash_entry(list, tails, hasher, j));
     }
 
     #[cfg(test)]

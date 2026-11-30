@@ -160,6 +160,9 @@ event_batch_size = 100
 # false, or "auto": for roots that are a whole drive, and for drives whose
 # table was already read. Needs administrator rights; falls back to the walk.
 use_mft = "auto"
+# Crawl roots on different physical disks at the same time (one disk's roots
+# in turn). Windows only: elsewhere roots are crawled in turn.
+disks_at_once = true
 
 # ── Live changes ──────────────────────────────────────────────────────────────
 

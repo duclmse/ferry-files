@@ -338,220 +338,251 @@ pub async fn crawl_roots(
     let use_mft = cfg.indexer.use_mft;
     let crawl_threads = cfg.indexer.crawl_threads;
     let content_threads = cfg.indexer.content_threads;
+    let disks_at_once = cfg.indexer.disks_at_once;
 
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut mft_cache = MftCache::default();
-        for (i, watch_path) in watch_paths.iter().enumerate() {
-            if shutdown_w.is_cancelled() {
-                break;
-            }
+        let groups = if disks_at_once {
+            super::disks::by_disk(&watch_paths)
+        } else {
+            vec![(0..watch_paths.len()).collect()]
+        };
+        let crawl_group = |group: &[usize]| -> Result<()> {
+            let mut mft_cache = MftCache::default();
+            for (at, &i) in group.iter().enumerate() {
+                let watch_path = &watch_paths[i];
+                if shutdown_w.is_cancelled() {
+                    break;
+                }
 
-            let watch_root = watch_path.to_string_lossy().into_owned();
-            // Walked, a missing root would read as empty and its sweep would
-            // remove every entry it had.
-            if !watch_path.is_dir() {
-                tracing::warn!("{watch_root} is offline; not crawled, its entries stay");
-                metrics_w.set_root(&watch_root, RootState::Offline, None);
-                continue;
-            }
-            let root_count = metrics_w.set_root(&watch_root, RootState::Crawling, None);
+                let watch_root = watch_path.to_string_lossy().into_owned();
+                // Walked, a missing root would read as empty and its sweep would
+                // remove every entry it had.
+                if !watch_path.is_dir() {
+                    tracing::warn!("{watch_root} is offline; not crawled, its entries stay");
+                    metrics_w.set_root(&watch_root, RootState::Offline, None);
+                    continue;
+                }
+                let root_count = metrics_w.set_root(&watch_root, RootState::Crawling, None);
 
-            let walker = super::walk_builder(watch_path)
-                .threads(crawl_threads)
-                .build_parallel();
-            let side_work = Arc::new(SideWork::new(
-                &cfg_w,
-                watch_path,
-                &stores,
-                Some((watch_root.clone(), generation)),
-            ));
-            if side_work.cnt_cfg.extension_limits.is_empty()
-                && !cfg_w.content.extension_limits.is_empty()
-            {
-                tracing::info!(
-                    "no content indexed under {}: network mount",
-                    watch_path.display()
-                );
-            }
-            let excl = Arc::clone(&excl_w);
-            let root_str = watch_root.clone();
+                let walker = super::walk_builder(watch_path)
+                    .threads(crawl_threads)
+                    .build_parallel();
+                let side_work = Arc::new(SideWork::new(
+                    &cfg_w,
+                    watch_path,
+                    &stores,
+                    Some((watch_root.clone(), generation)),
+                ));
+                if side_work.cnt_cfg.extension_limits.is_empty()
+                    && !cfg_w.content.extension_limits.is_empty()
+                {
+                    tracing::info!(
+                        "no content indexed under {}: network mount",
+                        watch_path.display()
+                    );
+                }
+                let excl = Arc::clone(&excl_w);
+                let root_str = watch_root.clone();
 
-            // Dedicated writer thread batches upserts in groups of 500
-            // inside a single BEGIN/COMMIT, reducing write transactions to ⌈N/500⌉.
-            // Metrics are incremented here (not in the walker) so that
-            // `total_files` reflects rows actually committed to SQLite - tests
-            // and the REST /stats endpoint use it as a crawl-completion signal.
-            // Benchmarked (scripts/fs/bench.sh) against a 615k-file / 88k-dir tree:
-            // 500 -> ~40s, 4000 -> ~21s, 10000 -> ~18s, 25000+ -> ~16s (plateau,
-            // walker/stat-syscall-bound). 10000 captures most of the win while
-            // keeping the per-crash replay window (unwritten buffered rows) small.
-            const BATCH_SIZE: usize = 10000;
-            // Room for several batches: with a channel smaller than one batch
-            // the walkers stalled for every commit and the writer then waited
-            // for them to refill it (crawl 52-57 s -> 42-45 s on 2.4M files).
-            let (tx, rx) = mpsc::sync_channel::<(FileRecord, String)>(4 * BATCH_SIZE);
-            let writer_thread = {
-                let sqlite_b = Arc::clone(&sqlite_w);
-                let metrics_b = Arc::clone(&metrics_w);
-                let gen = generation;
-                std::thread::spawn(move || {
-                    let mut buf: Vec<(FileRecord, String)> = Vec::with_capacity(BATCH_SIZE);
-                    let mut entries: u64 = 0;
-                    // One add per counter per batch, not per row.
-                    let write = |buf: &mut Vec<(FileRecord, String)>| {
-                        if let Err(e) = sqlite_b.batch_upsert_crawl(buf, gen) {
-                            tracing::warn!("batch_upsert_crawl error: {e}");
-                        } else {
-                            let dirs = buf.iter().filter(|(r, _)| r.is_dir).count() as u64;
-                            let all = buf.len() as u64;
-                            metrics_b.total_dirs.fetch_add(dirs, Ordering::Relaxed);
-                            metrics_b
-                                .total_files
-                                .fetch_add(all - dirs, Ordering::Relaxed);
-                            root_count.fetch_add(all, Ordering::Relaxed);
+                // Dedicated writer thread batches upserts in groups of 500
+                // inside a single BEGIN/COMMIT, reducing write transactions to ⌈N/500⌉.
+                // Metrics are incremented here (not in the walker) so that
+                // `total_files` reflects rows actually committed to SQLite - tests
+                // and the REST /stats endpoint use it as a crawl-completion signal.
+                // Benchmarked (scripts/fs/bench.sh) against a 615k-file / 88k-dir tree:
+                // 500 -> ~40s, 4000 -> ~21s, 10000 -> ~18s, 25000+ -> ~16s (plateau,
+                // walker/stat-syscall-bound). 10000 captures most of the win while
+                // keeping the per-crash replay window (unwritten buffered rows) small.
+                const BATCH_SIZE: usize = 10000;
+                // Room for several batches: with a channel smaller than one batch
+                // the walkers stalled for every commit and the writer then waited
+                // for them to refill it (crawl 52-57 s -> 42-45 s on 2.4M files).
+                let (tx, rx) = mpsc::sync_channel::<(FileRecord, String)>(4 * BATCH_SIZE);
+                let writer_thread = {
+                    let sqlite_b = Arc::clone(&sqlite_w);
+                    let metrics_b = Arc::clone(&metrics_w);
+                    let gen = generation;
+                    std::thread::spawn(move || {
+                        let mut buf: Vec<(FileRecord, String)> = Vec::with_capacity(BATCH_SIZE);
+                        let mut entries: u64 = 0;
+                        // One add per counter per batch, not per row.
+                        let write = |buf: &mut Vec<(FileRecord, String)>| {
+                            if let Err(e) = sqlite_b.batch_upsert_crawl(buf, gen) {
+                                tracing::warn!("batch_upsert_crawl error: {e}");
+                            } else {
+                                let dirs = buf.iter().filter(|(r, _)| r.is_dir).count() as u64;
+                                let all = buf.len() as u64;
+                                metrics_b.total_dirs.fetch_add(dirs, Ordering::Relaxed);
+                                metrics_b
+                                    .total_files
+                                    .fetch_add(all - dirs, Ordering::Relaxed);
+                                root_count.fetch_add(all, Ordering::Relaxed);
+                            }
+                            buf.clear();
+                        };
+                        for item in rx {
+                            entries += 1;
+                            buf.push(item);
+                            if buf.len() >= BATCH_SIZE {
+                                write(&mut buf);
+                            }
                         }
-                        buf.clear();
-                    };
-                    for item in rx {
-                        entries += 1;
-                        buf.push(item);
-                        if buf.len() >= BATCH_SIZE {
+                        if !buf.is_empty() {
                             write(&mut buf);
                         }
-                    }
-                    if !buf.is_empty() {
-                        write(&mut buf);
-                    }
-                    entries
-                })
-            };
-
-            let (side_tx, side_rx) = mpsc::sync_channel::<FileRecord>(SIDE_QUEUE);
-            let side_workers =
-                spawn_side_workers(content_threads, &side_work, side_rx, &shutdown_w);
-
-            let previous = last_entries(&sqlite_w, &watch_root);
-            let try_mft = match use_mft {
-                MftMode::On => true,
-                MftMode::Off => false,
-                MftMode::Auto => {
-                    super::mft::is_volume_root(watch_path)
-                        || mft_cache.has_drive_of(watch_path)
-                        || previous >= MFT_AUTO_MIN_ENTRIES
-                }
-            };
-            let from_mft = try_mft
-                && crawl_from_mft(
-                    watch_path,
-                    &mut mft_cache,
-                    &sqlite_w,
-                    &excl,
-                    &tx,
-                    &root_str,
-                    &side_work,
-                    &side_tx,
-                );
-            if try_mft {
-                mft_cache.release_unless_needed(watch_path, &watch_paths[i + 1..]);
-            }
-            let kept: Arc<Vec<PathBuf>> = Arc::new(
-                keep.iter()
-                    .filter(|k| k.starts_with(watch_path))
-                    .cloned()
-                    .collect(),
-            );
-            if !from_mft {
-                walker.run(|| {
-                    let tx_w = tx.clone();
-                    let side_tx = side_tx.clone();
-                    let excl = Arc::clone(&excl);
-                    let side_work = Arc::clone(&side_work);
-                    let root_str = root_str.clone();
-                    let kept = Arc::clone(&kept);
-                    let stop = shutdown_w.clone();
-
-                    Box::new(move |result| {
-                        if stop.is_cancelled() {
-                            return ignore::WalkState::Quit;
-                        }
-                        let entry = match result {
-                            Ok(e) => e,
-                            Err(e) => {
-                                tracing::warn!("walk error: {e}");
-                                return ignore::WalkState::Continue;
-                            }
-                        };
-
-                        let path = entry.path();
-                        let Ok(meta) = entry.metadata() else {
-                            return ignore::WalkState::Continue;
-                        };
-
-                        let is_hidden = is_hidden_name(path);
-                        if excl.should_exclude(path, is_hidden) {
-                            return if meta.is_dir() {
-                                ignore::WalkState::Skip
-                            } else {
-                                ignore::WalkState::Continue
-                            };
-                        }
-
-                        let record = build_file_record(path, &meta, is_hidden, unix_now());
-                        let side = side_work
-                            .wanted(path, meta.is_dir())
-                            .then(|| record.clone());
-                        let _ = tx_w.send((record, root_str.clone()));
-                        if let Some(side) = side {
-                            let _ = side_tx.send(side);
-                        }
-                        if meta.is_dir() && kept.iter().any(|k| k == path) {
-                            return ignore::WalkState::Skip;
-                        }
-                        ignore::WalkState::Continue
+                        entries
                     })
-                });
-            }
+                };
 
-            // Archive entries carry this generation too, so the workers finish
-            // before the stale rows go.
-            drop(side_tx);
-            for worker in side_workers {
-                let _ = worker.join();
-            }
+                let (side_tx, side_rx) = mpsc::sync_channel::<FileRecord>(SIDE_QUEUE);
+                let side_workers =
+                    spawn_side_workers(content_threads, &side_work, side_rx, &shutdown_w);
 
-            // Closing tx signals the writer thread that no more records are coming.
-            // Join before removing stale rows so all crawl_generation marks are committed.
-            drop(tx);
-            let mut entries = writer_thread.join().ok();
-            // A walk cut short saw only part of the root: sweeping after it
-            // would remove the rest. The next crawl finishes the job.
-            if shutdown_w.is_cancelled() {
-                tracing::info!("{watch_root}: crawl stopped for shutdown; its entries stay");
-                break;
-            }
-            for k in kept.iter() {
-                match sqlite_w.retag_under(&k.to_string_lossy(), &watch_root, generation) {
-                    Ok(n) => {
-                        tracing::info!("{}: {n} entries kept, not walked", k.display());
-                        entries = entries.map(|e| e + n as u64);
+                let previous = last_entries(&sqlite_w, &watch_root);
+                let try_mft = match use_mft {
+                    MftMode::On => true,
+                    MftMode::Off => false,
+                    MftMode::Auto => {
+                        super::mft::is_volume_root(watch_path)
+                            || mft_cache.has_drive_of(watch_path)
+                            || previous >= MFT_AUTO_MIN_ENTRIES
                     }
-                    Err(e) => tracing::warn!("keeping {}: {e}", k.display()),
+                };
+                let from_mft = try_mft
+                    && crawl_from_mft(
+                        watch_path,
+                        &mut mft_cache,
+                        &sqlite_w,
+                        &excl,
+                        &tx,
+                        &root_str,
+                        &side_work,
+                        &side_tx,
+                    );
+                if try_mft {
+                    let later: Vec<PathBuf> = group[at + 1..]
+                        .iter()
+                        .map(|&j| watch_paths[j].clone())
+                        .collect();
+                    mft_cache.release_unless_needed(watch_path, &later);
+                }
+                let kept: Arc<Vec<PathBuf>> = Arc::new(
+                    keep.iter()
+                        .filter(|k| k.starts_with(watch_path))
+                        .cloned()
+                        .collect(),
+                );
+                if !from_mft {
+                    walker.run(|| {
+                        let tx_w = tx.clone();
+                        let side_tx = side_tx.clone();
+                        let excl = Arc::clone(&excl);
+                        let side_work = Arc::clone(&side_work);
+                        let root_str = root_str.clone();
+                        let kept = Arc::clone(&kept);
+                        let stop = shutdown_w.clone();
+
+                        Box::new(move |result| {
+                            if stop.is_cancelled() {
+                                return ignore::WalkState::Quit;
+                            }
+                            let entry = match result {
+                                Ok(e) => e,
+                                Err(e) => {
+                                    tracing::warn!("walk error: {e}");
+                                    return ignore::WalkState::Continue;
+                                }
+                            };
+
+                            let path = entry.path();
+                            let Ok(meta) = entry.metadata() else {
+                                return ignore::WalkState::Continue;
+                            };
+
+                            let is_hidden = is_hidden_name(path);
+                            if excl.should_exclude(path, is_hidden) {
+                                return if meta.is_dir() {
+                                    ignore::WalkState::Skip
+                                } else {
+                                    ignore::WalkState::Continue
+                                };
+                            }
+
+                            let record = build_file_record(path, &meta, is_hidden, unix_now());
+                            let side = side_work
+                                .wanted(path, meta.is_dir())
+                                .then(|| record.clone());
+                            let _ = tx_w.send((record, root_str.clone()));
+                            if let Some(side) = side {
+                                let _ = side_tx.send(side);
+                            }
+                            if meta.is_dir() && kept.iter().any(|k| k == path) {
+                                return ignore::WalkState::Skip;
+                            }
+                            ignore::WalkState::Continue
+                        })
+                    });
+                }
+
+                // Archive entries carry this generation too, so the workers finish
+                // before the stale rows go.
+                drop(side_tx);
+                for worker in side_workers {
+                    let _ = worker.join();
+                }
+
+                // Closing tx signals the writer thread that no more records are coming.
+                // Join before removing stale rows so all crawl_generation marks are committed.
+                drop(tx);
+                let mut entries = writer_thread.join().ok();
+                // A walk cut short saw only part of the root: sweeping after it
+                // would remove the rest. The next crawl finishes the job.
+                if shutdown_w.is_cancelled() {
+                    tracing::info!("{watch_root}: crawl stopped for shutdown; its entries stay");
+                    break;
+                }
+                for k in kept.iter() {
+                    match sqlite_w.retag_under(&k.to_string_lossy(), &watch_root, generation) {
+                        Ok(n) => {
+                            tracing::info!("{}: {n} entries kept, not walked", k.display());
+                            entries = entries.map(|e| e + n as u64);
+                        }
+                        Err(e) => tracing::warn!("keeping {}: {e}", k.display()),
+                    }
+                }
+                if let Some(entries) = entries {
+                    let _ = sqlite_w.set_meta(&entries_key(&watch_root), &entries.to_string());
+                }
+
+                // Remove stale rows for this watch root in SQL - no Rust Vec of paths.
+                let removed = sqlite_w.remove_stale_for_root(&watch_root, generation)?;
+                if removed > 0 {
+                    tracing::info!("reconcile: removed {removed} stale entries under {watch_root}");
+                }
+                if !shutdown_w.is_cancelled() {
+                    metrics_w.set_root(&watch_root, RootState::Ready, entries);
                 }
             }
-            if let Some(entries) = entries {
-                let _ = sqlite_w.set_meta(&entries_key(&watch_root), &entries.to_string());
-            }
-
-            // Remove stale rows for this watch root in SQL - no Rust Vec of paths.
-            let removed = sqlite_w.remove_stale_for_root(&watch_root, generation)?;
-            if removed > 0 {
-                tracing::info!("reconcile: removed {removed} stale entries under {watch_root}");
-            }
-            if !shutdown_w.is_cancelled() {
-                metrics_w.set_root(&watch_root, RootState::Ready, entries);
-            }
+            Ok(())
+        };
+        if groups.len() <= 1 {
+            return groups.first().map_or(Ok(()), |g| crawl_group(g));
         }
-        Ok(())
+        // Each disk on a thread of its own. Every one finishes, so no root is
+        // left half crawled; the first error is the one returned.
+        std::thread::scope(|s| {
+            let running: Vec<_> = groups.iter().map(|g| s.spawn(|| crawl_group(g))).collect();
+            let mut first = Ok(());
+            for r in running {
+                let done = r
+                    .join()
+                    .unwrap_or_else(|_| Err(AppError::Index("a crawl thread panicked".into())));
+                if first.is_ok() {
+                    first = done;
+                }
+            }
+            first
+        })
     })
     .await
     .map_err(|e| AppError::Index(e.to_string()))??;
