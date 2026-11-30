@@ -35,6 +35,7 @@ fn main() {
             "pdf_marks",
             "pdf_text",
             "open_link",
+            "expand_path",
             "epub_contents",
             "epub_peek",
             "epub_peek_find",

@@ -166,6 +166,29 @@ pub(super) fn Crumbs(pane: Pane) -> impl IntoView {
     }
 }
 
+/// An app path with its `.` and `..` folders resolved; `..` above "/" stays at "/". A network
+/// share's "//nas" (on Windows) keeps both slashes.
+fn without_dots(path: &str) -> String {
+    let (lead, rest) = match path.strip_prefix("//") {
+        Some(r) if !r.is_empty() && !r.starts_with('/') => ("//", r),
+        _ => ("/", path),
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                // A share's server isn't a folder to leave.
+                if !(lead == "//" && parts.len() == 1) {
+                    parts.pop();
+                }
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("{lead}{}", parts.join("/"))
+}
+
 /// The path as text: Enter goes there, Escape (or clicking away) leaves it as it was.
 #[component]
 fn PathEdit(pane: Pane) -> impl IntoView {
@@ -178,13 +201,8 @@ fn PathEdit(pane: Pane) -> impl IntoView {
             el.select();
         });
     });
-    let go = move || {
-        let typed = input
-            .get_untracked()
-            .map(|el| el.value())
-            .unwrap_or_default();
-        let typed = typed.trim();
-        p.editing_path.set(false);
+    let go_to = move |typed: String| {
+        let typed = typed.as_str();
         let mac = p.src.get_untracked() == Src::Mac;
         // The computer's own way of writing it, as Copy path gives it ("C:\Users", "\\nas\Photos").
         let own = mac && crate::os::is_native_path(typed);
@@ -206,8 +224,31 @@ fn PathEdit(pane: Pane) -> impl IntoView {
             // Relative to the folder shown.
             t => format!("{}/{t}", p.cwd.get_untracked().trim_end_matches('/')),
         };
+        let path = without_dots(&path);
         if path != p.cwd.get_untracked() {
             ctx.navigate(p, path);
+        }
+    };
+    let go = move || {
+        let typed = input
+            .get_untracked()
+            .map(|el| el.value())
+            .unwrap_or_default();
+        let typed = typed.trim().to_string();
+        p.editing_path.set(false);
+        // `~` and environment variables, on the computer only: the backend knows their values.
+        if p.src.get_untracked() == Src::Mac
+            && (typed.starts_with('~') || typed.contains(['$', '%']))
+        {
+            spawn_local(async move {
+                let text = typed.clone();
+                let typed = call::<String>("expand_path", json!({ "text": text }))
+                    .await
+                    .unwrap_or(typed);
+                go_to(typed);
+            });
+        } else {
+            go_to(typed);
         }
     };
     view! {
@@ -1477,5 +1518,16 @@ mod tests {
             "/B"
         ));
         assert!(drop_allowed(Src::Mac, Src::Dev(1), &["/A".into()], "/B"));
+    }
+
+    #[test]
+    fn dots_in_typed_paths_are_resolved() {
+        assert_eq!(without_dots("/a/b/../c/./d"), "/a/c/d");
+        assert_eq!(without_dots("/a/../../.."), "/");
+        assert_eq!(without_dots("/a//b/"), "/a/b");
+        assert_eq!(without_dots("/C:/Users/.."), "/C:");
+        assert_eq!(without_dots("//nas/Photos/../Music"), "//nas/Music");
+        assert_eq!(without_dots("//nas/.."), "//nas");
+        assert_eq!(without_dots("/"), "/");
     }
 }

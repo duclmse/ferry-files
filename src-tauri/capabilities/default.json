@@ -32,6 +32,7 @@
     "allow-pdf-marks",
     "allow-pdf-text",
     "allow-open-link",
+    "allow-expand-path",
     "allow-epub-contents",
     "allow-epub-peek",
     "allow-epub-peek-find",

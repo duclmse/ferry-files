@@ -138,3 +138,36 @@ fn reads_mounts() {
         ("/dev/sdb1".to_string(), "/media/me/MY STICK".to_string())
     );
 }
+
+#[test]
+fn typed_shorthand_is_filled_in_on_each_system() {
+    let var = |n: &str| match n {
+        "HOME" => Some("/Users/me".to_string()),
+        "USERPROFILE" => Some(r"C:\Users\me".to_string()),
+        "P" => Some("pics".to_string()),
+        _ => None,
+    };
+    let unix = |t: &str| expand_with(t, false, Some(Path::new("/Users/me")), var);
+    assert_eq!(unix("~"), "/Users/me");
+    assert_eq!(unix("~/Downloads"), "/Users/me/Downloads");
+    assert_eq!(unix("$HOME/a"), "/Users/me/a");
+    assert_eq!(unix("${HOME}/a/$P/b"), "/Users/me/a/pics/b");
+    // Not set, not a name, or someone else's home: as typed.
+    assert_eq!(unix("$NOPE/a"), "$NOPE/a");
+    assert_eq!(unix("a$/b ${x"), "a$/b ${x");
+    assert_eq!(unix("~bob/a"), "~bob/a");
+    assert_eq!(unix("a/~"), "a/~");
+    // %…% means nothing here.
+    assert_eq!(unix("/a/%P%"), "/a/%P%");
+
+    let win = |t: &str| expand_with(t, true, Some(Path::new(r"C:\Users\me")), var);
+    assert_eq!(win("~"), "/C:/Users/me");
+    assert_eq!(win(r"~\Downloads"), "/C:/Users/me/Downloads");
+    assert_eq!(win("~/Downloads"), "/C:/Users/me/Downloads");
+    assert_eq!(win(r"%USERPROFILE%\a\%P%"), "/C:/Users/me/a/pics");
+    assert_eq!(win(r"%NOPE%\a"), "%NOPE%/a");
+    assert_eq!(win("100% sure"), "100% sure");
+    assert_eq!(win("$HOME"), "$HOME");
+    // Relative: left for the app to put under the folder shown.
+    assert_eq!(win(r"%P%\x"), "pics/x");
+}

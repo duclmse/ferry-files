@@ -9,6 +9,13 @@ pub(crate) mod preview;
 pub(crate) use find::*;
 pub(crate) use preview::*;
 
+/// A path typed for the computer with `~` and environment variables filled in
+/// (`platform::expand`).
+#[tauri::command(rename_all = "snake_case")]
+pub(super) async fn expand_path(text: String) -> Result<String, String> {
+    Ok(crate::platform::expand(&text))
+}
+
 /// Lists a folder. `current` (default true) says it's the folder `pane` (default 0) now shows;
 /// the column view passes false for the folders to its left.
 #[tauri::command(rename_all = "snake_case")]

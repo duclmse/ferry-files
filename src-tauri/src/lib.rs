@@ -196,6 +196,7 @@ pub fn run() {
             devices::wifi::adb_pair,
             devices::wifi::adb_connect,
             devices::wifi::adb_discover,
+            files::expand_path,
             files::list,
             files::list_page,
             files::refresh,

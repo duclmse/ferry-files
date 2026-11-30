@@ -388,6 +388,115 @@ pub fn native(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// A path typed for the computer with its shorthand filled in, as an app path when it's then a
+/// whole path: `~` (the home folder) on every system, and environment variables as the system
+/// writes them, `%NAME%` on Windows and `$NAME` or `${NAME}` elsewhere. Variables that aren't
+/// set stay as typed.
+pub fn expand(text: &str) -> String {
+    expand_with(text, cfg!(windows), dirs::home_dir().as_deref(), |name| {
+        std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
+    })
+}
+
+fn expand_with(
+    text: &str,
+    windows: bool,
+    home: Option<&Path>,
+    var: impl Fn(&str) -> Option<String>,
+) -> String {
+    let mut out = match (text.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            format!("{}{rest}", home.display())
+        }
+        _ => text.to_string(),
+    };
+    out = if windows {
+        windows_vars(&out, &var)
+    } else {
+        unix_vars(&out, &var)
+    };
+    let whole = if windows {
+        let b = out.as_bytes();
+        (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || out.starts_with(r"\\")
+    } else {
+        out.starts_with('/')
+    };
+    if !whole {
+        return if windows { out.replace('\\', "/") } else { out };
+    }
+    if windows {
+        // As `app_path` has it on Windows, written out here so it's tested on every system.
+        if let Some(unc) = out.strip_prefix(r"\\") {
+            return format!("//{}", unc.replace('\\', "/").trim_end_matches('/'));
+        }
+        let p = out.replace('\\', "/");
+        return format!("/{}", p.trim_end_matches('/'));
+    }
+    out
+}
+
+/// `%NAME%` replaced by the variable's value, when it's set.
+fn windows_vars(s: &str, var: &impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        match after.find('%').map(|end| (&after[..end], end)) {
+            Some((name, end)) if !name.is_empty() => match var(name) {
+                Some(v) => {
+                    out.push_str(&v);
+                    rest = &after[end + 1..];
+                }
+                None => {
+                    out.push('%');
+                    rest = after;
+                }
+            },
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `$NAME` and `${NAME}` replaced by the variable's value, when it's set.
+fn unix_vars(s: &str, var: &impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, len) = match after.strip_prefix('{') {
+            Some(b) => match b.find('}') {
+                Some(end) => (&b[..end], end + 2),
+                None => ("", 0),
+            },
+            None => {
+                let end = after
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(after.len());
+                (&after[..end], end)
+            }
+        };
+        match (!name.is_empty()).then(|| var(name)).flatten() {
+            Some(v) => {
+                out.push_str(&v);
+                rest = &after[len..];
+            }
+            None => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The app path for a path on the computer (an absolute one).
 pub fn app_path(path: &Path) -> String {
     #[cfg(windows)]
