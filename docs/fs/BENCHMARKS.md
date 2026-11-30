@@ -171,7 +171,7 @@ median in ms (first run; the post-restart run is within noise of it).
 SQLite `*.rs` and `*.toml` cost ~45 ms whenever fewer matches exist than
 were asked for, because every name without an extension (each of the 167k
 folders) is checked. With 50 results asked and 52 `.rs` files present it
-stops early: `scripts\fs\bench-query.ps1` measures 1–2 ms for `*.rs` (three runs,
+stops early: `scripts\fs\bench.ps1 query` measures 1–2 ms for `*.rs` (three runs,
 20 iterations each, max 12–14 ms) and 44 ms for `*.toml`.
 
 ## Process profile, `C:\Windows`

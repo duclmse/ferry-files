@@ -2,8 +2,8 @@
 # Build fsd, fs and the rar2zip and sftpd extensions in release mode.
 #
 # A running fsd.exe from ..\target\release locks it and its extensions, so the
-# build stops that fsd first (scripts\fs\stop.ps1 -Force) and starts it again
-# after with the same config (scripts\fs\start.ps1). -NoRestart leaves it
+# build stops that fsd first (scripts\fs\fsd.ps1 stop -Force) and starts it again
+# after with the same config (scripts\fs\fsd.ps1 start). -NoRestart leaves it
 # stopped.
 param(
     [switch]$NoRestart
@@ -22,7 +22,7 @@ if ($running.Count -gt 0) {
         $config = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
     }
     Write-Host "==> fsd from ..\target\release is running; stopping it for the build"
-    & (Join-Path $PSScriptRoot "stop.ps1") -Force -ProcessId ($running | ForEach-Object ProcessId)
+    & (Join-Path $PSScriptRoot "fsd.ps1") stop -Force -ProcessId ($running | ForEach-Object ProcessId)
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Could not stop fsd; the build would fail on its locked files"
         exit 1
@@ -37,7 +37,7 @@ if ($running.Count -gt 0 -and -not $NoRestart) {
     Write-Host "==> Starting fsd again"
     $env:FS_BIN = Join-Path $release "fsd.exe"
     if ($config) { $env:FS_CONFIG = $config }
-    & (Join-Path $PSScriptRoot "start.ps1")
+    & (Join-Path $PSScriptRoot "fsd.ps1") start
 }
 
 if ($code -ne 0) {

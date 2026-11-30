@@ -59,7 +59,7 @@ sudo scripts/fs/install.sh --system  # system-wide, with a system service
 The extensions need a C++ compiler to build (`unrar` compiles RARLAB's
 UnRAR source).
 
-**Starting it by hand.** `scripts/fs/start.ps1` and `scripts/fs/start.sh` start
+**Starting it by hand.** `scripts/fs/fsd.ps1 start` and `scripts/fs/fsd.sh start` start
 fsd only if it isn't already running. If fsd is installed as a service and
 stopped, they start the service. Otherwise they start `fsd daemon` in the
 background and wait for it to answer over IPC.

@@ -99,7 +99,7 @@ if ($Service) {
     Start-Service FsDaemon
     Write-Host "==> Service started. Check with: Get-Service FsDaemon"
 } else {
-    Write-Host "==> Skipped service registration. Run scripts\fs\run.ps1, or re-run with -Service."
+    Write-Host "==> Skipped service registration. Run scripts\fs\fsd.ps1 run, or re-run with -Service."
 }
 
 Write-Host "==> Install complete. Edit $configFile, then validate with:"

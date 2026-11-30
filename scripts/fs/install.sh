@@ -136,7 +136,7 @@ fi
 case "$os" in
     Linux)
         if ! command -v systemctl >/dev/null 2>&1; then
-            echo "==> systemctl not found; skipping service setup. Use scripts/fs/run.sh to start fs."
+            echo "==> systemctl not found; skipping service setup. Use scripts/fs/fsd.sh run (or start) to start fs."
         else
             if [ "$SYSTEM" -eq 1 ]; then
                 UNIT_DIR="/etc/systemd/system"
@@ -205,7 +205,7 @@ EOF
         echo "==> Service loaded. Check with: launchctl list | grep $LABEL"
         ;;
     *)
-        echo "==> Unrecognized platform '$os'; skipping service setup. Use scripts/fs/run.sh to start fs."
+        echo "==> Unrecognized platform '$os'; skipping service setup. Use scripts/fs/fsd.sh run (or start) to start fs."
         ;;
 esac
 

@@ -62,7 +62,7 @@ and `strip = true`.
 
    ```sh
    target/release/fsd --config my.toml validate-config
-   target/release/fsd --config my.toml daemon     # or scripts/fs/run.sh
+   target/release/fsd --config my.toml daemon     # or scripts/fs/fsd.sh run
    ```
 
 3. Talk to it:
@@ -182,10 +182,10 @@ Reports go to `target/criterion/`. Compare against a baseline with
 
 ```sh
 scripts/fs/bench.sh [DIR] [--with-content]          # crawl throughput only
-scripts/fs/bench-query.sh <kept-data-dir>           # query latency on a kept index
+scripts/fs/bench.sh query <kept-data-dir>            # query latency on a kept index
 ```
 
-On Windows, `scriptsench.ps1 -KeepDb` and `scriptsench-query.ps1
+On Windows, `scripts\fs\bench.ps1 -KeepDb` and `scripts\fs\bench.ps1 query
 <kept-data-dir>` do the same. `bench.ps1` builds a SQLite index unless you pass
 `-Store memory`: it hard-kills the daemon, so a kept memory index would be
 empty.
