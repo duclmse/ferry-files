@@ -1,6 +1,7 @@
-//! The dialog that adds or changes a connection to a database server, made from the fields the
-//! driver asks for (`db_drivers`). A password is saved in the keychain, under `secret_id`, and
-//! never read back: the backend takes it from there when connecting.
+//! The form that adds or changes a connection, in the connection manager (`manage.rs`), made
+//! from the fields its driver asks for (`db_drivers`): an SQLite file, a PostgreSQL server, or an
+//! extension's database. A password is saved in the keychain, under `secret_id`, and never read
+//! back: the backend takes it from there when connecting.
 
 use super::*;
 use crate::api::{DbDriver, DbField};
@@ -11,9 +12,12 @@ pub(super) fn secret_id(key: u32) -> String {
     format!("db:{key}")
 }
 
-/// A name for a connection from its fields: "shop on db.example.com".
-fn auto_title(fields: &HashMap<String, String>) -> String {
+/// A name for a connection from its fields: "shop on db.example.com", or a file's name.
+pub(super) fn auto_title(fields: &HashMap<String, String>) -> String {
     let get = |k: &str| fields.get(k).map(|v| v.trim()).unwrap_or_default();
+    if !get("path").is_empty() {
+        return base(get("path"));
+    }
     let host = Some(get("host"))
         .filter(|h| !h.is_empty())
         .unwrap_or("localhost");
@@ -37,8 +41,9 @@ fn defaults(d: &DbDriver) -> HashMap<String, String> {
 }
 
 impl Db {
-    /// Opens the dialog for a new connection.
-    pub(super) fn add_server(self) {
+    /// Opens the connection manager on the form for a new connection.
+    pub(super) fn add_new(self) {
+        self.managing.set(true);
         self.editing.set(Some(DbConn {
             key: 0,
             driver: String::new(),
@@ -52,15 +57,16 @@ impl Db {
         }));
     }
 
-    /// Opens the dialog for connection `key`.
+    /// Opens the connection manager on connection `key`'s form.
     pub(super) fn edit(self, key: u32) {
         if let Some(c) = self.conn(key) {
+            self.managing.set(true);
             self.editing.set(Some(c));
         }
     }
 
     /// The drivers, read once.
-    fn load_drivers(self) {
+    pub(super) fn load_drivers(self) {
         if self.drivers.with_untracked(Option::is_some) {
             return;
         }
@@ -73,7 +79,7 @@ impl Db {
     /// Saves `c` (new when its key is 0), with `password` in the keychain when one was typed, and
     /// opens it. Gives back the connection as it now is (with its key), and why it couldn't be
     /// opened: it's saved even so, to be fixed.
-    async fn save_server(self, mut c: DbConn, password: String) -> (DbConn, Result<(), String>) {
+    async fn save_conn(self, mut c: DbConn, password: String) -> (DbConn, Result<(), String>) {
         // Saving reconnects, which closes the connection's tabs.
         let key = c.key;
         if key != 0 && self.unsaved(|t| t.conn == key) {
@@ -118,9 +124,16 @@ impl Db {
     }
 }
 
-/// The dialog, shown while `Db::editing` holds a connection.
+/// Whether a connection with these fields can be changed in the form: a server, or a file on
+/// the computer (a phone's is a copy, opened from the files).
+pub(super) fn editable(c: &DbConn) -> bool {
+    !c.fields.contains_key("path") || c.src == "mac"
+}
+
+/// The form, shown while `Db::editing` holds a connection: at the top of the manager for a new
+/// one (key 0), under its row for one being changed.
 #[component]
-pub(super) fn ConnDialog() -> impl IntoView {
+pub(super) fn ConnForm() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let db = ctx.db;
     db.load_drivers();
@@ -129,18 +142,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let trying = RwSignal::new(false);
     let is_new = editing.with_untracked(|e| e.as_ref().is_some_and(|c| c.key == 0));
-    // Only drivers for servers: an SQLite file is opened with + or from the files.
-    let servers = Memo::new(move |_| {
-        db.drivers.with(|d| match d {
-            Some(Ok(ds)) => Some(Ok(ds
-                .iter()
-                .filter(|d| d.fields.iter().any(|f| f.kind != "file"))
-                .cloned()
-                .collect::<Vec<_>>())),
-            Some(Err(e)) => Some(Err(e.clone())),
-            None => None,
-        })
-    });
+    let servers = Memo::new(move |_| db.drivers.get());
     // The driver chosen: the first, for a new connection; and its defaults filled in.
     let driver = Memo::new(move |_| {
         let ds = servers.get()?.ok()?;
@@ -223,7 +225,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
         let pw = password.get_untracked();
         spawn_local(async move {
             let title_typed = !c.title.trim().is_empty();
-            match db.save_server(c, pw).await {
+            match db.save_conn(c, pw).await {
                 (_, Ok(())) => {
                     let _ = editing.try_set(None);
                 }
@@ -262,7 +264,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
             save()
         }
     };
-    let field = move |f: DbField| {
+    let field = move |f: DbField, networked: bool| {
         let key = f.key.clone();
         let label = f.label.clone();
         match f.kind.as_str() {
@@ -313,11 +315,16 @@ pub(super) fn ConnDialog() -> impl IntoView {
             "file" => {
                 let v = value(key.clone());
                 let k2 = key.clone();
+                // A server's file is its certificate; otherwise it's the database.
+                let certificate = networked;
                 let pick = move |_| {
                     let k = k2.clone();
                     spawn_local(async move {
-                        let got =
-                            call::<Option<String>>("db_pick", json!({ "certificate": true })).await;
+                        let got = call::<Option<String>>(
+                            "db_pick",
+                            json!({ "certificate": certificate }),
+                        )
+                        .await;
                         match got {
                             Ok(Some(p)) => put(k, p),
                             Ok(None) => {}
@@ -333,7 +340,11 @@ pub(super) fn ConnDialog() -> impl IntoView {
                                 type="text"
                                 spellcheck="false"
                                 autocomplete="off"
-                                placeholder="Only when the server's isn't from a known authority"
+                                placeholder=if certificate {
+                                    "Only when the server's isn't from a known authority"
+                                } else {
+                                    "Choose the database file"
+                                }
                                 prop:value=move || v.get()
                                 on:input=move |e| put(key.clone(), event_target_value(&e))
                                 on:keydown=enter
@@ -389,8 +400,7 @@ pub(super) fn ConnDialog() -> impl IntoView {
         Some(Err(e)) => view! { <p class="error">{e}</p> }.into_any(),
         Some(Ok(ds)) => {
             let Some(d) = driver.get() else {
-                return view! { <p class="error">"Ferry has no drivers for database servers."</p> }
-                    .into_any();
+                return view! { <p class="error">"Ferry has no database drivers."</p> }.into_any();
             };
             let chosen = d.name.clone();
             let networked = d.fields.iter().any(|f| f.key == "host");
@@ -400,10 +410,10 @@ pub(super) fn ConnDialog() -> impl IntoView {
                 if f.key == "host" && fields.peek().is_some_and(|p| p.kind == "number") {
                     let port = fields.next().unwrap_or_else(|| f.clone());
                     rows.push(
-                        view! { <div class="row2">{field(f)} {field(port)}</div> }.into_any(),
+                        view! { <div class="row2">{field(f, networked)} {field(port, networked)}</div> }.into_any(),
                     );
                 } else {
-                    rows.push(field(f));
+                    rows.push(field(f, networked));
                 }
             }
             view! {
@@ -471,10 +481,19 @@ pub(super) fn ConnDialog() -> impl IntoView {
                 </label>
                 <p class="hint">
                     {move || {
-                        if allow.get() {
-                            "Ferry may change this database: edited rows, and SQL that writes, which it warns about first. A server keeps no backup for Ferry, so make one yourself before big changes."
-                        } else {
-                            "Ferry connects read-only: it asks the server for read-only transactions and runs nothing that changes the database. For certainty, connect as a user that may only read."
+                        match (allow.get(), networked) {
+                            (true, true) => {
+                                "Ferry may change this database: edited rows, and SQL that writes, which it warns about first. A server keeps no backup for Ferry, so make one yourself before big changes."
+                            }
+                            (false, true) => {
+                                "Ferry connects read-only: it asks the server for read-only transactions and runs nothing that changes the database. For certainty, connect as a user that may only read."
+                            }
+                            (true, false) => {
+                                "Ferry may change this file: edited rows, and SQL that writes, which it warns about first. It backs the file up before changing it."
+                            }
+                            (false, false) => {
+                                "Ferry opens the file read-only, so nothing can change it."
+                            }
                         }
                     }}
                 </p>
@@ -482,60 +501,37 @@ pub(super) fn ConnDialog() -> impl IntoView {
                 .into_any()
         }
     };
-    let heading = move || {
-        let what = driver
-            .get()
-            .map(|d| d.title)
-            .unwrap_or_else(|| "a database server".into());
-        if is_new {
-            format!("Connect to {what}")
-        } else {
-            format!("Change the {what} connection")
-        }
-    };
     view! {
-        <div
-            class="overlay"
-            on:click=move |_| close()
-            on:keydown=move |e| {
-                if e.key() == "Escape" {
-                    close()
-                }
-            }
-        >
-            <div class="dialog db-connect" on:click=|e| e.stop_propagation()>
-                <div class="conn-form">
-                    <h2>{heading}</h2>
-                    {form}
-                    {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-                    <div class="buttons">
-                        <button
-                            class="btn icon-only"
-                            title="Cancel"
-                            aria-label="Cancel"
-                            on:click=move |_| close()
-                        >
-                            {ico(Icon::Close)}
-                        </button>
-                        <button
-                            class="btn primary icon-only"
-                            disabled=move || trying.get() || driver.with(Option::is_none)
-                            title=move || {
-                                if trying.get() {
-                                    "Connecting…"
-                                } else if is_new {
-                                    "Connect and add it to the list"
-                                } else {
-                                    "Save and connect again"
-                                }
-                            }
-                            aria-label=move || if trying.get() { "Connecting" } else { "Connect" }
-                            on:click=move |_| save()
-                        >
-                            {ico(Icon::Check)}
-                        </button>
-                    </div>
-                </div>
+        <div class="conn-form db-conn-form">
+            <h3>{if is_new { "New connection" } else { "Change connection" }}</h3>
+            {form}
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <div class="buttons">
+                <button
+                    class="btn icon-only"
+                    title="Cancel"
+                    aria-label="Cancel"
+                    on:click=move |_| close()
+                >
+                    {ico(Icon::Close)}
+                </button>
+                <button
+                    class="btn primary icon-only"
+                    disabled=move || trying.get() || driver.with(Option::is_none)
+                    title=move || {
+                        if trying.get() {
+                            "Connecting…"
+                        } else if is_new {
+                            "Connect and add it to the list"
+                        } else {
+                            "Save and connect again"
+                        }
+                    }
+                    aria-label=move || if trying.get() { "Connecting" } else { "Connect" }
+                    on:click=move |_| save()
+                >
+                    {ico(Icon::Check)}
+                </button>
             </div>
         </div>
     }

@@ -560,27 +560,16 @@ textarea.db-edit::placeholder {
   color: var(--danger);
 }
 
-/* Connecting to a server (src/app/db/conn.rs): the settings' form, without its own box. */
-.dialog.db-connect .conn-form {
-  padding: 0;
-  margin: 0;
-  border: 0;
-  background: transparent;
-}
-
-.dialog.db-connect h2 {
-  margin: 0 0 4px;
-  font-size: 15px;
-}
-
-.dialog.db-connect .hint {
-  margin: 0;
+/* A connection's form in the manager (src/app/db/conn.rs): Settings > Connections' form. Its
+   hints line up with the boxes, not the labels. */
+.db-conn-form .hint {
+  margin: -4px 0 0 calc(var(--label) + 8px);
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
 }
 
-.dialog.db-connect .row2 > .btn {
+.db-conn-form .row2 > .btn {
   flex: none;
 }
 
@@ -688,4 +677,71 @@ textarea.db-edit::placeholder {
 
 .db-arrow {
   fill: var(--muted);
+}
+
+/* Managing the connections (src/app/db/manage.rs), in Settings > Connections' rows. */
+.dialog.db-manage {
+  width: min(680px, 100%);
+}
+
+.dialog.db-manage:focus {
+  outline: none;
+}
+
+.db-manage-row .dot.bad {
+  background: var(--danger);
+}
+
+.db-manage-row .about.bad {
+  color: var(--danger);
+}
+
+.db-manage-btns {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.db-manage-row .spin {
+  flex: none;
+}
+
+.db-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: none;
+}
+
+.db-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+}
+
+.db-ask .hint {
+  flex: 1 1 240px;
+}
+
+@media (max-width: 560px) {
+  .db-manage-row {
+    flex-wrap: wrap;
+  }
+
+  .db-manage-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }

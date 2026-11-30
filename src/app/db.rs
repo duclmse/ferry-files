@@ -12,13 +12,14 @@ mod conn;
 mod diagram;
 mod drivers;
 mod grid;
+mod manage;
 mod query;
 mod split;
 
-use conn::ConnDialog;
 use diagram::{DiagramTab, DiagramView};
 pub(super) use drivers::DriverSettings;
 use grid::{Grid, GridView};
+use manage::ManageDialog;
 use query::{QueryTab, QueryView};
 
 /// The connections kept across launches.
@@ -59,6 +60,8 @@ pub(super) enum DbCmd {
     Query(u32),
     /// Shows a tab, by its id.
     Tab(u32),
+    /// The dialog that manages the connections.
+    Manage,
 }
 
 /// A table or view, as the backend names it.
@@ -131,6 +134,8 @@ pub(super) struct Db {
     owner: StoredValue<Owner>,
     /// The connection being added (key 0) or changed in the dialog.
     editing: RwSignal<Option<DbConn>>,
+    /// Whether the dialog that manages the connections is shown.
+    managing: RwSignal<bool>,
     /// The drivers and the fields each asks for, once read.
     drivers: RwSignal<Option<Result<Vec<DbDriver>, String>>>,
 }
@@ -151,6 +156,7 @@ impl Db {
             next: StoredValue::new(next),
             owner: StoredValue::new(Owner::current().unwrap_or_default()),
             editing: RwSignal::new(None),
+            managing: RwSignal::new(false),
             drivers: RwSignal::new(None),
         }
     }
@@ -452,7 +458,7 @@ impl Db {
     /// The command palette's database choices: each connection, and each open tab.
     pub(super) fn palette(self) -> Vec<(String, DbCmd)> {
         let live = self.live.get_untracked();
-        let mut out = vec![];
+        let mut out = vec![("Manage database connections".to_string(), DbCmd::Manage)];
         for c in self.conns.get_untracked() {
             if !live.contains_key(&c.key) {
                 out.push((format!("Connect to {}", c.title), DbCmd::Connect(c.key)));
@@ -488,6 +494,7 @@ impl Db {
                 }
             }),
             DbCmd::Tab(id) => self.shown.set(Some(id)),
+            DbCmd::Manage => self.managing.set(true),
         }
     }
 
@@ -546,15 +553,6 @@ pub(super) fn is_db_name(name: &str) -> bool {
 pub(super) fn DbSidebar() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let db = ctx.db;
-    let pick = move |_| {
-        spawn_local(async move {
-            match call::<Option<String>>("db_pick", json!({})).await {
-                Ok(Some(path)) => db.add_sqlite("mac".into(), path.clone(), base(&path), true),
-                Ok(None) => {}
-                Err(e) => ctx.status.set((e, "error")),
-            }
-        });
-    };
     view! {
         <nav class="side db-side" aria-label="Databases">
             <div class="side-scroll">
@@ -563,19 +561,19 @@ pub(super) fn DbSidebar() -> impl IntoView {
                         <span class="fold">"Databases"</span>
                         <button
                             class="refresh"
-                            title="Open an SQLite database on this computer"
-                            aria-label="Open a database"
-                            on:click=pick
+                            title="Add a connection: an SQLite file or a database server"
+                            aria-label="Add a connection"
+                            on:click=move |_| db.add_new()
                         >
                             {ico(Icon::Plus)}
                         </button>
                         <button
                             class="refresh"
-                            title="Connect to a database server"
-                            aria-label="Connect to a database server"
-                            on:click=move |_| db.add_server()
+                            title="Manage connections: rename, reorder, connect, remove"
+                            aria-label="Manage connections"
+                            on:click=move |_| db.managing.set(true)
                         >
-                            {ico(Icon::Server)}
+                            {ico(Icon::Settings)}
                         </button>
                     </h2>
                     {move || {
@@ -583,7 +581,7 @@ pub(super) fn DbSidebar() -> impl IntoView {
                         if conns.is_empty() {
                             return view! {
                                 <p class="db-none">
-                                    "No databases yet. Open an SQLite file with +, or pick one in the files and open it. Connect to a PostgreSQL server with the button beside it."
+                                    "No databases yet. Add an SQLite file or a database server with +, or open a database file from the files."
                                 </p>
                             }
                                 .into_any();
@@ -596,8 +594,35 @@ pub(super) fn DbSidebar() -> impl IntoView {
                     }}
                 </div>
             </div>
-            {move || db.editing.with(Option::is_some).then(|| view! { <ConnDialog /> })}
         </nav>
+    }
+}
+
+/// Where a connection is: its file, or user@host:port/database.
+fn place(conn: &DbConn) -> String {
+    let field = |k: &str| {
+        conn.fields
+            .get(k)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+    };
+    match conn.fields.get("path") {
+        Some(p) if conn.src == "mac" => p.clone(),
+        Some(p) => format!("{p}, copied from {} to browse", conn.src),
+        None => {
+            let user = field("user").unwrap_or_default();
+            let host = field("host").unwrap_or("localhost");
+            let port = field("port").map(|p| format!(":{p}")).unwrap_or_default();
+            let at = if user.is_empty() {
+                String::new()
+            } else {
+                format!("{user}@")
+            };
+            let database = field("database")
+                .map(|d| format!("/{d}"))
+                .unwrap_or_default();
+            format!("{at}{host}{port}{database}")
+        }
     }
 }
 
@@ -624,31 +649,8 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
             db.connect(key);
         }
     };
-    let field = |k: &str| {
-        conn.fields
-            .get(k)
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty())
-    };
-    let tip = match conn.fields.get("path") {
-        Some(p) if conn.src == "mac" => p.clone(),
-        Some(p) => format!("{p}, copied from {} to browse", conn.src),
-        None => {
-            let user = field("user").unwrap_or_default();
-            let host = field("host").unwrap_or("localhost");
-            let port = field("port").map(|p| format!(":{p}")).unwrap_or_default();
-            let at = if user.is_empty() {
-                String::new()
-            } else {
-                format!("{user}@")
-            };
-            let database = field("database")
-                .map(|d| format!("/{d}"))
-                .unwrap_or_default();
-            format!("{at}{host}{port}{database}")
-        }
-    };
-    let server = !conn.fields.contains_key("path");
+    let tip = place(&conn);
+    let editable = conn::editable(&conn);
     let saved = conn.saved;
     view! {
         <div class="tree-row db-conn" style="--depth: 0">
@@ -723,7 +725,7 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
                         }
                     })
             }}
-            {server
+            {editable
                 .then(|| {
                     view! {
                         <button
@@ -931,6 +933,8 @@ pub(super) fn DbMain() -> impl IntoView {
         db.tabs.with(|ts| ts.iter().find(|t| t.id == id).copied())
     });
     let shown_id = Memo::new(move |_| shown.with(|t| t.map(|t| t.id)));
+    // The dialogs are here, not in the sidebar, so they open with it hidden too. The connection
+    // dialog comes last, so it stands over the manager it's opened from.
     view! {
         <div class="db-main">
             {move || {
@@ -1016,7 +1020,7 @@ pub(super) fn DbMain() -> impl IntoView {
                         }
                     }
                 }
-            }}
+            }} {move || db.managing.get().then(|| view! { <ManageDialog /> })}
         </div>
     }
 }

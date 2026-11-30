@@ -749,6 +749,22 @@ count as actions, so `>` keeps them.
 - A connection that can't connect says why in the sidebar, as when it's
   clicked there, so the palette opens the sidebar then.
 
+### Managing connections
+
+The sidebar's + and the gear beside it (or "Manage database connections" in
+the palette) open a dialog listing every connection, laid out as Settings >
+Connections (`app/db/manage.rs`): a filter, and + for a new connection, whose
+form opens under it with a button for each driver (SQLite, PostgreSQL and the
+extension drivers), so a file and a server are added the same way. Each row
+shows the driver, where it is, whether it's open and why it couldn't connect,
+and can be connected or disconnected, renamed in place, changed (servers and
+files on the computer; the form opens under the row), copied (servers; a copy's
+password is typed again), kept (one opened for the session only), moved up or
+down (the sidebar's order), and removed, after asking. Removing or
+disconnecting a connection whose tabs hold unsaved row changes is refused, as
+in the sidebar. Escape closes the open form, then the dialog. The dialog lives
+in the main area, so it opens with the sidebar hidden too.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

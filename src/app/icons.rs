@@ -93,8 +93,6 @@ pub(crate) enum Icon {
     PlayAll,
     /// A pin: keep it in the list.
     Pin,
-    /// Two stacked units: a database server to connect to.
-    Server,
     /// A padlock with its shackle open: changes are allowed.
     Unlock,
     /// ∅: no value (NULL).
@@ -103,6 +101,8 @@ pub(crate) enum Icon {
     Export,
     /// A row with a + by it: add a row.
     RowPlus,
+    /// A plug: connect.
+    Plug,
 }
 
 impl Icon {
@@ -237,9 +237,6 @@ impl Icon {
             }
             Icon::PlayAll => r#"<path d="M2.5 3.5v9l5-4.5zM8.5 3.5v9l5-4.5z"/>"#,
             Icon::Pin => r#"<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5v4"/>"#,
-            Icon::Server => {
-                r#"<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 4.75h.5M5 11.25h.5M8 4.75h3M8 11.25h3"/>"#
-            }
             Icon::Unlock => {
                 r#"<rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7M8 10v1.5"/>"#
             }
@@ -249,6 +246,9 @@ impl Icon {
                 r#"<rect x="1.5" y="3.5" width="9" height="4" rx="1"/><path d="M1.5 11.5h6M12.5 9v5M10 11.5h5"/>"#
             }
             Icon::Info => r#"<circle cx="8" cy="8" r="6"/><path d="M8 7.5v4M8 5v.5"/>"#,
+            Icon::Plug => {
+                r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>"#
+            }
             Icon::LineNumbers => {
                 r#"<path d="M2.5 3.5l1-.75V6.5M2 9.5h2l-2 3h2M7 4h7M7 8h7M7 12h7"/>"#
             }

@@ -418,7 +418,9 @@ pub(super) fn Palette(
                             cs[i].cmd,
                             Cmd::Act(..)
                                 | Cmd::Do(_)
-                                | Cmd::Db(db::DbCmd::Connect(_) | db::DbCmd::Query(_))
+                                | Cmd::Db(
+                                    db::DbCmd::Connect(_) | db::DbCmd::Query(_) | db::DbCmd::Manage
+                                )
                         )
                 };
                 let mut hits: Vec<(i32, usize)> = hs
