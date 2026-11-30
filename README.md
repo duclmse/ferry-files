@@ -28,7 +28,7 @@ with tools for EPUB books.
   Replace with (⌘R) renames what it shows, and can preserve case. On an Everything server it
   searches the server's index under the folder, or all drives (the search button beside the
   server in the sidebar). ⌘⇧F finds files anywhere on the
-  computer from fsd's index (the search service of [fs](fs/), in this repo), in fsd's search syntax
+  computer from fsd's index (the search service of [fs](crates/README.md), in this repo), in fsd's search syntax
   (`case:`, `ww:`, `regex:`, `ext:`, `size:`, `dm:`, `|`, `!` …), with match case, whole word
   and regular expression buttons, 100 at a time, or the words inside text files (when
   Settings > Search reads them). The app carries fsd, and Settings > Search installs it as a
@@ -103,7 +103,7 @@ cd src-tauri && cargo test --lib   # backend tests
   bundle runs it; on Linux and Windows run it once before building.
 - **fsd**: searches through fsd are the `fsd` cargo feature, which `cargo tauri dev` and
   `cargo tauri build` turn on; add `--features fsd` to plain `cargo build` and `cargo test`.
-  The bundle step builds fsd from `fs/crates/fs-server` and carries it as `ferry-fsd`; plain
+  The bundle step builds fsd from `crates/fs-server` and carries it as `ferry-fsd`; plain
   `cargo build` needs nothing for it.
 
 Tests against a real phone use scratch files only and clean up after themselves:
@@ -130,13 +130,14 @@ cargo run --example epub_smoke [-- adb|mtp]
   - `fsd.rs` and `fsd_service.rs`: searching with fsd, and installing and setting it up.
   - `platform.rs`: what differs between operating systems; `protocol.rs`: the `ferry://`
     scheme; `lib.rs`: the app state and the command list.
-- `fs/`: the fs project, with its history: fsd (the indexing daemon, `fs-server`), the `fs`
-  command line (`fs-cli`), the wire format and client (`fs-protocol`), and the rar2zip and
-  sftpd extensions. Its crates are members of this workspace (one `Cargo.lock`, one
-  `target/`); `cargo fs-build`, `fs-test` and `fs-clippy` build, test and lint them alone.
-  Ferry uses only `fs-protocol`, to talk to fsd. [fs/README.md](fs/README.md) and
-  [fs/CLAUDE.md](fs/CLAUDE.md) say more. fs's docs are in [docs/fs/](docs/fs/) and its
-  scripts (build, install, start, benchmarks) in `scripts/fs/`.
+- `crates/`: the workspace's other crates. `ferry-db-protocol` is what the database
+  extensions speak. The `fs-*` crates are the fs project, with its history: fsd (the indexing
+  daemon, `fs-server`), the `fs` command line (`fs-cli`), the wire format and client
+  (`fs-protocol`), and the rar2zip and sftpd extensions. `cargo fs-build`, `fs-test` and
+  `fs-clippy` build, test and lint them alone. Ferry uses only `fs-protocol`, to talk to
+  fsd. [crates/README.md](crates/README.md) and [crates/CLAUDE.md](crates/CLAUDE.md) say
+  more. fs's docs are in [docs/fs/](docs/fs/) and its scripts (build, install, run,
+  benchmarks) in `scripts/fs/`.
 
 ## EPUB editor limits
 

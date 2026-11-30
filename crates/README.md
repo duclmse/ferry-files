@@ -68,7 +68,7 @@ Every component is covered, with commands and examples, in the
 ### Quick start
 
 A minimal `config.toml`; every other setting has a default.
-`config.windows.toml`, `config.macos.toml` and
+`fs/config.windows.toml`, `fs/config.macos.toml` and
 `crates/fs-server/config.toml` (Linux) are commented, complete examples.
 
 ```toml

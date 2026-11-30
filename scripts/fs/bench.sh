@@ -8,7 +8,7 @@
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
 # initial full crawl via GET /stats, and reports throughput. TARGET_DIR
-# defaults to the repo root. --with-content turns on full-text content
+# defaults to crates/, the fs crates' sources. --with-content turns on full-text content
 # extraction for common source extensions; by default it's off, which
 # isolates pure filesystem-crawl throughput (stat + SQLite upsert only).
 # Archive-inner-file indexing is always off, so results are comparable across
@@ -26,14 +26,14 @@
 # index has one) via GET /search. ITERATIONS defaults to 20 per query.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../../fs"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 REPO_ROOT="$(pwd)"
 
-if [ ! -x "../target/release/fsd" ]; then
+if [ ! -x "target/release/fsd" ]; then
     echo "==> Building release binary first"
-    ../scripts/fs/build.sh
+    scripts/fs/build.sh
 fi
-BIN="$(cd "$REPO_ROOT/.." && pwd)/target/release/fsd"
+BIN="$REPO_ROOT/target/release/fsd"
 
 # The daemon started, stopped on exit, and a scratch directory to remove then.
 DAEMON_PID=""
@@ -72,7 +72,7 @@ urlencode() {
 }
 
 bench_crawl() {
-    TARGET_DIR="$REPO_ROOT"
+    TARGET_DIR="$REPO_ROOT/crates"
     WITH_CONTENT=0
     KEEP_DB=0
     DATA_DIR_ARG=""

@@ -37,7 +37,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..\fs")
+Set-Location (Join-Path $PSScriptRoot "..\..")
 
 if (-not $Db) {
     $candidates = @(Get-ChildItem -Path . -Filter "index.db" -Recurse -Depth 2 -ErrorAction SilentlyContinue |

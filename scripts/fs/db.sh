@@ -32,7 +32,7 @@
 # NAME lists the available canned queries.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../../fs"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 DB=""
 FORMAT=""

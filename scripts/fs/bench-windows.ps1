@@ -42,7 +42,7 @@
 # -RootStyle backslash writes watch_paths with '\' separators instead of '/',
 # to check that replayed paths match crawled ones either way.
 #
-# Results go to -OutDir, default ..\target\bench-windows\<timestamp>:
+# Results go to -OutDir, default target\bench-windows\<timestamp>:
 #   summary.txt    the report printed at the end
 #   samples.csv    one row per process sample
 #   queries.csv    per-query latency
@@ -65,24 +65,24 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..\fs")
+Set-Location (Join-Path $PSScriptRoot "..\..")
 $repoRoot = (Get-Location).Path
 
 # WebClient shares a per-host connection limit of 2 across the whole process,
 # which would cap the concurrent load phase at two in-flight requests.
 [Net.ServicePointManager]::DefaultConnectionLimit = [math]::Max(64, $Clients * 2)
 
-if (-not $TargetDir) { $TargetDir = $repoRoot }
+if (-not $TargetDir) { $TargetDir = Join-Path $repoRoot "crates" }
 $TargetDir = (Resolve-Path $TargetDir).Path
 
-if (-not (Test-Path "..\target\release\fsd.exe")) {
+if (-not (Test-Path "target\release\fsd.exe")) {
     Write-Host "==> Building release binary first"
     & .\scripts\build.ps1
 }
-$bin = Join-Path $repoRoot "..\target\release\fsd.exe"
+$bin = Join-Path $repoRoot "target\release\fsd.exe"
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-if (-not $OutDir) { $OutDir = Join-Path $repoRoot "..\target\bench-windows\$stamp" }
+if (-not $OutDir) { $OutDir = Join-Path $repoRoot "target\bench-windows\$stamp" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 

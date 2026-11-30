@@ -63,7 +63,7 @@ base64 = "0.23"
 
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/*", "fs/crates/*"]
+members = ["src-tauri", "crates/*"]
 # As before the merge, plain `cargo build` at the root builds the UI only;
 # the rest builds with `-p` or `--workspace`.
 default-members = ["."]

@@ -24,7 +24,7 @@
 # services alone.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../../fs"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 usage() {
     echo "usage: scripts/fs/fsd.sh run|start|stop|restart" >&2
@@ -34,8 +34,8 @@ usage() {
 find_bin() {
     BIN="${FS_BIN:-}"
     if [ -z "$BIN" ]; then
-        if [ -x "../target/release/fsd" ]; then
-            BIN="../target/release/fsd"
+        if [ -x "target/release/fsd" ]; then
+            BIN="target/release/fsd"
         elif command -v fsd >/dev/null 2>&1; then
             BIN="$(command -v fsd)"
         else

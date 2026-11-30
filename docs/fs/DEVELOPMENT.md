@@ -2,8 +2,8 @@
 
 How to build, run, test, benchmark and change this workspace. For what the code
 does, read the [overview](overview.md) and the [reference docs](reference/); for
-the rules every change must follow, read [`CLAUDE.md`](../../fs/CLAUDE.md)
-(conventions and gotchas) and [`AGENTS.md`](../../fs/AGENTS.md) (architecture and
+the rules every change must follow, read [`CLAUDE.md`](../../crates/CLAUDE.md)
+(conventions and gotchas) and [`AGENTS.md`](../../crates/AGENTS.md) (architecture and
 invariants).
 
 ## 1. Toolchain

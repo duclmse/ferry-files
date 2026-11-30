@@ -34,13 +34,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..\fs")
+Set-Location (Join-Path $PSScriptRoot "..\..")
 
 # fsd: $env:FS_BIN, the release build, an installed one, or the one on PATH.
 function Find-Bin {
     $bin = $env:FS_BIN
     if (-not $bin) {
-        foreach ($candidate in @("..\target\release\fsd.exe", "$env:ProgramFiles\fs\fsd.exe")) {
+        foreach ($candidate in @("target\release\fsd.exe", "$env:ProgramFiles\fs\fsd.exe")) {
             if (Test-Path $candidate) { $bin = $candidate; break }
         }
         if (-not $bin -and (Get-Command fsd.exe -ErrorAction SilentlyContinue)) {
@@ -58,7 +58,7 @@ function Find-Bin {
 function Find-Config {
     $config = $env:FS_CONFIG
     if (-not $config) {
-        foreach ($candidate in @(".\config.toml", "$env:ProgramFiles\fs\config.toml", "..\scripts\fs\config.default.toml")) {
+        foreach ($candidate in @(".\config.toml", "$env:ProgramFiles\fs\config.toml", "scripts\fs\config.default.toml")) {
             if (Test-Path $candidate) { $config = $candidate; break }
         }
     }

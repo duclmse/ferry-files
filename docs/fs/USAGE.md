@@ -452,7 +452,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 ### 9.3 gRPC
 
 The service is `fs.FileSearch` in
-[`crates/fs-server/proto/fs.proto`](../../fs/crates/fs-server/proto/fs.proto), with
+[`crates/fs-server/proto/fs.proto`](../../crates/fs-server/proto/fs.proto), with
 reflection, so `grpcurl` needs no proto file.
 
 | Call | Does |
@@ -698,9 +698,9 @@ fs ext rar2zip retry-failed    # queue failed jobs again
 - **Health:** `http://localhost:9090/health`.
 
 Every setting is in
-[`crates/fs-ext-rar2zip/config.toml`](../../fs/crates/fs-ext-rar2zip/config.toml).
+[`crates/fs-ext-rar2zip/config.toml`](../../crates/fs-ext-rar2zip/config.toml).
 Operations and troubleshooting are in
-[`crates/fs-ext-rar2zip/README.md`](../../fs/crates/fs-ext-rar2zip/README.md).
+[`crates/fs-ext-rar2zip/README.md`](../../crates/fs-ext-rar2zip/README.md).
 
 ### 13.3 sftpd
 
@@ -798,4 +798,4 @@ noted.
 | REST 403 "this route is disabled" | No `api.auth_token_hash` (section 9.1) |
 | REST 401 | Missing or wrong bearer token |
 | Changes made while stopped are missing | On Windows without administrator rights, catch-up is a timestamp scan; `fs reindex` crawls everything again |
-| rar2zip host key errors | [rar2zip README, troubleshooting](../../fs/crates/fs-ext-rar2zip/README.md#8-troubleshooting) |
+| rar2zip host key errors | [rar2zip README, troubleshooting](../../crates/fs-ext-rar2zip/README.md#8-troubleshooting) |

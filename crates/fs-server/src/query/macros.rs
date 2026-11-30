@@ -84,7 +84,7 @@ mod tests {
     fn spec_macros_match_everything_filters() {
         let spec = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../docs/fs/reference/query-language.md"
+            "/../../docs/fs/reference/query-language.md"
         ))
         .unwrap();
         for kw in ["audio", "zip", "doc", "exe", "pic", "video"] {

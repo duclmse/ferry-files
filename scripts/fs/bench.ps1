@@ -9,7 +9,7 @@
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
 # initial full crawl via GET /stats, and reports throughput. -TargetDir
-# defaults to the repo root. -WithContent turns on full-text content
+# defaults to crates/, the fs crates' sources. -WithContent turns on full-text content
 # extraction for common source extensions; by default it's off, which
 # isolates pure filesystem-crawl throughput (stat + store upsert only).
 # Archive-inner-file indexing is always off, so results are comparable across
@@ -48,14 +48,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..\..\fs")
+Set-Location (Join-Path $PSScriptRoot "..\..")
 $repoRoot = (Get-Location).Path
 
-if (-not (Test-Path "..\target\release\fsd.exe")) {
+if (-not (Test-Path "target\release\fsd.exe")) {
     Write-Host "==> Building release binary first"
     & (Join-Path $PSScriptRoot "build.ps1")
 }
-$bin = Join-Path $repoRoot "..\target\release\fsd.exe"
+$bin = Join-Path $repoRoot "target\release\fsd.exe"
 
 # Waits up to 10 s for the daemon's REST API to answer.
 function Wait-Health([string]$port, [string]$log) {
@@ -67,7 +67,7 @@ function Wait-Health([string]$port, [string]$log) {
 }
 
 function Invoke-Crawl {
-    if (-not $TargetDir) { $TargetDir = $repoRoot }
+    if (-not $TargetDir) { $TargetDir = Join-Path $repoRoot "crates" }
     $TargetDir = (Resolve-Path $TargetDir).Path
 
     if ($DataDir) { $KeepDb = $true }

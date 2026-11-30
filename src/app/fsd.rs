@@ -62,9 +62,9 @@ impl Service {
 /// Where fsd can be put for the app to find it.
 fn where_to_put(os: Os) -> String {
     let put = match os {
-        Os::Mac => "Or install it (cargo install --path fs/crates/fs-server) into /opt/homebrew/bin, /usr/local/bin or ~/.cargo/bin, then check again.",
-        Os::Windows => "Or install it (cargo install --path fs/crates/fs-server) into %USERPROFILE%\\.cargo\\bin or a folder on the PATH, then check again.",
-        Os::Linux => "Or install it (cargo install --path fs/crates/fs-server) into ~/.local/bin, ~/.cargo/bin or /usr/local/bin, then check again.",
+        Os::Mac => "Or install it (cargo install --path crates/fs-server) into /opt/homebrew/bin, /usr/local/bin or ~/.cargo/bin, then check again.",
+        Os::Windows => "Or install it (cargo install --path crates/fs-server) into %USERPROFILE%\\.cargo\\bin or a folder on the PATH, then check again.",
+        Os::Linux => "Or install it (cargo install --path crates/fs-server) into ~/.local/bin, ~/.cargo/bin or /usr/local/bin, then check again.",
     };
     format!("This copy of Ferry Files has no fsd (the app bundle and `cargo tauri dev` include it). {put}")
 }

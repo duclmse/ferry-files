@@ -90,7 +90,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # The Databases view's values, and the protocol extension drivers speak (crates/ in this repo).
 ferry-db-protocol = { path = "../crates/ferry-db-protocol" }
 # fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
-fs-protocol = { path = "../fs/crates/fs-protocol", optional = true }
+fs-protocol = { path = "../crates/fs-protocol", optional = true }
 plist = "1.8"
 # Run script…: Lua 5.4, built from source with the app (needs a C compiler).
 mlua = { version = "0.12", features = ["lua54", "vendored"] }

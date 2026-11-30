@@ -1,5 +1,8 @@
 # CLAUDE.md - fs
 
+These rules cover the fs crates, `crates/fs-*`. `crates/ferry-db-protocol` is
+Ferry's and follows the root `AGENTS.md`.
+
 ## Build commands
 
 The fs crates are members of Ferry's workspace (the repo root's `Cargo.toml`,
