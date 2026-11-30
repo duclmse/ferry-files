@@ -1,5 +1,6 @@
 //! The command palette (⌘K): every action the menus offer for the active pane,
-//! and the places to go (favourites, devices, recent folders, sync pairs),
+//! and the places to go (favourites, devices, recent folders, sync pairs, the
+//! Databases view's connections and tabs),
 //! found by typing a few letters. Typing `>` first keeps to the actions; `:`
 //! finds files and folders on the computer from fsd's index, in fsd's search syntax.
 
@@ -71,6 +72,8 @@ enum Cmd {
     Pair(SyncPair),
     Workspace(Workspace),
     Do(fn(Ctx)),
+    /// A connection or tab in the Databases view.
+    Db(db::DbCmd),
     /// A file or folder on the computer that `:` found: a folder opens, a file is shown in its.
     Found(Entry),
 }
@@ -232,6 +235,23 @@ impl Ctx {
             key,
             cmd: Cmd::Do(f),
         }));
+        let (label, f): (&str, fn(Ctx)) = if self.view.get_untracked() == View::Databases {
+            ("Show the files", |c| c.view.set(View::Files))
+        } else {
+            ("Show the databases", |c| c.view.set(View::Databases))
+        };
+        out.push(Choice {
+            group: "App",
+            label: label.into(),
+            key: "",
+            cmd: Cmd::Do(f),
+        });
+        out.extend(self.db.palette().into_iter().map(|(label, cmd)| Choice {
+            group: "Database",
+            label,
+            key: "",
+            cmd: Cmd::Db(cmd),
+        }));
         let here = (p.src.get_untracked(), p.cwd.get_untracked());
         let mut seen: HashSet<(Src, String)> = HashSet::from([here]);
         let mut go =
@@ -325,6 +345,7 @@ impl Ctx {
             Cmd::Pair(pair) => self.open_pair(&pair),
             Cmd::Workspace(w) => self.open_workspace(w),
             Cmd::Do(f) => f(self),
+            Cmd::Db(cmd) => self.db.run_palette(self, cmd),
             Cmd::Found(e) if e.dir => self.open_place(Src::Mac, e.path),
             Cmd::Found(e) => self.navigate_select(p, Src::Mac, parent(&e.path), Some(e.path)),
         }
@@ -391,7 +412,15 @@ pub(super) fn Palette(
             .collect();
         choices.with_value(|cs| {
             hay.with_value(|hs| {
-                let act = |i: usize| !only_acts || matches!(cs[i].cmd, Cmd::Act(..) | Cmd::Do(_));
+                let act = |i: usize| {
+                    !only_acts
+                        || matches!(
+                            cs[i].cmd,
+                            Cmd::Act(..)
+                                | Cmd::Do(_)
+                                | Cmd::Db(db::DbCmd::Connect(_) | db::DbCmd::Query(_))
+                        )
+                };
                 let mut hits: Vec<(i32, usize)> = hs
                     .iter()
                     .enumerate()

@@ -735,6 +735,20 @@ columns and a line from each foreign key to the column it refers to
 - Drawn as SVG with the theme's tokens, so it follows light and dark mode.
   No zoom or dragging yet.
 
+### The command palette
+
+Done: the palette (⌘K) has a Database group, in either view: "Connect to …"
+for each connection that isn't open, "New query on …" for each connection
+(it connects first), and "Show the tab …" for each open tab. The App group
+gains "Show the databases" or "Show the files". Connecting and new queries
+count as actions, so `>` keeps them.
+
+- Tables aren't listed: the tree is read a branch at a time as it's opened,
+  and the palette's choices are made at once, without waiting for a server.
+  Listing them would mean caching each session's tables; left for later.
+- A connection that can't connect says why in the sidebar, as when it's
+  clicked there, so the palette opens the sidebar then.
+
 ## Open decisions
 
 1 and 2 are decided (see "Decisions 1 and 2" above); what was weighed is kept

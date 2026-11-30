@@ -51,6 +51,16 @@ pub(super) struct DbConn {
     pub ssh: String,
 }
 
+/// What a database choice in the command palette does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum DbCmd {
+    Connect(u32),
+    /// A new query tab, connecting first if need be.
+    Query(u32),
+    /// Shows a tab, by its id.
+    Tab(u32),
+}
+
 /// A table or view, as the backend names it.
 #[derive(Clone, PartialEq, Serialize)]
 pub(super) struct TableRef {
@@ -437,6 +447,48 @@ impl Db {
         }
         let title = format!("Diagram · {schema}");
         self.add_tab(conn, title, move || What::Diagram(DiagramTab::new(schema)));
+    }
+
+    /// The command palette's database choices: each connection, and each open tab.
+    pub(super) fn palette(self) -> Vec<(String, DbCmd)> {
+        let live = self.live.get_untracked();
+        let mut out = vec![];
+        for c in self.conns.get_untracked() {
+            if !live.contains_key(&c.key) {
+                out.push((format!("Connect to {}", c.title), DbCmd::Connect(c.key)));
+            }
+            out.push((format!("New query on {}", c.title), DbCmd::Query(c.key)));
+        }
+        out.extend(self.tabs.get_untracked().into_iter().map(|t| {
+            (
+                format!("Show the tab {}", t.title.get_value()),
+                DbCmd::Tab(t.id),
+            )
+        }));
+        out
+    }
+
+    /// Does a palette choice, in the Databases view.
+    pub(super) fn run_palette(self, ctx: Ctx, cmd: DbCmd) {
+        ctx.view.set(View::Databases);
+        match cmd {
+            DbCmd::Connect(key) => {
+                // The connection's tree, or why it can't connect, is in the sidebar.
+                if !ctx.side.get_untracked() {
+                    ctx.set_side(true);
+                }
+                self.connect(key);
+            }
+            DbCmd::Query(key) => spawn_local(async move {
+                // A failure is shown by the connection in the sidebar.
+                if self.open_session(key).await.is_ok() {
+                    self.open_query(key, String::new());
+                } else if !ctx.side.get_untracked() {
+                    ctx.set_side(true);
+                }
+            }),
+            DbCmd::Tab(id) => self.shown.set(Some(id)),
+        }
     }
 
     fn close_tab(self, id: u32) {
