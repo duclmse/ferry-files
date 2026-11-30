@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 
 use super::matching::{
-    compile, dupe_number, dupe_text, meta_filter_matches, Compiled, Like, PathMemo,
+    compile, dupe_number, dupe_text, meta_filter_matches, never, Compiled, Like, PathMemo,
 };
 use super::name_filter::{Need, FILTER_BLOCK};
 use super::sort::sort_numbers;
@@ -289,11 +289,18 @@ impl MemoryStore {
         conds: &[SqlCondition],
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        let compiled = compile(conds);
+        let state = self.read_state();
+        let compiled = compile(conds, &state);
+        if never(&compiled) {
+            return Ok(Vec::new());
+        }
         let need = Need::of(&compiled);
-        Ok(self.collect_where(limit, need.as_ref(), |e, memo| {
+        Ok(matching_entries(&state, limit, need.as_ref(), |e, memo| {
             all_match(&compiled, e, memo)
-        }))
+        })
+        .into_iter()
+        .map(|i| state.view(i).to_record())
+        .collect())
     }
 
     pub fn search_sorted(
@@ -302,9 +309,12 @@ impl MemoryStore {
         sort: Sort,
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        let compiled = compile(conds);
-        let need = Need::of(&compiled);
         let state = self.read_state();
+        let compiled = compile(conds, &state);
+        if never(&compiled) {
+            return Ok(Vec::new());
+        }
+        let need = Need::of(&compiled);
         Ok(
             sorted_entries(&state, sort, limit, need.as_ref(), |e, memo| {
                 all_match(&compiled, e, memo)
@@ -325,7 +335,10 @@ impl MemoryStore {
         rank: &FuzzyRank<'_>,
     ) -> Result<Vec<FileRecord>> {
         let state = self.read_state();
-        let compiled = compile(conds);
+        let compiled = compile(conds, &state);
+        if never(&compiled) {
+            return Ok(Vec::new());
+        }
         let need = Need::of(&compiled);
         let candidates: Vec<EntryRef<'_>> =
             matching_entries(&state, cap, need.as_ref(), |e, memo| {
@@ -348,7 +361,7 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
         let state = self.read_state();
-        let compiled = compile(conds);
+        let compiled = compile(conds, &state);
         let mut memo = PathMemo::new();
         let mut results = Vec::new();
         for path in paths.iter().take(limit * 4) {
@@ -372,7 +385,10 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
         let state = self.read_state();
-        let compiled = compile(conds);
+        let compiled = compile(conds, &state);
+        if never(&compiled) {
+            return Ok(Vec::new());
+        }
         Ok(match kind {
             DupeKind::Name | DupeKind::NamePart => {
                 dupe_groups(&state, &compiled, |e| dupe_text(e, kind), limit)

@@ -8,20 +8,21 @@
 //! The writer also drops dead entries and their tails on the way out, so
 //! saving never needs to compact (copy) the index first.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::state::{Entry, Extra, NO_PARENT};
+use super::state::{Entry, Extra, Wide, WireEntry, NO_PARENT};
 
-#[derive(Serialize)]
 pub(super) struct SnapshotRef<'a> {
     pub(super) arena: &'a str,
     pub(super) entries: &'a [Entry],
+    /// Every entry's `Extra`, for the values its entry is too narrow for.
+    pub(super) extras: &'a HashMap<u32, Extra>,
     /// New entry numbers when dead entries are dropped on the way out
     /// (`NO_PARENT` = dropped); `None` writes every entry as is.
-    #[serde(skip)]
     pub(super) renumber: Option<Vec<u32>>,
     pub(super) exts: &'a [String],
     pub(super) extra: Vec<(u32, &'a Extra)>,
@@ -39,7 +40,7 @@ pub(super) struct Snapshot<E> {
 }
 
 /// The fields after `entries`. Postcard encodes a struct as its fields in
-/// order, so these are the same bytes as the tail of `SnapshotRef`.
+/// order, so these are the same bytes as the tail of the whole snapshot.
 #[derive(Serialize)]
 struct TailRef<'a> {
     exts: &'a [String],
@@ -56,10 +57,10 @@ struct Tail {
     crawl_gen: i64,
 }
 
-/// Longest postcard encoding of one `Entry`: five 64-bit varints (10 bytes),
+/// Longest postcard encoding of one `WireEntry`: five 64-bit varints (10 bytes),
 /// seven 32-bit varints (5 bytes) and one byte, rounded up.
 const MAX_ENTRY: usize = 96;
-/// Shortest encoding of one v3 `EntryV3` (one byte per field; `Entry` has
+/// Shortest encoding of one v3 `EntryV3` (one byte per field; `WireEntry` has
 /// one field more); bounds the entry count a corrupt header can make us
 /// reserve.
 const MIN_ENTRY: usize = 12;
@@ -100,11 +101,10 @@ pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
             .iter()
             .enumerate()
             .filter(|(i, _)| renumber(*i as u32) != NO_PARENT)
-            .map(|(_, e)| e)
     };
-    let live: u64 = kept().map(|e| e.tail_range().len() as u64).sum();
+    let live: u64 = kept().map(|(_, e)| e.tail_range().len() as u64).sum();
     write_varint(&mut w, live)?;
-    for e in kept() {
+    for (_, e) in kept() {
         w.write_all(
             arena
                 .get(e.tail_range())
@@ -114,12 +114,13 @@ pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
     write_varint(&mut w, kept().count() as u64)?;
     let mut buf = [0u8; MAX_ENTRY];
     let mut off = 0u64;
-    for e in kept() {
+    for (i, e) in kept() {
         let parent = match e.parent() {
             NO_PARENT => NO_PARENT,
             p => renumber(p),
         };
-        let moved = e.moved(off, parent);
+        let extra = s.extras.get(&(i as u32));
+        let moved = e.moved(off, parent).to_wire(extra);
         off += e.tail_range().len() as u64;
         let used = postcard::to_slice(&moved, &mut buf).map_err(|e| invalid(e.to_string()))?;
         w.write_all(used)?;
@@ -152,8 +153,31 @@ impl<W: Write> Write for Counting<W> {
     }
 }
 
-/// Reads a body of exactly `len` bytes.
-pub(super) fn read<E: DeserializeOwned>(r: impl Read, len: u64) -> io::Result<Snapshot<E>> {
+/// A snapshot of packed entries, with the values too wide for them by entry.
+pub(super) type Packed = (Snapshot<Entry>, Vec<(u32, Wide)>);
+
+/// Reads a v4 or v5 body of exactly `len` bytes, packing each entry as it
+/// comes, so the wider stored entries are never all in memory. Also returns
+/// the values entries are too narrow for, by entry.
+pub(super) fn read_packed(r: impl Read, len: u64) -> io::Result<Packed> {
+    let mut wides = Vec::new();
+    let s = read(r, len, |i, w: WireEntry| {
+        let (e, wide) = Entry::from_wire(&w);
+        if !wide.is_empty() {
+            wides.push((i, wide));
+        }
+        e
+    })?;
+    Ok((s, wides))
+}
+
+/// Reads a body of exactly `len` bytes, turning each entry into an `E` with
+/// `f` (given its number) as it is read.
+pub(super) fn read<W: DeserializeOwned, E>(
+    r: impl Read,
+    len: u64,
+    mut f: impl FnMut(u32, W) -> E,
+) -> io::Result<Snapshot<E>> {
     let mut r = Chunks::new(r.take(len));
     let mut left = len;
 
@@ -171,13 +195,13 @@ pub(super) fn read<E: DeserializeOwned>(r: impl Read, len: u64) -> io::Result<Sn
         return Err(invalid("entry count larger than file"));
     }
     let mut entries = Vec::with_capacity(count as usize);
-    for _ in 0..count {
+    for i in 0..count {
         r.fill(MAX_ENTRY)?;
-        let (e, rest) = postcard::take_from_bytes::<E>(r.avail())
+        let (e, rest) = postcard::take_from_bytes::<W>(r.avail())
             .map_err(|e| invalid(format!("entry: {e}")))?;
         let used = r.avail().len() - rest.len();
         r.pos += used;
-        entries.push(e);
+        entries.push(f(i as u32, e));
     }
 
     let mut tail = Vec::new();
@@ -277,6 +301,37 @@ mod tests {
     use crate::store::memory_store::state::IndexState;
     use crate::store::FileRecord;
 
+    fn load(out: &[u8]) -> IndexState {
+        let (s, wides) = read_packed(out, out.len() as u64).unwrap();
+        IndexState::from_snapshot(s, wides, 0).unwrap()
+    }
+
+    /// The whole snapshot as one postcard value: the format `write` streams.
+    fn whole(st: &IndexState) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Whole<'a> {
+            arena: &'a str,
+            entries: Vec<WireEntry>,
+            exts: &'a [String],
+            extra: &'a [(u32, &'a Extra)],
+            meta: &'a [(&'a String, &'a String)],
+            crawl_gen: i64,
+        }
+        let s = st.to_snapshot();
+        let entries = (0..s.entries.len() as u32)
+            .map(|i| s.entries[i as usize].to_wire(s.extras.get(&i)))
+            .collect();
+        postcard::to_allocvec(&Whole {
+            arena: s.arena,
+            entries,
+            exts: s.exts,
+            extra: &s.extra,
+            meta: &s.meta,
+            crawl_gen: s.crawl_gen,
+        })
+        .unwrap()
+    }
+
     fn rec(i: usize) -> FileRecord {
         FileRecord {
             id: None,
@@ -311,9 +366,9 @@ mod tests {
         st.crawl_gen = 4;
         let out = encode(&st);
         // Same bytes as the old whole-struct encoding, so existing snapshots load.
-        assert_eq!(out, postcard::to_allocvec(&st.to_snapshot()).unwrap());
+        assert_eq!(out, whole(&st));
 
-        let back = IndexState::from_snapshot(read(&out[..], out.len() as u64).unwrap(), 0).unwrap();
+        let back = load(&out);
         assert_eq!(back.len(), 5000);
         assert_eq!(
             back.meta.get("last_crawl_time").map(String::as_str),
@@ -337,7 +392,7 @@ mod tests {
         }
         let out = encode(&st);
         assert!(out.len() < full - 10 * "/dir/sub/file0.rs".len());
-        let back = IndexState::from_snapshot(read(&out[..], out.len() as u64).unwrap(), 0).unwrap();
+        let back = load(&out);
         assert_eq!(back.len(), 90);
         for i in 0..100 {
             assert_eq!(back.find(&rec(i).path).is_some(), i % 10 != 0, "{i}");
@@ -354,7 +409,7 @@ mod tests {
         let out = encode(&IndexState::from_records((0..500).map(rec).collect()));
         for cut in [1, out.len() / 2, out.len() - 1] {
             assert!(
-                read::<Entry>(&out[..cut], cut as u64).is_err(),
+                read_packed(&out[..cut], cut as u64).is_err(),
                 "cut at {cut}"
             );
         }
@@ -362,6 +417,6 @@ mod tests {
         let mut lie = Vec::new();
         write_varint(&mut lie, 0).unwrap();
         write_varint(&mut lie, u64::MAX / 2).unwrap();
-        assert!(read::<Entry>(&lie[..], lie.len() as u64).is_err());
+        assert!(read_packed(&lie[..], lie.len() as u64).is_err());
     }
 }

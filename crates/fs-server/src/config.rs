@@ -518,7 +518,7 @@ pub struct IndexerConfig {
     /// one disk's roots in turn (`indexer::disks`). Over five disks of 4.1M
     /// entries, from their file tables, the crawl took 19 s at once against
     /// 46 s in turn: about the slowest disk's time instead of the sum, with
-    /// the same memory once done (peak 616 MB against 756 MB held by fsd).
+    /// the same memory once done.
     /// Off: every root in turn.
     #[serde(default = "default_true")]
     pub disks_at_once: bool,

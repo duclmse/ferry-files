@@ -163,6 +163,83 @@ fn assert_same(got: Option<FileRecord>, want: &FileRecord) {
 }
 
 #[test]
+fn ext_conditions_match_by_extension_number() {
+    let store = make_store();
+    let mut txt = sample("/e/notes.txt");
+    txt.extension = Some("txt".into());
+    let mut none = sample("/e/Makefile");
+    none.extension = None;
+    for r in [sample("/e/a.rs"), txt, none] {
+        store.upsert_file(&r);
+    }
+    let paths = |conds: &[SqlCondition]| -> Vec<String> {
+        let mut v: Vec<String> = store
+            .search_conditions(conds, 100)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        v.sort();
+        v
+    };
+    let ext = |xs: &[&str]| SqlCondition::ExtIn(xs.iter().map(|x| x.to_string()).collect());
+    assert_eq!(paths(&[ext(&["rs"])]), ["/e/a.rs"]);
+    assert_eq!(paths(&[ext(&["zzq", "txt"])]), ["/e/notes.txt"]);
+    // Case matters, as in SQLite.
+    assert!(paths(&[ext(&["RS"])]).is_empty());
+    assert!(paths(&[ext(&["zzq"])]).is_empty());
+    assert_eq!(
+        paths(&[SqlCondition::Or(vec![
+            vec![ext(&["zzq"])],
+            vec![SqlCondition::NameLike("Make%".into())],
+        ])]),
+        ["/e/Makefile"]
+    );
+    assert_eq!(
+        paths(&[SqlCondition::Not(vec![ext(&["zzq"])])]).len(),
+        3,
+        "an extension no entry has rules nothing out under not"
+    );
+}
+
+#[test]
+fn values_too_wide_for_an_entry_survive_search_and_reload() {
+    // Each of these overflows one of the entry's narrow fields, so it is kept
+    // in the entry's side row; a plain record next to them needs none.
+    let dir = TempDir::new().unwrap();
+    let long_dir = format!("/{}", "d".repeat(70_000));
+    let mut deep = sample(&format!("{long_dir}/deep.rs"));
+    deep.mtime = -86_400;
+    let mut future = sample("/a/future.rs");
+    future.mtime = i64::from(u32::MAX) + 10;
+    future.ctime = i64::from(u32::MAX);
+    future.indexed_at = i64::MAX;
+    future.attrib_bitmask = 1 << 20 | fs_protocol::attrib::HIDDEN;
+    let mut member = sample(&format!("{long_dir}.zip!/m.rs"));
+    member.archive_path = Some(format!("{long_dir}.zip"));
+    let records = [sample("/a/plain.rs"), deep, future, member];
+    {
+        let store = MemoryStore::new(dir.path()).unwrap();
+        for r in &records {
+            store.upsert_file(r);
+        }
+        for r in &records {
+            assert_same(store.get_by_path(&r.path).unwrap(), r);
+        }
+        store.flush_to_disk(dir.path()).unwrap();
+    }
+    let store = MemoryStore::new(dir.path()).unwrap();
+    for r in &records {
+        assert_same(store.get_by_path(&r.path).unwrap(), r);
+    }
+    assert_eq!(
+        store.read_state().extras(),
+        3,
+        "only the overflowing entries have a side row"
+    );
+}
+
+#[test]
 fn snapshot_v3_keeps_meta_generation_and_odd_records() {
     let dir = TempDir::new().unwrap();
     let mut odd = sample("/a/odd.rs");
@@ -1302,10 +1379,8 @@ fn a_name_search_reads_only_blocks_that_may_hold_the_term() {
         store.upsert_file(&sample(&format!("/s/{word}{i}.txt")));
     }
     let state = store.read_state();
-    let need = name_filter::Need::of(&matching::compile(&[SqlCondition::NameLike(
-        "%ZEBRA%".into(),
-    )]))
-    .unwrap();
+    let conds = [SqlCondition::NameLike("%ZEBRA%".into())];
+    let need = name_filter::Need::of(&matching::compile(&conds, &state)).unwrap();
     let blocks = state.slots().div_ceil(name_filter::FILTER_BLOCK);
     let read: Vec<usize> = (0..blocks)
         .filter(|&b| state.block_may_match(b, &need))

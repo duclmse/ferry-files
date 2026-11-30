@@ -221,30 +221,55 @@ const NO_LINK: u32 = u32::MAX;
 
 // One per record. Names live in `Table::names` and links in `Table::links`:
 // a `Vec` and a `Box<str>` per record cost two allocations each, about 130
-// MB over the 1.4M records of a whole volume.
+// MB over the 1.4M records of a whole volume. 32 bytes, against 40 with
+// separate flags and the whole reparse tag: the table of a volume is held
+// while it is crawled, next to the index it fills.
 struct Node {
-    in_use: bool,
-    is_dir: bool,
-    /// Head of this record's list in `Table::links`.
-    first_link: u32,
     size: u64,
     mtime: i64,
     ctime: i64,
-    attributes: u32,
-    reparse_tag: u32,
+    /// Head of this record's list in `Table::links`.
+    first_link: u32,
+    /// The low half of the `FILE_ATTRIBUTE_*` bits, which holds every bit
+    /// `fs_protocol::attrib::from_windows` maps.
+    attributes: u16,
+    flags: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<Node>() == 32);
+
+const NODE_IN_USE: u8 = 1;
+const NODE_DIR: u8 = 2;
+/// A symbolic link or mount point, which a walk does not enter.
+const NODE_LINK: u8 = 4;
+
+impl Node {
+    fn in_use(&self) -> bool {
+        self.flags & NODE_IN_USE != 0
+    }
+
+    fn is_dir(&self) -> bool {
+        self.flags & NODE_DIR != 0
+    }
+
+    fn set(&mut self, flag: u8, on: bool) {
+        if on {
+            self.flags |= flag;
+        } else {
+            self.flags &= !flag;
+        }
+    }
 }
 
 impl Default for Node {
     fn default() -> Self {
         Self {
-            in_use: false,
-            is_dir: false,
-            first_link: NO_LINK,
             size: 0,
             mtime: 0,
             ctime: 0,
+            first_link: NO_LINK,
             attributes: 0,
-            reparse_tag: 0,
+            flags: 0,
         }
     }
 }
@@ -327,8 +352,8 @@ fn merge_record(table: &mut Table, number: u32, record: &[u8]) -> Option<()> {
     }
     let node = &mut table.nodes[index as usize];
     if base == 0 {
-        node.in_use = flags & RECORD_IN_USE != 0;
-        node.is_dir = flags & RECORD_IS_DIRECTORY != 0;
+        node.set(NODE_IN_USE, flags & RECORD_IN_USE != 0);
+        node.set(NODE_DIR, flags & RECORD_IS_DIRECTORY != 0);
     }
     for attr in attributes(record) {
         let node = &mut table.nodes[index as usize];
@@ -337,7 +362,7 @@ fn merge_record(table: &mut Table, number: u32, record: &[u8]) -> Option<()> {
                 let c = attr.content()?;
                 node.ctime = filetime_to_unix(u64_at(c, 0)?);
                 node.mtime = filetime_to_unix(u64_at(c, 8)?);
-                node.attributes = u32_at(c, 32)?;
+                node.attributes = u32_at(c, 32)? as u16;
             }
             ATTR_FILE_NAME => {
                 let c = attr.content()?;
@@ -360,7 +385,11 @@ fn merge_record(table: &mut Table, number: u32, record: &[u8]) -> Option<()> {
             }
             ATTR_REPARSE_POINT => {
                 if let Some(c) = attr.content() {
-                    node.reparse_tag = u32_at(c, 0)?;
+                    let tag = u32_at(c, 0)?;
+                    node.set(
+                        NODE_LINK,
+                        matches!(tag, REPARSE_SYMLINK | REPARSE_MOUNT_POINT),
+                    );
                 }
             }
             _ => {}
@@ -413,14 +442,15 @@ impl MftIndex {
                 }
             }
         }
-        if table.nodes.len() <= ROOT_RECORD as usize || !table.nodes[ROOT_RECORD as usize].in_use {
+        if table.nodes.len() <= ROOT_RECORD as usize || !table.nodes[ROOT_RECORD as usize].in_use()
+        {
             return Err("$MFT has no root directory".into());
         }
         table.names.shrink_to_fit();
 
         let mut children = Vec::with_capacity(table.links.len());
         for (child, node) in table.nodes.iter().enumerate() {
-            if !node.in_use || (child as u32) < FIRST_USER_RECORD {
+            if !node.in_use() || (child as u32) < FIRST_USER_RECORD {
                 continue;
             }
             for link in table.links_of(child as u32) {
@@ -440,12 +470,12 @@ impl MftIndex {
     fn file(&self, number: u32) -> MftFile {
         let n = &self.table.nodes[number as usize];
         MftFile {
-            is_dir: n.is_dir,
-            is_symlink: matches!(n.reparse_tag, REPARSE_SYMLINK | REPARSE_MOUNT_POINT),
-            size: if n.is_dir { 0 } else { n.size },
+            is_dir: n.is_dir(),
+            is_symlink: n.flags & NODE_LINK != 0,
+            size: if n.is_dir() { 0 } else { n.size },
             mtime: n.mtime,
             ctime: n.ctime,
-            attributes: n.attributes,
+            attributes: u32::from(n.attributes),
         }
     }
 

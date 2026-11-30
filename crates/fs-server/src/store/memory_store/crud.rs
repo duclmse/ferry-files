@@ -132,15 +132,15 @@ impl MemoryStore {
         let corrupt = |e: String| AppError::Index(format!("corrupt index.bin: {e}"));
         if version == 5 {
             let raw_len = le_u64(&header[HEADER_V5 - 16..HEADER_V5 - 8]);
-            let snap = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
-            return IndexState::from_snapshot(snap, usn_checkpoint).map_err(corrupt);
+            let (snap, wides) = read_compressed(file.take(data_len), raw_len).map_err(decode)?;
+            return IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt);
         }
         if version == 4 {
-            let snap = snapshot::read(&mut file, data_len).map_err(decode)?;
-            return IndexState::from_snapshot(snap, usn_checkpoint).map_err(corrupt);
+            let (snap, wides) = snapshot::read_packed(&mut file, data_len).map_err(decode)?;
+            return IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt);
         }
         if version == 3 {
-            let snap = snapshot::read(&mut file, data_len).map_err(decode)?;
+            let snap = snapshot::read(&mut file, data_len, |_, e| e).map_err(decode)?;
             return IndexState::from_v3(snap, usn_checkpoint).map_err(corrupt);
         }
         let mut body = Vec::new();
@@ -360,7 +360,7 @@ fn generation_u32(generation: i64) -> u32 {
 fn read_compressed(
     compressed: impl Read + Send,
     raw_len: u64,
-) -> std::io::Result<snapshot::Snapshot<super::state::Entry>> {
+) -> std::io::Result<snapshot::Packed> {
     use std::sync::mpsc;
     const CHUNK: u64 = 1 << 20;
     let mut decoder = zstd::Decoder::new(compressed)?;
@@ -389,7 +389,7 @@ fn read_compressed(
         };
         // `read` consumes `body`, receiver included, so a decode error also
         // ends the decompressing thread's next send before the scope joins.
-        snapshot::read(body, raw_len)
+        snapshot::read_packed(body, raw_len)
     })
 }
 

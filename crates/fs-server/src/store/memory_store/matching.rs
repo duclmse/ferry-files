@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use super::state::{EntryRef, NO_PARENT};
+use super::state::{EntryRef, IndexState, NO_PARENT};
 use super::{CmpOp, DupeKind, MetaFilters, RecordView, SqlCondition};
 use crate::store::parent_text;
 
@@ -315,16 +315,31 @@ pub(super) enum Compiled<'a> {
     Under(&'a str),
     ParentIs(&'a str),
     Depth(CmpOp, usize),
+    /// `ExtIn` as extension numbers: the entry's number is compared, and a
+    /// list of extensions no entry has is empty, so nothing can match.
+    ExtIds(Vec<u32>),
     Or(Vec<Vec<Compiled<'a>>>),
     Not(Vec<Compiled<'a>>),
     Other(&'a SqlCondition),
 }
 
-pub(super) fn compile(conds: &[SqlCondition]) -> Vec<Compiled<'_>> {
-    compile_with(conds, &mut 0)
+pub(super) fn compile<'a>(conds: &'a [SqlCondition], state: &IndexState) -> Vec<Compiled<'a>> {
+    compile_with(conds, state, &mut 0)
 }
 
-fn compile_with<'a>(conds: &'a [SqlCondition], slots: &mut usize) -> Vec<Compiled<'a>> {
+/// No entry can meet all of `conds`: one asks for extensions no entry has.
+/// A query for one (`ext:zzq`) took a whole scan, 6 ms at 2M entries.
+pub(super) fn never(conds: &[Compiled<'_>]) -> bool {
+    conds
+        .iter()
+        .any(|c| matches!(c, Compiled::ExtIds(ids) if ids.is_empty()))
+}
+
+fn compile_with<'a>(
+    conds: &'a [SqlCondition],
+    state: &IndexState,
+    slots: &mut usize,
+) -> Vec<Compiled<'a>> {
     conds
         .iter()
         .map(|c| match c {
@@ -338,10 +353,16 @@ fn compile_with<'a>(conds: &'a [SqlCondition], slots: &mut usize) -> Vec<Compile
             SqlCondition::ParentPath(dir) => Compiled::Under(dir),
             SqlCondition::ParentIs(dir) => Compiled::ParentIs(dir),
             SqlCondition::DepthOp(op, d) => Compiled::Depth(*op, *d),
-            SqlCondition::Or(branches) => {
-                Compiled::Or(branches.iter().map(|b| compile_with(b, slots)).collect())
+            SqlCondition::ExtIn(exts) => {
+                Compiled::ExtIds(exts.iter().filter_map(|x| state.ext_id(x)).collect())
             }
-            SqlCondition::Not(inner) => Compiled::Not(compile_with(inner, slots)),
+            SqlCondition::Or(branches) => Compiled::Or(
+                branches
+                    .iter()
+                    .map(|b| compile_with(b, state, slots))
+                    .collect(),
+            ),
+            SqlCondition::Not(inner) => Compiled::Not(compile_with(inner, state, slots)),
             other => Compiled::Other(other),
         })
         .collect()
@@ -380,6 +401,7 @@ impl Compiled<'_> {
             Self::Under(dir) => memo.under(e, dir),
             Self::ParentIs(dir) => memo.parent_is(e, dir),
             Self::Depth(op, d) => cmp_op_usize(*op, memo.depth(e), *d),
+            Self::ExtIds(ids) => e.ext_id().is_some_and(|x| ids.contains(&x)),
             Self::Or(branches) => branches
                 .iter()
                 .any(|b| b.iter().all(|c| c.matches(e, memo))),
