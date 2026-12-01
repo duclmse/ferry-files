@@ -50,6 +50,9 @@ actions!(
         AddFav,
         OpenInTab,
         EditText,
+        ToggleHidden,
+        DeleteForever,
+        TypePath,
     ]
 );
 
@@ -168,6 +171,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", MoveToOther, c),
         KeyBinding::new("space", TogglePreview, c),
         KeyBinding::new("secondary-f", Find, c),
+        KeyBinding::new("secondary-.", ToggleHidden, c),
+        KeyBinding::new("shift-delete", DeleteForever, c),
+        KeyBinding::new("shift-backspace", DeleteForever, c),
+        KeyBinding::new("secondary-l", TypePath, c),
         KeyBinding::new("/", Find, c),
         KeyBinding::new("secondary-2", ToggleView, c),
     ]);
@@ -204,6 +211,8 @@ enum Notice {
     Working(String),
     /// Delete these, once asked.
     Delete(Vec<Entry>),
+    /// Delete these with no backup (the computer's only), once asked.
+    DeleteForever(Vec<Entry>),
 }
 
 pub struct Pane {
@@ -229,6 +238,13 @@ pub struct Pane {
     searching: bool,
     sort: Sort,
     pub view: View,
+    /// Hidden files are shown (⌘.).
+    hidden: bool,
+    /// How much room the device has: its storages, as `Device::space` gives them.
+    space: Vec<ferry_core::device::Space>,
+    space_of: String,
+    /// The path typed in place of the folder's buttons (⌘L).
+    typing: Option<(Entity<TextField>, Subscription)>,
     /// A text file being edited, shown in place of the files.
     editor: Option<(Entity<Editor>, Subscription)>,
     /// Thumbnails by path, made as their tiles come into view.
@@ -288,6 +304,10 @@ impl Pane {
             sort: Sort::default(),
             view: View::List,
             editor: None,
+            hidden: false,
+            space: vec![],
+            space_of: String::new(),
+            typing: None,
             thumbs: HashMap::new(),
             columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
@@ -373,6 +393,8 @@ impl Pane {
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
         let columns = self.view == View::Columns;
+        let hidden = self.hidden;
+        self.want_space(cx);
         self.loading = true;
         self.menu = None;
         cx.notify();
@@ -392,7 +414,7 @@ impl Pane {
                         }
                         left.reverse();
                     }
-                    (folder::read(&dev, &path), left)
+                    (folder::read_with(&dev, &path, hidden), left)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1069,6 +1091,133 @@ impl Pane {
         cx.notify();
     }
 
+    fn toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
+        self.hidden = !self.hidden;
+        self.tell(
+            if self.hidden {
+                "Hidden files are shown.".into()
+            } else {
+                "Hidden files aren't shown.".into()
+            },
+            false,
+            cx,
+        );
+        self.load(cx);
+    }
+
+    /// Asks before deleting the selection with no backup: only the computer's files.
+    fn delete_forever(&mut self, _: &DeleteForever, _: &mut Window, cx: &mut Context<Self>) {
+        if self.src != "mac" {
+            self.tell(
+                "Only the computer's files can be deleted permanently: phones and servers keep a backup.".into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        let chosen = self.chosen();
+        if !chosen.is_empty() {
+            self.notice = Some(Notice::DeleteForever(chosen));
+            cx.notify();
+        }
+    }
+
+    fn delete_forever_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
+        let dev = self.dev.clone();
+        let n = items.len();
+        self.work(
+            format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
+            move || {
+                for e in &items {
+                    dev.remove_forever(&e.path).map_err(|e| e.to_string())?;
+                }
+                Ok(Some(match items.as_slice() {
+                    [e] => format!("Deleted {} permanently.", e.name),
+                    _ => format!("Deleted {n} items permanently."),
+                }))
+            },
+            cx,
+        );
+    }
+
+    /// A box in place of the folder's buttons, to type a path to go to (⌘L): on the computer
+    /// as the system writes it, with ~ and variables; elsewhere as the device's own.
+    fn type_path(&mut self, _: &TypePath, window: &mut Window, cx: &mut Context<Self>) {
+        let now = if self.src == "mac" {
+            platform::native(&self.path).display().to_string()
+        } else {
+            self.path.clone()
+        };
+        let field = cx.new(|cx| TextField::new(&now, 0..now.len(), cx));
+        let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
+            match ev {
+                FieldEvent::Submit(text) => {
+                    let text = text.trim();
+                    let to = if this.src == "mac" {
+                        let expanded = platform::expand(text);
+                        platform::app_path(std::path::Path::new(&expanded))
+                    } else {
+                        text.to_string()
+                    };
+                    this.typing = None;
+                    let src = this.src.clone();
+                    this.go(&src, to, cx);
+                }
+                FieldEvent::Cancel => this.typing = None,
+                FieldEvent::Changed(_) => return,
+            }
+            this.focus(window);
+            cx.notify();
+        });
+        window.focus(&field.focus_handle(cx));
+        self.typing = Some((field, sub));
+        cx.notify();
+    }
+
+    /// Asks how much room the device has, once for each device shown.
+    fn want_space(&mut self, cx: &mut Context<Self>) {
+        if self.space_of == self.src {
+            return;
+        }
+        self.space_of = self.src.clone();
+        let (dev, src) = (self.dev.clone(), self.src.clone());
+        cx.spawn(async move |this, cx| {
+            let space = cx
+                .background_executor()
+                .spawn(async move { dev.space() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.src == src {
+                    this.space = space;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// "12 GB free of 64 GB" for the storage holding the folder shown.
+    fn free_text(&self) -> Option<String> {
+        let inside = |s: &ferry_core::device::Space| {
+            !s.path.is_empty()
+                && (self.path == s.path
+                    || self
+                        .path
+                        .starts_with(&format!("{}/", s.path.trim_end_matches('/'))))
+        };
+        let s = self
+            .space
+            .iter()
+            .filter(|s| inside(s))
+            .max_by_key(|s| s.path.len())
+            .or_else(|| self.space.first())?;
+        Some(format!(
+            "{} free of {}",
+            folder::human_size(s.free),
+            folder::human_size(s.total)
+        ))
+    }
+
     /// Edits the selected file as text, in the pane.
     fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice() {
@@ -1400,7 +1549,10 @@ impl Pane {
                 t,
                 cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
             ))
-            .child(self.crumbs(cx))
+            .child(match &self.typing {
+                Some((f, _)) => div().flex_1().child(f.clone()).into_any_element(),
+                None => self.crumbs(cx).into_any_element(),
+            })
             .child(icon_button(
                 "view",
                 match self.view {
@@ -1728,6 +1880,7 @@ impl Pane {
             .border_color(t.line)
             .bg(t.side)
             .child(div().flex_1().child(words))
+            .when_some(self.free_text(), |d, f| d.child(div().pr_3().child(f)))
             .child(self.label.clone())
     }
 
@@ -1803,6 +1956,35 @@ impl Pane {
                         cx.listener(move |this, _, _, cx| this.delete_now(items.clone(), cx)),
                     ))
                     .child(word_button("delete-no", None, "Cancel", false, t, dismiss))
+                    .into_any_element()
+            }
+            Notice::DeleteForever(items) => {
+                let words = match items.as_slice() {
+                    [e] => format!(
+                        "Delete {} permanently? It isn't put in the {} and no backup is kept.",
+                        e.name,
+                        trash_name()
+                    ),
+                    _ => format!(
+                        "Delete {} items permanently, folders with everything in them? Nothing is put in the {} and no backup is kept.",
+                        items.len(),
+                        trash_name()
+                    ),
+                };
+                let items = items.clone();
+                line(t.danger)
+                    .child(div().flex_1().child(words))
+                    .child(word_button(
+                        "forever-yes",
+                        Some(Icon::Trash),
+                        "Delete permanently",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.delete_forever_now(items.clone(), cx)
+                        }),
+                    ))
+                    .child(word_button("forever-no", None, "Cancel", false, t, dismiss))
                     .into_any_element()
             }
         })
@@ -1929,6 +2111,15 @@ impl Pane {
                     keys("⌘⌫", "Delete"),
                     true,
                     Box::new(Delete),
+                    cx,
+                ))
+                .child(item(
+                    "m-forever",
+                    Icon::Trash,
+                    "Delete permanently…",
+                    keys("⇧⌫", "Shift+Delete"),
+                    self.src == "mac",
+                    Box::new(DeleteForever),
                     cx,
                 ));
         } else {
@@ -2080,6 +2271,9 @@ impl Render for Pane {
             .on_action(cx.listener(Self::add_fav))
             .on_action(cx.listener(Self::open_in_tab))
             .on_action(cx.listener(Self::edit_text))
+            .on_action(cx.listener(Self::toggle_hidden))
+            .on_action(cx.listener(Self::delete_forever))
+            .on_action(cx.listener(Self::type_path))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),

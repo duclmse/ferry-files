@@ -26,7 +26,15 @@ use std::time::Duration;
 
 actions!(
     ferry,
-    [NewTab, CloseTab, NextTab, PrevTab, OtherPane, Split]
+    [
+        NewTab,
+        CloseTab,
+        NextTab,
+        PrevTab,
+        OtherPane,
+        Split,
+        ToggleSidebar
+    ]
 );
 
 const CONTEXT: &str = "Ferry";
@@ -42,6 +50,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, c),
         KeyBinding::new("tab", OtherPane, c),
         KeyBinding::new("secondary-\\", Split, c),
+        KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
     ]);
 }
 
@@ -96,6 +105,8 @@ pub struct Ferry {
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
     /// Favourite folders on the computer, as app paths.
     favs: Vec<String>,
+    /// The sidebar is shown (⌥⌘S hides it).
+    sidebar_on: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -172,6 +183,7 @@ impl Ferry {
             mounts: vec![],
             form: None,
             favs: saved.favs,
+            sidebar_on: true,
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -302,6 +314,11 @@ impl Ferry {
             let next = (self.active + 1) % self.panes.len();
             self.activate(next, window, cx);
         }
+    }
+
+    fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_on = !self.sidebar_on;
+        cx.notify();
     }
 
     fn split(&mut self, _: &Split, window: &mut Window, cx: &mut Context<Self>) {
@@ -937,6 +954,42 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Ejects the disk at `path`, once no copy is running; panes on it go home first.
+    fn eject(&mut self, path: String, cx: &mut Context<Self>) {
+        if !self.jobs.is_empty() {
+            self.note = Some(("Wait for the copy to finish before ejecting.".into(), true));
+            cx.notify();
+            return;
+        }
+        let home = places::home();
+        for p in &self.every() {
+            let (path, home) = (path.clone(), home.clone());
+            p.update(cx, |p, cx| {
+                if p.src == "mac" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
+                    p.go("mac", home, cx);
+                }
+            });
+        }
+        cx.spawn(async move |this, cx| {
+            let p2 = path.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move { ferry_core::platform::eject(&p2) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(()) => {
+                        this.devices.drives.retain(|(_, p)| *p != path);
+                        this.note = Some(("Ejected: it can be unplugged now.".into(), false));
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Unmounts the share mounted at `path`; panes inside it go home first.
     fn unmount(&mut self, path: String, cx: &mut Context<Self>) {
         if !self.jobs.is_empty() {
@@ -1126,15 +1179,33 @@ impl Ferry {
             ));
         }
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
-            side = side.child(item(
-                format!("drive-{i}").into(),
-                Icon::Drive,
-                name.clone(),
-                "mac".into(),
-                path.clone(),
-                0,
-                cx,
-            ));
+            let ejectable = self.devices.ejectable.contains(path);
+            let gone = path.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(item(
+                        format!("drive-{i}").into(),
+                        Icon::Drive,
+                        name.clone(),
+                        "mac".into(),
+                        path.clone(),
+                        0,
+                        cx,
+                    )))
+                    .when(ejectable, |d| {
+                        d.child(icon_button(
+                            SharedString::from(format!("eject-{i}")),
+                            Icon::Eject,
+                            format!("Eject {name}"),
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.eject(gone.clone(), cx)),
+                        ))
+                    }),
+            );
         }
         side = side.child(heading("Devices"));
         let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
@@ -1498,6 +1569,7 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::prev_tab))
             .on_action(cx.listener(Self::other_pane))
             .on_action(cx.listener(Self::split))
+            .on_action(cx.listener(Self::toggle_sidebar))
             .relative()
             .size_full()
             .flex()
@@ -1505,7 +1577,7 @@ impl Render for Ferry {
             .bg(t.bg)
             .text_color(t.text)
             .text_sm()
-            .child(self.sidebar(cx))
+            .when(self.sidebar_on, |d| d.child(self.sidebar(cx)))
             .child(
                 div()
                     .flex_1()

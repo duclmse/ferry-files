@@ -50,8 +50,13 @@ impl Sort {
 /// The files in the folder `path` (an app path: see `ferry_core::platform`) on `dev`, unsorted,
 /// without hidden ones (a leading dot, or marked hidden by the system).
 pub fn read(dev: &Device, path: &str) -> Result<Vec<Entry>, String> {
+    read_with(dev, path, false)
+}
+
+/// As `read`, with the hidden files too when `hidden`.
+pub fn read_with(dev: &Device, path: &str, hidden: bool) -> Result<Vec<Entry>, String> {
     let mut list = dev.listdir(path).map_err(|e| e.to_string())?;
-    list.retain(|e| !e.is_hidden());
+    list.retain(|e| hidden || !e.is_hidden());
     Ok(list)
 }
 
