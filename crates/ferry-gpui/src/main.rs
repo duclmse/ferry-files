@@ -14,6 +14,7 @@ mod pdf;
 mod places;
 mod preview;
 mod servers;
+mod settings;
 mod store;
 mod text_field;
 mod theme;
@@ -82,7 +83,8 @@ fn main() {
             let st = state.clone();
             let (start, saved) = (start.clone(), saved.clone());
             let opened = cx.open_window(options, move |window, cx| {
-                cx.set_global(theme::Theme::for_appearance(window.appearance()));
+                cx.set_global(saved.prefs.clone());
+                cx.set_global(app::look(&saved.prefs, window.appearance()));
                 cx.new(|cx| app::Ferry::new(st, start, saved, window, cx))
             });
             if let Err(e) = opened {

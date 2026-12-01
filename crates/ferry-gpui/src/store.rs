@@ -17,6 +17,9 @@ pub struct Saved {
     /// The panes, left to right.
     #[serde(default)]
     pub panes: Vec<SavedPane>,
+    /// The choices made in Settings.
+    #[serde(default)]
+    pub prefs: crate::settings::Prefs,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,7 @@ mod tests {
                 columns: false,
                 preview: false,
             }],
+            prefs: Default::default(),
         };
         save(&at, &saved).unwrap();
         assert_eq!(load(&at), saved);

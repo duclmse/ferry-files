@@ -7,6 +7,7 @@ use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::servers::{FormEvent, ServerForm};
+use crate::settings::{prefs, Look, Prefs, SettingsEvent, SettingsView};
 use crate::store::{self, Saved, SavedPane};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
@@ -104,6 +105,8 @@ pub struct Ferry {
     conns: Vec<Info>,
     /// Devices being connected, by their place on USB.
     connecting: HashSet<String>,
+    /// Devices connected on their own (Settings > Phones), so each is tried once.
+    tried: HashSet<String>,
     /// Said under the sidebar's devices: a connection that failed, a device gone.
     note: Option<(String, bool)>,
     jobs: Vec<Job>,
@@ -134,12 +137,16 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
-            cx.set_global(Theme::for_appearance(window.appearance()));
+            cx.set_global(look(&prefs(cx), window.appearance()));
             cx.refresh_windows();
         });
         // The folders left last time, unless one was asked for; those gone since are skipped.
         let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
-        let mut left: Vec<SavedPane> = saved.panes.iter().filter(|p| there(p)).cloned().collect();
+        let mut left: Vec<SavedPane> = if saved.prefs.restore {
+            saved.panes.iter().filter(|p| there(p)).cloned().collect()
+        } else {
+            vec![]
+        };
         if let Some(path) = start {
             match left.first_mut() {
                 Some(p) => p.path = path,
@@ -189,6 +196,7 @@ impl Ferry {
             devices: Devices::default(),
             conns: vec![],
             connecting: HashSet::new(),
+            tried: HashSet::new(),
             note,
             jobs: vec![],
             next_job: 1,
@@ -598,6 +606,7 @@ impl Ferry {
         let from_dirs: Vec<String> = paths.iter().map(|p| dirname(p)).collect();
         let opts = Opts {
             moving,
+            verify: prefs(cx).verify,
             ..Opts::default()
         };
         cx.notify();
@@ -698,6 +707,19 @@ impl Ferry {
                 p.update(cx, |p, cx| p.device_gone(&id, home, cx));
             }
         }
+        // Plugged in: connected at once when Settings says so, each tried once.
+        if prefs(cx).auto_connect {
+            for f in devices.found.clone() {
+                if self.tried.insert(f.usb.clone()) {
+                    self.connect(
+                        f.transport.to_string(),
+                        f.which.clone(),
+                        f.serial.clone(),
+                        cx,
+                    );
+                }
+            }
+        }
         self.devices = devices;
         self.conns = conns;
         cx.notify();
@@ -784,6 +806,7 @@ impl Ferry {
         let saved = Saved {
             favs: self.favs.clone(),
             panes,
+            prefs: prefs(cx),
         };
         if let Err(e) = store::save(&store::file(), &saved) {
             eprintln!("{e}");
@@ -1001,6 +1024,32 @@ impl Ferry {
         cx.notify();
     }
 
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        let v = cx.new(SettingsView::new);
+        let sub = cx.subscribe(&v, |this, _, ev: &SettingsEvent, cx| match ev {
+            SettingsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            SettingsEvent::Changed(p) => {
+                let handle = this.window;
+                let p = p.clone();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        cx.set_global(look(&p, window.appearance()));
+                        cx.refresh_windows();
+                    });
+                });
+                this.remember(cx);
+            }
+        });
+        self.panel = Some(Panel {
+            view: v.into(),
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
     /// The buttons at the sidebar's foot, each opening a panel in place of the panes.
     fn panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -1012,6 +1061,14 @@ impl Ferry {
             .p_2()
             .border_t_1()
             .border_color(t.line)
+            .child(icon_button(
+                "open-settings",
+                Icon::Settings,
+                "Settings",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.open_settings(cx)),
+            ))
             .child(icon_button(
                 "open-backups",
                 Icon::Restore,
@@ -1705,5 +1762,14 @@ impl Render for Ferry {
                         .child(form),
                 )
             })
+    }
+}
+
+/// The colours for the look chosen in Settings, or the system's.
+pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
+    match p.look {
+        Look::System => Theme::for_appearance(a),
+        Look::Light => Theme::for_appearance(gpui::WindowAppearance::Light),
+        Look::Dark => Theme::for_appearance(gpui::WindowAppearance::Dark),
     }
 }

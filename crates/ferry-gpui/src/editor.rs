@@ -295,7 +295,7 @@ impl Editor {
     /// Colours the text again, in the background, a moment after the last edit.
     fn recolour(&mut self, cx: &mut Context<Self>) {
         let text = self.text();
-        if text.len() > COLOUR_MAX {
+        if text.len() > COLOUR_MAX || !crate::settings::prefs(cx).colour {
             self.colours.clear();
             return;
         }

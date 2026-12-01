@@ -1,0 +1,477 @@
+//! Settings (the Tauri app's Settings: `src/app/sidebar.rs` and the files it opens): the app's
+//! choices (`Prefs`, a GPUI global kept in `gpui.json` with the rest of `store`), the app's
+//! folders on the computer with how much they hold (ferry-core's `settings`), and the keyboard
+//! shortcuts.
+
+use crate::icons::Icon;
+use crate::theme::theme;
+use crate::widgets::{icon, icon_button, word_button};
+use ferry_core::settings::{self, Folder};
+use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
+use serde::{Deserialize, Serialize};
+
+/// The light or dark look: as the system, or always one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// The app's choices, as Settings > General has them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Prefs {
+    #[serde(default)]
+    pub look: Look,
+    /// The panes come back at launch as they were left.
+    #[serde(default = "yes")]
+    pub restore: bool,
+    /// New panes show hidden files.
+    #[serde(default)]
+    pub hidden: bool,
+    /// Code in colour in the preview and the editor.
+    #[serde(default = "yes")]
+    pub colour: bool,
+    /// Copies are read back and compared with the original.
+    #[serde(default)]
+    pub verify: bool,
+    /// Phones are connected when they're plugged in.
+    #[serde(default)]
+    pub auto_connect: bool,
+    /// Phones' and servers' pictures get thumbnails (each is read whole from the device).
+    #[serde(default = "yes")]
+    pub phone_thumbs: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            look: Look::System,
+            restore: true,
+            hidden: false,
+            colour: true,
+            verify: false,
+            auto_connect: false,
+            phone_thumbs: true,
+        }
+    }
+}
+
+impl Global for Prefs {}
+
+pub fn prefs(cx: &App) -> Prefs {
+    cx.try_global::<Prefs>().cloned().unwrap_or_default()
+}
+
+/// The shortcuts, as the Keyboard tab lists them: the Tauri app's (`src/app/keymap.rs`), those
+/// this app has.
+const KEYS: &[(&str, &str, &str)] = &[
+    ("Open", "↩, ⌘↓", "Enter, Ctrl+Down"),
+    ("Up a folder", "⌘↑, ⌫", "Ctrl+Up, Backspace"),
+    ("Back, Forward", "⌘[ ⌘]", "Alt+Left, Alt+Right"),
+    ("Show or hide the preview", "Space", "Space"),
+    (
+        "Filter this folder; Enter searches the subfolders",
+        "⌘F, /",
+        "Ctrl+F, /",
+    ),
+    ("Type a path", "⌘L", "Ctrl+L"),
+    ("Rename", "F2", "F2"),
+    ("New folder", "⇧⌘N", "Ctrl+Shift+N"),
+    (
+        "Delete (on the computer: to the Trash)",
+        "⌘⌫, Delete",
+        "Delete",
+    ),
+    (
+        "Delete permanently (the computer's files)",
+        "⇧⌫",
+        "Shift+Delete",
+    ),
+    ("Copy to the other pane", "F5", "F5"),
+    ("Move to the other pane", "F6", "F6"),
+    ("Copy, Cut, Paste", "⌘C ⌘X ⌘V", "Ctrl+C, Ctrl+X, Ctrl+V"),
+    ("Pick everything", "⌘A", "Ctrl+A"),
+    (
+        "Undo the last rename, new folder, delete, copy or move",
+        "⌘Z",
+        "Ctrl+Z",
+    ),
+    ("The other pane", "Tab", "Tab"),
+    ("Show or hide the second pane", "⌘\\", "Ctrl+\\"),
+    ("New tab, Close tab", "⌘T ⌘W", "Ctrl+T, Ctrl+W"),
+    ("Next, previous tab", "⇧⌘] ⇧⌘[", "Ctrl+Tab, Ctrl+Shift+Tab"),
+    ("Show or hide hidden files", "⌘.", "Ctrl+."),
+    ("Show or hide the sidebar", "⌥⌘S", "Alt+Ctrl+S"),
+    ("List, thumbnails, columns", "⌘2", "Ctrl+2"),
+    ("Save (the editor)", "⌘S", "Ctrl+S"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    General,
+    Files,
+    Keys,
+}
+
+pub enum SettingsEvent {
+    /// A choice changed: it's applied and kept.
+    Changed(Prefs),
+    Close,
+}
+
+pub struct SettingsView {
+    tab: Tab,
+    folders: Vec<(String, Folder)>,
+    note: Option<(String, bool)>,
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl SettingsView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut this = SettingsView {
+            tab: Tab::General,
+            folders: vec![],
+            note: None,
+        };
+        this.load_folders(cx);
+        this
+    }
+
+    fn load_folders(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let f = cx
+                .background_executor()
+                .spawn(async { settings::folders() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.folders = f;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set(&mut self, f: impl FnOnce(&mut Prefs), cx: &mut Context<Self>) {
+        let mut p = prefs(cx);
+        f(&mut p);
+        cx.set_global(p.clone());
+        cx.emit(SettingsEvent::Changed(p));
+        cx.notify();
+    }
+
+    fn clear(&mut self, which: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let w = which.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move { settings::clear_cache(&w) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.note = Some(match done {
+                    Ok(()) => ("Cleared.".into(), false),
+                    Err(e) => (e, true),
+                });
+                this.load_folders(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn general(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let p = prefs(cx);
+        let check = |id: &'static str,
+                     on: bool,
+                     words: &'static str,
+                     flip: fn(&mut Prefs),
+                     cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(if on { t.accent } else { t.line })
+                        .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓")),
+                )
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| this.set(flip, cx)))
+        };
+        let look = |l: Look, words: &'static str, cx: &mut Context<Self>| {
+            let on = p.look == l;
+            div()
+                .id(words)
+                .px_2()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .when(on, |d| d.bg(t.selected))
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| this.set(move |p| p.look = l, cx)))
+        };
+        div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_color(t.muted).child("Appearance"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(look(
+                        Look::System,
+                        if cfg!(target_os = "macos") {
+                            "As the Mac"
+                        } else {
+                            "As the system"
+                        },
+                        cx,
+                    ))
+                    .child(look(Look::Light, "Light", cx))
+                    .child(look(Look::Dark, "Dark", cx)),
+            )
+            .child(div().pt_2().text_color(t.muted).child("General"))
+            .child(check(
+                "p-restore",
+                p.restore,
+                "Bring back the panes at launch",
+                |p| p.restore = !p.restore,
+                cx,
+            ))
+            .child(check(
+                "p-hidden",
+                p.hidden,
+                "Show hidden files (names starting with a dot)",
+                |p| p.hidden = !p.hidden,
+                cx,
+            ))
+            .child(check(
+                "p-colour",
+                p.colour,
+                "Colour code in the preview and the editor",
+                |p| p.colour = !p.colour,
+                cx,
+            ))
+            .child(check(
+                "p-verify",
+                p.verify,
+                "Check copies by reading them back",
+                |p| p.verify = !p.verify,
+                cx,
+            ))
+            .child(div().pt_2().text_color(t.muted).child("Phones"))
+            .child(check(
+                "p-auto",
+                p.auto_connect,
+                "Connect phones when they're plugged in (adb if allowed, else MTP)",
+                |p| p.auto_connect = !p.auto_connect,
+                cx,
+            ))
+            .child(check(
+                "p-thumbs",
+                p.phone_thumbs,
+                "Thumbnails of phone files",
+                |p| p.phone_thumbs = !p.phone_thumbs,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn files(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let mut list = div().p_4().flex().flex_col().gap_3();
+        for (which, name, what) in settings::FOLDERS {
+            let f = self
+                .folders
+                .iter()
+                .find(|(w, _)| w == which)
+                .map(|(_, f)| f);
+            let size = f
+                .map(|f| format!("{} files, {}", f.files, crate::folder::human_size(f.bytes)))
+                .unwrap_or_else(|| "…".into());
+            let path = f.map(|f| f.path.clone()).unwrap_or_default();
+            let (open_w, clear_w) = (which.to_string(), which.to_string());
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(icon(Icon::Folder, t.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(format!("{name}: {size}"))
+                            .child(div().text_xs().text_color(t.muted).child(what))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .truncate()
+                                    .child(SharedString::from(path)),
+                            ),
+                    )
+                    .child(icon_button(
+                        SharedString::from(format!("open-{which}")),
+                        Icon::Folder,
+                        "Open in the file manager",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Err(e) = settings::open_folder(&open_w) {
+                                this.note = Some((e, true));
+                                cx.notify();
+                            }
+                        }),
+                    ))
+                    .when(matches!(which, "thumbs" | "opened"), |d| {
+                        d.child(icon_button(
+                            SharedString::from(format!("clear-{which}")),
+                            Icon::Trash,
+                            "Clear",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.clear(clear_w.clone(), cx)),
+                        ))
+                    }),
+            );
+        }
+        list.into_any_element()
+    }
+
+    fn keys(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let mac = cfg!(target_os = "macos");
+        div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .children(KEYS.iter().map(|(what, m, o)| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(div().flex_1().child(*what))
+                    .child(div().text_color(t.muted).child(if mac { *m } else { *o }))
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let tab = |id: Tab, words: &'static str, cx: &mut Context<Self>| {
+            let on = self.tab == id;
+            div()
+                .id(words)
+                .px_3()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .border_b_2()
+                .border_color(if on { t.accent } else { t.side })
+                .when(!on, |d| {
+                    d.text_color(t.muted).hover(|s| s.text_color(t.text))
+                })
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = id;
+                    cx.notify();
+                }))
+        };
+        let body = match self.tab {
+            Tab::General => self.general(cx),
+            Tab::Files => self.files(cx),
+            Tab::Keys => self.keys(cx),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(40.))
+                    .bg(t.side)
+                    .child(icon(Icon::Settings, t.muted))
+                    .child(div().text_base().child("Settings"))
+                    .child(div().flex_1())
+                    .child(icon_button(
+                        "settings-close",
+                        Icon::Close,
+                        "Close",
+                        true,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .bg(t.side)
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(tab(Tab::General, "General", cx))
+                    .child(tab(Tab::Files, "Files", cx))
+                    .child(tab(Tab::Keys, "Keyboard", cx)),
+            )
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
+            })
+            .child(
+                div()
+                    .id("settings-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .child(div().p_2().flex().justify_end().child(word_button(
+                "settings-done",
+                None,
+                "Done",
+                true,
+                t,
+                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
+            )))
+    }
+}

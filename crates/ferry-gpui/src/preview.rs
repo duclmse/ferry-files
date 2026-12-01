@@ -97,10 +97,11 @@ impl Preview {
         }
         self.shown = Shown::Loading(e.name.clone());
         cx.notify();
+        let colour = crate::settings::prefs(cx).colour;
         cx.spawn(async move |this, cx| {
             let shown = cx
                 .background_executor()
-                .spawn(async move { read(&key, dev, e) })
+                .spawn(async move { read(&key, dev, e, colour) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
@@ -139,7 +140,7 @@ fn ext(name: &str) -> String {
 }
 
 /// Reads what the preview shows of `e`. Slow: on a background thread.
-fn read(key: &str, dev: Arc<Device>, e: Entry) -> Shown {
+fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool) -> Shown {
     if ext(&e.name) == "pdf" {
         // Without PDFium, it's shown as any other file.
         match PdfView::open(key, dev.clone(), &e.path, e.size, e.mtime) {
@@ -190,7 +191,11 @@ fn read(key: &str, dev: Arc<Device>, e: Entry) -> Shown {
         }
         Err(_) => return Shown::About(e),
     };
-    let colours = highlight::colour(&format!("{key}\n{}", e.path), &e.name, 0, &text, None);
+    let colours = if colour {
+        highlight::colour(&format!("{key}\n{}", e.path), &e.name, 0, &text, None)
+    } else {
+        Default::default()
+    };
     Shown::Text {
         name: e.name,
         lines: lines(&text, colours.runs.as_deref()),

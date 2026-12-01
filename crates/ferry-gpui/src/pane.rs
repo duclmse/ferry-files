@@ -304,7 +304,7 @@ impl Pane {
             sort: Sort::default(),
             view: View::List,
             editor: None,
-            hidden: false,
+            hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
             typing: None,
@@ -1300,7 +1300,8 @@ impl Pane {
             && (system
                 || (e.size <= ferry_core::preview::thumbs::MAX_SOURCE
                     && THUMB_EXTS.contains(&ext.as_str())));
-        if !wanted || self.thumbs.contains_key(&e.path) {
+        let allowed = self.src == "mac" || crate::settings::prefs(cx).phone_thumbs;
+        if !wanted || !allowed || self.thumbs.contains_key(&e.path) {
             return;
         }
         self.thumbs.insert(e.path.clone(), Thumb::Asked);
