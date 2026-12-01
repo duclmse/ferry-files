@@ -81,6 +81,9 @@ base64 = "0.23"
 [workspace]
 resolver = "2"
 members = ["src-tauri", "crates/*"]
+# GPUI pins versions (core-foundation, proc-macro-crate) below what Ferry's lock has: the GPUI
+# experiment keeps its own Cargo.lock and target/, so it can't move Ferry's.
+exclude = ["crates/ferry-gpui"]
 # As before the merge, plain `cargo build` at the root builds the UI only;
 # the rest builds with `-p` or `--workspace`.
 default-members = ["."]

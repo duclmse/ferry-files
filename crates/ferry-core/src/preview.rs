@@ -1,0 +1,13 @@
+//! What the preview shows: ZIP contents, PDF outlines, picture and video info, thumbnails,
+//! coloured code, subtitles, files copied to be streamed, and ffmpeg's playback.
+
+pub mod archive;
+pub mod colour;
+pub mod ffmpeg;
+pub mod highlight;
+pub mod media;
+pub mod pdf;
+pub mod pdfium;
+pub mod stream;
+pub mod subs;
+pub mod thumbs;

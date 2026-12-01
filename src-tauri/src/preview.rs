@@ -1,14 +1,7 @@
-//! What the preview shows: ZIP contents, PDF outlines, picture and video info, thumbnails,
-//! coloured code, subtitles, files copied to be streamed, and the pop-out video player.
+//! The preview's commands: getting a file ready for ffmpeg, and the pop-out video player. What the
+//! preview shows is ferry-core's (`preview`).
 
-pub mod archive;
-pub mod colour;
-pub(crate) mod ffmpeg;
-pub(crate) mod highlight;
-pub mod media;
-pub mod pdf;
-pub mod pdfium;
+pub use ferry_core::preview::*;
+
+pub mod ffmpeg;
 pub(crate) mod player;
-pub(crate) mod stream;
-pub(crate) mod subs;
-pub mod thumbs;

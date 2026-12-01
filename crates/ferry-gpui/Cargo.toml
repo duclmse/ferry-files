@@ -1,0 +1,20 @@
+[package]
+name = "ferry-gpui"
+version = "0.1.0"
+edition = "2021"
+description = "Ferry's file browser drawn with GPUI, Zed's GPU UI framework, on ferry-core: an experiment"
+
+[[bin]]
+name = "ferry-gpui"
+path = "src/main.rs"
+
+[dependencies]
+# Pinned: GPUI is before 1.0, and its API changes between releases.
+gpui = "=0.2.2"
+# Ferry's backend, shared with the Tauri app.
+ferry-core = { path = "../ferry-core" }
+dirs = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
+[workspace]

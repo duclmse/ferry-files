@@ -2561,20 +2561,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferry-db-protocol"
+name = "ferry-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "ferry-files"
-version = "0.1.0"
-dependencies = [
- "arboard",
  "base64 0.23.1",
  "bytes",
  "chrono",
@@ -2591,36 +2580,68 @@ dependencies = [
  "libloading 0.9.1",
  "lopdf",
  "md5 0.8.1",
- "mlua",
+ "open",
  "pdfium-render",
  "percent-encoding",
  "plist",
- "portable-pty",
  "regex",
  "rusqlite",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.2",
- "signal-hook 0.4.6",
  "sqlformat",
  "suppaftp",
  "syntect",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
  "tempfile",
  "tiny_http",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
- "toml 0.8.2",
- "toml_edit 0.25.21+spec-1.1.0",
  "trash",
  "ureq",
  "webpki-roots",
+ "windows",
+ "zip",
+]
+
+[[package]]
+name = "ferry-db-protocol"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ferry-files"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "base64 0.23.1",
+ "chrono",
+ "dirs",
+ "ferry-core",
+ "ferry-db-protocol",
+ "image",
+ "keyring",
+ "md5 0.8.1",
+ "mlua",
+ "percent-encoding",
+ "portable-pty",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "signal-hook 0.4.6",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "toml 0.8.2",
+ "toml_edit 0.25.21+spec-1.1.0",
  "webview2-com",
  "windows",
  "zip",

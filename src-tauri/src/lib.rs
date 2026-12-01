@@ -1,16 +1,19 @@
+//! The Tauri app: its commands, the `ferry://` scheme and the window. The backend is ferry-core's
+//! (`crates/ferry-core`); the modules of the same names here re-export it and add the commands.
+
 pub mod books;
 mod db;
-pub mod device;
+pub use ferry_core::device;
 pub mod devices;
 mod dupes;
 mod files;
 #[cfg(feature = "fsd")]
-mod fsd;
+pub use ferry_core::fsd;
 mod fsd_service;
-mod idle;
+pub use ferry_core::idle;
 mod import;
-pub mod local;
-mod migrate;
+pub use ferry_core::local;
+pub use ferry_core::migrate;
 pub mod platform;
 pub mod preview;
 mod protocol;
@@ -20,7 +23,7 @@ mod servers;
 mod settings;
 mod terminal;
 mod transfer;
-pub use servers::secrets::askpass;
+pub use ferry_core::servers::secrets::askpass;
 
 use books::epub::Book;
 use device::{DevError, Device, Entry, WriteResult};
@@ -29,136 +32,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
+
+pub use ferry_core::state::{let_go, AppState, Conn};
 use tauri_plugin_dialog::DialogExt;
 
 /// Text files bigger than this open as downloads instead of in the editor.
 const TEXT_MAX: u64 = 5 * 1024 * 1024;
-
-/// A connected device.
-struct Conn {
-    dev: Arc<Device>,
-    /// What it is on USB ("adb:SERIAL" or "mtp:BUS-DEV"), so it isn't offered or connected twice.
-    usb: Option<String>,
-    /// The USB serial number, the same over adb and MTP: one phone isn't connected both ways.
-    serial: Option<String>,
-}
-
-pub struct AppState {
-    /// Connected devices by id ("d1", "d2", ...). Several can be connected at once.
-    devs: Mutex<HashMap<String, Conn>>,
-    next_dev: AtomicU32,
-    /// The computer's own files, always available.
-    mac: Arc<Device>,
-    /// Open EPUBs by id. protocol.rs serves their files to the chapter view.
-    pub books: Mutex<HashMap<u32, Book>>,
-    next_book: AtomicU32,
-    /// Where each open book came from ("device" or "mac"), so it's saved back there.
-    book_src: Mutex<HashMap<u32, String>>,
-    /// The device and folder each pane is showing. Thumbnails for other device folders aren't made.
-    viewing: Mutex<HashMap<u32, (String, String)>>,
-    /// Held while a thumbnail is being made, so they're made one at a time.
-    pub thumb_lock: Mutex<()>,
-    /// Cancel flags of running transfers, by job number (chosen by the frontend).
-    jobs: Mutex<HashMap<u32, Arc<std::sync::atomic::AtomicBool>>>,
-    /// Connected devices not on USB at the last look, by id: gone at the second (see `devices`).
-    missing: Mutex<HashSet<String>>,
-    /// Open database sessions (the Databases view).
-    dbs: db::Sessions,
-}
-
-impl Default for AppState {
-    fn default() -> Self {
-        AppState {
-            devs: Mutex::default(),
-            next_dev: AtomicU32::new(1),
-            mac: Arc::new(Device::new(Box::new(local::Local))),
-            books: Mutex::default(),
-            next_book: AtomicU32::default(),
-            book_src: Mutex::default(),
-            viewing: Mutex::default(),
-            thumb_lock: Mutex::default(),
-            jobs: Mutex::default(),
-            missing: Mutex::default(),
-            dbs: db::Sessions::default(),
-        }
-    }
-}
-
-impl AppState {
-    /// The files to work on: "mac" for the computer's own, or a connected device's id.
-    pub fn source(&self, src: Option<&str>) -> Result<Arc<Device>, String> {
-        match src {
-            Some("mac") => Ok(self.mac.clone()),
-            Some(id) => self
-                .devs()
-                .get(id)
-                .map(|c| c.dev.clone())
-                .ok_or_else(|| "That device isn't connected any more.".to_string()),
-            None => Err("No device given.".into()),
-        }
-    }
-
-    fn devs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Conn>> {
-        self.devs.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Lets go of every connected device, for quitting: an MTP phone's session is closed only
-    /// when its device is dropped, and quitting doesn't drop the app's state. Transfers are
-    /// cancelled too, and what still uses a device gets up to 10 seconds to let go of it (a phone
-    /// that stopped answering may never let go).
-    fn close_all(&self) {
-        devices::mtp::stop_copies();
-        for cancel in self.jobs.lock().unwrap_or_else(|e| e.into_inner()).values() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        let devs: Vec<Arc<Device>> = self.devs().drain().map(|(_, c)| c.dev).collect();
-        let_go(devs, std::time::Duration::from_secs(10));
-    }
-
-    /// Disconnects the devices `ids`, and returns once they're let go of (an MTP phone's session
-    /// closed, so it can be opened again at once), or after 5 seconds of something still using
-    /// one. Their file copies stop; a transfer using one fails at its next file.
-    fn close(&self, ids: &[String]) {
-        let devs: Vec<Arc<Device>> = {
-            let mut all = self.devs();
-            ids.iter()
-                .filter_map(|id| all.remove(id))
-                .map(|c| c.dev)
-                .collect()
-        };
-        self.viewing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (s, _)| !ids.contains(s));
-        self.missing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|id| !ids.contains(id));
-        let_go(devs, std::time::Duration::from_secs(5));
-    }
-
-    pub fn is_viewing(&self, src: &str, dir: &str) -> bool {
-        self.viewing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|(s, d)| s == src && d == dir)
-    }
-}
-
-/// Stops `devs`' copies and waits up to `within` for whatever else uses them to finish, so
-/// they're dropped (and MTP sessions closed) here. One still in use after that is dropped by its
-/// last user.
-fn let_go(mut devs: Vec<Arc<Device>>, within: std::time::Duration) {
-    for d in &devs {
-        d.stop();
-    }
-    let until = std::time::Instant::now() + within;
-    while devs.iter().any(|d| Arc::strong_count(d) > 1) && std::time::Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    devs.clear();
-}
 
 fn msg(e: DevError) -> String {
     e.to_string()
@@ -332,7 +211,13 @@ pub fn run() {
     #[cfg(unix)]
     quit_on_signals(app.handle().clone());
     #[cfg(feature = "fsd")]
-    fsd::follow(app.handle().clone());
+    {
+        use tauri::Emitter;
+        let app = app.handle().clone();
+        fsd::follow(move |dirs| {
+            let _ = app.emit("folders-changed", dirs);
+        });
+    }
     app.run(|app, event| match event {
         // The window is made now, once the app runs (not when it's built).
         tauri::RunEvent::Ready => platform::webview_ready(app),

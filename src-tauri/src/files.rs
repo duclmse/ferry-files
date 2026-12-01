@@ -6,6 +6,7 @@ use super::*;
 pub(crate) mod find;
 pub(crate) mod preview;
 
+pub(crate) use ferry_core::files::*;
 pub(crate) use find::*;
 pub(crate) use preview::*;
 
@@ -298,24 +299,6 @@ pub(super) async fn remove_forever(
     blocking(move || dev.remove_forever(&path).map_err(msg)).await
 }
 
-/// Removes a file, or a folder with everything in it: each file backed up, like any delete, then
-/// the folders, deepest first. Used to undo a copy. Stops at the first error.
-pub(super) fn remove_all(dev: &Device, path: &str) -> Result<u32, String> {
-    let Some(st) = dev.stat(path).map_err(msg)? else {
-        return Err(format!("{path} isn't there any more."));
-    };
-    let mut backups = 0;
-    if st.dir {
-        for e in dev.listdir(path).map_err(msg)? {
-            backups += remove_all(dev, &e.path)?;
-        }
-    }
-    if dev.remove(path).map_err(msg)?.is_some() {
-        backups += 1;
-    }
-    Ok(backups)
-}
-
 /// `remove_all` on a device. Returns how many files were backed up.
 #[tauri::command(rename_all = "snake_case")]
 pub(super) async fn remove_tree(
@@ -406,33 +389,6 @@ pub(super) async fn rename(
     blocking(move || dev.rename(&path, &name).map_err(msg)).await
 }
 
-/// The file as a path on the computer: itself for the computer's files; device files are copied to
-/// the app's cache first (`files::opened_dir`), so changes made to them don't go back to the device.
-pub(super) fn local_copy(
-    dev: &Device,
-    mac: bool,
-    path: &str,
-) -> Result<std::path::PathBuf, String> {
-    if mac {
-        return Ok(crate::platform::native(path));
-    }
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dev.label(), path).hash(&mut h);
-    // One folder per device and path, so files with the same name don't overwrite each other.
-    let dir = opened_dir().join(format!("{:016x}", h.finish()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
-    let local = dir.join(device::basename(path));
-    dev.read_to(
-        path,
-        &local,
-        &mut |_| {},
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .map_err(msg)?;
-    Ok(local)
-}
-
 /// Opens a file in its default app (a device file: a copy of it). Returns the path opened.
 #[tauri::command(rename_all = "snake_case")]
 pub(super) async fn open_file(
@@ -454,14 +410,6 @@ pub(super) async fn open_file(
         Ok(local.display().to_string())
     })
     .await
-}
-
-/// Where copies of phone files opened in the computer's apps go.
-pub(super) fn opened_dir() -> std::path::PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("ferry-files")
-        .join("opened")
 }
 
 /// The files on the system clipboard (copied in Finder or File Explorer), as app paths.

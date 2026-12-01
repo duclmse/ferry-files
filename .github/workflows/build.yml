@@ -68,6 +68,10 @@ jobs:
       - name: Frontend
         run: cargo build --target wasm32-unknown-unknown
 
+      # The backend, shared by the Tauri app and the GPUI experiment.
+      - name: Backend tests
+        run: cargo test -p ferry-core --features fsd
+
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test --lib

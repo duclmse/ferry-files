@@ -1,7 +1,7 @@
 #!/bin/bash
 # Puts an LGPL build of ffmpeg (BtbN/FFmpeg-Builds, release 8.1, shared libraries) in
 # src-tauri/libs/ffmpeg, for the preview to play videos and sounds the web view can't
-# (src-tauri/src/preview/ffmpeg.rs). The Windows and Linux bundles carry it (tauri.<os>.conf.json);
+# (crates/ferry-core/src/preview/ffmpeg.rs). The Windows and Linux bundles carry it (tauri.<os>.conf.json);
 # a debug build run from the source tree finds it there too. Without it, the app uses an ffmpeg
 # on the PATH, if there is one.
 #

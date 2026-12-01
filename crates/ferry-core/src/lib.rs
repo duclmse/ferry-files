@@ -1,0 +1,39 @@
+//! Ferry's backend, shared by its UIs (the Tauri app in `src-tauri`, and the GPUI experiment in
+//! `crates/ferry-gpui`): every place files live (`device`, `local`, `devices`, `servers`), what
+//! reads and shows them (`preview`, `books`, `db`), moving them (`transfer`) and the app's state
+//! (`state`), and with the `fsd` feature, searching the computer through fsd (`fsd`). Nothing here knows which UI calls it: a UI's commands wrap these functions, run the
+//! slow ones off its UI thread and pass progress on as it likes.
+
+pub mod books;
+pub mod db;
+pub mod device;
+pub mod devices;
+pub mod files;
+#[cfg(feature = "fsd")]
+pub mod fsd;
+pub mod idle;
+pub mod local;
+pub mod migrate;
+pub mod platform;
+pub mod preview;
+pub mod runtime;
+pub mod servers;
+pub mod state;
+pub mod transfer;
+
+// What the modules take with `use crate::*`, as they did when they were the app's.
+#[allow(unused_imports)]
+use device::{DevError, Device, Entry, WriteResult};
+#[allow(unused_imports)]
+use serde::Serialize;
+#[allow(unused_imports)]
+use std::collections::{HashMap, HashSet};
+#[allow(unused_imports)]
+use std::sync::atomic::{AtomicU32, Ordering};
+#[allow(unused_imports)]
+use std::sync::{Arc, Mutex};
+
+/// A device error, in the words the UI shows.
+pub fn msg(e: DevError) -> String {
+    e.to_string()
+}

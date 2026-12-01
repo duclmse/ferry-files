@@ -97,7 +97,8 @@ Requirements: Rust with the `wasm32-unknown-unknown` target, `trunk`, the Tauri 
 cargo tauri dev                    # run in development
 cargo tauri build --debug          # build the app bundle
 cargo test                         # frontend tests
-cd src-tauri && cargo test --lib   # backend tests
+cargo test -p ferry-core           # backend tests
+cd src-tauri && cargo test --lib   # the Tauri app's commands
 ```
 
 - **libmtp**: the macOS build bundles Homebrew's libmtp and libusb (`brew install libmtp`).
@@ -115,9 +116,8 @@ cd src-tauri && cargo test --lib   # backend tests
 Tests against a real phone use scratch files only and clean up after themselves:
 
 ```sh
-cd src-tauri
-cargo run --example smoke      [-- adb|mtp]
-cargo run --example epub_smoke [-- adb|mtp]
+cargo run -p ferry-core --example smoke      [-- adb|mtp]
+cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
 ```
 
 ## Layout
@@ -125,25 +125,41 @@ cargo run --example epub_smoke [-- adb|mtp]
 - `src/`: the frontend (Leptos 0.8, built by Trunk). `app.rs` holds the shared state, `app/`
   has one file per part, and `api.rs` the backend calls and shared types.
 - `styles/`: the CSS, one file per part; `base.css` has the colour tokens.
-- `src-tauri/src/`: the backend.
+- `crates/ferry-core/src/`: the backend, shared by the Tauri app and the GPUI experiment. It
+  knows nothing of either UI.
   - `device.rs`: the `Device` every read and write goes through; `local.rs`: the computer.
-  - `devices/`: adb, MTP (`wpd.rs` on Windows), iPhones, and finding and connecting them.
+  - `devices/`: adb, MTP (`wpd.rs` on Windows), iPhones and the USB list.
   - `servers/`: SFTP, SMB and NFS, WebDAV, FTP, S3, Everything, another computer's fsd, and
     the keychain.
   - `books/`: EPUB reading, editing and batch work.
-  - `preview/`: ZIPs, PDFs, media, thumbnails, colouring, subtitles and streaming.
-  - `files.rs`, `transfer.rs`, `safety.rs`, `scripts.rs`, `terminal.rs`: file work.
-  - `fsd.rs` and `fsd_service.rs`: searching with fsd, and installing and setting it up.
-  - `platform.rs`: what differs between operating systems; `protocol.rs`: the `ferry://`
-    scheme; `lib.rs`: the app state and the command list.
-- `crates/`: the workspace's other crates. `ferry-db-protocol` is what the database
-  extensions speak. The `fs-*` crates are the fs project, with its history: fsd (the indexing
+  - `preview/`: ZIPs, PDFs, media, thumbnails, colouring, subtitles, streaming and ffmpeg.
+  - `db/`: the Databases view's drivers and sessions; `transfer.rs`: copying, moving, comparing
+    and syncing; `files.rs`: finding by name, removing whole folders, copies for other apps.
+  - `fsd.rs` (feature `fsd`): searching with fsd; `state.rs`: what's connected and open
+    (`AppState`); `platform.rs`: what differs between operating systems.
+- `src-tauri/src/`: the Tauri app: its commands, which wrap ferry-core. A module with the same
+  name as one of ferry-core's (`devices`, `servers`, `preview`, `db`, `transfer`, ...) re-exports
+  it and adds the commands.
+  - `devices/`: finding, connecting and watching for phones; `books/`: the EPUB editor's
+    commands and the library.
+  - `files.rs`, `safety.rs`, `scripts.rs`, `terminal.rs`, `dupes.rs`, `import.rs`: file work.
+  - `fsd_service.rs`: installing fsd and setting it up.
+  - `protocol.rs`: the `ferry://` scheme; `platform.rs`: ferry-core's, and the web view's
+    settings; `lib.rs`: the command list.
+- `crates/`: the workspace's other crates. `ferry-core` is the backend (above);
+  `ferry-db-protocol` is what the database extensions speak. The `fs-*` crates are the fs project, with its history: fsd (the indexing
   daemon, `fs-server`), the `fs` command line (`fs-cli`), the wire format and client
   (`fs-protocol`), and the rar2zip and sftpd extensions. `cargo fs-build`, `fs-test` and
   `fs-clippy` build, test and lint them alone. Ferry uses only `fs-protocol`, to talk to
   fsd. [crates/README.md](crates/README.md) and [crates/CLAUDE.md](crates/CLAUDE.md) say
   more. fs's docs are in [docs/fs/](docs/fs/) and its scripts (build, install, run,
   benchmarks) in `scripts/fs/`.
+- `crates/ferry-gpui`: an experiment, Ferry's file browser drawn with GPUI (Zed's GPU UI
+  framework) instead of the web view, on ferry-core. So far it browses this computer's
+  folders: places, back, forward, up, sorting, opening files in their own apps. It has its own
+  workspace, `Cargo.lock` and `target/` (GPUI would move versions in Ferry's lock): build and
+  run it with `cargo run --release` in its folder. [docs/gpui.md](docs/gpui.md) is the guide
+  to working on it.
 
 ## EPUB editor limits
 

@@ -1,8 +1,7 @@
-//! EPUB books: the book in memory (`epub`), the XML tokenizer its edits splice by (`xml`), work on
-//! many books at once (`batch`, `library`) and the editor's commands (`editor`).
+//! EPUB books: the editor's commands and the library. The books themselves are ferry-core's
+//! (`books`).
 
-pub mod batch;
+pub use ferry_core::books::*;
+
 pub(crate) mod editor;
-pub mod epub;
 pub(crate) mod library;
-pub mod xml;

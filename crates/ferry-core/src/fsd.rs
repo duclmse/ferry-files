@@ -1,0 +1,699 @@
+//! Finding the computer's files by name from fsd's index (the palette's `:`), and what fsd says
+//! about its index. fsd is the file-search daemon of the fs project (usually run as a service);
+//! Ferry asks it over its local socket or named pipe with the fs-protocol crate's client. Built
+//! with the `fsd` feature.
+
+use crate::device::Entry;
+use crate::platform::app_path;
+use fs_protocol::ipc_client::{IpcClient, IpcClientError};
+use fs_protocol::ipc_protocol::{
+    ConfigChange, DecodeError, IpcRequest as Request, IpcResponse as Response, Notice, NoticeKind,
+    SearchHitDto as SearchHit, NOTICE_FOLDERS, PROTOCOL_VERSION,
+};
+use std::path::Path;
+use std::time::Duration;
+
+/// How long fsd has to answer a search.
+const TIME: Duration = Duration::from_secs(5);
+
+/// A connection to fsd at the path it listens on unless its config says otherwise, whose
+/// errors are Ferry's messages.
+struct Client(IpcClient);
+
+impl Client {
+    async fn connect() -> Result<Client, IpcClientError> {
+        IpcClient::connect(&ipc_path()).await.map(Client)
+    }
+
+    async fn request(&mut self, request: Request) -> Result<Response, String> {
+        self.0.request(request).await.map_err(said)
+    }
+}
+
+/// Where fsd listens: its usual socket or pipe (FERRY_FSD_IPC in tests, for a scratch fsd).
+fn ipc_path() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(p) = std::env::var_os("FERRY_FSD_IPC") {
+        return p.into();
+    }
+    fs_protocol::default_ipc_path()
+}
+
+/// While the app runs: tells `changed` which of the computer's folders changed, as fsd sees them
+/// (app paths; empty when fsd may have left some out, so every folder shown should be listed
+/// again). Changes close together are told together, at most every `GATHER`. When fsd isn't
+/// running, or stops, it's asked again every `RETRY`. `changed` runs on a thread of its own.
+pub fn follow(changed: impl Fn(Vec<String>) + Send + 'static) {
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        rt.block_on(async {
+            loop {
+                if let Ok(fsd) = IpcClient::connect(&ipc_path()).await {
+                    follow_notices(fsd, &changed).await;
+                }
+                tokio::time::sleep(RETRY).await;
+            }
+        })
+    });
+}
+
+const GATHER: Duration = Duration::from_millis(500);
+const RETRY: Duration = Duration::from_secs(15);
+
+/// Until fsd stops answering, or turns the subscription down: `changed` with each gathering of
+/// changed folders.
+async fn follow_notices(mut fsd: IpcClient, changed: impl Fn(Vec<String>)) {
+    let subscribe = Request::Subscribe {
+        kinds: vec![NoticeKind::Applied],
+    };
+    if !matches!(fsd.request(subscribe).await, Ok(Response::Subscribed)) {
+        return;
+    }
+    // Reading a notice isn't safe to break off halfway, so one task only reads, and the
+    // gathering waits on the channel.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let reader = tokio::spawn(async move {
+        while let Ok(n) = fsd.next_notice().await {
+            if tx.send(n).is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(first) = rx.recv().await {
+        let mut dirs = Some(Vec::new());
+        let until = tokio::time::Instant::now() + GATHER;
+        let mut next = Some(first);
+        while let Some(n) = next.take() {
+            gather(&mut dirs, n);
+            next = tokio::time::timeout_at(until, rx.recv())
+                .await
+                .ok()
+                .flatten();
+        }
+        changed(dirs.unwrap_or_default());
+    }
+    reader.abort();
+}
+
+/// Adds what notice `n` names to `dirs`; None once it may be anything.
+fn gather(dirs: &mut Option<Vec<String>>, n: Notice) {
+    match n {
+        // fsd names at most NOTICE_FOLDERS folders, and leaves out the rest.
+        Notice::Applied { folders, .. } if folders.len() < NOTICE_FOLDERS => {
+            if let Some(d) = dirs {
+                for f in folders {
+                    let f = app_path(Path::new(&f));
+                    if !d.contains(&f) {
+                        d.push(f);
+                    }
+                }
+            }
+        }
+        Notice::Applied { .. } | Notice::Lagged(_) => *dirs = None,
+        Notice::WatchPaths { .. } | Notice::Root { .. } => {}
+    }
+}
+
+/// `e` in plain words. fsd's own errors read "fsd: {message} ({code})", which
+/// `plain_query_error` looks for.
+fn said(e: IpcClientError) -> String {
+    match e {
+        IpcClientError::DaemonError { code, message } => format!("fsd: {message} ({code})"),
+        IpcClientError::Decode(DecodeError::VersionMismatch(v)) => format!(
+            "fsd speaks protocol version {v} and Ferry Files version {PROTOCOL_VERSION}; update the older one"
+        ),
+        IpcClientError::Decode(DecodeError::BadMagic(_)) => {
+            "Something other than fsd answered on fsd's socket.".into()
+        }
+        IpcClientError::Decode(e) => format!("couldn't read fsd's answer: {e}"),
+        IpcClientError::FrameTooLarge(n) => format!("fsd's answer is too big ({n} bytes)"),
+        e => format!("talking to fsd: {e}"),
+    }
+}
+
+/// Up to `max` files and folders anywhere fsd indexes that fit `text`, in fsd's order, from
+/// fsd's `offset`th on: the palette's `:`. `text` is fsd's search syntax, as typed: words the name contains in any case,
+/// * and ? patterns, and fsd's modifiers and functions (`case:`, `ww:`, `regex:`, `ext:`,
+/// `size:`, `dm:`, `path:`, `|`, `!`, `< >` …). Err says why there's nothing: fsd isn't
+/// running, hasn't finished indexing, or can't read the search.
+pub fn find(text: &str, offset: u32, max: u32) -> Result<Found, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        match tokio::time::timeout(TIME, find_in(text, offset, max)).await {
+            Ok(r) => r,
+            Err(_) => Err("fsd took too long to answer.".into()),
+        }
+    })
+}
+
+/// A page of what fsd found.
+pub struct Found {
+    pub entries: Vec<Entry>,
+    /// The offset to ask for the next page with; None when this was the last.
+    pub next: Option<u32>,
+}
+
+async fn find_in(text: &str, offset: u32, max: u32) -> Result<Found, String> {
+    let mut fsd = Client::connect().await.map_err(|_| {
+        "fsd isn't running. Install in Settings > Search starts it again.".to_string()
+    })?;
+    match fsd.request(Request::Roots).await? {
+        Response::Roots(r) if !r.crawled => {
+            return Err("fsd is still indexing. Try again in a while.".into())
+        }
+        Response::Roots(_) => {}
+        _ => return Err("fsd answered something else.".into()),
+    }
+    let query = text.trim();
+    if query.is_empty() {
+        return Ok(Found {
+            entries: vec![],
+            next: None,
+        });
+    }
+    let (hits, _) = page(&mut fsd, query, offset, max)
+        .await
+        .map_err(plain_query_error)?;
+    // fsd's total counts only the rows it read for this page, so a full page may have more
+    // after it. Counted before files inside archives are dropped, as fsd's offsets count them.
+    let next = (hits.len() as u32 >= max).then(|| offset + hits.len() as u32);
+    let entries = hits
+        .into_iter()
+        .filter(|h| h.archive_path.is_none())
+        .map(|h| Entry {
+            path: app_path(Path::new(&h.path)),
+            name: h.name,
+            hidden: h.attrib_bitmask & fs_protocol::attrib::HIDDEN != 0,
+            dir: h.is_dir,
+            size: h.size_bytes,
+            mtime: h.mtime,
+        })
+        .collect();
+    Ok(Found { entries, next })
+}
+
+/// The files under `dir` (an app path on the computer) of at least `min_size` bytes that share
+/// their size with another file there, from fsd's index, `max` at most: the duplicate finder's
+/// first step, without walking the folder. None when fsd can't say for all of `dir` (it isn't
+/// running, doesn't index all of it, is still crawling it, or can't be asked), so the caller
+/// walks it. The sizes are the index's: the caller checks each file again.
+pub fn same_size(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        tokio::time::timeout(SAME_SIZE_TIME, same_size_in(dir, min_size, max))
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
+/// How long fsd has to send all of a folder's same-size files.
+const SAME_SIZE_TIME: Duration = Duration::from_secs(60);
+/// Hits asked for at a time: fsd sends at most 10,000 unless its config says more.
+const SAME_SIZE_PAGE: u32 = 10_000;
+
+async fn same_size_in(dir: &str, min_size: u64, max: usize) -> Option<Vec<Entry>> {
+    use fs_protocol::ipc_protocol::RootState;
+    let native = crate::platform::native(dir).to_string_lossy().into_owned();
+    let mut fsd = Client::connect().await.ok()?;
+    let Response::Roots(r) = fsd.request(Request::Roots).await.ok()? else {
+        return None;
+    };
+    let ready = r
+        .roots
+        .iter()
+        .zip(&r.status)
+        .any(|(root, s)| s.state == RootState::Ready && covers(root, &native));
+    if !r.crawled || !ready {
+        return None;
+    }
+    let query = format!(
+        "{} sizedupe: file: size:>={}",
+        scope_term(&native)?,
+        min_size.max(1)
+    );
+    let inside = format!(
+        "{}{}",
+        native.trim_end_matches(std::path::MAIN_SEPARATOR),
+        std::path::MAIN_SEPARATOR
+    );
+    let mut out = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (hits, _) = page(&mut fsd, &query, offset, SAME_SIZE_PAGE).await.ok()?;
+        if hits.is_empty() {
+            return Some(out);
+        }
+        offset += hits.len() as u32;
+        out.extend(
+            hits.into_iter()
+                .filter(|h| !h.is_dir && h.archive_path.is_none() && starts_with(&h.path, &inside))
+                .map(|h| Entry {
+                    path: app_path(Path::new(&h.path)),
+                    name: h.name,
+                    hidden: h.attrib_bitmask & fs_protocol::attrib::HIDDEN != 0,
+                    dir: false,
+                    size: h.size_bytes,
+                    mtime: h.mtime,
+                }),
+        );
+        if out.len() >= max {
+            out.truncate(max);
+            return Some(out);
+        }
+    }
+}
+
+/// How far fsd's index is, for Settings > Search.
+pub struct Index {
+    /// False until fsd has crawled its folders once.
+    pub crawled: bool,
+    /// The folders it indexes, app paths.
+    pub roots: Vec<String>,
+    /// Files and folders in the index.
+    pub entries: u64,
+    /// Whether fsd can look inside the folders the system keeps it out of until it's let in
+    /// (`platform::protected_dirs`): true when it has found something in one, or indexes none
+    /// of them; false when it has crawled them and found nothing; None while it's still
+    /// crawling and hasn't found anything yet.
+    pub sees_protected: Option<bool>,
+}
+
+/// What fsd says about its index; None when it isn't running.
+pub fn index() -> Result<Option<Index>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            let r = match fsd.request(Request::Roots).await? {
+                Response::Roots(r) => r,
+                _ => return Err("fsd answered something else.".to_string()),
+            };
+            let seen = sees_inside(&mut fsd, &r.roots).await?;
+            Ok(Some(Index {
+                crawled: r.crawled,
+                roots: r.roots.iter().map(|p| app_path(Path::new(p))).collect(),
+                entries: r.status.iter().map(|s| s.entries).sum(),
+                sees_protected: if seen || r.crawled { Some(seen) } else { None },
+            }))
+        };
+        match tokio::time::timeout(Duration::from_secs(3), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("fsd took too long to answer.".into()),
+        }
+    })
+}
+
+/// Whether fsd has anything inside one of the protected folders it indexes (under `roots`),
+/// or indexes none of them.
+async fn sees_inside(fsd: &mut Client, roots: &[String]) -> Result<bool, String> {
+    let sep = std::path::MAIN_SEPARATOR;
+    let mut covered = 0;
+    for dir in crate::platform::protected_dirs() {
+        let dir = dir.to_string_lossy().into_owned();
+        if !roots.iter().any(|r| covers(r, &dir)) {
+            continue;
+        }
+        covered += 1;
+        let Some(scope) = scope_term(&dir) else {
+            continue;
+        };
+        let inside = format!("{dir}{sep}");
+        // The term matches the path anywhere in a path, so look for one that starts with it.
+        let (hits, _) = page(fsd, &scope, 0, 20).await?;
+        if hits.iter().any(|h| starts_with(&h.path, &inside)) {
+            return Ok(true);
+        }
+    }
+    Ok(covered == 0)
+}
+
+/// Asks a running fsd to follow its settings file as it is now. None when it isn't running;
+/// otherwise the settings it takes only when it restarts.
+pub fn reload() -> Result<Option<Vec<String>>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            let change = ConfigChange::Reload;
+            match fsd.request(Request::ConfigChange { change }).await? {
+                Response::ConfigApplied(a) => Ok(Some(a.restart)),
+                _ => Err("fsd answered something else.".to_string()),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(5), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("fsd took too long to answer.".into()),
+        }
+    })
+}
+
+/// Writes everything fsd finds for `text` (its search syntax) to `file` as an Everything file
+/// list (.efu), which Everything and fsd's `[file_lists]` read; gives how many it wrote.
+pub fn save_efu(text: &str, file: &Path) -> Result<u64, String> {
+    use fs_protocol::{attrib, efu};
+    use std::io::Write;
+    const PAGE: u32 = 1000;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let new = file.with_extension("efu.part");
+    let wrote = rt.block_on(async {
+        let mut fsd = Client::connect()
+            .await
+            .map_err(|_| "fsd isn't running. Start it in Settings > Search.".to_string())?;
+        let out = std::fs::File::create(&new)
+            .map_err(|e| format!("Can't write {}: {e}", new.display()))?;
+        let mut out = std::io::BufWriter::new(out);
+        let fail = |e: std::io::Error| format!("Can't write {}: {e}", new.display());
+        out.write_all(efu::HEADER.as_bytes()).map_err(fail)?;
+        let (mut offset, mut line) = (0u32, String::new());
+        loop {
+            // The total fsd gives is only as far as the page it was asked for, so the end is the
+            // first page that comes back short.
+            let (hits, _) = tokio::time::timeout(TIME, page(&mut fsd, text, offset, PAGE))
+                .await
+                .map_err(|_| "fsd took too long to answer.".to_string())??;
+            for h in &hits {
+                line.clear();
+                let folder = if h.is_dir {
+                    attrib::WINDOWS_DIRECTORY
+                } else {
+                    0
+                };
+                efu::write_entry(
+                    &mut line,
+                    &efu::Entry {
+                        path: h.path.clone(),
+                        // Folders have no size of their own in the index, and 0 is its "unknown" time.
+                        size: (!h.is_dir).then_some(h.size_bytes),
+                        mtime: (h.mtime > 0).then_some(h.mtime),
+                        ctime: (h.ctime > 0).then_some(h.ctime),
+                        attributes: Some(attrib::to_windows(h.attrib_bitmask) | folder),
+                    },
+                );
+                out.write_all(line.as_bytes()).map_err(fail)?;
+            }
+            offset += hits.len() as u32;
+            if hits.len() < PAGE as usize {
+                break;
+            }
+        }
+        out.flush().map_err(fail)?;
+        Ok::<u64, String>(u64::from(offset))
+    });
+    let wrote = match wrote {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+    };
+    std::fs::rename(&new, file).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("Can't write {}: {e}", file.display())
+    })?;
+    Ok(wrote)
+}
+
+async fn page(
+    fsd: &mut Client,
+    query: &str,
+    offset: u32,
+    limit: u32,
+) -> Result<(Vec<SearchHit>, u64), String> {
+    match fsd
+        .request(Request::Search {
+            query: query.to_string(),
+            limit,
+            offset,
+        })
+        .await?
+    {
+        Response::Search(r) => Ok((r.hits, r.total_hits)),
+        _ => Err("fsd answered something else".into()),
+    }
+}
+
+/// Whether paths differ only in case here: they don't on Linux.
+const ANY_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Whether `rest` starts with `prefix`, in any case where the file system ignores it.
+fn starts_with(rest: &str, prefix: &str) -> bool {
+    rest.len() >= prefix.len()
+        && rest.is_char_boundary(prefix.len())
+        && if ANY_CASE {
+            rest[..prefix.len()].eq_ignore_ascii_case(prefix)
+        } else {
+            rest.starts_with(prefix)
+        }
+}
+
+/// Whether fsd's watch path `root` holds `dir` (both the computer's paths).
+fn covers(root: &str, dir: &str) -> bool {
+    let sep = std::path::MAIN_SEPARATOR;
+    let root = root.trim_end_matches(sep);
+    let dir = dir.trim_end_matches(sep);
+    starts_with(dir, root) && (dir.len() == root.len() || dir[root.len()..].starts_with(sep))
+}
+
+/// The query term that keeps fsd's search under `dir` (the computer's path); fsd's results are
+/// checked against `dir` again anyway. None when it can't be written.
+fn scope_term(dir: &str) -> Option<String> {
+    let sep = std::path::MAIN_SEPARATOR;
+    let dir = dir.trim_end_matches(sep);
+    if dir.is_empty() {
+        // The top of the file system: everything fsd has.
+        return Some(String::new());
+    }
+    if dir.contains('"') {
+        return None;
+    }
+    let with_sep = format!("{dir}{sep}");
+    // A Windows path as one word ("C:\Users\me\") is a path prefix fsd looks up quickly. A word
+    // ends at a space or |<>, and `#..:` or `quot:` in it would be read as escapes.
+    let plain = cfg!(windows)
+        && !with_sep.contains(|c: char| c.is_whitespace() || "|<>#".contains(c))
+        && with_sep.matches(':').count() == 1;
+    // In quotes, a path anywhere in the path.
+    Some(if plain {
+        with_sep
+    } else {
+        format!("\"{with_sep}\"")
+    })
+}
+
+/// fsd's answer to a search it can't read (a bad regex, a modifier without a value) as the
+/// palette shows it; other errors as they are.
+fn plain_query_error(e: String) -> String {
+    e.strip_prefix("fsd: ")
+        .and_then(|m| {
+            m.strip_suffix(" (PARSE_ERROR)")
+                .or_else(|| m.strip_suffix(" (PLAN_ERROR)"))
+        })
+        .map_or(e.clone(), |m| format!("That search doesn't work: {m}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_gather() {
+        let applied = |f: &[&str]| Notice::Applied {
+            events: 1,
+            folders: f.iter().map(|s| s.to_string()).collect(),
+        };
+        let mut dirs = Some(vec![]);
+        gather(&mut dirs, applied(&["/a", "/b"]));
+        gather(&mut dirs, applied(&["/b"]));
+        let len = dirs.as_ref().map(Vec::len);
+        assert_eq!(len, Some(2));
+        let many: Vec<String> = (0..NOTICE_FOLDERS).map(|i| format!("/{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        gather(&mut dirs, applied(&many));
+        assert!(dirs.is_none());
+        gather(&mut dirs, applied(&["/c"]));
+        assert!(dirs.is_none());
+    }
+
+    #[test]
+    fn another_version_is_named() {
+        let e = said(IpcClientError::Decode(DecodeError::VersionMismatch(10)));
+        assert!(e.contains("version 10"), "{e}");
+        let e = said(IpcClientError::DaemonError {
+            code: "PARSE_ERROR".into(),
+            message: "bad".into(),
+        });
+        assert_eq!(plain_query_error(e), "That search doesn't work: bad");
+    }
+
+    #[test]
+    fn bad_searches_say_so() {
+        assert_eq!(
+            plain_query_error("fsd: invalid regex '(': unclosed group (PARSE_ERROR)".into()),
+            "That search doesn't work: invalid regex '(': unclosed group"
+        );
+        assert_eq!(
+            plain_query_error("talking to fsd: gone".into()),
+            "talking to fsd: gone"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_scopes() {
+        assert_eq!(scope_term(r"C:\Users\me").unwrap(), r"C:\Users\me\");
+        assert_eq!(scope_term(r"C:\").unwrap(), r"C:\");
+        assert_eq!(
+            scope_term(r"C:\Program Files").unwrap(),
+            "\"C:\\Program Files\\\""
+        );
+        assert_eq!(scope_term(r"C:\a#1:b").unwrap(), "\"C:\\a#1:b\\\"");
+        assert!(covers(r"C:\Users", r"c:\users\me"));
+        assert!(covers(r"C:\", r"C:\Users"));
+        assert!(covers(r"C:\Users\", r"C:\Users"));
+        assert!(!covers(r"C:\Users", r"C:\UsersX"));
+        assert!(!covers(r"C:\Users\me", r"C:\Users"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_scopes() {
+        assert_eq!(scope_term("/").unwrap(), "");
+        assert_eq!(scope_term("/home/me").unwrap(), "\"/home/me/\"");
+        assert!(covers("/home", "/home/me"));
+        assert!(!covers("/home/me", "/home"));
+    }
+
+    /// Folders changing, against a running fsd that indexes FERRY_FSD_DIR (a folder a scratch
+    /// folder is made in, then removed), at FERRY_FSD_IPC or fsd's usual socket:
+    /// FERRY_FSD_DIR=<folder> cargo test --lib --features fsd fsd::tests::follow_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn follow_live() {
+        let base = std::env::var("FERRY_FSD_DIR").expect("FERRY_FSD_DIR");
+        let scratch = Path::new(&base).join(format!("ferry-follow-{}", std::process::id()));
+        std::fs::create_dir(&scratch).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+        let want = app_path(&scratch);
+        let got = rt.block_on(async {
+            let fsd = IpcClient::connect(&ipc_path())
+                .await
+                .expect("fsd isn't running");
+            let into = seen.clone();
+            let follow = tokio::spawn(follow_notices(fsd, move |dirs| {
+                into.lock().unwrap().push(dirs)
+            }));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(scratch.join("a.txt"), b"x").unwrap();
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            let hit = loop {
+                let hit = seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d.is_empty() || d.contains(&want));
+                if hit || follow.is_finished() || std::time::Instant::now() > until {
+                    break hit;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            };
+            follow.abort();
+            hit
+        });
+        std::fs::remove_dir_all(&scratch).unwrap();
+        println!("seen {:?}", seen.lock().unwrap());
+        assert!(got, "no notice for {want}");
+    }
+
+    /// Same-size files for the duplicate finder, against a running fsd as for `follow_live`:
+    /// FERRY_FSD_DIR=<folder> cargo test --lib --features fsd fsd::tests::same_size_live -- --ignored
+    #[test]
+    #[ignore]
+    fn same_size_live() {
+        let base = std::env::var("FERRY_FSD_DIR").expect("FERRY_FSD_DIR");
+        let scratch = Path::new(&base).join(format!("ferry-same-size-{}", std::process::id()));
+        std::fs::create_dir_all(scratch.join("sub")).unwrap();
+        std::fs::write(scratch.join("a.txt"), b"same").unwrap();
+        std::fs::write(scratch.join("sub/b.txt"), b"four").unwrap();
+        std::fs::write(scratch.join("c.txt"), b"other size").unwrap();
+        std::fs::write(scratch.join("d.txt"), b"x").unwrap();
+        let dir = app_path(&scratch);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let names = loop {
+            let mut names: Vec<String> = super::same_size(&dir, 2, 100)
+                .expect("fsd can't say")
+                .into_iter()
+                .map(|e| e.name)
+                .collect();
+            names.sort();
+            if names.len() >= 2 || std::time::Instant::now() > until {
+                break names;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert_eq!(names, ["a.txt", "b.txt"]);
+    }
+
+    /// Saving a search as a file list against a running fsd, then reading the list back:
+    /// FERRY_FSD_TEXT=<part of a name> cargo test --lib --features fsd fsd::tests::save_efu_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn save_efu_live() {
+        let text = std::env::var("FERRY_FSD_TEXT").unwrap_or_else(|_| "readme".into());
+        let file = std::env::temp_dir().join(format!("ferry-efu-{}.efu", std::process::id()));
+        let n = save_efu(&text, &file).unwrap();
+        let list = fs_protocol::efu::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&file);
+        println!("{n} written, {} read back", list.entries.len());
+        assert_eq!(list.entries.len() as u64, n);
+        assert_eq!(list.skipped, 0);
+        assert!(!file.with_extension("efu.part").exists());
+    }
+
+    /// The palette's `:` against a running fsd:
+    /// FERRY_FSD_TEXT=<part of a name> cargo test --lib fsd::tests::find_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn find_live() {
+        match find(
+            &std::env::var("FERRY_FSD_TEXT").unwrap_or_else(|_| "readme".into()),
+            0,
+            20,
+        ) {
+            Ok(found) => found
+                .entries
+                .iter()
+                .for_each(|e| println!("found {}{}", e.path, if e.dir { "/" } else { "" })),
+            Err(e) => println!("no: {e}"),
+        }
+    }
+}
