@@ -19,7 +19,8 @@
       "libs/pdfium/pdfium.dll": "pdfium.dll",
       "libs/pdfium/PDFium-LICENSE.txt": "licenses/PDFium-LICENSE.txt",
       "libs/pdfium/PDFium-third-party-LICENSES.txt": "licenses/PDFium-third-party-LICENSES.txt",
-      "libs/fsd/bin/": "ferry-fsd/"
+      "libs/fsd/bin/": "ferry-fsd/",
+      "libs/ffmpeg/": "ffmpeg/"
     }
   },
   "build": {

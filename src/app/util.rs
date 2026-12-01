@@ -317,6 +317,21 @@ const IMAGE_EXTS: &[&str] = &[
 ];
 const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mov", "webm", "3gp"];
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus"];
+/// Videos and sounds the web view can't play: played through ffmpeg (`Player`).
+const FFMPEG_VIDEO_EXTS: &[&str] = &[
+    "mkv", "avi", "wmv", "asf", "flv", "f4v", "mpg", "mpeg", "m2v", "vob", "ts", "m2ts", "mts",
+    "ogv", "divx", "rm", "rmvb", "3g2", "mxf",
+];
+const FFMPEG_AUDIO_EXTS: &[&str] = &[
+    "wma", "aiff", "aif", "aifc", "amr", "ape", "ac3", "dts", "mka", "wv", "tta", "caf", "au",
+    "mp2", "spx",
+];
+
+/// Whether `e` is played through ffmpeg rather than by the web view itself.
+pub(super) fn needs_ffmpeg(e: &Entry) -> bool {
+    let x = ext(&e.name);
+    FFMPEG_VIDEO_EXTS.contains(&x.as_str()) || FFMPEG_AUDIO_EXTS.contains(&x.as_str())
+}
 /// Same as the backend's whole-file limit (protocol.rs): an `<img>` asks for the whole file.
 const IMAGE_MAX: u64 = 64 * 1024 * 1024;
 
@@ -327,9 +342,9 @@ pub(super) fn media(e: &Entry) -> Option<Media> {
         None
     } else if IMAGE_EXTS.contains(&x) && e.size <= IMAGE_MAX {
         Some(Media::Image)
-    } else if VIDEO_EXTS.contains(&x) {
+    } else if VIDEO_EXTS.contains(&x) || FFMPEG_VIDEO_EXTS.contains(&x) {
         Some(Media::Video)
-    } else if AUDIO_EXTS.contains(&x) {
+    } else if AUDIO_EXTS.contains(&x) || FFMPEG_AUDIO_EXTS.contains(&x) {
         Some(Media::Audio)
     } else {
         None

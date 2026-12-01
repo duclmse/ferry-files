@@ -16,9 +16,11 @@ use std::time::Duration;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsValue;
 
+mod feed;
 mod resume;
 mod subtitles;
 
+pub(super) use feed::{playable_codecs, Stream};
 pub(super) use resume::*;
 use subtitles::Track;
 pub(super) use subtitles::*;
@@ -268,6 +270,34 @@ fn let_go(m: &web_sys::HtmlMediaElement) {
     m.load();
 }
 
+/// Why the player couldn't play, in words.
+fn media_error(m: &web_sys::HtmlMediaElement) -> String {
+    match m.error() {
+        Some(e) if !e.message().is_empty() => {
+            format!("The player couldn't play it: {}", e.message())
+        }
+        _ => "The player couldn't play it.".into(),
+    }
+}
+
+/// Feeds `stream` (through ffmpeg) to `m` once it's there; `failed` is told if it can't. The
+/// feed stops when the component goes.
+fn feed_when_loaded(
+    m: web_sys::HtmlMediaElement,
+    stream: Stream,
+    failed: Option<Callback<String>>,
+    held: StoredValue<Option<feed::Feed>, LocalStorage>,
+) {
+    let tell = move |e: String| match failed {
+        Some(f) => f.run(e),
+        None => web_sys::console::error_1(&e.into()),
+    };
+    match feed::Feed::attach(&m, stream, tell) {
+        Ok(f) => held.set_value(Some(f)),
+        Err(e) => tell(e),
+    }
+}
+
 fn target_media(ev: &web_sys::Event) -> Option<web_sys::HtmlMediaElement> {
     ev.target()
         .and_then(|t| t.dyn_into::<web_sys::HtmlMediaElement>().ok())
@@ -281,16 +311,34 @@ pub(super) fn SoundPlayer(
     key: String,
     info: RwSignal<MediaInfo>,
     pane: usize,
+    /// Played through ffmpeg, in place of `url`.
+    #[prop(default = None)]
+    stream: Option<Stream>,
+    /// Told when it can't play, with why.
+    #[prop(optional)]
+    on_fail: Option<Callback<String>>,
 ) -> impl IntoView {
     let el = StoredValue::new_local(None::<web_sys::HtmlMediaElement>);
+    let held = StoredValue::new_local(None::<feed::Feed>);
     let resume = Resume::new(key, el);
     on_cleanup(move || {
+        if let Some(Some(f)) = held.try_get_value() {
+            f.stop();
+        }
         if let Some(Some(m)) = el.try_get_value() {
             let_go(&m);
         }
     });
     let audio = NodeRef::<html::Audio>::new();
-    audio.on_load(move |a| el.set_value(Some(a.into())));
+    let fed = stream.clone();
+    audio.on_load(move |a| {
+        let m: web_sys::HtmlMediaElement = a.into();
+        if let Some(s) = fed.clone() {
+            feed_when_loaded(m.clone(), s, on_fail, held);
+        }
+        el.set_value(Some(m));
+    });
+    let url = stream.is_none().then_some(url);
     take_keys(pane, move |k| {
         let Some(m) = el.get_value() else { return };
         match k {
@@ -312,6 +360,11 @@ pub(super) fn SoundPlayer(
                 if let Some(m) = target_media(&ev) {
                     fill_info(info, &m);
                     resume.restore(&m, None);
+                }
+            }
+            on:error=move |ev| {
+                if let (Some(m), Some(f)) = (target_media(&ev), on_fail) {
+                    f.run(media_error(&m));
                 }
             }
             on:timeupdate=move |ev| {
@@ -348,6 +401,9 @@ pub struct Popped {
     tracks: Vec<Track>,
     #[serde(default)]
     shown: Vec<usize>,
+    /// Played through ffmpeg.
+    #[serde(default)]
+    stream: Option<Stream>,
 }
 
 // ---- Subtitles ----
@@ -372,17 +428,32 @@ pub(super) fn VideoPlayer(
     #[prop(default = None)] near: Option<(Src, String)>,
     #[prop(optional)] tracks: Vec<Track>,
     #[prop(optional)] shown: Vec<usize>,
+    #[prop(default = None)] stream: Option<Stream>,
+    #[prop(optional)] on_fail: Option<Callback<String>>,
 ) -> impl IntoView {
     let prefs = use_context::<VideoPrefs>().unwrap_or_else(VideoPrefs::load);
     let el = StoredValue::new_local(None::<web_sys::HtmlMediaElement>);
+    let held = StoredValue::new_local(None::<feed::Feed>);
     let resume = Resume::new(key.clone(), el);
     on_cleanup(move || {
+        if let Some(Some(f)) = held.try_get_value() {
+            f.stop();
+        }
         if let Some(Some(m)) = el.try_get_value() {
             let_go(&m);
         }
     });
     let video_ref = NodeRef::<html::Video>::new();
-    video_ref.on_load(move |v| el.set_value(Some(v.into())));
+    let fed = stream.clone();
+    video_ref.on_load(move |v| {
+        let m: web_sys::HtmlMediaElement = v.into();
+        if let Some(s) = fed.clone() {
+            feed_when_loaded(m.clone(), s, on_fail, held);
+        }
+        el.set_value(Some(m));
+    });
+    // Through ffmpeg, the seek bar shows no frames: a second copy would need ffmpeg twice.
+    let peeks = stream.is_none();
     let media = move || el.try_get_value().flatten();
 
     let playing = RwSignal::new(false);
@@ -1027,6 +1098,9 @@ pub(super) fn VideoPlayer(
         let x = (ev.offset_x() as f64 + input.offset_left() as f64 - bar.offset_left() as f64)
             .clamp(0.0, w);
         let t = x / w * d;
+        if !peeks {
+            return;
+        }
         peek_on.set(true);
         hover.set(Some((x, w, t)));
         peek_to(t);
@@ -1059,7 +1133,7 @@ pub(super) fn VideoPlayer(
         Some((left, bw, bh, iw, ih, t))
     };
     let peek_url = url.clone();
-    let video_url = url.clone();
+    let video_url = stream.is_none().then(|| url.clone());
 
     let pop_out = move || {
         let (Some(pop), Some(m)) = (pop, media()) else {
@@ -1099,6 +1173,7 @@ pub(super) fn VideoPlayer(
             height: (vh * scale).round() + ch,
             tracks: subs.get_untracked(),
             shown: shown.get_untracked(),
+            stream: stream.clone(),
         });
     };
     let has_pop = pop.is_some();
@@ -1136,6 +1211,11 @@ pub(super) fn VideoPlayer(
                         node_ref=video_ref
                         style=style
                         on:loadedmetadata=loaded
+                        on:error=move |ev| {
+                            if let (Some(m), Some(f)) = (target_media(&ev), on_fail) {
+                                f.run(media_error(&m));
+                            }
+                        }
                         on:durationchange=move |ev| {
                             if let Some(m) = target_media(&ev) {
                                 let d = m.duration();
@@ -1471,6 +1551,7 @@ pub fn PopOut(video: Popped) -> impl IntoView {
                             autoplay=video.playing
                             tracks=video.tracks
                             shown=video.shown
+                            stream=video.stream
                         />
                     }
                         .into_any()
@@ -1486,6 +1567,7 @@ pub fn PopOut(video: Popped) -> impl IntoView {
                             autoplay=video.playing
                             tracks=video.tracks
                             shown=video.shown
+                            stream=video.stream
                         />
                     }
                         .into_any()

@@ -21,6 +21,9 @@ pub(crate) struct Popped {
     tracks: serde_json::Value,
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     shown: serde_json::Value,
+    /// Played through ffmpeg (ffmpeg.rs): the address of its MP4, and its type.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    stream: serde_json::Value,
 }
 
 static NEXT: AtomicU32 = AtomicU32::new(1);

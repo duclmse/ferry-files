@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod colour;
+pub(crate) mod ffmpeg;
 pub(crate) mod highlight;
 pub mod media;
 pub mod pdf;

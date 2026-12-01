@@ -493,6 +493,18 @@
   background: #000;
 }
 
+/* In place of a player: getting a file ready with ffmpeg, or why it can't play. */
+.player-note {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.player-note.bad {
+  color: var(--danger);
+}
+
 /* The start of a text file, taking all the height above the details. */
 .preview .peek {
   width: 100%;

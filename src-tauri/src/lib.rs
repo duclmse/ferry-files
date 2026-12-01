@@ -187,6 +187,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             preview::player::pop_out,
+            preview::ffmpeg::media_stream,
             devices::connect::devices,
             devices::connect::connect,
             devices::connect::disconnect,

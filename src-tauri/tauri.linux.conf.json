@@ -11,18 +11,21 @@
       "deb": {
         "depends": ["libmtp9t64 | libmtp9"],
         "files": {
-          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd"
+          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd",
+          "/usr/lib/Ferry Files/ffmpeg": "libs/ffmpeg"
         }
       },
       "rpm": {
         "depends": ["libmtp"],
         "files": {
-          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd"
+          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd",
+          "/usr/lib/Ferry Files/ffmpeg": "libs/ffmpeg"
         }
       },
       "appimage": {
         "files": {
-          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd"
+          "/usr/bin/ferry-fsd": "libs/fsd/bin/fsd",
+          "/usr/lib/Ferry Files/ffmpeg": "libs/ffmpeg"
         }
       }
     }

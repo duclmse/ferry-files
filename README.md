@@ -103,6 +103,10 @@ cd src-tauri && cargo test --lib   # backend tests
 - **libmtp**: the macOS build bundles Homebrew's libmtp and libusb (`brew install libmtp`).
 - **PDFium**: `scripts/fetch-pdfium.sh` downloads it into `src-tauri/libs/pdfium`. The macOS
   bundle runs it; on Linux and Windows run it once before building.
+- **ffmpeg**: `scripts/fetch-ffmpeg.sh` downloads an LGPL build into `src-tauri/libs/ffmpeg`,
+  which the Windows and Linux bundles carry; run it once before building them. Without it (and
+  on macOS, where there's no such build: `brew install ffmpeg`) the app uses an ffmpeg on the
+  PATH, and without either, MKV, AVI, WMV, WMA and the like don't play.
 - **fsd**: searches through fsd are the `fsd` cargo feature, which `cargo tauri dev` and
   `cargo tauri build` turn on; add `--features fsd` to plain `cargo build` and `cargo test`.
   The bundle step builds fsd from `crates/fs-server` and carries it as `ferry-fsd`; plain

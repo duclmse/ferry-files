@@ -5,6 +5,9 @@ fn main() {
     if std::env::var("TARGET").is_ok_and(|t| t.contains("windows")) {
         let _ = std::fs::create_dir_all("libs/fsd/bin");
     }
+    // The same for ffmpeg (scripts/fetch-ffmpeg.sh fills it), on Windows a resource folder too.
+    // Left empty, the app uses an ffmpeg on the PATH.
+    let _ = std::fs::create_dir_all("libs/ffmpeg");
     // Declaring the app's commands makes them need a permission, granted to the main window
     // in capabilities/default.json.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -106,6 +109,7 @@ fn main() {
             "term_resize",
             "term_close",
             "pop_out",
+            "media_stream",
             "epub_open",
             "epub_chapter",
             "epub_set_source",

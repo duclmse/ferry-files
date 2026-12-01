@@ -59,6 +59,12 @@ jobs:
         shell: bash
         run: bash scripts/fetch-pdfium.sh
 
+      # ffmpeg, for playing what the web view can't: the Linux and Windows bundles carry it.
+      # macOS has no LGPL build to fetch; the app uses an ffmpeg on the PATH there.
+      - name: ffmpeg
+        shell: bash
+        run: bash scripts/fetch-ffmpeg.sh
+
       - name: Frontend
         run: cargo build --target wasm32-unknown-unknown
 

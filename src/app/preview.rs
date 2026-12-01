@@ -396,6 +396,7 @@ pub(super) fn Preview(
                                     pane=p
                                     entry=e.clone()
                                     url=stream_url(src, &e)
+                                    src
                                     video=true
                                     info
                                     turn=video_turn
@@ -430,6 +431,7 @@ pub(super) fn Preview(
                                     pane=p
                                     entry=e.clone()
                                     url=stream_url(src, &e)
+                                    src
                                     video=true
                                     info
                                     turn=video_turn
@@ -445,6 +447,7 @@ pub(super) fn Preview(
                                     pane=p
                                     entry=e.clone()
                                     url=stream_url(src, &e)
+                                    src
                                     video=false
                                     info
                                     turn=video_turn
@@ -552,9 +555,24 @@ fn is_text(e: &Entry) -> bool {
     !e.dir && is_text_name(&e.name)
 }
 
+/// How a `Player` plays its file.
+#[derive(Clone, PartialEq)]
+enum Way {
+    /// The web view plays it.
+    Itself,
+    /// Waiting for ffmpeg to get it ready.
+    Opening,
+    Ffmpeg(Stream),
+    Failed(String),
+}
+
 /// A video or audio player streaming from the device (video.rs), with ‹ › under it. It takes
 /// the pane's media keys, and goes on from where the file was stopped last time.
 /// `alone`: no ‹ › (a file in a ZIP).
+///
+/// With `src`, what the web view can't play goes through ffmpeg: a kind of file it never plays
+/// (`needs_ffmpeg`) from the start, any other when the player gives up on it. Through ffmpeg, a
+/// file that was only repackaged is converted if the player gives up on that too.
 #[component]
 fn Player(
     pane: Pane,
@@ -565,8 +583,45 @@ fn Player(
     turn: Turn,
     #[prop(optional)] alone: bool,
     #[prop(optional, into)] step: Option<Callback<isize>>,
+    #[prop(optional)] src: Option<Src>,
 ) -> impl IntoView {
     let key = resume_key(&entry);
+    let way = RwSignal::new(if src.is_some() && needs_ffmpeg(&entry) {
+        Way::Opening
+    } else {
+        Way::Itself
+    });
+    let file = StoredValue::new((entry.path.clone(), entry.size));
+    let open = move |convert: bool| {
+        let Some(src) = src else { return };
+        let (path, size) = file.get_value();
+        way.set(Way::Opening);
+        spawn_local(async move {
+            let got = call::<Stream>(
+                "media_stream",
+                json!({
+                    "src": src.key(),
+                    "path": path,
+                    "size": size,
+                    "can": playable_codecs(),
+                    "convert": convert,
+                }),
+            )
+            .await;
+            let _ = way.try_set(match got {
+                Ok(s) => Way::Ffmpeg(s),
+                Err(e) => Way::Failed(e),
+            });
+        });
+    };
+    if way.get_untracked() == Way::Opening {
+        open(false);
+    }
+    let fail = Callback::new(move |why: String| match way.get_untracked() {
+        Way::Itself if src.is_some() => open(false),
+        Way::Ffmpeg(s) if !s.converts => open(true),
+        _ => way.set(Way::Failed(why)),
+    });
     // To the previous or next video or sound: in the pane's folder, or as `step` says (in a ZIP).
     let step = step.or_else(|| {
         let e = StoredValue::new(entry.clone());
@@ -581,15 +636,46 @@ fn Player(
             });
         });
         let near = (!alone).then(|| (pane.src.get_untracked(), entry.path.clone()));
-        view! { <VideoPlayer url key title=entry.name.clone() info turn pane=pane.id pop near /> }
+        let title = entry.name.clone();
+        (move || {
+            let stream = match way.get() {
+                Way::Itself => None,
+                Way::Ffmpeg(s) => Some(s),
+                Way::Opening => return opening().into_any(),
+                Way::Failed(why) => return failed(why).into_any(),
+            };
+            let (url, key, title, near) = (url.clone(), key.clone(), title.clone(), near.clone());
+            view! { <VideoPlayer url key title info turn pane=pane.id pop near stream on_fail=fail /> }
             .into_any()
+        })
+        .into_any()
     } else {
-        view! { <SoundPlayer url key info pane=pane.id /> }.into_any()
+        (move || {
+            let stream = match way.get() {
+                Way::Itself => None,
+                Way::Ffmpeg(s) => Some(s),
+                Way::Opening => return opening().into_any(),
+                Way::Failed(why) => return failed(why).into_any(),
+            };
+            let (url, key) = (url.clone(), key.clone());
+            view! { <SoundPlayer url key info pane=pane.id stream on_fail=fail /> }.into_any()
+        })
+        .into_any()
     };
     view! {
         {player}
         {step.map(|go| view! { <div class="viewer-bar">{neighbours(go)}</div> })}
     }
+}
+
+/// Shown while ffmpeg gets a file ready.
+fn opening() -> impl IntoView {
+    view! { <div class="player-note">"Getting it ready to play…"</div> }
+}
+
+/// Shown when a file can't be played, with why.
+fn failed(why: String) -> impl IntoView {
+    view! { <div class="player-note bad">{why}</div> }
 }
 
 /// A font's letters at a few sizes, loaded from the file itself.
