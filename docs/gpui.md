@@ -23,6 +23,10 @@ backups) as in the Tauri app.
   up), the path as buttons, sorting by column, and selection with the mouse (⌘
   or Ctrl, Shift) and keys. A list, or thumbnails (made and cached as in the
   Tauri app, as their tiles come into view).
+- **Favourites** in the sidebar (the computer's folders, added from the context
+  menu), and the **panes as they were left** (folders, views, preview, one or
+  two), kept in `gpui.json` with the app's data (`store.rs`). Only the
+  computer's folders are remembered: a phone or server gets a new id each time.
 - **Filter and search** (⌘F): the folder filtered by name as you type; Enter
   searches the subfolders too (an Everything server's own index when it has
   one), each found file showing the folder it's in.
@@ -39,8 +43,8 @@ backups) as in the Tauri app.
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Views**: columns (`src/app/views.rs`), tabs (`pane.rs`), favourites,
-  workspaces and sync pairs in the sidebar (`sidebar.rs`).
+- **Views**: columns (`src/app/views.rs`), tabs (`pane.rs`), workspaces and
+  sync pairs in the sidebar (`sidebar.rs`).
 - **Search** by kind, size and date, Replace with, and fsd's search of the
   computer (the palette: `search.rs`, `palette.rs`, `fsd.rs`).
 - **The PDF reader** (`pdf_view.rs`, `pdf.rs`): all pages, zoom, the outline,
@@ -120,6 +124,7 @@ crate's code.
 | `widgets.rs`    | Icons, icon buttons with tooltips, word buttons, menus.                                                                                                           |
 | `folder.rs`     | Reading a folder through a `Device`, sorting, and the words shown (kind, size, date). No GPUI, so it's unit-tested.                                               |
 | `places.rs`     | The computer's usual folders, as app paths.                                                                                                                       |
+| `store.rs`      | What's remembered between runs: the favourites and the panes as they were left.                                                                                   |
 | `icons.rs`      | The web view's icons (`src/app/icons.rs`), served to GPUI by name (`AssetSource`).                                                                                |
 | `theme.rs`      | The web view's colour tokens (`styles/base.css`), light and dark, as a GPUI `Global`.                                                                             |
 

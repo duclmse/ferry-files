@@ -1938,6 +1938,8 @@ dependencies = [
  "ferry-core",
  "gpui",
  "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

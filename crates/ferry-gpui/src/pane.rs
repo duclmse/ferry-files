@@ -46,6 +46,7 @@ actions!(
         MoveToOther,
         TogglePreview,
         Find,
+        AddFav,
     ]
 );
 
@@ -122,6 +123,10 @@ pub enum PaneEvent {
     Paste,
     /// Files in `dir` on `src` changed: panes showing it list it again.
     Changed { src: String, dir: String },
+    /// Add this folder of the computer's to the Favourites.
+    AddFav(String),
+    /// What's remembered changed: the folder shown, the view.
+    Moved,
 }
 
 enum Edit {
@@ -286,6 +291,7 @@ impl Pane {
 
     /// Lists the folder again, away from the UI thread.
     pub fn load(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::Moved);
         self.asked += 1;
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
@@ -751,6 +757,7 @@ impl Pane {
 
     fn toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
         self.preview_on = !self.preview_on;
+        cx.emit(PaneEvent::Moved);
         self.show_preview(cx);
         cx.notify();
     }
@@ -948,7 +955,20 @@ impl Pane {
             View::List => View::Thumbs,
             View::Thumbs => View::List,
         };
+        cx.emit(PaneEvent::Moved);
         cx.notify();
+    }
+
+    /// Adds the selected folder (or, with none, the folder shown) to the Favourites.
+    fn add_fav(&mut self, _: &AddFav, _: &mut Window, cx: &mut Context<Self>) {
+        if self.src != "mac" {
+            return;
+        }
+        let path = match self.chosen().as_slice() {
+            [e] if e.dir => e.path.clone(),
+            _ => self.path.clone(),
+        };
+        cx.emit(PaneEvent::AddFav(path));
     }
 
     /// Asks for `e`'s thumbnail, once, when its tile is drawn: the cached one, or one made from
@@ -1639,6 +1659,15 @@ impl Pane {
                     Box::new(MoveToOther),
                     cx,
                 ))
+                .child(item(
+                    "m-fav-item",
+                    Icon::Star,
+                    "Add to Favourites",
+                    "",
+                    self.src == "mac" && one && self.chosen().first().is_some_and(|e| e.dir),
+                    Box::new(AddFav),
+                    cx,
+                ))
                 .child(separator(t))
                 .child(item(
                     "m-delete",
@@ -1676,6 +1705,15 @@ impl Pane {
                     "F5",
                     true,
                     Box::new(Refresh),
+                    cx,
+                ))
+                .child(item(
+                    "m-fav",
+                    Icon::Star,
+                    "Add this folder to Favourites",
+                    "",
+                    self.src == "mac",
+                    Box::new(AddFav),
                     cx,
                 ));
         }
@@ -1756,6 +1794,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::toggle_view))
+            .on_action(cx.listener(Self::add_fav))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),

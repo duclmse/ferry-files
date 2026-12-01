@@ -6,6 +6,7 @@ use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::servers::{FormEvent, ServerForm};
+use crate::store::{self, Saved, SavedPane};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::device::dirname;
@@ -65,13 +66,16 @@ pub struct Ferry {
     mounts: Vec<SmbMount>,
     /// The form adding or changing a connection (with the id it changes), when it's open.
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
+    /// Favourite folders on the computer, as app paths.
+    favs: Vec<String>,
     _subs: Vec<Subscription>,
 }
 
 impl Ferry {
     pub fn new(
         st: Arc<AppState>,
-        start: String,
+        start: Option<String>,
+        saved: Saved,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -79,7 +83,41 @@ impl Ferry {
             cx.set_global(Theme::for_appearance(window.appearance()));
             cx.refresh_windows();
         });
-        let first = cx.new(|cx| Pane::new(st.clone(), start, cx));
+        // The folders left last time, unless one was asked for; those gone since are skipped.
+        let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
+        let mut left: Vec<SavedPane> = saved.panes.iter().filter(|p| there(p)).cloned().collect();
+        if let Some(path) = start {
+            match left.first_mut() {
+                Some(p) => p.path = path,
+                None => left.push(SavedPane {
+                    path,
+                    thumbs: false,
+                    preview: false,
+                }),
+            }
+        }
+        if left.is_empty() {
+            left.push(SavedPane {
+                path: places::home(),
+                thumbs: false,
+                preview: false,
+            });
+        }
+        left.truncate(2);
+        let opened: Vec<Entity<Pane>> = left
+            .iter()
+            .map(|sp| {
+                let sp = sp.clone();
+                let st = st.clone();
+                cx.new(move |cx| {
+                    let mut p = Pane::new(st, sp.path.clone(), cx);
+                    p.view = sp.view();
+                    p.preview_on = sp.preview;
+                    p
+                })
+            })
+            .collect();
+        let release = cx.on_release(|this: &mut Ferry, cx| this.remember(cx));
         let (servers, note) = match conns::load(&conns::file()) {
             Ok(list) => (list, None),
             Err(e) => (vec![], Some((e, true))),
@@ -100,9 +138,12 @@ impl Ferry {
             server_state: HashMap::new(),
             mounts: vec![],
             form: None,
-            _subs: vec![appearance],
+            favs: saved.favs,
+            _subs: vec![appearance, release],
         };
-        this.add_pane(first, cx);
+        for p in opened {
+            this.add_pane(p, cx);
+        }
         this.activate(0, window, cx);
         this.keep_looking(cx);
         // The servers are connected again at launch, as the Tauri app does; shares stay as the
@@ -179,6 +220,14 @@ impl Ferry {
                     }
                 }
             }
+            PaneEvent::AddFav(path) => {
+                if !self.favs.contains(path) {
+                    self.favs.push(path.clone());
+                    self.remember(cx);
+                    cx.notify();
+                }
+            }
+            PaneEvent::Moved => self.remember(cx),
             PaneEvent::Changed { src, dir } => {
                 for (j, p) in self.panes.iter().enumerate() {
                     if j != i {
@@ -448,6 +497,33 @@ impl Ferry {
             });
         })
         .detach();
+    }
+
+    /// Keeps what's remembered between runs: the favourites and the panes' folders (those on
+    /// the computer).
+    fn remember(&self, cx: &gpui::App) {
+        let panes = self
+            .panes
+            .iter()
+            .map(|p| p.read(cx))
+            .map(|p| SavedPane {
+                // A phone's or server's folder can't be found again: the home folder instead.
+                path: if p.src == "mac" {
+                    p.path.clone()
+                } else {
+                    places::home()
+                },
+                thumbs: p.view == crate::pane::View::Thumbs,
+                preview: p.preview_on,
+            })
+            .collect();
+        let saved = Saved {
+            favs: self.favs.clone(),
+            panes,
+        };
+        if let Err(e) = store::save(&store::file(), &saved) {
+            eprintln!("{e}");
+        }
     }
 
     /// The addresses of the shares in the list, as `smb::mounts` takes them.
@@ -768,8 +844,45 @@ impl Ferry {
                             .detach();
                         }),
                     )),
-            )
-            .child(heading(ferry_core::platform::COMPUTER));
+            );
+        if !self.favs.is_empty() {
+            side = side.child(heading("Favourites"));
+        }
+        for (i, path) in self.favs.iter().enumerate() {
+            let gone = path.clone();
+            let name = match ferry_core::device::basename(path) {
+                "" => path.clone(),
+                n => n.to_string(),
+            };
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(item(
+                        format!("fav-{i}").into(),
+                        Icon::Star,
+                        name,
+                        "mac".into(),
+                        path.clone(),
+                        0,
+                        cx,
+                    )))
+                    .child(icon_button(
+                        SharedString::from(format!("unfav-{i}")),
+                        Icon::Close,
+                        "Remove from Favourites",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.favs.retain(|f| *f != gone);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+        side = side.child(heading(ferry_core::platform::COMPUTER));
         for (i, p) in self.places.iter().enumerate() {
             side = side.child(item(
                 format!("place-{i}").into(),

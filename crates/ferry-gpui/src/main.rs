@@ -11,6 +11,7 @@ mod pane;
 mod places;
 mod preview;
 mod servers;
+mod store;
 mod text_field;
 mod theme;
 mod widgets;
@@ -32,8 +33,8 @@ fn main() {
         .map(std::path::PathBuf::from)
         .and_then(|p| p.canonicalize().ok())
         .filter(|p| p.is_dir())
-        .map(|p| ferry_core::platform::app_path(&p))
-        .unwrap_or_else(places::home);
+        .map(|p| ferry_core::platform::app_path(&p));
+    let saved = store::load(&store::file());
     let state = Arc::new(ferry_core::state::AppState::default());
     let for_quit = state.clone();
     Application::new()
@@ -74,10 +75,10 @@ fn main() {
                 ..Default::default()
             };
             let st = state.clone();
-            let start = start.clone();
+            let (start, saved) = (start.clone(), saved.clone());
             let opened = cx.open_window(options, move |window, cx| {
                 cx.set_global(theme::Theme::for_appearance(window.appearance()));
-                cx.new(|cx| app::Ferry::new(st, start, window, cx))
+                cx.new(|cx| app::Ferry::new(st, start, saved, window, cx))
             });
             if let Err(e) = opened {
                 eprintln!("Can't open the window: {e}");
