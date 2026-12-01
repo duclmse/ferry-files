@@ -22,6 +22,7 @@ pub mod servers;
 pub mod settings;
 pub mod state;
 pub mod transfer;
+pub mod undo;
 
 // What the modules take with `use crate::*`, as they did when they were the app's.
 #[allow(unused_imports)]

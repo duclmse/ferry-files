@@ -18,6 +18,7 @@ use ferry_core::servers::secrets;
 use ferry_core::servers::smb::{self, SmbMount};
 use ferry_core::state::AppState;
 use ferry_core::transfer::{self, Opts, Progress, TransferReport};
+use ferry_core::undo::{self, Undo};
 use gpui::{
     actions, div, prelude::*, px, Context, Entity, KeyBinding, SharedString, Subscription, Window,
 };
@@ -35,7 +36,8 @@ actions!(
         PrevTab,
         OtherPane,
         Split,
-        ToggleSidebar
+        ToggleSidebar,
+        UndoLast
     ]
 );
 
@@ -53,6 +55,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("tab", OtherPane, c),
         KeyBinding::new("secondary-\\", Split, c),
         KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
+        KeyBinding::new("secondary-z", UndoLast, c),
     ]);
 }
 
@@ -125,6 +128,10 @@ pub struct Ferry {
     sidebar_on: bool,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
+    /// The actions that can be undone, oldest first: what each was, and how.
+    undos: Vec<(String, Undo)>,
+    /// The History panel is shown in place of the panes.
+    history_on: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -208,6 +215,8 @@ impl Ferry {
             favs: saved.favs,
             sidebar_on: true,
             panel: None,
+            undos: vec![],
+            history_on: false,
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -338,6 +347,53 @@ impl Ferry {
             let next = (self.active + 1) % self.panes.len();
             self.activate(next, window, cx);
         }
+    }
+
+    /// ⌘Z: takes back the newest action that can be, saying how it went in the active pane.
+    fn undo_last(&mut self, _: &UndoLast, _: &mut Window, cx: &mut Context<Self>) {
+        match self.undos.len() {
+            0 => {
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| p.tell("Nothing to undo.".into(), false, cx));
+            }
+            n => self.undo_at(n - 1, cx),
+        }
+    }
+
+    /// Takes back action `i` of those that can be.
+    fn undo_at(&mut self, i: usize, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        if i >= self.undos.len() {
+            return;
+        }
+        let (what, u) = self.undos.remove(i);
+        cx.notify();
+        let st = self.st.clone();
+        cx.spawn(async move |this, cx| {
+            let u2 = u.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move { undo::run(&st, &u2) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let (words, bad) = match done {
+                    Ok(m) => (m, false),
+                    Err(e) => (format!("Couldn't undo “{what}”: {e}"), true),
+                };
+                pane.update(cx, |p, cx| p.tell(words, bad, cx));
+                for (src, dir) in u.folders() {
+                    for p in this.every() {
+                        let (src, dir) = (src.clone(), dir.clone());
+                        p.update(cx, |p, cx| {
+                            if p.src == src && p.path == dir {
+                                p.load(cx);
+                            }
+                        });
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
@@ -482,6 +538,7 @@ impl Ferry {
                 }
             }
             PaneEvent::Moved => self.remember(cx),
+            PaneEvent::Did(what, u) => self.undos.push((what.clone(), u.clone())),
             PaneEvent::OpenTab(path) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, path.clone()));
@@ -625,6 +682,35 @@ impl Ferry {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.jobs.retain(|j| j.id != id);
+                if let Ok(r) = &done {
+                    let what = report_words(&done, moving).0;
+                    if !moving && !r.made.is_empty() {
+                        this.undos.push((
+                            what,
+                            Undo::Copy {
+                                to: to_src.clone(),
+                                made: r.made.clone(),
+                            },
+                        ));
+                    } else if moving
+                        && !r.cancelled
+                        && r.skipped.is_empty()
+                        && r.already == 0
+                        && r.made.len() == from_dirs.len()
+                    {
+                        // Back only when it went whole into new places: otherwise moving back
+                        // would take files that were there before too.
+                        let back = r.made.iter().cloned().zip(from_dirs.clone()).collect();
+                        this.undos.push((
+                            what,
+                            Undo::Move {
+                                from: src.clone(),
+                                to: to_src.clone(),
+                                back,
+                            },
+                        ));
+                    }
+                }
                 let (words, error) = report_words(&done, moving);
                 to.update(cx, |p, cx| p.tell(words, error, cx));
                 // Both ends changed: the panes that show them list them again.
@@ -1050,6 +1136,77 @@ impl Ferry {
         cx.notify();
     }
 
+    /// The actions that can be undone, newest first, each with Undo: the History panel.
+    fn history(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let n = self.undos.len();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(40.))
+                    .bg(t.side)
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(icon(Icon::History, t.muted))
+                    .child(div().text_base().child("History"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child("What can be undone, newest first. ⌘Z undoes the newest."),
+                    )
+                    .child(div().flex_1())
+                    .child(icon_button(
+                        "history-close",
+                        Icon::Close,
+                        "Close",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.history_on = false;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .when(n == 0, |d| {
+                d.child(
+                    div()
+                        .p_4()
+                        .text_color(t.muted)
+                        .child("Nothing to undo yet."),
+                )
+            })
+            .children(self.undos.iter().enumerate().rev().map(|(i, (what, _))| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(36.))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(div().flex_1().truncate().child(what.clone()))
+                    .child(word_button(
+                        ("undo", i),
+                        Some(Icon::Restore),
+                        "Undo",
+                        false,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.undo_at(i, cx)),
+                    ))
+            }))
+    }
+
     /// The buttons at the sidebar's foot, each opening a panel in place of the panes.
     fn panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -1068,6 +1225,18 @@ impl Ferry {
                 true,
                 t,
                 cx.listener(|this, _, _, cx| this.open_settings(cx)),
+            ))
+            .child(icon_button(
+                "open-history",
+                Icon::History,
+                "History: undo a rename, new folder, delete, copy or move",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.panel = None;
+                    this.history_on = !this.history_on;
+                    cx.notify();
+                }),
             ))
             .child(icon_button(
                 "open-backups",
@@ -1695,6 +1864,7 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::other_pane))
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::undo_last))
             .relative()
             .size_full()
             .flex()
@@ -1722,7 +1892,10 @@ impl Render for Ferry {
                     .when_some(self.panel.as_ref().map(Panel::view), |d, v| {
                         d.child(div().flex_1().min_h_0().child(v))
                     })
-                    .when(self.panel.is_none(), |d| {
+                    .when(self.panel.is_none() && self.history_on, |d| {
+                        d.child(div().flex_1().min_h_0().child(self.history(cx)))
+                    })
+                    .when(self.panel.is_none() && !self.history_on, |d| {
                         d.child(
                             div().flex_1().min_h_0().flex().flex_row().children(
                                 self.panes

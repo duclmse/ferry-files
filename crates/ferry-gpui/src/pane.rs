@@ -13,6 +13,7 @@ use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_but
 use ferry_core::device::{basename, dirname, join, Device};
 use ferry_core::platform;
 use ferry_core::state::AppState;
+use ferry_core::undo::Undo;
 use gpui::{
     actions, anchored, deferred, div, prelude::*, px, uniform_list, App, ClickEvent, Context,
     Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels,
@@ -198,6 +199,8 @@ pub enum PaneEvent {
     Moved,
     /// Open this folder (on the same device) in a new tab.
     OpenTab(String),
+    /// An action that can be undone was done: what it was, and how.
+    Did(String, Undo),
 }
 
 enum Edit {
@@ -659,14 +662,16 @@ impl Pane {
         job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.work_then(doing, job, None, cx);
+        self.work_then(doing, move || job().map(|m| (m, None)), None, cx);
     }
 
-    /// As `work`; then `select` (a path) is selected, when it's there: what was made or renamed.
+    /// As `work`, for an action that can be undone (the job says how, when it was done); then
+    /// `select` (a path) is selected, when it's there: what was made or renamed.
+    #[allow(clippy::type_complexity)]
     fn work_then(
         &mut self,
         doing: String,
-        job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,
         select: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -677,8 +682,12 @@ impl Pane {
             let _ = this.update(cx, |this, cx| {
                 let worked = done.is_ok();
                 this.notice = match done {
-                    Ok(Some(m)) => Some(Notice::Done(m)),
-                    Ok(None) => None,
+                    Ok((m, undo)) => {
+                        if let Some((what, u)) = undo {
+                            cx.emit(PaneEvent::Did(what, u));
+                        }
+                        m.map(Notice::Done)
+                    }
                     Err(e) => Some(Notice::Error(e)),
                 };
                 if let Some(p) = select.filter(|_| worked) {
@@ -762,9 +771,18 @@ impl Pane {
             Edit::NewFolder(_) => {
                 let at = join(&self.path, &name);
                 let made = at.clone();
+                let src = self.src.clone();
                 self.work_then(
                     format!("Making {name}"),
-                    move || dev.mkdir(&at).map(|_| None).map_err(|e| e.to_string()),
+                    move || {
+                        dev.mkdir(&at).map_err(|e| e.to_string())?;
+                        let u = Undo::Create {
+                            src,
+                            path: at,
+                            folder: true,
+                        };
+                        Ok((None, Some((format!("New folder {name}"), u))))
+                    },
                     Some(made),
                     cx,
                 );
@@ -775,12 +793,18 @@ impl Pane {
                     return;
                 }
                 let renamed = join(&dirname(&path), &name);
+                let src = self.src.clone();
                 self.work_then(
                     format!("Renaming to {name}"),
                     move || {
-                        dev.rename(&path, &name)
-                            .map(|_| None)
-                            .map_err(|e| e.to_string())
+                        let now = dev.rename(&path, &name).map_err(|e| e.to_string())?;
+                        let old = basename(&path).to_string();
+                        let what = format!("Renamed {old} to {name}");
+                        let u = Undo::Renames {
+                            src,
+                            items: vec![(now, old)],
+                        };
+                        Ok((None, Some((what, u))))
                     },
                     Some(renamed),
                     cx,
@@ -802,35 +826,47 @@ impl Pane {
     /// folders only when empty (`Device::remove`).
     fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
         let (dev, mac, place) = (self.dev.clone(), self.src == "mac", self.label.clone());
+        let src = self.src.clone();
         let n = items.len();
-        self.work(
+        self.work_then(
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
-                let (mut trashed, mut backed) = (0, 0);
+                let mut trashed = 0;
+                // What was deleted with a backup can be put back (what went to the Trash comes
+                // back from there).
+                let mut gone: Vec<(String, bool, Option<String>)> = vec![];
                 for e in &items {
                     if mac && dev.trash(&e.path).map_err(|e| e.to_string())? {
                         trashed += 1;
                         continue;
                     }
-                    if dev.remove(&e.path).map_err(|e| e.to_string())?.is_some() {
-                        backed += 1;
-                    }
+                    let b = dev.remove(&e.path).map_err(|e| e.to_string())?;
+                    gone.push((e.path.clone(), e.dir, b));
                 }
                 let what = match items.as_slice() {
                     [e] => e.name.clone(),
                     _ => format!("{n} items"),
                 };
-                Ok(Some(if trashed == n {
+                let backed = gone.iter().any(|g| g.2.is_some());
+                let note = if trashed == n {
                     format!("Moved {what} to the {}.", trash_name())
-                } else if backed > 0 {
+                } else if backed {
                     format!(
                         "Deleted {what} from {place}. Backups are kept on {}.",
                         platform::COMPUTER
                     )
                 } else {
                     format!("Deleted {what} from {place}.")
-                }))
+                };
+                let undo = (!gone.is_empty()).then(|| {
+                    (
+                        format!("Deleted {what} from {place}"),
+                        Undo::Delete { src, items: gone },
+                    )
+                });
+                Ok((Some(note), undo))
             },
+            None,
             cx,
         );
     }
