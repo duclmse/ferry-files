@@ -750,5 +750,26 @@ impl Transport for S3 {
     }
 }
 
+/// Connects the S3 bucket as a drive, with the secret key kept in the keychain as `secret`. Slow.
+pub fn connect(
+    st: &crate::state::AppState,
+    endpoint: &str,
+    region: &str,
+    bucket: &str,
+    access_key: &str,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let secret = secret
+        .as_deref()
+        .and_then(crate::servers::secrets::get)
+        .unwrap_or_default();
+    let s3 = S3::open(endpoint, region, bucket, access_key, &secret)?;
+    let (usb, taken) = (
+        format!("s3:{}/{}", s3.base, s3.bucket),
+        format!("The bucket {} at {} is already added.", s3.bucket, s3.base),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(s3)), usb, taken)
+}
+
 #[cfg(test)]
 mod tests;

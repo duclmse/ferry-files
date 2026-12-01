@@ -111,6 +111,64 @@ pub fn name_mounts(shares: &[String], mounts: Vec<SmbMount>) -> Vec<SmbMount> {
         .collect()
 }
 
+/// Mounts `share` ("smb://..." or "nfs://...", when it isn't already) and says where. With
+/// `user`, logs in to an SMB share as that user (in `domain`, if given) with the password saved
+/// for connection `secret`. Slow: the system mounts it.
+pub fn mount(
+    share: &str,
+    user: Option<String>,
+    domain: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<SmbMount, String> {
+    let nfs = is_nfs(share);
+    let share = if nfs {
+        nfs_url(share)?
+    } else {
+        share_url(share)?
+    };
+    if let Some(path) = mounted_at(&share, &mounted()) {
+        return Ok(SmbMount { share, path });
+    }
+    let user = user
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty() && !nfs);
+    let password = secret
+        .as_deref()
+        .and_then(crate::servers::secrets::get)
+        .unwrap_or_default();
+    let domain = domain.unwrap_or_default();
+    let login = user.as_deref().map(|user| crate::platform::SmbLogin {
+        user,
+        domain: domain.trim(),
+        password: &password,
+    });
+    crate::platform::smb_mount(&share, login.as_ref())?;
+    // The system may take a moment to show it.
+    for _ in 0..20 {
+        if let Some(path) = mounted_at(&share, &mounted()) {
+            return Ok(SmbMount { share, path });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err(format!(
+        "{share} was mounted, but the app can't find where."
+    ))
+}
+
+/// Unmounts the network share mounted at `path`.
+pub fn unmount(path: &str) -> std::result::Result<(), String> {
+    if !mounted().iter().any(|m| m.path == path) {
+        return Err(format!("{path} isn't a network share."));
+    }
+    crate::platform::smb_unmount(path)
+}
+
+/// All the network shares mounted now, those that are one of `shares` with that address; the
+/// others (mounted outside the app) as the system names them.
+pub fn mounts(shares: &[String]) -> Vec<SmbMount> {
+    name_mounts(shares, mounted())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

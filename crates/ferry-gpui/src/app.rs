@@ -5,14 +5,18 @@
 use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
+use crate::servers::{FormEvent, ServerForm};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::device::dirname;
 use ferry_core::devices::connect::{self, Devices, Info};
+use ferry_core::servers::conns::{self, Conn, Connected};
+use ferry_core::servers::secrets;
+use ferry_core::servers::smb::{self, SmbMount};
 use ferry_core::state::AppState;
 use ferry_core::transfer::{self, Opts, Progress, TransferReport};
 use gpui::{div, prelude::*, px, Context, Entity, SharedString, Subscription, Window};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,10 +26,15 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 struct Job {
     id: u32,
-    /// "Copying to Pixel 7", for the progress line.
     doing: String,
     progress: Arc<Mutex<Option<Progress>>>,
     stop: Arc<AtomicBool>,
+}
+
+/// How a server connection is doing, while it isn't connected.
+enum Server {
+    Connecting,
+    Failed(String),
 }
 
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
@@ -49,6 +58,13 @@ pub struct Ferry {
     jobs: Vec<Job>,
     next_job: u32,
     clip: Option<Clip>,
+    /// The server connections kept (`conns::file()`), and how those not connected are doing.
+    servers: Vec<Conn>,
+    server_state: HashMap<String, Server>,
+    /// The network shares mounted now.
+    mounts: Vec<SmbMount>,
+    /// The form adding or changing a connection (with the id it changes), when it's open.
+    form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
@@ -64,6 +80,10 @@ impl Ferry {
             cx.refresh_windows();
         });
         let first = cx.new(|cx| Pane::new(st.clone(), start, cx));
+        let (servers, note) = match conns::load(&conns::file()) {
+            Ok(list) => (list, None),
+            Err(e) => (vec![], Some((e, true))),
+        };
         let mut this = Ferry {
             st,
             panes: vec![],
@@ -72,15 +92,26 @@ impl Ferry {
             devices: Devices::default(),
             conns: vec![],
             connecting: HashSet::new(),
-            note: None,
+            note,
             jobs: vec![],
             next_job: 1,
             clip: None,
+            servers,
+            server_state: HashMap::new(),
+            mounts: vec![],
+            form: None,
             _subs: vec![appearance],
         };
         this.add_pane(first, cx);
         this.activate(0, window, cx);
         this.keep_looking(cx);
+        // The servers are connected again at launch, as the Tauri app does; shares stay as the
+        // system has them.
+        for c in this.servers.clone() {
+            if !c.kind.mounted() {
+                this.connect_server(c, false, cx);
+            }
+        }
         this
     }
 
@@ -322,8 +353,18 @@ impl Ferry {
                     (d, connect::connections(&st))
                 })
                 .await;
+            let Ok(shares) = this.update(cx, |this, _| this.share_addrs()) else {
+                break;
+            };
+            let mounts = cx
+                .background_executor()
+                .spawn(async move { smb::mounts(&shares) })
+                .await;
             if this
-                .update(cx, |this, cx| this.found(found.0, found.1, cx))
+                .update(cx, |this, cx| {
+                    this.mounts = mounts;
+                    this.found(found.0, found.1, cx)
+                })
                 .is_err()
             {
                 break;
@@ -403,6 +444,222 @@ impl Ferry {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.conns = connect::connections(&st);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The addresses of the shares in the list, as `smb::mounts` takes them.
+    fn share_addrs(&self) -> Vec<String> {
+        self.servers
+            .iter()
+            .filter(|c| c.kind.mounted())
+            .map(Conn::addr)
+            .collect()
+    }
+
+    /// The device connection `c` is connected as, when it is.
+    fn server_info(&self, c: &Conn) -> Option<&Info> {
+        self.conns.iter().find(|i| c.is(i))
+    }
+
+    /// Where share `c` is mounted, when it is.
+    fn mount_of(&self, c: &Conn) -> Option<&SmbMount> {
+        let addr = c.addr();
+        self.mounts.iter().find(|m| m.share == addr)
+    }
+
+    /// Connects `c` (mounts a share) in the background; with `show`, opens it in the active pane.
+    fn connect_server(&mut self, c: Conn, show: bool, cx: &mut Context<Self>) {
+        self.server_state.insert(c.id.clone(), Server::Connecting);
+        cx.notify();
+        let st = self.st.clone();
+        cx.spawn(async move |this, cx| {
+            let st2 = st.clone();
+            let c2 = c.clone();
+            let got = cx
+                .background_executor()
+                .spawn(async move { conns::connect(&st2, &c2) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.server_state.remove(&c.id);
+                // Taken out of the list while connecting.
+                let kept = this.servers.iter().any(|x| x.id == c.id);
+                match got {
+                    Ok(Connected::Device(info)) => {
+                        if !kept {
+                            st.close(&[info.id]);
+                            return;
+                        }
+                        this.conns = connect::connections(&st);
+                        if show {
+                            let pane = this.active_pane();
+                            pane.update(cx, |p, cx| p.go(&info.id, info.default_dir.clone(), cx));
+                        }
+                    }
+                    Ok(Connected::Mounted(m)) => {
+                        this.mounts.retain(|x| x.path != m.path);
+                        this.mounts.push(m.clone());
+                        if show {
+                            let pane = this.active_pane();
+                            pane.update(cx, |p, cx| p.go("mac", m.path.clone(), cx));
+                        }
+                    }
+                    // Connected meanwhile.
+                    Err(e) if e.contains("already added") => {}
+                    Err(e) => {
+                        this.server_state.insert(c.id.clone(), Server::Failed(e));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the form for a new connection, or for changing connection `id`.
+    fn open_form(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let conn = id
+            .as_ref()
+            .and_then(|id| self.servers.iter().find(|c| c.id == *id).cloned());
+        let is_new = conn.is_none();
+        let conn = conn.unwrap_or_else(|| Conn::new(conns::ConnKind::Sftp));
+        let form = cx.new(|cx| ServerForm::new(conn, is_new, window, cx));
+        let sub = cx.subscribe(&form, |this, form, ev: &FormEvent, cx| match ev {
+            FormEvent::Cancel => {
+                this.form = None;
+                cx.notify();
+            }
+            FormEvent::Save { conn, password } => {
+                this.save_server(form, (**conn).clone(), password.clone(), cx)
+            }
+        });
+        self.form = Some((form, id, sub));
+        cx.notify();
+    }
+
+    /// Keeps `c` (new or changed), with `password` saved in the keychain when one was typed, and
+    /// connects it, as the Tauri app's `save_conn` does.
+    fn save_server(
+        &mut self,
+        form: Entity<ServerForm>,
+        mut c: Conn,
+        password: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .servers
+            .iter()
+            .any(|x| x.id != c.id && x.kind == c.kind && x.addr() == c.addr())
+        {
+            form.update(cx, |f, cx| {
+                f.fail("That connection is already in the list.".into(), cx)
+            });
+            return;
+        }
+        let old = self.servers.iter().find(|x| x.id == c.id).cloned();
+        let (id, auth, saved) = (c.id.clone(), c.auth, c.saved);
+        cx.spawn(async move |this, cx| {
+            let pw = password;
+            // The password: a new one saved, or the saved one forgotten when it's no longer used.
+            let kept = cx
+                .background_executor()
+                .spawn(async move {
+                    if !pw.is_empty() && auth != conns::Auth::System {
+                        secrets::set(&id, &pw).map(|_| Some(true))
+                    } else if auth == conns::Auth::System && saved {
+                        secrets::clear(&id).map(|_| Some(false))
+                    } else {
+                        Ok(None)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match kept {
+                    Ok(Some(s)) => c.saved = s,
+                    Ok(None) => {}
+                    Err(e) => {
+                        form.update(cx, |f, cx| f.fail(e, cx));
+                        return;
+                    }
+                }
+                // A server connected with the old settings is disconnected first.
+                if let Some(old) = &old {
+                    if let Some(info) = this.server_info(old) {
+                        let id = info.id.clone();
+                        this.disconnect(id, cx);
+                    }
+                }
+                match this.servers.iter_mut().find(|x| x.id == c.id) {
+                    Some(x) => *x = c.clone(),
+                    None => this.servers.push(c.clone()),
+                }
+                if let Err(e) = conns::save(&conns::file(), &this.servers) {
+                    this.note = Some((e, true));
+                }
+                this.form = None;
+                this.connect_server(c, true, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Takes connection `id` out of the list: disconnects it and forgets its password. A mounted
+    /// share stays mounted until it's unmounted.
+    fn remove_server(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(c) = self.servers.iter().find(|x| x.id == id).cloned() else {
+            return;
+        };
+        self.servers.retain(|x| x.id != id);
+        self.server_state.remove(&id);
+        if let Err(e) = conns::save(&conns::file(), &self.servers) {
+            self.note = Some((e, true));
+        }
+        if let Some(info) = self.server_info(&c) {
+            let dev = info.id.clone();
+            self.disconnect(dev, cx);
+        }
+        if c.saved {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = secrets::clear(&id);
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Unmounts the share mounted at `path`; panes inside it go home first.
+    fn unmount(&mut self, path: String, cx: &mut Context<Self>) {
+        if !self.jobs.is_empty() {
+            self.note = Some((
+                "Wait for the copy to finish before disconnecting.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        let home = places::home();
+        for p in &self.panes {
+            let (path, home) = (path.clone(), home.clone());
+            p.update(cx, |p, cx| {
+                if p.src == "mac" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
+                    p.go("mac", home, cx);
+                }
+            });
+        }
+        cx.spawn(async move |this, cx| {
+            let p2 = path.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move { smb::unmount(&p2) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(()) => this.mounts.retain(|m| m.path != path),
+                    Err(e) => this.note = Some((e, true)),
+                }
                 cx.notify();
             });
         })
@@ -536,7 +793,8 @@ impl Ferry {
             ));
         }
         side = side.child(heading("Devices"));
-        for c in &self.conns {
+        let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
+        for c in self.conns.iter().filter(phones) {
             let id = c.id.clone();
             side = side.child(
                 div()
@@ -607,7 +865,7 @@ impl Ferry {
                     )),
             );
         }
-        if self.conns.is_empty() && self.devices.found.is_empty() {
+        if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
             side = side.child(
                 div()
                     .px_3()
@@ -631,6 +889,165 @@ impl Ferry {
                     .text_xs()
                     .text_color(if *bad { t.danger } else { t.text })
                     .child(words.clone()),
+            );
+        }
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Servers")))
+                .child(icon_button(
+                    "add-server",
+                    Icon::Plus,
+                    "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
+                )),
+        );
+        for c in &self.servers {
+            let id = c.id.clone();
+            let (edit_id, remove_id) = (id.clone(), id.clone());
+            let buttons = div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .child(icon_button(
+                    SharedString::from(format!("edit-{id}")),
+                    Icon::Edit,
+                    "Change",
+                    true,
+                    t,
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_form(Some(edit_id.clone()), window, cx)
+                    }),
+                ))
+                .child(icon_button(
+                    SharedString::from(format!("remove-{id}")),
+                    Icon::Close,
+                    "Remove from the connections",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.remove_server(remove_id.clone(), cx)),
+                ));
+            let name = format!("{} ({})", c.name(), c.kind.label());
+            if let Some(info) = self.server_info(c) {
+                side = side.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(item(
+                            format!("srv-{id}").into(),
+                            Icon::Server,
+                            name,
+                            info.id.clone(),
+                            info.default_dir.clone(),
+                            0,
+                            cx,
+                        )))
+                        .child(buttons),
+                );
+                for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
+                    side = side.child(item(
+                        format!("srv-{id}-{j}").into(),
+                        Icon::Folder,
+                        qname.clone(),
+                        info.id.clone(),
+                        path.clone(),
+                        1,
+                        cx,
+                    ));
+                }
+                continue;
+            }
+            if let Some(m) = self.mount_of(c) {
+                let path = m.path.clone();
+                side = side.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(item(
+                            format!("srv-{id}").into(),
+                            Icon::Server,
+                            name,
+                            "mac".into(),
+                            m.path.clone(),
+                            0,
+                            cx,
+                        )))
+                        .child(icon_button(
+                            SharedString::from(format!("unmount-{id}")),
+                            Icon::Eject,
+                            "Disconnect (unmount)",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.unmount(path.clone(), cx)),
+                        ))
+                        .child(buttons),
+                );
+                continue;
+            }
+            let (status, bad) = match self.server_state.get(&id) {
+                Some(Server::Connecting) => ("Connecting…".to_string(), false),
+                Some(Server::Failed(e)) => (e.clone(), true),
+                None => ("Not connected. Click it to connect.".to_string(), false),
+            };
+            let conn = c.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("srv-{id}")))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .mx_1()
+                                    .px_2()
+                                    .h(px(26.))
+                                    .rounded_md()
+                                    .text_color(t.muted)
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(icon(Icon::Server, t.line))
+                                    .child(div().flex_1().truncate().child(name))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.connect_server(conn.clone(), true, cx)
+                                    })),
+                            )
+                            .child(buttons),
+                    )
+                    .child(
+                        div()
+                            .pl(px(36.))
+                            .pr_2()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(if bad { t.danger } else { t.muted })
+                            .child(status),
+                    ),
+            );
+        }
+        if self.servers.is_empty() {
+            side = side.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("No servers yet: add one with +."),
             );
         }
         side
@@ -727,6 +1144,7 @@ impl Render for Ferry {
         let t = theme(cx);
         let n = self.panes.len();
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_row()
@@ -753,5 +1171,20 @@ impl Render for Ferry {
                     ))
                     .children(self.progress(cx)),
             )
+            .when_some(self.form.as_ref().map(|f| f.0.clone()), |d, form| {
+                // The form over a dimmed window; nothing behind it takes clicks meanwhile.
+                d.child(
+                    div()
+                        .id("form-layer")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::rgba(0x00000066))
+                        .child(form),
+                )
+            })
     }
 }

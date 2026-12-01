@@ -587,6 +587,30 @@ fn read_only<T>() -> Result<T> {
 /// How many names a search of Everything's index gives at most.
 pub const FIND_MAX: usize = 1000;
 
+/// Connects the Everything server at `server` as a drive: as `user`, with the password kept in
+/// the keychain as `secret`, when given. Slow: it asks the server.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    user: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let user = user.filter(|u| !u.trim().is_empty());
+    let password = secret
+        .as_deref()
+        .and_then(crate::servers::secrets::get)
+        .unwrap_or_default();
+    let ev = Everything::open(
+        server,
+        user.as_deref().map(|u| (u.trim(), password.as_str())),
+    )?;
+    let (usb, taken) = (
+        format!("everything:{}", ev.base()),
+        format!("Everything at {} is already added.", ev.base()),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(ev)), usb, taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

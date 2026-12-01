@@ -155,8 +155,9 @@ cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
   more. fs's docs are in [docs/fs/](docs/fs/) and its scripts (build, install, run,
   benchmarks) in `scripts/fs/`.
 - `crates/ferry-gpui`: Ferry drawn with GPUI (Zed's GPU UI framework) instead of the web view,
-  on ferry-core: being ported a part at a time. So far: places, disks and phones in the sidebar,
-  one or two panes with their file commands, copying and moving between them, and a preview.
+  on ferry-core: being ported a part at a time. So far: places, disks, phones and servers in
+  the sidebar, one or two panes (a list or thumbnails) with their file commands, filtering and
+  searching, copying and moving between them, and a preview.
   It has its own workspace, `Cargo.lock` and `target/` (GPUI would move versions in Ferry's
   lock): build and run it with `cargo run --release` in its folder. [docs/gpui.md](docs/gpui.md)
   says what's ported, what isn't, and how to work on it.

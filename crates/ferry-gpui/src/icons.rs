@@ -51,6 +51,12 @@ icons! {
     Eject => "eject", r#"<path d="M3.5 9.5 8 4.5l4.5 5z"/><path d="M3.5 12.5h9"/>"#;
     Plug => "plug", r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>"#;
     Stop => "stop", r#"<rect x="4" y="4" width="8" height="8" rx="1"/>"#;
+    Server => "server", r#"<rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/>"#;
+    Edit => "edit", r#"<path d="M10.5 2.5l3 3-8 8h-3v-3z"/>"#;
+    Plus => "plus", r#"<path d="M8 3v10M3 8h10"/>"#;
+    Search => "search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>"#;
+    Grid => "grid", r#"<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>"#;
+    List => "list", r#"<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>"#;
 }
 
 pub struct Icons;

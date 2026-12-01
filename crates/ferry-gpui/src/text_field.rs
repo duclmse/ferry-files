@@ -55,6 +55,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub enum FieldEvent {
+    /// The text changed (typed, pasted, deleted).
+    Changed(String),
     Submit(String),
     Cancel,
 }
@@ -67,7 +69,14 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     last_line: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// A password: shown as dots, and never copied.
+    masked: bool,
+    /// Shown, muted, while it's empty: an example of what goes in it.
+    placeholder: SharedString,
 }
+
+/// What a password's characters are shown as.
+const DOT: char = '•';
 
 impl EventEmitter<FieldEvent> for TextField {}
 
@@ -89,7 +98,54 @@ impl TextField {
             marked: None,
             last_line: None,
             last_bounds: None,
+            masked: false,
+            placeholder: SharedString::default(),
         }
+    }
+
+    /// Changes what's shown while it's empty.
+    pub fn set_hint(&mut self, hint: impl Into<SharedString>) {
+        self.placeholder = hint.into();
+    }
+
+    /// The same, for a password: shown as dots, and never copied out.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// The text as drawn: dots for a password.
+    fn shown(&self) -> String {
+        if self.masked {
+            self.content.chars().map(|_| DOT).collect()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    /// Where byte `at` of the text is in what's drawn.
+    fn to_shown(&self, at: usize) -> usize {
+        if self.masked {
+            self.content[..at.min(self.content.len())].chars().count() * DOT.len_utf8()
+        } else {
+            at
+        }
+    }
+
+    /// Where byte `at` of what's drawn is in the text.
+    fn text_at(&self, at: usize) -> usize {
+        if !self.masked {
+            return at;
+        }
+        let n = at / DOT.len_utf8();
+        self.content
+            .char_indices()
+            .nth(n)
+            .map_or(self.content.len(), |(i, _)| i)
     }
 
     fn cursor(&self) -> usize {
@@ -194,7 +250,7 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected.clone()].to_string(),
             ));
@@ -202,7 +258,7 @@ impl TextField {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.masked {
             self.copy(&Copy, window, cx);
             self.replace_text_in_range(None, "", window, cx);
         }
@@ -229,7 +285,7 @@ impl TextField {
     fn index_at(&self, p: Point<Pixels>) -> usize {
         match (&self.last_bounds, &self.last_line) {
             (Some(b), Some(line)) if !self.content.is_empty() => {
-                line.closest_index_for_x(p.x - b.left())
+                self.text_at(line.closest_index_for_x(p.x - b.left()))
             }
             _ => 0,
         }
@@ -312,6 +368,7 @@ impl EntityInputHandler for TextField {
         self.selected = at..at;
         self.reversed = false;
         self.marked = None;
+        cx.emit(FieldEvent::Changed(self.content.clone()));
         cx.notify();
     }
 
@@ -335,6 +392,7 @@ impl EntityInputHandler for TextField {
             .map(|n| self.range_from_utf16(n))
             .map(|n| r.start + n.start..r.start + n.end)
             .unwrap_or_else(|| r.start + text.len()..r.start + text.len());
+        cx.emit(FieldEvent::Changed(self.content.clone()));
         cx.notify();
     }
 
@@ -347,9 +405,10 @@ impl EntityInputHandler for TextField {
     ) -> Option<Bounds<Pixels>> {
         let line = self.last_line.as_ref()?;
         let r = self.range_from_utf16(&range);
+        let (a, b) = (self.to_shown(r.start), self.to_shown(r.end));
         Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(r.start), bounds.top()),
-            point(bounds.left() + line.x_for_index(r.end), bounds.bottom()),
+            point(bounds.left() + line.x_for_index(a), bounds.top()),
+            point(bounds.left() + line.x_for_index(b), bounds.bottom()),
         ))
     }
 
@@ -361,13 +420,14 @@ impl EntityInputHandler for TextField {
     ) -> Option<usize> {
         let at = self.last_bounds?.localize(&p)?;
         let i = self.last_line.as_ref()?.index_for_x(at.x)?;
-        Some(self.utf16_at(i))
+        Some(self.utf16_at(self.text_at(i)))
     }
 }
 
 impl Render for TextField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let focused = self.focus.is_focused(window);
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -390,7 +450,7 @@ impl Render for TextField {
             .px_1()
             .bg(t.bg)
             .border_1()
-            .border_color(t.accent)
+            .border_color(if focused { t.accent } else { t.line })
             .rounded_sm()
             .child(Line { field: cx.entity() })
     }
@@ -452,17 +512,26 @@ impl Element for Line {
     ) -> Prepainted {
         let t = theme(cx);
         let field = self.field.read(cx);
-        let text: SharedString = field.content.clone().into();
+        let hinting = field.content.is_empty() && !field.placeholder.is_empty();
+        let text: SharedString = if hinting {
+            field.placeholder.clone()
+        } else {
+            field.shown().into()
+        };
         let style = window.text_style();
         let run = TextRun {
             len: text.len(),
             font: style.font(),
-            color: style.color,
+            color: if hinting { t.muted.into() } else { style.color },
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let runs = match &field.marked {
+        let marked = field
+            .marked
+            .as_ref()
+            .map(|m| field.to_shown(m.start)..field.to_shown(m.end));
+        let runs = match &marked {
             Some(m) => [
                 TextRun {
                     len: m.start,
@@ -493,7 +562,7 @@ impl Element for Line {
             .shape_line(text, font_size, &runs, None);
         let sel = field.selected.clone();
         let (selection, caret) = if sel.is_empty() {
-            let x = line.x_for_index(field.cursor());
+            let x = line.x_for_index(field.to_shown(field.cursor()));
             (
                 None,
                 Some(fill(
@@ -508,8 +577,14 @@ impl Element for Line {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(bounds.left() + line.x_for_index(sel.start), bounds.top()),
-                        point(bounds.left() + line.x_for_index(sel.end), bounds.bottom()),
+                        point(
+                            bounds.left() + line.x_for_index(field.to_shown(sel.start)),
+                            bounds.top(),
+                        ),
+                        point(
+                            bounds.left() + line.x_for_index(field.to_shown(sel.end)),
+                            bounds.bottom(),
+                        ),
                     ),
                     t.selected,
                 )),

@@ -1,0 +1,417 @@
+//! The list of server connections a UI keeps (Settings > Connections in the Tauri app): SFTP,
+//! WebDAV, FTP, Everything and fsd servers, S3 buckets, SMB shares and NFS exports. Each has a
+//! type, an address and how it logs in; a password is kept in the system's keychain under the
+//! connection's id (`secrets`), never here.
+//!
+//! The model is the web view's (`src/app/servers.rs`), which keeps its list in the web view's
+//! storage; a UI without a web view keeps it in a file (`load`, `save`). `connect` connects one,
+//! or mounts a share, whichever UI asks.
+
+use crate::devices::connect::Info;
+use crate::servers::smb::SmbMount;
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnKind {
+    Sftp,
+    Smb,
+    Nfs,
+    #[serde(rename = "webdav")]
+    WebDav,
+    Ftp,
+    S3,
+    Everything,
+    /// fsd's REST API on another computer.
+    Fsd,
+}
+
+impl ConnKind {
+    pub const ALL: [ConnKind; 8] = [
+        ConnKind::Sftp,
+        ConnKind::Smb,
+        ConnKind::Nfs,
+        ConnKind::WebDav,
+        ConnKind::Ftp,
+        ConnKind::S3,
+        ConnKind::Everything,
+        ConnKind::Fsd,
+    ];
+
+    /// What the backend calls it in a device's `transport` ("sftp").
+    pub fn key(self) -> &'static str {
+        match self {
+            ConnKind::Sftp => "sftp",
+            ConnKind::Smb => "smb",
+            ConnKind::Nfs => "nfs",
+            ConnKind::WebDav => "webdav",
+            ConnKind::Ftp => "ftp",
+            ConnKind::S3 => "s3",
+            ConnKind::Everything => "everything",
+            ConnKind::Fsd => "fsd",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConnKind::Sftp => "SFTP",
+            ConnKind::Smb => "SMB",
+            ConnKind::Nfs => "NFS",
+            ConnKind::WebDav => "WebDAV",
+            ConnKind::Ftp => "FTP",
+            ConnKind::S3 => "S3",
+            ConnKind::Everything => "Everything",
+            ConnKind::Fsd => "fsd",
+        }
+    }
+
+    /// Mounted by the system (a folder on the computer) rather than connected by the app.
+    pub fn mounted(self) -> bool {
+        matches!(self, ConnKind::Smb | ConnKind::Nfs)
+    }
+}
+
+/// The port fsd's REST API listens on unless its `api.rest_port` says otherwise.
+pub const FSD_PORT: u16 = 7700;
+
+/// How a connection logs in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Auth {
+    /// SFTP: this computer's ssh keys and settings. SMB: the system asks. Everything: no login.
+    #[default]
+    System,
+    /// A user name and a password saved in the keychain.
+    Password,
+    /// SFTP only: a key file, with its passphrase in the keychain when it has one.
+    Key,
+}
+
+/// One connection in the list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Conn {
+    /// Its id, also the name its password is kept under in the keychain.
+    pub id: String,
+    pub kind: ConnKind,
+    /// The server, without user or port ("nas", "10.0.0.2", or a host from ~/.ssh/config).
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub user: String,
+    /// SMB: the shared folder. NFS: the exported folder ("export/photos"). WebDAV: the folder's
+    /// path on the server. S3: the bucket.
+    #[serde(default)]
+    pub share: String,
+    /// WebDAV and S3: https rather than http. FTP: FTPS (TLS) rather than plain FTP.
+    #[serde(default)]
+    pub tls: bool,
+    /// FTP with `tls`: accept a certificate that isn't signed by a known authority, the first
+    /// time, and remember it.
+    #[serde(default)]
+    pub trust: bool,
+    /// S3: the region ("us-east-1"; "auto" for Cloudflare R2).
+    #[serde(default)]
+    pub region: String,
+    /// SMB: the Windows domain or workgroup, when the server wants one.
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub auth: Auth,
+    /// SFTP with `Auth::Key`: the key file.
+    #[serde(default)]
+    pub key_file: String,
+    /// A password (or passphrase) is saved in the keychain.
+    #[serde(default)]
+    pub saved: bool,
+}
+
+/// What connecting gave: a device, or a share mounted as a folder on the computer.
+#[derive(Clone, Debug)]
+pub enum Connected {
+    Device(Info),
+    Mounted(SmbMount),
+}
+
+impl Conn {
+    /// A new connection of `kind`, with an id of its own.
+    pub fn new(kind: ConnKind) -> Conn {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or_default();
+        let mut c = Conn {
+            id: format!("c{ms}"),
+            kind,
+            host: String::new(),
+            port: None,
+            user: String::new(),
+            share: String::new(),
+            tls: false,
+            trust: false,
+            region: String::new(),
+            domain: String::new(),
+            auth: Auth::System,
+            key_file: String::new(),
+            saved: false,
+        };
+        c.set_kind(kind);
+        c
+    }
+
+    /// Changes its type, and what goes with it: how it logs in, and https for WebDAV and S3.
+    pub fn set_kind(&mut self, kind: ConnKind) {
+        self.kind = kind;
+        self.tls = matches!(kind, ConnKind::WebDav | ConnKind::S3);
+        if kind == ConnKind::S3 {
+            self.auth = Auth::Password;
+        } else if self.auth == Auth::Key && kind != ConnKind::Sftp {
+            self.auth = Auth::System;
+        }
+    }
+
+    /// "https://host:port", for WebDAV and S3.
+    fn web_base(&self) -> String {
+        let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
+        format!(
+            "{}://{}{port}",
+            if self.tls { "https" } else { "http" },
+            self.host
+        )
+    }
+
+    /// The address the backend knows it by: "http://pc:8080", "me@box:2222", "smb://nas/Photos",
+    /// "https://cloud/remote.php/dav", "me@ftp.host:2121", "https://s3.host/bucket".
+    pub fn addr(&self) -> String {
+        let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
+        match self.kind {
+            ConnKind::WebDav if self.share.is_empty() => self.web_base(),
+            ConnKind::WebDav | ConnKind::S3 => format!("{}/{}", self.web_base(), self.share),
+            ConnKind::Ftp if self.auth == Auth::Password && !self.user.is_empty() => {
+                format!("{}@{}{port}", self.user, self.host)
+            }
+            ConnKind::Ftp => format!("{}{port}", self.host),
+            ConnKind::Everything => format!("http://{}{port}", self.host),
+            // With fsd's own port when none is typed, as the backend names it.
+            ConnKind::Fsd => format!(
+                "{}://{}:{}",
+                if self.tls { "https" } else { "http" },
+                self.host,
+                self.port.unwrap_or(FSD_PORT)
+            ),
+            ConnKind::Sftp if self.user.is_empty() => format!("{}{port}", self.host),
+            ConnKind::Sftp => format!("{}@{}{port}", self.user, self.host),
+            // A user without a saved password goes in the address, so the system asks for theirs.
+            ConnKind::Smb if !self.user.is_empty() && self.auth == Auth::System => {
+                format!("smb://{}@{}{port}/{}", self.user, self.host, self.share)
+            }
+            ConnKind::Smb => format!("smb://{}{port}/{}", self.host, self.share),
+            ConnKind::Nfs => format!("nfs://{}/{}", self.host, self.share),
+        }
+    }
+
+    /// As it's shown: "me@box:2222", "nas/Photos", "pc:8080".
+    pub fn name(&self) -> String {
+        let port = self.port.map(|p| format!(":{p}")).unwrap_or_default();
+        let user = if self.user.is_empty() {
+            String::new()
+        } else {
+            format!("{}@", self.user)
+        };
+        match self.kind {
+            ConnKind::Smb => format!("{user}{}{port}/{}", self.host, self.share),
+            ConnKind::Nfs => format!("{}:/{}", self.host, self.share),
+            ConnKind::WebDav if !self.share.is_empty() => {
+                format!("{user}{}{port}/{}", self.host, self.share)
+            }
+            // The user here is the access key: not shown.
+            ConnKind::S3 => format!("{}{port}/{}", self.host, self.share),
+            _ => format!("{user}{}{port}", self.host),
+        }
+    }
+
+    /// The id of the password to log in with, when one is saved and used.
+    fn secret(&self) -> Option<String> {
+        (self.saved && self.auth != Auth::System).then(|| self.id.clone())
+    }
+
+    /// What's wrong with it before trying to connect, if anything.
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.host.trim().is_empty()
+            || self
+                .host
+                .contains(|c: char| c.is_whitespace() || "/\\@".contains(c))
+            || self.host.starts_with('-')
+        {
+            return Some("Enter the server's name or address, without a user or folder.");
+        }
+        if self.kind == ConnKind::Smb && self.share.trim().is_empty() {
+            return Some("Enter the shared folder's name.");
+        }
+        if self.kind == ConnKind::Nfs && self.share.trim().trim_matches('/').is_empty() {
+            return Some("Enter the exported folder, like /export/photos.");
+        }
+        if self.kind == ConnKind::S3 && (self.share.trim().is_empty() || self.share.contains('/')) {
+            return Some("Enter the bucket's name.");
+        }
+        if self.kind == ConnKind::S3 && self.user.trim().is_empty() {
+            return Some("Enter the access key ID.");
+        }
+        if self.auth == Auth::Password
+            && self.user.trim().is_empty()
+            && !matches!(self.kind, ConnKind::Sftp | ConnKind::Fsd)
+        {
+            return Some("Enter the user name to log in with.");
+        }
+        if self.auth == Auth::Key && self.key_file.trim().is_empty() {
+            return Some("Enter the key file's path, like ~/.ssh/id_ed25519.");
+        }
+        None
+    }
+
+    /// Whether the connected device `info` is this connection.
+    pub fn is(&self, info: &Info) -> bool {
+        info.transport == self.kind.key()
+            && info
+                .usb
+                .as_deref()
+                .and_then(|u| u.split_once(':'))
+                .is_some_and(|(_, addr)| addr == self.addr())
+    }
+}
+
+/// Connects `c` (mounts an SMB share or NFS export). Slow: on a background thread.
+pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
+    use crate::servers::*;
+    if let Some(p) = c.problem() {
+        return Err(p.into());
+    }
+    let user = (c.auth == Auth::Password && !c.user.is_empty()).then(|| c.user.clone());
+    let addr = c.addr();
+    let info = match c.kind {
+        ConnKind::Everything => everything::connect(st, &addr, user, c.secret())?,
+        ConnKind::Fsd => fsd_remote::connect(st, &addr, c.secret())?,
+        ConnKind::Sftp => {
+            let key = (c.auth == Auth::Key).then(|| c.key_file.clone());
+            sftp::connect(st, &addr, key, c.secret())?
+        }
+        ConnKind::WebDav => webdav::connect(st, &addr, user, c.secret())?,
+        ConnKind::Ftp => {
+            let port = c.port.map(|p| format!(":{p}")).unwrap_or_default();
+            let server = format!("{}{port}", c.host);
+            ftp::connect(st, &server, c.tls, c.tls && c.trust, user, c.secret())?
+        }
+        ConnKind::S3 => s3::connect(
+            st,
+            &c.web_base(),
+            c.region.trim(),
+            &c.share,
+            &c.user,
+            c.secret(),
+        )?,
+        ConnKind::Smb => {
+            let domain = Some(c.domain.clone());
+            return smb::mount(&addr, user, domain, c.secret()).map(Connected::Mounted);
+        }
+        ConnKind::Nfs => {
+            return smb::mount(&addr, None, None, None).map(Connected::Mounted);
+        }
+    };
+    Ok(Connected::Device(info))
+}
+
+/// Where a UI without a web view keeps its connections: with the app's data.
+pub fn file() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ferry-files")
+        .join("connections.json")
+}
+
+/// The connections kept in `at`; none when there's no file yet.
+pub fn load(at: &Path) -> Result<Vec<Conn>, String> {
+    match std::fs::read(at) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| {
+            format!(
+                "The list of connections in {} can't be read: {e}",
+                at.display()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("Can't read {}: {e}", at.display())),
+    }
+}
+
+/// Keeps `list` in `at`: written beside it first, then put in its place, so a crash never
+/// leaves half a list.
+pub fn save(at: &Path, list: &[Conn]) -> Result<(), String> {
+    if let Some(dir) = at.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
+    }
+    let text = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
+    let new = at.with_extension("json.part");
+    std::fs::write(&new, text).map_err(|e| format!("Can't write {}: {e}", new.display()))?;
+    std::fs::rename(&new, at).map_err(|e| format!("Can't write {}: {e}", at.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(kind: ConnKind, host: &str, user: &str, port: Option<u16>, share: &str) -> Conn {
+        let mut c = Conn::new(kind);
+        c.host = host.into();
+        c.user = user.into();
+        c.port = port;
+        c.share = share.into();
+        c
+    }
+
+    #[test]
+    fn addresses_are_the_web_views() {
+        assert_eq!(
+            conn(ConnKind::Sftp, "box", "me", Some(2222), "").addr(),
+            "me@box:2222"
+        );
+        assert_eq!(
+            conn(ConnKind::Smb, "nas", "", None, "Photos").addr(),
+            "smb://nas/Photos"
+        );
+        assert_eq!(
+            conn(ConnKind::WebDav, "cloud", "", None, "remote.php/dav").addr(),
+            "https://cloud/remote.php/dav"
+        );
+        assert_eq!(
+            conn(ConnKind::Fsd, "pc", "", None, "").addr(),
+            "http://pc:7700"
+        );
+        assert_eq!(
+            conn(ConnKind::Nfs, "nas", "", None, "export/photos").name(),
+            "nas:/export/photos"
+        );
+    }
+
+    #[test]
+    fn problems_are_said_before_connecting() {
+        assert!(conn(ConnKind::Sftp, "", "", None, "").problem().is_some());
+        assert!(conn(ConnKind::Smb, "nas", "", None, "").problem().is_some());
+        assert!(conn(ConnKind::S3, "s3.host", "", None, "bucket")
+            .problem()
+            .is_some());
+        assert_eq!(conn(ConnKind::Sftp, "box", "me", None, "").problem(), None);
+    }
+
+    #[test]
+    fn the_list_is_kept_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("connections.json");
+        assert_eq!(load(&at).unwrap(), vec![]);
+        let list = vec![conn(ConnKind::Sftp, "box", "me", None, "")];
+        save(&at, &list).unwrap();
+        assert_eq!(load(&at).unwrap(), list);
+        std::fs::write(&at, b"not json").unwrap();
+        assert!(load(&at).unwrap_err().contains("can't be read"));
+    }
+}

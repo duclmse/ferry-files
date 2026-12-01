@@ -40,7 +40,7 @@ impl Query {
         }
     }
 
-    fn fits(&self, name: &str) -> bool {
+    pub fn fits(&self, name: &str) -> bool {
         match self {
             Query::Has(q) => name.to_lowercase().contains(q),
             Query::Glob(p) => glob(p, &name.to_lowercase().chars().collect::<Vec<_>>()),

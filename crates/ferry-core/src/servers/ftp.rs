@@ -658,6 +658,30 @@ impl<T: TlsStream + Send + 'static> Transport for Ftp<T> {
     }
 }
 
+/// Connects the FTP server `server` ("host" or "host:port") as a drive (see `open`). Slow.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    tls: bool,
+    trust: bool,
+    user: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let (host, port) = split_server(server)?;
+    let user = user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    // The address as the app gave it, which is how it finds the connection again.
+    let usb = Some(format!(
+        "ftp:{}{}",
+        user.as_ref().map(|u| format!("{u}@")).unwrap_or_default(),
+        server.trim()
+    ));
+    if st.devs().values().any(|c| c.usb == usb) {
+        return Err(format!("{host}:{port} is already added."));
+    }
+    let dev = open(host, port, tls, trust, user, secret)?;
+    Ok(crate::devices::connect::add(st, dev, usb, None))
+}
+
 #[cfg(test)]
 mod tests;
 

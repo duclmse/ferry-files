@@ -741,5 +741,31 @@ impl Transport for Dav {
     }
 }
 
+/// Connects the WebDAV folder at `server` as a drive: as `user`, with the password kept in the
+/// keychain as `secret`, when given. Slow.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    user: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let key = server.trim().trim_end_matches('/').to_string();
+    let user = user.filter(|u| !u.trim().is_empty());
+    let password = secret
+        .as_deref()
+        .and_then(crate::servers::secrets::get)
+        .unwrap_or_default();
+    let dav = Dav::open(
+        server,
+        user.as_deref().map(|u| (u.trim(), password.as_str())),
+    )?;
+    // The address as the app gave it, which is how it finds the connection again.
+    let (usb, taken) = (
+        format!("webdav:{key}"),
+        format!("{} is already added.", dav.label()),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(dav)), usb, taken)
+}
+
 #[cfg(test)]
 mod tests;

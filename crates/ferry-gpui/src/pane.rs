@@ -17,12 +17,15 @@ use gpui::{
     Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels,
     Point, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
 };
-use std::collections::BTreeSet;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 actions!(
     pane,
     [
+        ToggleView,
         Back,
         Forward,
         Up,
@@ -42,10 +45,34 @@ actions!(
         CopyToOther,
         MoveToOther,
         TogglePreview,
+        Find,
     ]
 );
 
 pub const CONTEXT: &str = "Pane";
+/// Most a search of the subfolders finds, and how long it looks.
+const SEARCH_MAX: usize = 1000;
+const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
+/// A tile in the thumbnail view, and the picture in it.
+const TILE_W: f32 = 132.0;
+const TILE_H: f32 = 150.0;
+const PICTURE: f32 = 112.0;
+/// Files bigger than this get no thumbnail (unless the system makes it), as in the Tauri app.
+const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"];
+
+/// How the files are shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    List,
+    Thumbs,
+}
+
+/// A file's thumbnail: being made, made, or none to be had.
+enum Thumb {
+    Asked,
+    Got(Arc<gpui::Image>),
+    None,
+}
 const ROW_H: f32 = 24.0;
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
@@ -78,6 +105,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", CopyToOther, c),
         KeyBinding::new("shift-f6", MoveToOther, c),
         KeyBinding::new("space", TogglePreview, c),
+        KeyBinding::new("secondary-f", Find, c),
+        KeyBinding::new("secondary-2", ToggleView, c),
     ]);
 }
 
@@ -119,8 +148,22 @@ pub struct Pane {
     pub path: String,
     back: Vec<(String, String)>,
     forward: Vec<(String, String)>,
+    /// What's shown: the folder's files, those the filter lets through, or what a search found.
     entries: Vec<Entry>,
+    /// The folder's files, all of them.
+    all: Vec<Entry>,
+    /// The filter box under the bar (⌘F): names with what's typed in them are shown.
+    filter: Option<(Entity<TextField>, Subscription)>,
+    filter_text: String,
+    /// What a search of the subfolders found for, and whether it went through them all.
+    found: Option<(String, bool)>,
+    searching: bool,
     sort: Sort,
+    pub view: View,
+    /// Thumbnails by path, made as their tiles come into view.
+    thumbs: HashMap<String, Thumb>,
+    /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
+    view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
     /// Where the keyboard's selection is, and where a shift-click extends from.
     cursor: Option<usize>,
@@ -158,7 +201,15 @@ impl Pane {
             back: vec![],
             forward: vec![],
             entries: vec![],
+            all: vec![],
+            filter: None,
+            filter_text: String::new(),
+            found: None,
+            searching: false,
             sort: Sort::default(),
+            view: View::List,
+            thumbs: HashMap::new(),
+            view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
             cursor: None,
             loading: false,
@@ -258,12 +309,15 @@ impl Pane {
                 match read {
                     Ok(mut entries) => {
                         folder::sort(&mut entries, this.sort);
-                        this.entries = entries;
+                        this.all = entries;
+                        this.found = None;
+                        this.entries = filtered(&this.all, &this.filter_text);
                         if matches!(this.notice, Some(Notice::Error(_))) {
                             this.notice = None;
                         }
                     }
                     Err(e) => {
+                        this.all.clear();
                         this.entries.clear();
                         this.notice = Some(Notice::Error(e));
                     }
@@ -450,6 +504,7 @@ impl Pane {
     fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
         let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
         self.sort = self.sort.clicked(key);
+        folder::sort(&mut self.all, self.sort);
         folder::sort(&mut self.entries, self.sort);
         self.selected = self
             .entries
@@ -522,6 +577,7 @@ impl Pane {
                     this.edit = None;
                     cx.notify();
                 }
+                FieldEvent::Changed(_) => return,
             }
             // The keys go back to the list.
             this.focus(window);
@@ -725,6 +781,345 @@ impl Pane {
         cx.notify();
     }
 
+    /// Opens the filter box (or goes back to it), as ⌘F does in the Tauri app.
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((f, _)) = &self.filter {
+            window.focus(&f.focus_handle(cx));
+            return;
+        }
+        let text = self.filter_text.clone();
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(&text, 0..text.len(), cx);
+            f.set_hint("Filter by name; Enter searches the subfolders too");
+            f
+        });
+        let sub = cx.subscribe_in(
+            &field,
+            window,
+            |this, _, ev: &FieldEvent, window, cx| match ev {
+                FieldEvent::Changed(text) => {
+                    this.filter_text = text.clone();
+                    this.found = None;
+                    this.entries = filtered(&this.all, text);
+                    this.selected.clear();
+                    this.cursor = None;
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+                FieldEvent::Submit(text) => this.search(text.trim().to_string(), cx),
+                FieldEvent::Cancel => {
+                    this.close_filter(cx);
+                    this.focus(window);
+                }
+            },
+        );
+        window.focus(&field.focus_handle(cx));
+        self.filter = Some((field, sub));
+        cx.notify();
+    }
+
+    /// Takes the filter away: the whole folder shows again.
+    fn close_filter(&mut self, cx: &mut Context<Self>) {
+        self.filter = None;
+        self.filter_text.clear();
+        self.found = None;
+        self.entries = self.all.clone();
+        self.selected.clear();
+        self.cursor = None;
+        cx.notify();
+    }
+
+    /// Searches the folder and its subfolders for names with `text` in them (* and ? match any
+    /// run of characters and any one): an Everything server's own index when it has one, else by
+    /// walking the folders (ferry-core's `files::find`, as the Tauri app's library does).
+    fn search(&mut self, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            return;
+        }
+        let (dev, dir) = (self.dev.clone(), self.path.clone());
+        self.searching = true;
+        self.asked += 1;
+        let asked = self.asked;
+        cx.notify();
+        let q = text.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    match dev.search(&dir, &q, false, false, false, SEARCH_MAX) {
+                        Some(r) => r.map_err(|e| e.to_string()),
+                        None => {
+                            let m = ferry_core::files::find::find_in(
+                                &dev,
+                                &dir,
+                                &ferry_core::files::find::Query::text(&q),
+                                false,
+                                SEARCH_MAX,
+                                SEARCH_TIME,
+                            );
+                            Ok((m.entries, m.complete))
+                        }
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.searching = false;
+                match found {
+                    Ok((mut entries, complete)) => {
+                        folder::sort(&mut entries, this.sort);
+                        this.entries = entries;
+                        this.found = Some((text, complete));
+                        this.selected.clear();
+                        this.cursor = None;
+                        this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn filter_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (field, _) = self.filter.as_ref()?;
+        let t = theme(cx);
+        let words = if self.searching {
+            Some("Searching…".to_string())
+        } else {
+            self.found.as_ref().map(|(q, complete)| {
+                let n = self.entries.len();
+                format!(
+                    "{n} found for {q}{}",
+                    if *complete {
+                        ""
+                    } else {
+                        ", the first ones only"
+                    }
+                )
+            })
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(t.line)
+                .bg(t.side)
+                .child(icon(Icon::Search, t.muted))
+                .child(div().flex_1().child(field.clone()))
+                .when_some(words, |d, w| {
+                    d.child(div().text_xs().text_color(t.muted).child(w))
+                })
+                .child(icon_button(
+                    "search-sub",
+                    Icon::Search,
+                    "Search the subfolders too (Enter)",
+                    !self.filter_text.trim().is_empty(),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        let q = this.filter_text.trim().to_string();
+                        this.search(q, cx)
+                    }),
+                ))
+                .child(icon_button(
+                    "filter-close",
+                    Icon::Close,
+                    "Show the whole folder (Escape)",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| {
+                        this.close_filter(cx);
+                        this.focus(window);
+                    }),
+                )),
+        )
+    }
+
+    fn toggle_view(&mut self, _: &ToggleView, _: &mut Window, cx: &mut Context<Self>) {
+        self.view = match self.view {
+            View::List => View::Thumbs,
+            View::Thumbs => View::List,
+        };
+        cx.notify();
+    }
+
+    /// Asks for `e`'s thumbnail, once, when its tile is drawn: the cached one, or one made from
+    /// the file (ferry-core's `preview::thumbs`, as the Tauri app's thumbnails are). A phone's are
+    /// made one at a time (`AppState::thumb_lock`), so they don't crowd out its other work.
+    fn want_thumb(&mut self, e: &Entry, cx: &mut Context<Self>) {
+        let system = self.src == "mac" && platform::SYSTEM_THUMBS;
+        let ext = e
+            .name
+            .rsplit_once('.')
+            .map(|(_, x)| x.to_lowercase())
+            .unwrap_or_default();
+        let wanted = !e.dir
+            && (system
+                || (e.size <= ferry_core::preview::thumbs::MAX_SOURCE
+                    && THUMB_EXTS.contains(&ext.as_str())));
+        if !wanted || self.thumbs.contains_key(&e.path) {
+            return;
+        }
+        self.thumbs.insert(e.path.clone(), Thumb::Asked);
+        let (st, dev, key, phone) = (
+            self.st.clone(),
+            self.dev.clone(),
+            self.cache_key(),
+            self.src != "mac",
+        );
+        let (path, size, mtime) = (e.path.clone(), e.size, e.mtime);
+        cx.spawn(async move |this, cx| {
+            let p = path.clone();
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    use ferry_core::preview::thumbs;
+                    if let Some(t) = thumbs::cached(&key, &p, size, mtime) {
+                        return t;
+                    }
+                    let _one = phone.then(|| st.thumb_lock.lock());
+                    thumbs::make(&key, &dev, &p, size, mtime).unwrap_or(thumbs::Thumb::None)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let got = match made {
+                    ferry_core::preview::thumbs::Thumb::Image(bytes, mime) => {
+                        let format = if mime == "image/png" {
+                            gpui::ImageFormat::Png
+                        } else {
+                            gpui::ImageFormat::Jpeg
+                        };
+                        Thumb::Got(Arc::new(gpui::Image::from_bytes(format, bytes)))
+                    }
+                    ferry_core::preview::thumbs::Thumb::None => Thumb::None,
+                };
+                this.thumbs.insert(path, got);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How many tiles go in a row, for the width the view was last drawn at.
+    fn per_row(&self) -> usize {
+        ((self.view_width.get() / TILE_W).floor() as usize).max(1)
+    }
+
+    /// The files as tiles with thumbnails, a row of tiles at a time so only the rows in view are
+    /// drawn (and only their thumbnails made).
+    fn tiles(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let per = self.per_row();
+        let rows = self.entries.len().div_ceil(per);
+        let width = self.view_width.clone();
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        // A new width redraws, with as many tiles in a row as now fit.
+                        let w: f32 = bounds.size.width.into();
+                        if (w - width.get()).abs() > 1.0 {
+                            width.set(w);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                uniform_list(
+                    "tiles",
+                    rows,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|r| {
+                                let from = r * per;
+                                let to = (from + per).min(this.entries.len());
+                                let tiles: Vec<gpui::AnyElement> =
+                                    (from..to).map(|i| this.tile(i, cx)).collect();
+                                div()
+                                    .id(("tile-row", r))
+                                    .h(px(TILE_H))
+                                    .flex()
+                                    .flex_row()
+                                    .children(tiles)
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(self.scroll.clone())
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
+    fn tile(&mut self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let e = self.entries[i].clone();
+        self.want_thumb(&e, cx);
+        let chosen = self.selected.contains(&i);
+        let picture: gpui::AnyElement = match self.thumbs.get(&e.path) {
+            Some(Thumb::Got(img)) => gpui::img(img.clone())
+                .size(px(PICTURE))
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            _ => gpui::svg()
+                .path(if e.dir { Icon::Folder } else { Icon::File }.path())
+                .size(px(48.))
+                .text_color(if e.dir { t.accent } else { t.line })
+                .into_any_element(),
+        };
+        div()
+            .id(("tile", i))
+            .w(px(TILE_W))
+            .h(px(TILE_H))
+            .p_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .rounded_md()
+            .when(chosen && self.active, |d| d.bg(t.selected))
+            .when(chosen && !self.active, |d| d.bg(t.hover))
+            .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
+            .child(
+                div()
+                    .size(px(PICTURE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_xs()
+                    .text_center()
+                    .truncate()
+                    .child(e.name.clone()),
+            )
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.right_click(Some(i), ev, cx)
+                }),
+            )
+            .into_any_element()
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         div()
@@ -762,6 +1157,28 @@ impl Pane {
                 cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
             ))
             .child(self.crumbs(cx))
+            .child(icon_button(
+                "view",
+                match self.view {
+                    View::List => Icon::Grid,
+                    View::Thumbs => Icon::List,
+                },
+                match self.view {
+                    View::List => "Show thumbnails",
+                    View::Thumbs => "Show as a list",
+                },
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.toggle_view(&ToggleView, w, cx)),
+            ))
+            .child(icon_button(
+                "find",
+                Icon::Search,
+                "Filter by name, or search the subfolders",
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
+            ))
             .child(icon_button(
                 "new-folder",
                 Icon::FolderPlus,
@@ -880,7 +1297,18 @@ impl Pane {
             .border_b_1()
             .border_color(t.line)
             .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
-            .child(column(SortKey::Kind, "Kind", cx).w(px(KIND_W)))
+            .child(
+                column(
+                    SortKey::Kind,
+                    if self.found.is_some() {
+                        "Folder"
+                    } else {
+                        "Kind"
+                    },
+                    cx,
+                )
+                .w(px(KIND_W)),
+            )
             .child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
             .child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
     }
@@ -894,6 +1322,12 @@ impl Pane {
         let body = if self.entries.is_empty() {
             let words = if self.loading {
                 "Reading the folder…"
+            } else if self.searching {
+                "Searching…"
+            } else if self.found.is_some() {
+                "Nothing found."
+            } else if !self.filter_text.is_empty() {
+                "No name here has that in it. Press Enter to search the subfolders too."
             } else {
                 "This folder is empty."
             };
@@ -903,6 +1337,8 @@ impl Pane {
                 .text_color(t.muted)
                 .child(words)
                 .into_any_element()
+        } else if self.view == View::Thumbs {
+            self.tiles(cx)
         } else {
             uniform_list(
                 "files",
@@ -980,7 +1416,15 @@ impl Pane {
                     ))
                     .child(name),
             )
-            .child(cell(folder::kind(e), KIND_W, t))
+            .child(cell(
+                if self.found.is_some() {
+                    within(&self.path, &dirname(&e.path))
+                } else {
+                    folder::kind(e)
+                },
+                KIND_W,
+                t,
+            ))
             .child(cell(folder::date(e.mtime), DATE_W, t))
             .child(cell(
                 if e.dir {
@@ -1286,7 +1730,7 @@ impl Render for Pane {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(self.header(cx))
+            .children((self.view == View::List).then(|| self.header(cx)))
             .child(self.list(cx));
         div()
             .track_focus(&self.focus)
@@ -1310,6 +1754,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_to_other))
             .on_action(cx.listener(Self::move_to_other))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::toggle_view))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -1331,6 +1777,7 @@ impl Render for Pane {
             .when(self.active, |d| d.border_t_2().border_color(t.accent))
             .when(!self.active, |d| d.border_t_2().border_color(t.side))
             .child(self.toolbar(cx))
+            .children(self.filter_line(cx))
             .children(self.notice_line(cx))
             .child(
                 div()
@@ -1354,5 +1801,38 @@ pub fn folder_name(label: &str, path: &str) -> SharedString {
         label.to_string().into()
     } else {
         basename(path).to_string().into()
+    }
+}
+
+/// The entries whose names have `text` in them (any case), or match it as a pattern with * and ?.
+fn filtered(all: &[Entry], text: &str) -> Vec<Entry> {
+    let text = text.trim();
+    if text.is_empty() {
+        return all.to_vec();
+    }
+    let q = ferry_core::files::find::Query::text(text);
+    all.iter().filter(|e| q.fits(&e.name)).cloned().collect()
+}
+
+/// Where `dir` is under `top`, as a search result shows it: "photos/2024", or "." for `top` itself.
+fn within(top: &str, dir: &str) -> String {
+    let rest = dir
+        .strip_prefix(top)
+        .map(|r| r.trim_start_matches('/'))
+        .unwrap_or(dir);
+    if rest.is_empty() {
+        ".".into()
+    } else {
+        rest.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn found_files_say_where_they_are_under_the_folder() {
+        assert_eq!(super::within("/a", "/a"), ".");
+        assert_eq!(super::within("/a", "/a/b/c"), "b/c");
+        assert_eq!(super::within("/", "/b"), "b");
     }
 }

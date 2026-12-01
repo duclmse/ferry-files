@@ -10,6 +10,7 @@ mod icons;
 mod pane;
 mod places;
 mod preview;
+mod servers;
 mod text_field;
 mod theme;
 mod widgets;
@@ -23,6 +24,8 @@ use std::sync::Arc;
 actions!(ferry, [Quit]);
 
 fn main() {
+    // Run by ssh to ask for a saved password (an SFTP connection's): it prints it and exits.
+    ferry_core::servers::secrets::askpass();
     // `ferry-gpui [folder]`: opens that folder of the computer, else the home folder.
     let start = std::env::args_os()
         .nth(1)

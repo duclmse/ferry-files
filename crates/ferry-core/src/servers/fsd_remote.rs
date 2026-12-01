@@ -562,6 +562,22 @@ fn read_only<T>() -> Result<T> {
     err("Files on a computer reached through fsd can only be read. Copy them to this computer to change them.")
 }
 
+/// Connects the fsd at `server` as a drive, with the token kept in the keychain as `secret`.
+/// Slow: it asks the server.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let token = secret.as_deref().and_then(crate::servers::secrets::get);
+    let fsd = FsdRemote::open(server, token.as_deref())?;
+    let (usb, taken) = (
+        format!("fsd:{}", fsd.base()),
+        format!("fsd at {} is already added.", fsd.base()),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(fsd)), usb, taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

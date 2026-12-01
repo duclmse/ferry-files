@@ -984,6 +984,24 @@ fn expand_home(path: &str) -> String {
     }
 }
 
+/// Connects `server` ("user@host:port", or a host from ~/.ssh/config) over SFTP as a drive: with
+/// `key_file`, or the password kept in the keychain as `secret`, or this computer's ssh setup.
+/// Slow.
+pub fn connect(
+    st: &crate::state::AppState,
+    server: &str,
+    key_file: Option<String>,
+    secret: Option<String>,
+) -> std::result::Result<crate::devices::connect::Info, String> {
+    let addr = Address::with_login(server, key_file, secret)?;
+    let s = Sftp::open(addr)?;
+    let (usb, taken) = (
+        format!("sftp:{}", s.address().text()),
+        format!("{} is already added.", s.address().text()),
+    );
+    crate::servers::add_new(st, Device::new(Box::new(s)), usb, taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

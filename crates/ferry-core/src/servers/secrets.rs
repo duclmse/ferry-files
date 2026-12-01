@@ -62,3 +62,20 @@ pub fn askpass() {
     }
     std::process::exit(1);
 }
+
+/// Saves `secret` as connection `id`'s password, replacing one saved before.
+pub fn set(id: &str, secret: &str) -> Result<(), String> {
+    entry(id)?
+        .set_password(secret)
+        .map_err(|e| format!("Couldn't save the password in the keychain: {e}"))
+}
+
+/// Forgets connection `id`'s password; fine when there was none.
+pub fn clear(id: &str) -> Result<(), String> {
+    match entry(id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!(
+            "Couldn't remove the password from the keychain: {e}"
+        )),
+    }
+}
