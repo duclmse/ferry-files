@@ -209,6 +209,9 @@ impl Focusable for Pane {
 impl Pane {
     pub fn new(st: Arc<AppState>, path: String, cx: &mut Context<Self>) -> Self {
         let dev = st.mac.clone();
+        let preview = cx.new(|_| Preview::new());
+        // The preview widened or narrowed is drawn again with the pane.
+        cx.observe(&preview, |_, _, cx| cx.notify()).detach();
         let mut this = Pane {
             label: dev.label(),
             dev,
@@ -238,7 +241,7 @@ impl Pane {
             menu: None,
             active: false,
             preview_on: false,
-            preview: cx.new(|_| Preview::new()),
+            preview,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         };
@@ -1953,7 +1956,14 @@ impl Render for Pane {
                     .children(left)
                     .child(files)
                     .when(self.preview_on, |d| {
-                        d.child(div().w(px(340.)).flex_none().child(self.preview.clone()))
+                        let wide = self.preview.read(cx).wide;
+                        d.child(
+                            div()
+                                .when(wide, |d| d.flex_1())
+                                .when(!wide, |d| d.w(px(340.)).flex_none())
+                                .min_w_0()
+                                .child(self.preview.clone()),
+                        )
                     }),
             )
             .child(self.status(cx))

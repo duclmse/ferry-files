@@ -55,6 +55,13 @@ icons! {
     Edit => "edit", r#"<path d="M10.5 2.5l3 3-8 8h-3v-3z"/>"#;
     Plus => "plus", r#"<path d="M8 3v10M3 8h10"/>"#;
     Star => "star", r#"<path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/>"#;
+    Contents => "contents", r#"<path d="M2.5 3.5h11M5.5 6.5h8M5.5 9.5h8M2.5 12.5h11"/>"#;
+    ZoomIn => "zoom-in", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4M7 5v4"/>"#;
+    ZoomOut => "zoom-out", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4"/>"#;
+    FitWidth => "fit-width", r#"<rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4 8h8M5.5 6.5 4 8l1.5 1.5M10.5 6.5 12 8l-1.5 1.5"/>"#;
+    FitPage => "fit-page", r#"<rect x="4" y="1.5" width="8" height="13" rx="1"/><path d="M8 4.5v7M6.5 6 8 4.5 9.5 6M6.5 10 8 11.5 9.5 10"/>"#;
+    ActualSize => "actual-size", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M5 6v4M9.5 6v4M7.25 7h.01M7.25 9h.01"/>"#;
+    Down => "down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
     Search => "search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>"#;
     Grid => "grid", r#"<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>"#;
     Columns => "columns", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/>"#;

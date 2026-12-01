@@ -8,6 +8,7 @@ mod app;
 mod folder;
 mod icons;
 mod pane;
+mod pdf;
 mod places;
 mod preview;
 mod servers;

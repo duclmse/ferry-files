@@ -4,13 +4,14 @@
 
 use crate::folder;
 use crate::icons::Icon;
+use crate::pdf::{OpenedPdf, PdfView};
 use crate::theme::{theme, Theme, MONO};
 use crate::widgets::icon;
 use ferry_core::device::{Device, Entry};
-use ferry_core::preview::{highlight, pdfium, thumbs};
+use ferry_core::preview::{highlight, thumbs};
 use gpui::{
     div, img, prelude::*, px, uniform_list, Context, FontStyle, FontWeight, HighlightStyle, Image,
-    ImageFormat, ObjectFit, RenderImage, SharedString, StyledText, Window,
+    ImageFormat, ObjectFit, SharedString, StyledText, Window,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -27,8 +28,17 @@ enum Shown {
     Nothing,
     Loading(String),
     Picture(String, Arc<Image>),
-    /// A PDF's first page, and how many there are.
-    Page(String, Arc<RenderImage>, usize),
+    /// A PDF, in the reader.
+    Pdf(String, gpui::Entity<PdfView>),
+    /// A PDF just opened, to put in the reader on the UI thread.
+    Opened(
+        String,
+        Box<(
+            OpenedPdf,
+            Vec<[f32; 2]>,
+            Vec<ferry_core::preview::pdf::Heading>,
+        )>,
+    ),
     Text {
         name: String,
         lines: Vec<Line>,
@@ -39,6 +49,8 @@ enum Shown {
 }
 
 pub struct Preview {
+    /// Shown as wide as the list (the pane watches this), rather than narrow beside it.
+    pub wide: bool,
     shown: Shown,
     /// Counts the files asked for, so a slow one doesn't replace a later one.
     asked: u64,
@@ -49,6 +61,7 @@ pub struct Preview {
 impl Preview {
     pub fn new() -> Self {
         Preview {
+            wide: false,
             shown: Shown::Nothing,
             asked: 0,
             showing: None,
@@ -87,11 +100,17 @@ impl Preview {
         cx.spawn(async move |this, cx| {
             let shown = cx
                 .background_executor()
-                .spawn(async move { read(&key, &dev, e) })
+                .spawn(async move { read(&key, dev, e) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
-                    this.shown = shown;
+                    this.shown = match shown {
+                        Shown::Opened(name, opened) => {
+                            let (o, sizes, outline) = *opened;
+                            Shown::Pdf(name, cx.new(|cx| PdfView::with(o, sizes, outline, cx)))
+                        }
+                        other => other,
+                    };
                     cx.notify();
                 }
             });
@@ -119,54 +138,12 @@ fn ext(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// How wide a PDF's page is drawn: twice the preview's width, for sharp text on a Retina screen.
-const PAGE_PX: u32 = 680;
-
-/// A PDF's first page, drawn by PDFium (ferry-core's `preview::pdfium`, as the Tauri app draws
-/// it). None when PDFium isn't there: the file is then shown as any other.
-fn first_page(key: &str, dev: &Device, e: &Entry) -> Option<Result<Shown, String>> {
-    pdfium::pdfium()?;
-    let k = pdfium::Key {
-        src: key.to_string(),
-        path: e.path.clone(),
-        size: e.size,
-        mtime: e.mtime,
-        inner: None,
-    };
-    let drawn = pdfium::doc(k, || {
-        dev.read_range(&e.path, 0, e.size)
-            .map_err(|e| e.to_string())
-    })
-    .and_then(|doc| {
-        let pages = doc.pages().len() as usize;
-        pdfium::render(&doc, 0, PAGE_PX, None).map(|px| (px, pages))
-    });
-    Some(drawn.and_then(|(px, pages)| {
-        let size = |at: usize| {
-            px.get(at..at + 4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        };
-        let (w, h) = (size(0).unwrap_or(0), size(4).unwrap_or(0));
-        let mut rgba = px.get(8..).unwrap_or_default().to_vec();
-        // GPUI's pictures are BGRA.
-        for p in rgba.as_chunks_mut::<4>().0 {
-            p.swap(0, 2);
-        }
-        let frame = image::RgbaImage::from_raw(w, h, rgba)
-            .ok_or_else(|| "PDFium gave a page of the wrong size.".to_string())?;
-        Ok(Shown::Page(
-            e.name.clone(),
-            Arc::new(RenderImage::new(vec![image::Frame::new(frame)])),
-            pages,
-        ))
-    }))
-}
-
 /// Reads what the preview shows of `e`. Slow: on a background thread.
-fn read(key: &str, dev: &Device, e: Entry) -> Shown {
+fn read(key: &str, dev: Arc<Device>, e: Entry) -> Shown {
     if ext(&e.name) == "pdf" {
-        match first_page(key, dev, &e) {
-            Some(Ok(shown)) => return shown,
+        // Without PDFium, it's shown as any other file.
+        match PdfView::open(key, dev.clone(), &e.path, e.size, e.mtime) {
+            Some(Ok(opened)) => return Shown::Opened(e.name, Box::new(opened)),
             Some(Err(why)) => return Shown::Failed(why),
             None => return Shown::About(e),
         }
@@ -181,7 +158,7 @@ fn read(key: &str, dev: &Device, e: Entry) -> Shown {
                 .map(|b| (b, format))
                 .map_err(|e| e.to_string())
         } else {
-            thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| match f {
+            thumbs::fitted(key, &dev, &e.path, e.size, e.mtime).map(|f| match f {
                 thumbs::Fitted::Smaller(b, "image/png") => (b, ImageFormat::Png),
                 thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
                 thumbs::Fitted::Original(b) => (b, format),
@@ -329,25 +306,12 @@ impl Render for Preview {
                 )
                 .into_any_element(),
             Shown::About(e) => about(e, t).into_any_element(),
-            Shown::Page(_, page, pages) => div()
+            Shown::Pdf(_, view) => div()
                 .flex_1()
                 .min_h_0()
-                .flex()
-                .flex_col()
-                .p_2()
-                .gap_1()
-                .child(
-                    img(page.clone())
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(div().text_xs().text_color(t.muted).child(match pages {
-                    1 => "1 page".to_string(),
-                    n => format!("Page 1 of {n}"),
-                }))
+                .child(view.clone())
                 .into_any_element(),
+            Shown::Opened(..) => note(String::new(), t.muted),
             Shown::Text { lines, cut, .. } => {
                 let n = lines.len();
                 let cut = *cut;
@@ -401,24 +365,40 @@ impl Render for Preview {
         };
         let title = match &self.shown {
             Shown::Picture(name, _)
-            | Shown::Page(name, _, _)
+            | Shown::Pdf(name, _)
             | Shown::Text { name, .. }
             | Shown::Loading(name) => Some(name.clone()),
             Shown::About(e) => Some(e.name.clone()),
             _ => None,
         };
+        let wide = self.wide;
         base.when_some(title, |d, title| {
             d.child(
                 div()
                     .h(px(28.))
                     .px_2()
                     .flex()
+                    .flex_row()
                     .items_center()
                     .border_b_1()
                     .border_color(t.line)
                     .text_color(t.muted)
-                    .truncate()
-                    .child(title),
+                    .child(div().flex_1().truncate().child(title))
+                    .child(crate::widgets::icon_button(
+                        "preview-wide",
+                        Icon::FitWidth,
+                        if wide {
+                            "Make the preview narrower"
+                        } else {
+                            "Make the preview wider"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.wide = !this.wide;
+                            cx.notify();
+                        }),
+                    )),
             )
         })
         .child(body)
