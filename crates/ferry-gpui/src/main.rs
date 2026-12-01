@@ -43,6 +43,7 @@ fn main() {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
             pane::bind_keys(cx);
+            app::bind_keys(cx);
             text_field::bind_keys(cx);
             cx.set_menus(vec![Menu {
                 name: "Ferry Files".into(),

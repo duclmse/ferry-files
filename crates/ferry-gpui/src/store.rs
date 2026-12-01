@@ -26,12 +26,16 @@ pub struct SavedPane {
     #[serde(default)]
     pub thumbs: bool,
     #[serde(default)]
+    pub columns: bool,
+    #[serde(default)]
     pub preview: bool,
 }
 
 impl SavedPane {
     pub fn view(&self) -> View {
-        if self.thumbs {
+        if self.columns {
+            View::Columns
+        } else if self.thumbs {
             View::Thumbs
         } else {
             View::List
@@ -80,6 +84,7 @@ mod tests {
             panes: vec![SavedPane {
                 path: "/C:/Users/me".into(),
                 thumbs: true,
+                columns: false,
                 preview: false,
             }],
         };

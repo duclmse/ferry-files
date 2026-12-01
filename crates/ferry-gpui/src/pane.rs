@@ -47,6 +47,7 @@ actions!(
         TogglePreview,
         Find,
         AddFav,
+        OpenInTab,
     ]
 );
 
@@ -56,6 +57,9 @@ const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// A tile in the thumbnail view, and the picture in it.
 const TILE_W: f32 = 132.0;
+/// Folders shown to the left in the column view, and how wide each column is.
+const COLUMNS: usize = 3;
+const COLUMN_W: f32 = 220.0;
 const TILE_H: f32 = 150.0;
 const PICTURE: f32 = 112.0;
 /// Files bigger than this get no thumbnail (unless the system makes it), as in the Tauri app.
@@ -66,6 +70,8 @@ const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"
 pub enum View {
     List,
     Thumbs,
+    /// The folders it's in to the left, a column each, then its own files.
+    Columns,
 }
 
 /// A file's thumbnail: being made, made, or none to be had.
@@ -87,10 +93,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", Forward, c),
         KeyBinding::new("secondary-]", Forward, c),
         KeyBinding::new("alt-up", Up, c),
+        KeyBinding::new("secondary-up", Up, c),
         KeyBinding::new("backspace", Up, c),
-        KeyBinding::new("f5", Refresh, c),
-        KeyBinding::new("secondary-r", Refresh, c),
         KeyBinding::new("enter", Open, c),
+        KeyBinding::new("secondary-down", Open, c),
         KeyBinding::new("down", SelectNext, c),
         KeyBinding::new("up", SelectPrev, c),
         KeyBinding::new("shift-down", ExtendNext, c),
@@ -103,10 +109,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-c", Copy, c),
         KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
-        KeyBinding::new("f6", CopyToOther, c),
-        KeyBinding::new("shift-f6", MoveToOther, c),
+        KeyBinding::new("f5", CopyToOther, c),
+        KeyBinding::new("f6", MoveToOther, c),
         KeyBinding::new("space", TogglePreview, c),
         KeyBinding::new("secondary-f", Find, c),
+        KeyBinding::new("/", Find, c),
         KeyBinding::new("secondary-2", ToggleView, c),
     ]);
 }
@@ -127,6 +134,8 @@ pub enum PaneEvent {
     AddFav(String),
     /// What's remembered changed: the folder shown, the view.
     Moved,
+    /// Open this folder (on the same device) in a new tab.
+    OpenTab(String),
 }
 
 enum Edit {
@@ -167,6 +176,9 @@ pub struct Pane {
     pub view: View,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: HashMap<String, Thumb>,
+    /// The column view's columns to the left: the folders the shown one is in, nearest last,
+    /// with their files.
+    columns: Vec<(String, Vec<Entry>)>,
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
@@ -214,6 +226,7 @@ impl Pane {
             sort: Sort::default(),
             view: View::List,
             thumbs: HashMap::new(),
+            columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
             cursor: None,
@@ -295,18 +308,34 @@ impl Pane {
         self.asked += 1;
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
+        let columns = self.view == View::Columns;
         self.loading = true;
         self.menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let read = cx
+            let (read, left) = cx
                 .background_executor()
-                .spawn(async move { folder::read(&dev, &path) })
+                .spawn(async move {
+                    // The column view also lists the folders this one is in, up to COLUMNS.
+                    let mut left = vec![];
+                    if columns {
+                        let mut at = path.clone();
+                        while at != "/" && left.len() < COLUMNS {
+                            at = dirname(&at);
+                            let mut es = folder::read(&dev, &at).unwrap_or_default();
+                            folder::sort(&mut es, Sort::default());
+                            left.push((at.clone(), es));
+                        }
+                        left.reverse();
+                    }
+                    (folder::read(&dev, &path), left)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked != asked {
                     return;
                 }
+                this.columns = left;
                 this.loading = false;
                 let chosen: Vec<String> = match this.pending_select.take() {
                     Some(p) => vec![p],
@@ -953,10 +982,23 @@ impl Pane {
     fn toggle_view(&mut self, _: &ToggleView, _: &mut Window, cx: &mut Context<Self>) {
         self.view = match self.view {
             View::List => View::Thumbs,
-            View::Thumbs => View::List,
+            View::Thumbs => View::Columns,
+            View::Columns => View::List,
         };
+        if self.view == View::Columns {
+            self.load(cx);
+        }
         cx.emit(PaneEvent::Moved);
         cx.notify();
+    }
+
+    /// Opens the selected folder in a new tab.
+    fn open_in_tab(&mut self, _: &OpenInTab, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice() {
+            if e.dir {
+                cx.emit(PaneEvent::OpenTab(e.path.clone()));
+            }
+        }
     }
 
     /// Adds the selected folder (or, with none, the folder shown) to the Favourites.
@@ -1026,6 +1068,64 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// The column view's columns to the left of the files: each folder the shown one is in,
+    /// with the one on the way here marked. A click on a folder goes there; on a file, to its
+    /// folder.
+    fn left_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let t = theme(cx);
+        let src = self.src.clone();
+        let n = self.columns.len();
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(c, (dir, es))| {
+                // The folder on the way to the one shown.
+                let next = match self.columns.get(c + 1) {
+                    Some((d, _)) => d.clone(),
+                    None => self.path.clone(),
+                };
+                let mut col = div()
+                    .id(("column", c))
+                    .w(px(COLUMN_W))
+                    .flex_none()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(t.line)
+                    .py_1();
+                for (i, e) in es.iter().enumerate() {
+                    let on_way = e.path == next;
+                    let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
+                    let dir = dir.clone();
+                    col = col.child(
+                        div()
+                            .id(("col-item", c * 100_000 + i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .h(px(ROW_H))
+                            .when(on_way, |d| d.bg(t.hover))
+                            .when(!on_way, |d| d.hover(|s| s.bg(t.hover)))
+                            .child(icon(
+                                if e.dir { Icon::Folder } else { Icon::File },
+                                if e.dir { t.accent } else { t.muted },
+                            ))
+                            .child(div().flex_1().truncate().child(e.name.clone()))
+                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.line)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let to = if to_dir { path.clone() } else { dir.clone() };
+                                this.go(&src, to, cx)
+                            })),
+                    );
+                }
+                let _ = n;
+                col.into_any_element()
+            })
+            .collect()
     }
 
     /// How many tiles go in a row, for the width the view was last drawn at.
@@ -1181,11 +1281,13 @@ impl Pane {
                 "view",
                 match self.view {
                     View::List => Icon::Grid,
-                    View::Thumbs => Icon::List,
+                    View::Thumbs => Icon::Columns,
+                    View::Columns => Icon::List,
                 },
                 match self.view {
                     View::List => "Show thumbnails",
-                    View::Thumbs => "Show as a list",
+                    View::Thumbs => "Show in columns",
+                    View::Columns => "Show as a list",
                 },
                 true,
                 t,
@@ -1317,20 +1419,27 @@ impl Pane {
             .border_b_1()
             .border_color(t.line)
             .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
-            .child(
-                column(
-                    SortKey::Kind,
-                    if self.found.is_some() {
-                        "Folder"
-                    } else {
-                        "Kind"
-                    },
-                    cx,
+            .when(self.view == View::Columns, |d| {
+                d.child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
+            })
+            .when(self.view != View::Columns, |d| {
+                d.child(
+                    column(
+                        SortKey::Kind,
+                        if self.found.is_some() {
+                            "Folder"
+                        } else {
+                            "Kind"
+                        },
+                        cx,
+                    )
+                    .w(px(KIND_W)),
                 )
-                .w(px(KIND_W)),
-            )
-            .child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
-            .child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
+            })
+            .when(self.view != View::Columns, |d| {
+                d.child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
+                    .child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
+            })
     }
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1436,16 +1545,18 @@ impl Pane {
                     ))
                     .child(name),
             )
-            .child(cell(
-                if self.found.is_some() {
-                    within(&self.path, &dirname(&e.path))
-                } else {
-                    folder::kind(e)
-                },
-                KIND_W,
-                t,
-            ))
-            .child(cell(folder::date(e.mtime), DATE_W, t))
+            .when(self.view != View::Columns, |d| {
+                d.child(cell(
+                    if self.found.is_some() {
+                        within(&self.path, &dirname(&e.path))
+                    } else {
+                        folder::kind(e)
+                    },
+                    KIND_W,
+                    t,
+                ))
+                .child(cell(folder::date(e.mtime), DATE_W, t))
+            })
             .child(cell(
                 if e.dir {
                     String::new()
@@ -1645,7 +1756,7 @@ impl Pane {
                     "m-to-other",
                     Icon::Copy,
                     "Copy to the other pane",
-                    "F6",
+                    "F5",
                     true,
                     Box::new(CopyToOther),
                     cx,
@@ -1654,9 +1765,18 @@ impl Pane {
                     "m-move-other",
                     Icon::Move,
                     "Move to the other pane",
-                    keys("⇧F6", "Shift+F6"),
+                    "F6",
                     true,
                     Box::new(MoveToOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-tab",
+                    Icon::Plus,
+                    "Open in a new tab",
+                    "",
+                    one && self.chosen().first().is_some_and(|e| e.dir),
+                    Box::new(OpenInTab),
                     cx,
                 ))
                 .child(item(
@@ -1702,7 +1822,7 @@ impl Pane {
                     "m-refresh",
                     Icon::Refresh,
                     "List again",
-                    "F5",
+                    "",
                     true,
                     Box::new(Refresh),
                     cx,
@@ -1763,12 +1883,17 @@ fn trash_name() -> &'static str {
 impl Render for Pane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let left = if self.view == View::Columns {
+            self.left_columns(cx)
+        } else {
+            vec![]
+        };
         let files = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .children((self.view == View::List).then(|| self.header(cx)))
+            .children((self.view != View::Thumbs).then(|| self.header(cx)))
             .child(self.list(cx));
         div()
             .track_focus(&self.focus)
@@ -1795,6 +1920,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::toggle_view))
             .on_action(cx.listener(Self::add_fav))
+            .on_action(cx.listener(Self::open_in_tab))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -1824,6 +1950,7 @@ impl Render for Pane {
                     .min_h_0()
                     .flex()
                     .flex_row()
+                    .children(left)
                     .child(files)
                     .when(self.preview_on, |d| {
                         d.child(div().w(px(340.)).flex_none().child(self.preview.clone()))
