@@ -3,6 +3,6 @@
 
 pub use ferry_core::devices::*;
 
-pub(crate) mod connect;
+pub mod connect;
 pub(crate) mod watch;
 pub(crate) mod wifi;

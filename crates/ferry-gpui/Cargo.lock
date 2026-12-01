@@ -1937,6 +1937,7 @@ dependencies = [
  "dirs 7.0.0",
  "ferry-core",
  "gpui",
+ "image",
 ]
 
 [[package]]

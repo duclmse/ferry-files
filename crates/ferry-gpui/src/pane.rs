@@ -1,0 +1,1358 @@
+//! A pane: one folder on one device (the computer, a phone or a server), as a list, with its own
+//! history, selection, file commands and preview. Everything it does to files goes through the
+//! folder's `Device`, on a background thread; the window (`app::Ferry`) is told what needs it
+//! (`PaneEvent`): which pane is in use, copies, and changes other panes may show.
+
+use crate::folder::{self, Entry, Sort, SortKey};
+use crate::icons::Icon;
+use crate::preview::Preview;
+use crate::text_field::{FieldEvent, TextField};
+use crate::theme::{theme, Theme};
+use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
+use ferry_core::device::{basename, dirname, join, Device};
+use ferry_core::platform;
+use ferry_core::state::AppState;
+use gpui::{
+    actions, anchored, deferred, div, prelude::*, px, uniform_list, App, ClickEvent, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels,
+    Point, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
+};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+actions!(
+    pane,
+    [
+        Back,
+        Forward,
+        Up,
+        Refresh,
+        Open,
+        SelectNext,
+        SelectPrev,
+        ExtendNext,
+        ExtendPrev,
+        SelectAll,
+        Rename,
+        NewFolder,
+        Delete,
+        Copy,
+        Cut,
+        Paste,
+        CopyToOther,
+        MoveToOther,
+        TogglePreview,
+    ]
+);
+
+pub const CONTEXT: &str = "Pane";
+const ROW_H: f32 = 24.0;
+const KIND_W: f32 = 110.0;
+const DATE_W: f32 = 140.0;
+const SIZE_W: f32 = 80.0;
+
+pub fn bind_keys(cx: &mut App) {
+    let c = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("alt-left", Back, c),
+        KeyBinding::new("secondary-[", Back, c),
+        KeyBinding::new("alt-right", Forward, c),
+        KeyBinding::new("secondary-]", Forward, c),
+        KeyBinding::new("alt-up", Up, c),
+        KeyBinding::new("backspace", Up, c),
+        KeyBinding::new("f5", Refresh, c),
+        KeyBinding::new("secondary-r", Refresh, c),
+        KeyBinding::new("enter", Open, c),
+        KeyBinding::new("down", SelectNext, c),
+        KeyBinding::new("up", SelectPrev, c),
+        KeyBinding::new("shift-down", ExtendNext, c),
+        KeyBinding::new("shift-up", ExtendPrev, c),
+        KeyBinding::new("secondary-a", SelectAll, c),
+        KeyBinding::new("f2", Rename, c),
+        KeyBinding::new("secondary-shift-n", NewFolder, c),
+        KeyBinding::new("delete", Delete, c),
+        KeyBinding::new("secondary-backspace", Delete, c),
+        KeyBinding::new("secondary-c", Copy, c),
+        KeyBinding::new("secondary-x", Cut, c),
+        KeyBinding::new("secondary-v", Paste, c),
+        KeyBinding::new("f6", CopyToOther, c),
+        KeyBinding::new("shift-f6", MoveToOther, c),
+        KeyBinding::new("space", TogglePreview, c),
+    ]);
+}
+
+/// What a pane tells the window.
+pub enum PaneEvent {
+    /// It was clicked or got the keyboard: commands go to it.
+    Activated,
+    /// Copy (or move, with `moving`) these paths on its device into the other pane's folder.
+    ToOther { paths: Vec<String>, moving: bool },
+    /// Put these paths on the app's clipboard, to paste into a folder.
+    Clip { paths: Vec<String>, moving: bool },
+    /// Paste the clipboard into this folder.
+    Paste,
+    /// Files in `dir` on `src` changed: panes showing it list it again.
+    Changed { src: String, dir: String },
+}
+
+enum Edit {
+    NewFolder(Entity<TextField>),
+    Rename(String, Entity<TextField>),
+}
+
+enum Notice {
+    Error(String),
+    Done(String),
+    Working(String),
+    /// Delete these, once asked.
+    Delete(Vec<Entry>),
+}
+
+pub struct Pane {
+    st: Arc<AppState>,
+    /// "mac", or a connected device's id.
+    pub src: String,
+    dev: Arc<Device>,
+    /// What the device is called, for messages.
+    pub label: String,
+    /// The folder shown, as an app path.
+    pub path: String,
+    back: Vec<(String, String)>,
+    forward: Vec<(String, String)>,
+    entries: Vec<Entry>,
+    sort: Sort,
+    selected: BTreeSet<usize>,
+    /// Where the keyboard's selection is, and where a shift-click extends from.
+    cursor: Option<usize>,
+    loading: bool,
+    asked: u64,
+    /// Selected once the folder is listed again: what was just made or renamed.
+    pending_select: Option<String>,
+    notice: Option<Notice>,
+    edit: Option<(Edit, Subscription)>,
+    menu: Option<(Point<Pixels>, bool)>,
+    pub active: bool,
+    pub preview_on: bool,
+    preview: Entity<Preview>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<PaneEvent> for Pane {}
+
+impl Focusable for Pane {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Pane {
+    pub fn new(st: Arc<AppState>, path: String, cx: &mut Context<Self>) -> Self {
+        let dev = st.mac.clone();
+        let mut this = Pane {
+            label: dev.label(),
+            dev,
+            st,
+            src: "mac".into(),
+            path,
+            back: vec![],
+            forward: vec![],
+            entries: vec![],
+            sort: Sort::default(),
+            selected: BTreeSet::new(),
+            cursor: None,
+            loading: false,
+            asked: 0,
+            pending_select: None,
+            notice: None,
+            edit: None,
+            menu: None,
+            active: false,
+            preview_on: false,
+            preview: cx.new(|_| Preview::new()),
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+        };
+        this.load(cx);
+        this
+    }
+
+    /// The device's key for the caches (thumbnails, previews): "mac", or its kind and name.
+    fn cache_key(&self) -> String {
+        if self.src == "mac" {
+            "mac".into()
+        } else {
+            format!("{}:{}", self.dev.kind(), self.dev.label())
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window) {
+        window.focus(&self.focus);
+    }
+
+    /// Shows `path` on `src` (the history remembers where it was).
+    pub fn go(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
+        if src == self.src && path == self.path {
+            return;
+        }
+        let was = (self.src.clone(), self.path.clone());
+        if self.switch(src, path, cx) {
+            self.back.push(was);
+            self.forward.clear();
+        }
+    }
+
+    /// Changes device and folder without touching the history. False when the device isn't
+    /// connected any more.
+    fn switch(&mut self, src: &str, path: String, cx: &mut Context<Self>) -> bool {
+        match self.st.source(Some(src)) {
+            Ok(dev) => {
+                if src != self.src {
+                    self.label = dev.label();
+                    self.dev = dev;
+                    self.src = src.to_string();
+                }
+                self.path = path;
+                self.load(cx);
+                true
+            }
+            Err(why) => {
+                self.notice = Some(Notice::Error(why));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// A device went: a pane showing it goes back to the computer's home folder.
+    pub fn device_gone(&mut self, src: &str, home: String, cx: &mut Context<Self>) {
+        self.back.retain(|(s, _)| s != src);
+        self.forward.retain(|(s, _)| s != src);
+        if self.src == src {
+            self.switch("mac", home, cx);
+        }
+    }
+
+    /// Lists the folder again, away from the UI thread.
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        self.asked += 1;
+        let asked = self.asked;
+        let (dev, path) = (self.dev.clone(), self.path.clone());
+        self.loading = true;
+        self.menu = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { folder::read(&dev, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.loading = false;
+                let chosen: Vec<String> = match this.pending_select.take() {
+                    Some(p) => vec![p],
+                    None => this.chosen().into_iter().map(|e| e.path).collect(),
+                };
+                match read {
+                    Ok(mut entries) => {
+                        folder::sort(&mut entries, this.sort);
+                        this.entries = entries;
+                        if matches!(this.notice, Some(Notice::Error(_))) {
+                            this.notice = None;
+                        }
+                    }
+                    Err(e) => {
+                        this.entries.clear();
+                        this.notice = Some(Notice::Error(e));
+                    }
+                }
+                // What was selected stays selected, where it still is.
+                this.selected = this
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| chosen.contains(&e.path))
+                    .map(|(i, _)| i)
+                    .collect();
+                this.cursor = this.selected.iter().next().copied();
+                match this.cursor {
+                    Some(i) => this.scroll.scroll_to_item(i, ScrollStrategy::Center),
+                    None => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
+                }
+                this.show_preview(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn chosen(&self) -> Vec<Entry> {
+        self.selected
+            .iter()
+            .filter_map(|&i| self.entries.get(i).cloned())
+            .collect()
+    }
+
+    fn show_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.preview_on {
+            return;
+        }
+        let one = (self.selected.len() == 1)
+            .then(|| self.chosen().into_iter().next())
+            .flatten();
+        let (key, dev) = (self.cache_key(), self.dev.clone());
+        self.preview.update(cx, |p, cx| p.show(key, dev, one, cx));
+    }
+
+    fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((src, path)) = self.back.pop() {
+            let was = (self.src.clone(), self.path.clone());
+            if self.switch(&src, path, cx) {
+                self.forward.push(was);
+            }
+        }
+    }
+
+    fn forward(&mut self, _: &Forward, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((src, path)) = self.forward.pop() {
+            let was = (self.src.clone(), self.path.clone());
+            if self.switch(&src, path, cx) {
+                self.back.push(was);
+            }
+        }
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        if self.path != "/" {
+            let src = self.src.clone();
+            self.go(&src, dirname(&self.path), cx);
+        }
+    }
+
+    fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.cursor {
+            self.open_entry(i, cx);
+        }
+    }
+
+    /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, as
+    /// the Tauri app does, so changes don't go back to the phone).
+    fn open_entry(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(e) = self.entries.get(i).cloned() else {
+            return;
+        };
+        if e.dir {
+            let src = self.src.clone();
+            self.go(&src, e.path, cx);
+            return;
+        }
+        let (dev, mac) = (self.dev.clone(), self.src == "mac");
+        self.work(
+            format!("Opening {}", e.name),
+            move || {
+                let local = ferry_core::files::local_copy(&dev, mac, &e.path)?;
+                platform::open(&local)?;
+                Ok(None)
+            },
+            cx,
+        );
+    }
+
+    fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.selected = BTreeSet::from([i]);
+        self.cursor = Some(i);
+        self.show_preview(cx);
+        cx.notify();
+    }
+
+    fn step(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let last = self.entries.len() - 1;
+        let i = match (self.cursor, down) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1).min(last),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        if extend {
+            self.selected.insert(i);
+            self.cursor = Some(i);
+            self.show_preview(cx);
+            cx.notify();
+        } else {
+            self.select_only(i, cx);
+        }
+        self.scroll.scroll_to_item(
+            i,
+            if down {
+                ScrollStrategy::Bottom
+            } else {
+                ScrollStrategy::Top
+            },
+        );
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, false, cx);
+    }
+
+    fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(false, false, cx);
+    }
+
+    fn extend_next(&mut self, _: &ExtendNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(true, true, cx);
+    }
+
+    fn extend_prev(&mut self, _: &ExtendPrev, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(false, true, cx);
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.selected = (0..self.entries.len()).collect();
+        self.show_preview(cx);
+        cx.notify();
+    }
+
+    /// A click on row `i`: selects it, adds or takes it away (⌘ or Ctrl), or selects up to it
+    /// (shift); a double click opens it.
+    fn click_row(&mut self, i: usize, ev: &ClickEvent, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::Activated);
+        let m = ev.modifiers();
+        if ev.click_count() >= 2 {
+            self.open_entry(i, cx);
+            return;
+        }
+        if m.shift {
+            let from = self.cursor.unwrap_or(i);
+            let (a, b) = (from.min(i), from.max(i));
+            self.selected = (a..=b).collect();
+        } else if m.secondary() {
+            if !self.selected.remove(&i) {
+                self.selected.insert(i);
+            }
+            self.cursor = Some(i);
+        } else {
+            self.selected = BTreeSet::from([i]);
+            self.cursor = Some(i);
+        }
+        self.show_preview(cx);
+        cx.notify();
+    }
+
+    fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
+        self.sort = self.sort.clicked(key);
+        folder::sort(&mut self.entries, self.sort);
+        self.selected = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| chosen.contains(&e.path))
+            .map(|(i, _)| i)
+            .collect();
+        self.cursor = self.selected.iter().next().copied();
+        cx.notify();
+    }
+
+    /// Runs `job` (slow: it touches the device) in the background, saying `doing` meanwhile;
+    /// then shows its message (or error) and lists the folder again, telling other panes.
+    fn work(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.work_then(doing, job, None, cx);
+    }
+
+    /// As `work`; then `select` (a path) is selected, when it's there: what was made or renamed.
+    fn work_then(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        select: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice = Some(Notice::Working(doing));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { job() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let worked = done.is_ok();
+                this.notice = match done {
+                    Ok(Some(m)) => Some(Notice::Done(m)),
+                    Ok(None) => None,
+                    Err(e) => Some(Notice::Error(e)),
+                };
+                if let Some(p) = select.filter(|_| worked) {
+                    this.selected.clear();
+                    this.pending_select = Some(p);
+                }
+                this.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The folder changed: list it again, and tell the panes that show it.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        cx.emit(PaneEvent::Changed {
+            src: self.src.clone(),
+            dir: self.path.clone(),
+        });
+    }
+
+    fn start_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match &edit {
+            Edit::NewFolder(f) | Edit::Rename(_, f) => f.clone(),
+        };
+        let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
+            match ev {
+                FieldEvent::Submit(text) => this.finish_edit(text.trim().to_string(), cx),
+                FieldEvent::Cancel => {
+                    this.edit = None;
+                    cx.notify();
+                }
+            }
+            // The keys go back to the list.
+            this.focus(window);
+        });
+        window.focus(&field.focus_handle(cx));
+        self.edit = Some((edit, sub));
+        cx.notify();
+    }
+
+    fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
+        let name = "New folder";
+        let field = cx.new(|cx| TextField::new(name, 0..name.len(), cx));
+        self.start_edit(Edit::NewFolder(field), window, cx);
+    }
+
+    fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.chosen();
+        let [e] = chosen.as_slice() else {
+            return;
+        };
+        // The name without its extension is selected, to type a new one over it.
+        let stem = match e.name.rfind('.') {
+            Some(0) | None => e.name.len(),
+            Some(i) if e.dir => e.name.len().max(i),
+            Some(i) => i,
+        };
+        let field = cx.new(|cx| TextField::new(&e.name, 0..stem, cx));
+        self.start_edit(Edit::Rename(e.path.clone(), field), window, cx);
+    }
+
+    fn finish_edit(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some((edit, _)) = self.edit.take() else {
+            return;
+        };
+        if name.is_empty() {
+            cx.notify();
+            return;
+        }
+        if name.contains('/') || name.contains('\\') {
+            self.notice = Some(Notice::Error(format!(
+                "A name can't have / or \\ in it: {name}"
+            )));
+            cx.notify();
+            return;
+        }
+        let dev = self.dev.clone();
+        match edit {
+            Edit::NewFolder(_) => {
+                let at = join(&self.path, &name);
+                let made = at.clone();
+                self.work_then(
+                    format!("Making {name}"),
+                    move || dev.mkdir(&at).map(|_| None).map_err(|e| e.to_string()),
+                    Some(made),
+                    cx,
+                );
+            }
+            Edit::Rename(path, _) => {
+                if basename(&path) == name {
+                    cx.notify();
+                    return;
+                }
+                let renamed = join(&dirname(&path), &name);
+                self.work_then(
+                    format!("Renaming to {name}"),
+                    move || {
+                        dev.rename(&path, &name)
+                            .map(|_| None)
+                            .map_err(|e| e.to_string())
+                    },
+                    Some(renamed),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.chosen();
+        if !chosen.is_empty() {
+            self.notice = Some(Notice::Delete(chosen));
+            cx.notify();
+        }
+    }
+
+    /// Deletes each item in turn, stopping at the first error, as the Tauri app does: on the
+    /// computer to the Trash, or where there's none, as on a phone: files backed up first,
+    /// folders only when empty (`Device::remove`).
+    fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
+        let (dev, mac, place) = (self.dev.clone(), self.src == "mac", self.label.clone());
+        let n = items.len();
+        self.work(
+            format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
+            move || {
+                let (mut trashed, mut backed) = (0, 0);
+                for e in &items {
+                    if mac && dev.trash(&e.path).map_err(|e| e.to_string())? {
+                        trashed += 1;
+                        continue;
+                    }
+                    if dev.remove(&e.path).map_err(|e| e.to_string())?.is_some() {
+                        backed += 1;
+                    }
+                }
+                let what = match items.as_slice() {
+                    [e] => e.name.clone(),
+                    _ => format!("{n} items"),
+                };
+                Ok(Some(if trashed == n {
+                    format!("Moved {what} to the {}.", trash_name())
+                } else if backed > 0 {
+                    format!(
+                        "Deleted {what} from {place}. Backups are kept on {}.",
+                        platform::COMPUTER
+                    )
+                } else {
+                    format!("Deleted {what} from {place}.")
+                }))
+            },
+            cx,
+        );
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.chosen().into_iter().map(|e| e.path).collect()
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.paths();
+        if !paths.is_empty() {
+            cx.emit(PaneEvent::Clip {
+                paths,
+                moving: false,
+            });
+        }
+    }
+
+    fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.paths();
+        if !paths.is_empty() {
+            cx.emit(PaneEvent::Clip {
+                paths,
+                moving: true,
+            });
+        }
+    }
+
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::Paste);
+    }
+
+    fn copy_to_other(&mut self, _: &CopyToOther, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.paths();
+        if !paths.is_empty() {
+            cx.emit(PaneEvent::ToOther {
+                paths,
+                moving: false,
+            });
+        }
+    }
+
+    fn move_to_other(&mut self, _: &MoveToOther, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.paths();
+        if !paths.is_empty() {
+            cx.emit(PaneEvent::ToOther {
+                paths,
+                moving: true,
+            });
+        }
+    }
+
+    fn toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
+        self.preview_on = !self.preview_on;
+        self.show_preview(cx);
+        cx.notify();
+    }
+
+    /// Says something in the pane's notice line: a transfer's result, an error.
+    pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
+        self.notice = Some(if error {
+            Notice::Error(words)
+        } else {
+            Notice::Done(words)
+        });
+        cx.notify();
+    }
+
+    fn right_click(&mut self, i: Option<usize>, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::Activated);
+        if let Some(i) = i {
+            if !self.selected.contains(&i) {
+                self.selected = BTreeSet::from([i]);
+                self.cursor = Some(i);
+                self.show_preview(cx);
+            }
+        } else {
+            self.selected.clear();
+            self.show_preview(cx);
+        }
+        self.menu = Some((ev.position, i.is_some()));
+        cx.notify();
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(px(34.))
+            .border_b_1()
+            .border_color(t.line)
+            .bg(t.side)
+            .child(icon_button(
+                "back",
+                Icon::Back,
+                "Back",
+                !self.back.is_empty(),
+                t,
+                cx.listener(|this, _, w, cx| this.back(&Back, w, cx)),
+            ))
+            .child(icon_button(
+                "forward",
+                Icon::Forward,
+                "Forward",
+                !self.forward.is_empty(),
+                t,
+                cx.listener(|this, _, w, cx| this.forward(&Forward, w, cx)),
+            ))
+            .child(icon_button(
+                "up",
+                Icon::Up,
+                "Up to the folder holding this one",
+                self.path != "/",
+                t,
+                cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
+            ))
+            .child(self.crumbs(cx))
+            .child(icon_button(
+                "new-folder",
+                Icon::FolderPlus,
+                "New folder",
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.new_folder(&NewFolder, w, cx)),
+            ))
+            .child(icon_button(
+                "refresh",
+                Icon::Refresh,
+                "List this folder again",
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.refresh(&Refresh, w, cx)),
+            ))
+            .child(icon_button(
+                "preview",
+                Icon::Eye,
+                if self.preview_on {
+                    "Hide the preview"
+                } else {
+                    "Show the preview"
+                },
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.toggle_preview(&TogglePreview, w, cx)),
+            ))
+    }
+
+    /// The folder's path, a button per folder in it.
+    fn crumbs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let mut parts: Vec<(String, String)> = vec![];
+        let mut at = String::new();
+        for name in self.path.split('/').filter(|s| !s.is_empty()) {
+            at = format!("{at}/{name}");
+            parts.push((name.to_string(), at.clone()));
+        }
+        let top = if self.src == "mac" {
+            platform::COMPUTER.to_string()
+        } else {
+            self.label.clone()
+        };
+        let mut all = vec![(top, "/".to_string())];
+        // A deep folder shows its top and its last few folders; "…" goes to the one above them.
+        const KEEP: usize = 4;
+        if parts.len() > KEEP + 1 {
+            let cut = parts.len() - KEEP;
+            all.push(("…".to_string(), parts[cut - 1].1.clone()));
+            all.extend(parts.into_iter().skip(cut));
+        } else {
+            all.extend(parts);
+        }
+        let n = all.len();
+        div()
+            .id("crumbs")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            // The end shows when they don't all fit: the folder itself is what matters.
+            .justify_end()
+            .overflow_hidden()
+            .children(all.into_iter().enumerate().map(|(i, (name, path))| {
+                let last = i + 1 == n;
+                let src = self.src.clone();
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .when(i > 0, |d| {
+                        d.child(div().px_1().text_color(t.line).child("/"))
+                    })
+                    .child(
+                        div()
+                            .id(("crumb", i))
+                            .px_1()
+                            .rounded_sm()
+                            .when(last, |d| d.text_color(t.text))
+                            .when(!last, |d| d.text_color(t.muted))
+                            .hover(|s| s.bg(t.hover))
+                            .child(name)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.go(&src, path.clone(), cx)),
+                            ),
+                    )
+            }))
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let column = |key: SortKey, label: &'static str, cx: &mut Context<Self>| {
+            let arrow = match (self.sort.key == key, self.sort.down) {
+                (false, _) => "",
+                (true, false) => " ▲",
+                (true, true) => " ▼",
+            };
+            div()
+                .id(label)
+                .px_2()
+                .truncate()
+                .hover(|s| s.text_color(t.text))
+                .child(format!("{label}{arrow}"))
+                .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .h(px(ROW_H + 2.))
+            .items_center()
+            .text_xs()
+            .text_color(t.muted)
+            .border_b_1()
+            .border_color(t.line)
+            .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
+            .child(column(SortKey::Kind, "Kind", cx).w(px(KIND_W)))
+            .child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
+            .child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
+    }
+
+    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let new_folder = match &self.edit {
+            Some((Edit::NewFolder(f), _)) => Some(f.clone()),
+            _ => None,
+        };
+        let body = if self.entries.is_empty() {
+            let words = if self.loading {
+                "Reading the folder…"
+            } else {
+                "This folder is empty."
+            };
+            div()
+                .flex_1()
+                .p_4()
+                .text_color(t.muted)
+                .child(words)
+                .into_any_element()
+        } else {
+            uniform_list(
+                "files",
+                self.entries.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    range.map(|i| this.row(i, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(self.scroll.clone())
+            .flex_1()
+            .into_any_element()
+        };
+        div()
+            .id("list")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when_some(new_folder, |d, f| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .h(px(ROW_H + 4.))
+                        .px_2()
+                        .bg(t.selected)
+                        .child(icon(Icon::Folder, t.accent))
+                        .child(f),
+                )
+            })
+            .child(body)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev, _, cx| this.right_click(None, ev, cx)),
+            )
+    }
+
+    fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let e = &self.entries[i];
+        let chosen = self.selected.contains(&i);
+        let renaming = match &self.edit {
+            Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
+            _ => None,
+        };
+        let name: gpui::AnyElement = match renaming {
+            Some(f) => div().flex_1().child(f).into_any_element(),
+            None => div().truncate().child(e.name.clone()).into_any_element(),
+        };
+        div()
+            .id(i)
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(ROW_H))
+            .when(chosen && self.active, |d| d.bg(t.selected))
+            .when(chosen && !self.active, |d| d.bg(t.hover))
+            .when(!chosen && i % 2 == 1, |d| d.bg(t.stripe))
+            .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .child(icon(
+                        if e.dir { Icon::Folder } else { Icon::File },
+                        if e.dir { t.accent } else { t.muted },
+                    ))
+                    .child(name),
+            )
+            .child(cell(folder::kind(e), KIND_W, t))
+            .child(cell(folder::date(e.mtime), DATE_W, t))
+            .child(cell(
+                if e.dir {
+                    String::new()
+                } else {
+                    folder::human_size(e.size)
+                },
+                SIZE_W,
+                t,
+            ))
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.right_click(Some(i), ev, cx)
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let n = self.entries.len();
+        let mut words = match n {
+            1 => "1 item".to_string(),
+            n => format!("{n} items"),
+        };
+        let chosen = self.chosen();
+        if !chosen.is_empty() {
+            let bytes: u64 = chosen.iter().filter(|e| !e.dir).map(|e| e.size).sum();
+            words.push_str(&format!(", {} selected", chosen.len()));
+            if bytes > 0 {
+                words.push_str(&format!(" · {}", folder::human_size(bytes)));
+            }
+        }
+        div()
+            .px_3()
+            .h(px(22.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .text_xs()
+            .text_color(t.muted)
+            .border_t_1()
+            .border_color(t.line)
+            .bg(t.side)
+            .child(div().flex_1().child(words))
+            .child(self.label.clone())
+    }
+
+    fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = theme(cx);
+        let line = |color| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(t.line)
+                .text_color(color)
+        };
+        let dismiss = cx.listener(|this, _, _, cx| {
+            this.notice = None;
+            cx.notify();
+        });
+        Some(match self.notice.as_ref()? {
+            Notice::Working(w) => line(t.muted).child(format!("{w}…")).into_any_element(),
+            Notice::Error(e) => line(t.danger)
+                .child(div().flex_1().child(e.clone()))
+                .child(icon_button(
+                    "dismiss",
+                    Icon::Close,
+                    "Dismiss",
+                    true,
+                    t,
+                    dismiss,
+                ))
+                .into_any_element(),
+            Notice::Done(m) => line(t.ok)
+                .child(div().flex_1().child(m.clone()))
+                .child(icon_button(
+                    "dismiss",
+                    Icon::Close,
+                    "Dismiss",
+                    true,
+                    t,
+                    dismiss,
+                ))
+                .into_any_element(),
+            Notice::Delete(items) => {
+                let mac = self.src == "mac";
+                let words = match (items.as_slice(), mac) {
+                    ([e], true) => format!("Move {} to the {}?", e.name, trash_name()),
+                    (_, true) => format!("Move {} items to the {}?", items.len(), trash_name()),
+                    ([e], false) => format!(
+                        "Delete {} from {}? A backup is kept on {}.",
+                        e.name,
+                        self.label,
+                        platform::COMPUTER
+                    ),
+                    _ => format!(
+                        "Delete {} items from {}? Files are backed up on {}; folders are deleted only when empty.",
+                        items.len(),
+                        self.label,
+                        platform::COMPUTER
+                    ),
+                };
+                let items = items.clone();
+                line(t.text)
+                    .child(div().flex_1().child(words))
+                    .child(word_button(
+                        "delete-yes",
+                        Some(Icon::Trash),
+                        "Delete",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.delete_now(items.clone(), cx)),
+                    ))
+                    .child(word_button("delete-no", None, "Cancel", false, t, dismiss))
+                    .into_any_element()
+            }
+        })
+    }
+
+    fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, on_item) = self.menu?;
+        let t = theme(cx);
+        let one = self.selected.len() == 1;
+        let item = |id: &'static str,
+                    i: Icon,
+                    label: &'static str,
+                    keys: &'static str,
+                    enabled: bool,
+                    act: Box<dyn gpui::Action>,
+                    cx: &mut Context<Self>|
+         -> gpui::AnyElement {
+            menu_item(
+                id,
+                i,
+                label,
+                keys,
+                enabled,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.menu = None;
+                    this.focus(window);
+                    window.dispatch_action(act.boxed_clone(), cx);
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+        };
+        let mut m = menu_box(t);
+        if on_item {
+            m = m
+                .child(item(
+                    "m-open",
+                    Icon::File,
+                    "Open",
+                    keys("↩", "Enter"),
+                    one,
+                    Box::new(Open),
+                    cx,
+                ))
+                .child(item(
+                    "m-rename",
+                    Icon::Rename,
+                    "Rename…",
+                    "F2",
+                    one,
+                    Box::new(Rename),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-copy",
+                    Icon::Copy,
+                    "Copy",
+                    keys("⌘C", "Ctrl+C"),
+                    true,
+                    Box::new(Copy),
+                    cx,
+                ))
+                .child(item(
+                    "m-cut",
+                    Icon::Move,
+                    "Cut",
+                    keys("⌘X", "Ctrl+X"),
+                    true,
+                    Box::new(Cut),
+                    cx,
+                ))
+                .child(item(
+                    "m-to-other",
+                    Icon::Copy,
+                    "Copy to the other pane",
+                    "F6",
+                    true,
+                    Box::new(CopyToOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-move-other",
+                    Icon::Move,
+                    "Move to the other pane",
+                    keys("⇧F6", "Shift+F6"),
+                    true,
+                    Box::new(MoveToOther),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-delete",
+                    Icon::Trash,
+                    "Delete…",
+                    keys("⌘⌫", "Delete"),
+                    true,
+                    Box::new(Delete),
+                    cx,
+                ));
+        } else {
+            m = m
+                .child(item(
+                    "m-new",
+                    Icon::FolderPlus,
+                    "New folder…",
+                    keys("⇧⌘N", "Ctrl+Shift+N"),
+                    true,
+                    Box::new(NewFolder),
+                    cx,
+                ))
+                .child(item(
+                    "m-paste",
+                    Icon::Copy,
+                    "Paste",
+                    keys("⌘V", "Ctrl+V"),
+                    true,
+                    Box::new(Paste),
+                    cx,
+                ))
+                .child(item(
+                    "m-refresh",
+                    Icon::Refresh,
+                    "List again",
+                    "F5",
+                    true,
+                    Box::new(Refresh),
+                    cx,
+                ));
+        }
+        Some(
+            deferred(
+                anchored().position(at).snap_to_window().child(
+                    m.id("menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
+    }
+}
+
+fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
+    div()
+        .w(px(w))
+        .flex_none()
+        .px_2()
+        .truncate()
+        .text_color(t.muted)
+        .child(text)
+}
+
+/// Keys as each system writes them: the Mac's signs there, words elsewhere.
+const fn keys(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        other
+    }
+}
+
+fn trash_name() -> &'static str {
+    if cfg!(windows) {
+        "Recycle Bin"
+    } else {
+        "Trash"
+    }
+}
+
+impl Render for Pane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let files = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(self.header(cx))
+            .child(self.list(cx));
+        div()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::back))
+            .on_action(cx.listener(Self::forward))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::refresh))
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_prev))
+            .on_action(cx.listener(Self::extend_next))
+            .on_action(cx.listener(Self::extend_prev))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::rename))
+            .on_action(cx.listener(Self::new_folder))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::copy_to_other))
+            .on_action(cx.listener(Self::move_to_other))
+            .on_action(cx.listener(Self::toggle_preview))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui::NavigationDirection::Back),
+                cx.listener(|this, _, w, cx| this.back(&Back, w, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                cx.listener(|this, _, w, cx| this.forward(&Forward, w, cx)),
+            )
+            .size_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .text_color(t.text)
+            .when(self.active, |d| d.border_t_2().border_color(t.accent))
+            .when(!self.active, |d| d.border_t_2().border_color(t.side))
+            .child(self.toolbar(cx))
+            .children(self.notice_line(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(files)
+                    .when(self.preview_on, |d| {
+                        d.child(div().w(px(340.)).flex_none().child(self.preview.clone()))
+                    }),
+            )
+            .child(self.status(cx))
+            .children(self.context_menu(cx))
+    }
+}
+
+/// The words for a folder in other messages: its name, or the device's for its top.
+pub fn folder_name(label: &str, path: &str) -> SharedString {
+    if path == "/" {
+        label.to_string().into()
+    } else {
+        basename(path).to_string().into()
+    }
+}

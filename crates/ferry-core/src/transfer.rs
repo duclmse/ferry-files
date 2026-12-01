@@ -8,31 +8,31 @@ use super::*;
 /// Progress of a transfer, sent as the "transfer" event after each file.
 #[derive(Clone, Serialize)]
 pub struct Progress {
-    job: u32,
-    files_done: u32,
-    files_total: u32,
-    bytes_done: u64,
-    bytes_total: u64,
-    current: String,
+    pub job: u32,
+    pub files_done: u32,
+    pub files_total: u32,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub current: String,
 }
 
 #[derive(Serialize, Default)]
 pub struct TransferReport {
     pub copied: u32,
     /// Name and reason, for each item that wasn't copied (or moved).
-    skipped: Vec<(String, String)>,
+    pub skipped: Vec<(String, String)>,
     pub cancelled: bool,
     /// Backups of moved files, made when their originals were removed, and of replaced files.
-    backups: Vec<String>,
+    pub backups: Vec<String>,
     /// Resuming: files already at the target with the same size, left as they are.
     pub already: u32,
     /// Syncing as a mirror: items removed from the target (each file backed up first).
-    removed: u32,
+    pub removed: u32,
     /// Items moved whole in one step, on one of the computer's disks (not counted in `copied`).
-    moved: u32,
+    pub moved: u32,
     /// What the transfer made at the target's top level that wasn't there before (a file, or a
     /// folder with everything in it): what undoing the copy removes, or the move moves back.
-    made: Vec<String>,
+    pub made: Vec<String>,
 }
 
 /// One file or folder to make at the target, found by walking the sources.

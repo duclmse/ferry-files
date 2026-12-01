@@ -1,5 +1,5 @@
-//! The places listed in the sidebar: the user's usual folders, then the disks, as app paths
-//! (ferry-core's `platform`), so they're the Tauri app's places too.
+//! The computer's usual folders for the sidebar, as app paths (ferry-core's `platform`), so they're
+//! the Tauri app's places too. The disks come from `devices::connect::look`, with the phones.
 
 use ferry_core::platform;
 
@@ -7,11 +7,10 @@ pub struct Place {
     pub name: String,
     /// An app path ("/C:/Users/me" on Windows).
     pub path: String,
-    pub drive: bool,
 }
 
-pub fn list() -> Vec<Place> {
-    let usual = [
+pub fn usual() -> Vec<Place> {
+    [
         ("Home", dirs::home_dir()),
         ("Desktop", dirs::desktop_dir()),
         ("Documents", dirs::document_dir()),
@@ -19,30 +18,21 @@ pub fn list() -> Vec<Place> {
         ("Pictures", dirs::picture_dir()),
         ("Music", dirs::audio_dir()),
         ("Videos", dirs::video_dir()),
-    ];
-    let mut out: Vec<Place> = usual
-        .into_iter()
-        .filter_map(|(name, path)| {
-            let path = path.filter(|p| p.is_dir())?;
-            Some(Place {
-                name: name.into(),
-                path: platform::app_path(&path),
-                drive: false,
-            })
+    ]
+    .into_iter()
+    .filter_map(|(name, path)| {
+        let path = path.filter(|p| p.is_dir())?;
+        Some(Place {
+            name: name.into(),
+            path: platform::app_path(&path),
         })
-        .collect();
-    // Elsewhere than Windows, the disk the system is on isn't one of `drives`: the whole computer.
-    if !cfg!(windows) {
-        out.push(Place {
-            name: platform::COMPUTER.into(),
-            path: "/".into(),
-            drive: true,
-        });
-    }
-    out.extend(platform::drives().into_iter().map(|(name, path)| Place {
-        name,
-        path,
-        drive: true,
-    }));
-    out
+    })
+    .collect()
+}
+
+/// Where a new pane starts: the home folder.
+pub fn home() -> String {
+    dirs::home_dir()
+        .map(|p| platform::app_path(&p))
+        .unwrap_or_else(|| "/".into())
 }

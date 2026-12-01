@@ -3,6 +3,7 @@
 //! src-tauri).
 
 pub mod adb;
+pub mod connect;
 pub mod iphone;
 /// MTP over libmtp on macOS and Linux; on Windows over Windows' own Portable Devices API, since
 /// libmtp would need the phone's USB driver replaced there.

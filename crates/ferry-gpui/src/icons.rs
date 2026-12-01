@@ -1,92 +1,74 @@
-//! The icons, as 16×16 line drawings in the style of the web view's (`src/app/icons.rs`), served
-//! to GPUI's SVG renderer by name. GPUI draws an SVG as a mask in the element's text colour.
+//! The icons: the web view's 16×16 line drawings (`src/app/icons.rs`), so both UIs look alike,
+//! served to GPUI's SVG renderer by name. GPUI draws an SVG as a mask in the element's text
+//! colour.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
-#[derive(Clone, Copy)]
-pub enum Icon {
-    Back,
-    Forward,
-    Up,
-    Refresh,
-    Folder,
-    File,
-    Drive,
-}
+macro_rules! icons {
+    ($($name:ident => $file:literal, $paths:literal;)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Icon { $($name,)* }
 
-impl Icon {
-    pub fn path(self) -> &'static str {
-        match self {
-            Icon::Back => "icons/back.svg",
-            Icon::Forward => "icons/forward.svg",
-            Icon::Up => "icons/up.svg",
-            Icon::Refresh => "icons/refresh.svg",
-            Icon::Folder => "icons/folder.svg",
-            Icon::File => "icons/file.svg",
-            Icon::Drive => "icons/drive.svg",
+        impl Icon {
+            const ALL: &'static [Icon] = &[$(Icon::$name,)*];
+
+            pub fn path(self) -> &'static str {
+                match self { $(Icon::$name => concat!("icons/", $file, ".svg"),)* }
+            }
+
+            fn svg(self) -> &'static str {
+                match self {
+                    $(Icon::$name => concat!(
+                        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">"##,
+                        $paths,
+                        "</svg>"
+                    ),)*
+                }
+            }
         }
-    }
-}
-
-macro_rules! drawing {
-    ($($body:literal)*) => {
-        concat!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">"##,
-            $($body,)*
-            "</svg>"
-        )
     };
 }
 
-const BACK: &str = drawing!(r#"<path d="M10 3 5 8l5 5"/>"#);
-const FORWARD: &str = drawing!(r#"<path d="m6 3 5 5-5 5"/>"#);
-const UP: &str = drawing!(r#"<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>"#);
-const REFRESH: &str = drawing!(
-    r#"<path d="M13 8a5 5 0 1 1-1.5-3.5"/>"#
-    r#"<path d="M13 2.5v3h-3"/>"#
-);
-const FOLDER: &str = drawing!(r#"<path d="M1.5 4.5v8h13v-7H8L6.5 3.5h-5z"/>"#);
-const FILE: &str = drawing!(
-    r#"<path d="M3.5 1.5h6l3 3v10h-9z"/>"#
-    r#"<path d="M9.5 1.5v3h3"/>"#
-);
-const DRIVE: &str = drawing!(
-    r#"<rect x="1.5" y="5" width="13" height="6" rx="1.5"/>"#
-    r#"<path d="M11 8h.5"/>"#
-);
+icons! {
+    Back => "back", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#;
+    Forward => "forward", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
+    Up => "up", r#"<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>"#;
+    Refresh => "refresh", r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v3h-3"/>"#;
+    Folder => "folder", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>"#;
+    FolderPlus => "folder-plus", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 7v4.5M5.75 9.25h4.5"/>"#;
+    File => "file", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>"#;
+    FileText => "file-text", r#"<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3"/>"#;
+    Drive => "drive", r#"<rect x="1.5" y="5" width="13" height="6" rx="1.5"/><path d="M11 8h.5"/>"#;
+    Phone => "phone", r#"<rect x="4" y="1.5" width="8" height="13" rx="1.5"/><path d="M7 12.5h2"/>"#;
+    Trash => "trash", r#"<path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9"/>"#;
+    Rename => "rename", r#"<path d="M1.5 5.5h8v5h-8zM12.5 3v10M11 3h3M11 13h3"/>"#;
+    Copy => "copy", r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>"#;
+    Move => "move", r#"<path d="M2.5 8h10M9 4.5 12.5 8 9 11.5"/>"#;
+    Eye => "eye", r#"<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>"#;
+    Split => "split", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/>"#;
+    Close => "close", r#"<path d="M4 4l8 8M12 4l-8 8"/>"#;
+    Eject => "eject", r#"<path d="M3.5 9.5 8 4.5l4.5 5z"/><path d="M3.5 12.5h9"/>"#;
+    Plug => "plug", r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>"#;
+    Stop => "stop", r#"<rect x="4" y="4" width="8" height="8" rx="1"/>"#;
+}
 
 pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let body = match path {
-            "icons/back.svg" => BACK,
-            "icons/forward.svg" => FORWARD,
-            "icons/up.svg" => UP,
-            "icons/refresh.svg" => REFRESH,
-            "icons/folder.svg" => FOLDER,
-            "icons/file.svg" => FILE,
-            "icons/drive.svg" => DRIVE,
-            _ => return Ok(None),
-        };
-        Ok(Some(Cow::Borrowed(body.as_bytes())))
+        Ok(Icon::ALL
+            .iter()
+            .find(|i| i.path() == path)
+            .map(|i| Cow::Borrowed(i.svg().as_bytes())))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Ok([
-            Icon::Back,
-            Icon::Forward,
-            Icon::Up,
-            Icon::Refresh,
-            Icon::Folder,
-            Icon::File,
-            Icon::Drive,
-        ]
-        .into_iter()
-        .map(Icon::path)
-        .filter(|p| p.starts_with(path))
-        .map(SharedString::from)
-        .collect())
+        Ok(Icon::ALL
+            .iter()
+            .map(|i| i.path())
+            .filter(|p| p.starts_with(path))
+            .map(SharedString::from)
+            .collect())
     }
 }

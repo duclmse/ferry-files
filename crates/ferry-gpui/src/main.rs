@@ -1,32 +1,56 @@
-//! Ferry's file browser drawn with GPUI in place of the web view: an experiment to see what
-//! moving the UI would take and give. The backend is the Tauri app's (`crates/ferry-core`); so far
-//! this UI browses the computer's files with it. Phones, servers, previews and everything else
-//! are still only the web view's (`src/`, `src-tauri/`). See `docs/gpui.md`.
+//! Ferry Files drawn with GPUI in place of the web view. The backend is the Tauri app's
+//! (`crates/ferry-core`). So far: the computer's places and disks, phones found on USB and
+//! connected, one or two panes of folders with their file commands, copying and moving between
+//! them, and a preview. The rest is still only the web view's (`src/`, `src-tauri/`); see
+//! `docs/gpui.md`.
 
-mod browser;
+mod app;
 mod folder;
 mod icons;
+mod pane;
 mod places;
+mod preview;
+mod text_field;
 mod theme;
+mod widgets;
 
 use gpui::{
     actions, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
     TitlebarOptions, WindowBounds, WindowOptions,
 };
+use std::sync::Arc;
 
 actions!(ferry, [Quit]);
 
 fn main() {
+    // `ferry-gpui [folder]`: opens that folder of the computer, else the home folder.
+    let start = std::env::args_os()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .and_then(|p| p.canonicalize().ok())
+        .filter(|p| p.is_dir())
+        .map(|p| ferry_core::platform::app_path(&p))
+        .unwrap_or_else(places::home);
+    let state = Arc::new(ferry_core::state::AppState::default());
+    let for_quit = state.clone();
     Application::new()
         .with_assets(icons::Icons)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
-            browser::bind_keys(cx);
+            pane::bind_keys(cx);
+            text_field::bind_keys(cx);
             cx.set_menus(vec![Menu {
                 name: "Ferry Files".into(),
                 items: vec![MenuItem::action("Quit Ferry Files", Quit)],
             }]);
+            // Phones' sessions are closed when the app quits, as the Tauri app does
+            // (`AppState::close_all`): an MTP phone stays busy otherwise.
+            cx.on_app_quit(move |_| {
+                let st = for_quit.clone();
+                async move { st.close_all() }
+            })
+            .detach();
             // The app ends with its window, as the web view's does on Windows and Linux.
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
@@ -41,14 +65,16 @@ fn main() {
                 }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1100.), px(720.)),
+                    size(px(1280.), px(800.)),
                     cx,
                 ))),
                 ..Default::default()
             };
-            let state = std::sync::Arc::new(ferry_core::state::AppState::default());
+            let st = state.clone();
+            let start = start.clone();
             let opened = cx.open_window(options, move |window, cx| {
-                cx.new(|cx| browser::Browser::new(&state, window, cx))
+                cx.set_global(theme::Theme::for_appearance(window.appearance()));
+                cx.new(|cx| app::Ferry::new(st, start, window, cx))
             });
             if let Err(e) = opened {
                 eprintln!("Can't open the window: {e}");
