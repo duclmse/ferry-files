@@ -821,11 +821,81 @@ pub(super) fn PaneView(pane: Pane) -> impl IntoView {
     let p = pane;
     let active = move || ctx.active.get() == p.id;
     let coding = Memo::new(move |_| p.view.get() == ViewMode::Code);
+    // A file shown another way ("Open as…") goes back to how its type shows once something else
+    // is picked, so coming back to it reads or edits it as usual.
+    Effect::new(move |_| {
+        let Some(sel) = p.selected.get() else {
+            return;
+        };
+        if p.peek_as
+            .with_untracked(|f| f.as_ref().is_some_and(|(path, _)| *path != sel))
+        {
+            p.peek_as.set(None);
+        }
+    });
+    // A tab from the other pane can be dropped anywhere on this one, not only on its strip: it
+    // goes at the end. (The strip takes the drops on it first, at the place under the pointer.)
+    let from_other = move || {
+        ctx.tab_drag
+            .get_value()
+            .is_some_and(|(from, _)| from != p.id)
+    };
+    let tab_over = move |ev: web_sys::DragEvent| {
+        if !from_other() {
+            return;
+        }
+        ev.prevent_default();
+        if let Some(dt) = ev.data_transfer() {
+            dt.set_drop_effect("move");
+        }
+        let at = (p.id, p.tabs.with_untracked(Vec::len));
+        if ctx.tab_drop.get_untracked() != Some(at) {
+            ctx.tab_drop.set(Some(at));
+        }
+    };
+    let tab_drop = move |ev: web_sys::DragEvent| {
+        if !from_other() {
+            return;
+        }
+        let Some((from, i)) = ctx.tab_drag.write_value().take() else {
+            return;
+        };
+        ev.prevent_default();
+        ctx.tab_drop.set(None);
+        if let Some(&from) = ctx.panes.get(from) {
+            ctx.move_tab(from, i, p, p.tabs.with_untracked(Vec::len));
+        }
+    };
+    // Leaving the pane (not just going from one thing in it to another) takes the mark off.
+    let tab_leave = move |ev: web_sys::DragEvent| {
+        let Some(me) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+        else {
+            return;
+        };
+        let to = ev
+            .related_target()
+            .and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+        if !me.contains(to.as_ref())
+            && ctx
+                .tab_drop
+                .get_untracked()
+                .is_some_and(|(id, _)| id == p.id)
+        {
+            ctx.tab_drop.set(None);
+        }
+    };
+    let tab_target = move || ctx.tab_drop.get().is_some_and(|(id, _)| id == p.id) && from_other();
     view! {
         <section
             class="pane"
             class:active=active
+            class:tab-target=tab_target
             data-pane=p.id.to_string()
+            on:dragover=tab_over
+            on:drop=tab_drop
+            on:dragleave=tab_leave
             on:mousedown=move |_| ctx.active.set(p.id)
             // The left pane keeps the width it was dragged to; the right one takes the rest.
             style=move || match ctx.pane_w.get() {

@@ -51,6 +51,9 @@ pub struct Meta {
 pub struct ChapterRef {
     pub path: String,
     pub label: String,
+    /// How deep the contents list it, 1 for the outer list. A chapter the contents don't list
+    /// goes with the one before it.
+    pub depth: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

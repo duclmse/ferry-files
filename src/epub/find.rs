@@ -6,8 +6,102 @@ impl Ep {
     pub(super) async fn search(self) -> Result<(), String> {
         let q = self.query.get_untracked();
         let f = call::<Found>("epub_find", json!({ "id": self.id(), "query": q })).await?;
+        self.typed.set_value(false);
+        self.hit.set(None);
+        self.listed.set(crate::app::FIND_PAGE);
         self.found.set(Some(f));
         Ok(())
+    }
+
+    /// Goes to match `k` of the chapter at `path` (opened, when it isn't the one shown): marked
+    /// as the current match and scrolled to.
+    pub(super) fn pick(self, path: String, k: usize) {
+        self.hit.set(Some((path.clone(), k)));
+        let here = self
+            .view
+            .with_untracked(|v| matches!(v, View::Chapter(p) if *p == path));
+        if here {
+            self.show_hit();
+        } else {
+            self.pending_hit.set_value(Some(k));
+            self.go(View::Chapter(path));
+        }
+    }
+
+    /// Goes to the match `by` on from the current one, over all the chapters, round.
+    pub(super) fn step(self, by: isize) {
+        let to = self.found.with_untracked(|f| {
+            let f = f.as_ref()?;
+            self.hit
+                .with_untracked(|c| crate::app::step_hit(f, c.as_ref(), by))
+        });
+        let Some((p, k)) = to else { return };
+        // Listed as far as the match, when it's one with its text listed.
+        let at = self
+            .found
+            .with_untracked(|f| crate::app::listed_at(f.as_ref()?, &p, k));
+        if let Some(at) = at.filter(|&at| at >= self.listed.get_untracked()) {
+            let page = crate::app::FIND_PAGE;
+            self.listed.set((at / page + 1) * page);
+        }
+        self.pick(p, k);
+    }
+
+    /// Marks the matches in the visual page while the Search tab shows (and takes the marks
+    /// out when it doesn't), the current one picked out.
+    pub(super) fn mark_page(self) {
+        let Some(f) = self.frame.get_untracked() else {
+            return;
+        };
+        self.unwatched(|| {
+            let searching = self.outline.get_untracked() && self.finding.get_untracked();
+            if !searching || self.found.with_untracked(Option::is_none) {
+                crate::app::unmark(&f);
+                return;
+            }
+            crate::app::mark(&f, &self.query.get_untracked());
+            let View::Chapter(open) = self.view.get_untracked() else {
+                return;
+            };
+            if let Some(k) = self
+                .hit
+                .with_untracked(|h| h.as_ref().filter(|(p, _)| *p == open).map(|h| h.1))
+            {
+                crate::app::focus_mark(&f, k);
+            }
+        });
+    }
+
+    /// Shows the current match in the open chapter: marked and scrolled to in Visual; selected
+    /// and scrolled to in Source (as the source's text finds it, which is near the search's:
+    /// see `source_hits`).
+    pub(super) fn show_hit(self) {
+        let Some((_, k)) = self.hit.get_untracked() else {
+            return;
+        };
+        match self.mode.get_untracked() {
+            Mode::Visual => self.mark_page(),
+            Mode::Source => {
+                let Some(el) = self.source_box.get_untracked() else {
+                    return;
+                };
+                let text = el.value();
+                let hits = crate::app::source_hits(&text, &self.query.get_untracked());
+                let Some(&(a, b)) = hits.get(k.min(hits.len().saturating_sub(1))) else {
+                    return;
+                };
+                let units = |i: usize| text[..i].encode_utf16().count() as u32;
+                let _ = el.set_selection_range(units(a), units(b));
+                // The match's line a third of the way down, when it's out of view.
+                let lines = text.matches('\n').count() + 1;
+                let line = text[..a].matches('\n').count();
+                let top = (el.scroll_height() as f64 * line as f64 / lines as f64) as i32;
+                let h = el.client_height();
+                if top < el.scroll_top() || top > el.scroll_top() + h * 4 / 5 {
+                    el.set_scroll_top(top - h / 3);
+                }
+            }
+        }
     }
 
     pub(super) fn find(self) {
@@ -145,8 +239,11 @@ impl Ep {
 }
 
 /// Find and replace across the book, in the Search tab beside the page: the find box with its
-/// options, Replace with under it (the chevron), and the chapters it's found in below. It
-/// searches as you type, once typing stops. Esc goes back to the chapters.
+/// options, Replace with under it (the chevron), and below it the matches as a tree: the
+/// chapters, each with its matches (`hit_tree`). A click on a match opens its chapter there,
+/// with the matches marked in the page and that one picked out; Enter and Shift+Enter (or the
+/// arrows) go to the next and previous match. It searches as you type, once typing stops. Esc
+/// goes back to the contents.
 #[component]
 pub(super) fn FindView() -> impl IntoView {
     let ep = expect_context::<Ep>();
@@ -196,7 +293,24 @@ pub(super) fn FindView() -> impl IntoView {
             </button>
         }
     };
+    // The marks in the page follow the matches, and go with the tab.
+    Effect::new(move |_| {
+        ep.found.track();
+        ep.mark_page();
+    });
+    on_cleanup(move || {
+        ep.hit.set(None);
+        ep.mark_page();
+    });
+    let has_hits = move || ep.found.with(|f| f.as_ref().is_some_and(|f| f.total > 0));
     let count = move || {
+        let which = ep
+            .hit
+            .get()
+            .and_then(|(p, k)| ep.found.with(|f| crate::app::which_hit(f.as_ref()?, &p, k)));
+        if let Some(w) = which {
+            return w;
+        }
         ep.found.with(|f| match f {
             None => String::new(),
             Some(f) if f.total == 0 => "No matches".into(),
@@ -240,6 +354,7 @@ pub(super) fn FindView() -> impl IntoView {
                         prop:value=move || q.with(|x| x.find.clone())
                         on:input=move |e| {
                             q.update(|x| x.find = event_target_value(&e));
+                            ep.typed.set_value(true);
                             confirm.set(false);
                             ep.find_soon();
                         }
@@ -247,7 +362,12 @@ pub(super) fn FindView() -> impl IntoView {
                             if e.key() == "Enter" {
                                 e.prevent_default();
                                 confirm.set(false);
-                                ep.find();
+                                if ep.typed.get_value() || ep.found.with_untracked(Option::is_none)
+                                {
+                                    ep.find();
+                                } else {
+                                    ep.step(if e.shift_key() { -1 } else { 1 });
+                                }
                             }
                         }
                     />
@@ -266,6 +386,29 @@ pub(super) fn FindView() -> impl IntoView {
                         "word",
                     )}
                     {opt("Use regular expression", |x| x.regex, |x| x.regex = !x.regex, ".*", "")}
+                    // One above the other, in the room of one button (views.css).
+                    <span class="find-steps">
+                        <button
+                            class="filter-opt"
+                            title="Previous match (⇧↵)"
+                            aria-label="Previous match"
+                            disabled=move || !has_hits()
+                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                            on:click=move |_| ep.step(-1)
+                        >
+                            {ico(Icon::PrevMatch)}
+                        </button>
+                        <button
+                            class="filter-opt"
+                            title="Next match (↵)"
+                            aria-label="Next match"
+                            disabled=move || !has_hits()
+                            on:mousedown=|e: web_sys::MouseEvent| e.prevent_default()
+                            on:click=move |_| ep.step(1)
+                        >
+                            {ico(Icon::NextMatch)}
+                        </button>
+                    </span>
                 </div>
                 {move || {
                     replacing
@@ -409,39 +552,7 @@ pub(super) fn FindView() -> impl IntoView {
                             });
                         view! {
                             {skipped.map(|s| view! { <p class="hint error">{s}</p> })}
-                            <ul class="read-results">
-                                {f
-                                    .hits
-                                    .into_iter()
-                                    .map(|h| {
-                                        let path = h.path.clone();
-                                        view! {
-                                            <li>
-                                                <button
-                                                    type="button"
-                                                    on:click=move |_| ep.go(View::Chapter(path.clone()))
-                                                >
-                                                    <b>{h.label}</b>
-                                                    " "
-                                                    <span class="kind">{h.count}</span>
-                                                    {h
-                                                        .snippets
-                                                        .into_iter()
-                                                        .take(3)
-                                                        .map(|s| {
-                                                            view! {
-                                                                <span class="snip">
-                                                                    "…"{s.before}<mark>{s.text}</mark>{s.after}"…"
-                                                                </span>
-                                                            }
-                                                        })
-                                                        .collect_view()}
-                                                </button>
-                                            </li>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </ul>
+                            {crate::app::hit_tree(f, ep.listed, ep.hit, move |p, k| ep.pick(p, k))}
                         }
                     })
             }}

@@ -499,7 +499,8 @@
   border-top: 1px solid var(--line);
 }
 
-/* A chapter in the outline: its name, and a pencil to rename it, shown on hover. */
+/* A chapter in the outline: its name, and a pencil to rename it, shown on hover. Its menu
+   (contents.rs) moves it. */
 .epub-outline .epub-ch {
   display: flex;
   align-items: center;
@@ -520,24 +521,43 @@
   place-items: center;
   width: 22px;
   height: 22px;
-  margin-right: 4px;
+  margin-right: 1px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: none;
   color: var(--muted);
   cursor: pointer;
-  visibility: hidden;
-}
-
-.epub-outline .epub-ch:hover .ch-rename,
-.epub-outline .ch-rename:focus-visible {
-  visibility: visible;
 }
 
 .epub-outline .ch-rename:hover {
   background: var(--hover);
   color: var(--ink);
+}
+
+.epub-outline .ch-rename:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The pencil takes room only while its row is pointed at or in use, so the names keep the
+   width otherwise. */
+.epub-outline .epub-ch:not(:hover):not(:focus-within) .ch-rename,
+.epub-outline .toc-entry:not(:hover):not(:focus-within) .ch-rename {
+  display: none;
+}
+
+/* A chapter's or an entry's menu: an icon before each label. */
+.toc-menu button {
+  gap: 8px;
+}
+
+.toc-menu button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .epub-outline .ch-name {
@@ -660,7 +680,8 @@
   }
 }
 
-/* The Contents tab beside the editor: adding the cursor's place, then the entries as a tree. */
+/* The Contents tab beside the editor: adding the cursor's place, then the chapters, each with
+   its entries in the contents. */
 .epub-outline .toc-view {
   display: flex;
   flex-direction: column;
@@ -745,7 +766,12 @@
   padding: 0;
 }
 
-/* An entry, indented by its depth; its ✕ shows on hover. */
+/* A chapter in the Contents tab, indented by its level in the contents. */
+.epub-outline .toc-ch {
+  padding-left: calc(var(--depth, 0) * 14px);
+}
+
+/* An entry, indented by its depth; its pencil shows on hover. */
 .epub-outline .toc-entry {
   display: flex;
   align-items: center;
@@ -764,34 +790,14 @@
   white-space: nowrap;
 }
 
-.epub-outline .toc-entry:hover .ch-rename,
-.epub-outline .toc-entry .ch-rename:focus-visible {
-  visibility: visible;
-}
-
-/* A row's buttons (rename, move, level, take out) take room only while it's pointed at or
-   in use, so the names keep the width otherwise. */
-.epub-outline .epub-ch:not(:hover):not(:focus-within) .ch-rename,
-.epub-outline .toc-entry:not(:hover):not(:focus-within) .ch-rename {
-  display: none;
-}
-
-.epub-outline .epub-ch .ch-rename,
-.epub-outline .toc-entry .ch-rename {
-  margin-right: 1px;
-}
-
-.epub-outline .ch-rename:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
 .epub-outline .toc-entry .ch-name {
   flex: 1;
   min-width: 0;
 }
 
-.epub-outline .epub-ch:focus-within .ch-rename,
-.epub-outline .toc-entry:focus-within .ch-rename {
-  visibility: visible;
+/* The editor's notices under the part shown, at the bottom: a line above them, none below. */
+.epub-edit > .notice:last-child,
+.preview .view > .notice.at-foot {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
 }

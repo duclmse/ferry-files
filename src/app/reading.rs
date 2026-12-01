@@ -26,7 +26,7 @@ fn palette([bg, fg, link, quiet]: [&str; 4]) -> String {
 /// book's own colours give way
 /// to the page's, so dark text never lands on a dark page (or light on light). The style comes
 /// before the book's, so its rules carry an id (`:not(#ferry-none)`) to outrank even the
-/// book's `!important` ones.
+/// book's `!important` ones. Its scroll bars are thin like the app's (`styles/base.css`).
 pub(super) fn page_style(theme: &str, size: u32, zoom: u32, pad: &str, line: &str) -> String {
     let colours = match theme {
         "dark" => format!(":root{{{};color-scheme:dark}}", palette(DARK)),
@@ -43,6 +43,10 @@ pub(super) fn page_style(theme: &str, size: u32, zoom: u32, pad: &str, line: &st
          html:not(#ferry-none) body :is(p,div):has(> :is(img,svg):only-child){{text-indent:0 !important}}\
          html:not(#ferry-none) body mark.ferry-hit{{background:#ffd54a !important;color:#1d1d1f !important;border-radius:2px}}\
          html:not(#ferry-none) body mark.ferry-hit.on{{background:#ff9632 !important;box-shadow:0 0 0 2px #ff9632}}\
+         ::-webkit-scrollbar{{width:8px;height:8px}}\
+         ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{{background:transparent}}\
+         ::-webkit-scrollbar-thumb{{background:color-mix(in srgb,var(--ferry-quiet) 45%,transparent);background-clip:padding-box;border:2px solid transparent;border-radius:4px}}\
+         ::-webkit-scrollbar-thumb:hover{{background-color:color-mix(in srgb,var(--ferry-quiet) 75%,transparent)}}\
          html:not(#ferry-none) .ferry-next{{margin:4em 0 1em;padding-top:1em;border-top:1px solid var(--ferry-quiet);text-align:center;font-size:.85rem;color:var(--ferry-quiet) !important}}\
          </style>",
         z = zoom as f64 / 100.0
@@ -203,10 +207,9 @@ pub(super) fn follow(
     let page = doc.clone();
     let click = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |e: web_sys::MouseEvent| {
         let Some(t) = e.target() else { return };
-        let el = t.dyn_ref::<web_sys::Element>().cloned().or_else(|| {
-            t.dyn_ref::<web_sys::Node>()
-                .and_then(|n| n.parent_element())
-        });
+        // A node of the page (see `element`): an element, or text inside one.
+        let node = t.unchecked_ref::<web_sys::Node>();
+        let el = element(node).or_else(|| node.parent_element());
         let Some(a) = el.and_then(|el| el.closest("a[href]").ok().flatten()) else {
             return;
         };
@@ -225,6 +228,13 @@ pub(super) fn follow(
     click.forget();
 }
 
+/// `node` as an element, when it is one. The page in a chapter's frame has its own `Element`,
+/// which `dyn_into` (an `instanceof` test against the app's) never matches, so this goes by
+/// the node's type instead. For anything from a frame's page, use this, not `dyn_into`.
+pub(crate) fn element(node: &web_sys::Node) -> Option<web_sys::Element> {
+    (node.node_type() == web_sys::Node::ELEMENT_NODE).then(|| node.clone().unchecked_into())
+}
+
 /// Scrolls the page in `frame` to the element with id `id` (a link's #fragment).
 pub(super) fn scroll_to(frame: &web_sys::HtmlIFrameElement, id: &str) {
     if let Some(el) = frame.content_document().and_then(|d| {
@@ -240,7 +250,7 @@ pub(super) fn scroll_to(frame: &web_sys::HtmlIFrameElement, id: &str) {
 
 /// Makes the `k`th match in the page in `frame` the current one (all its marks, when it crosses
 /// formatting), and scrolls it to the middle.
-pub(super) fn focus_mark(frame: &web_sys::HtmlIFrameElement, k: usize) {
+pub(crate) fn focus_mark(frame: &web_sys::HtmlIFrameElement, k: usize) {
     let Some(doc) = frame.content_document() else {
         return;
     };
@@ -249,10 +259,7 @@ pub(super) fn focus_mark(frame: &web_sys::HtmlIFrameElement, k: usize) {
     };
     let mut first = true;
     for i in 0..marks.length() {
-        if let Some(m) = marks
-            .item(i)
-            .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
-        {
+        if let Some(m) = marks.item(i).as_ref().and_then(element) {
             let on = m
                 .get_attribute("data-hit")
                 .and_then(|h| h.parse::<usize>().ok())
@@ -382,8 +389,7 @@ fn runs(node: &web_sys::Node, out: &mut Vec<Vec<web_sys::Node>>) {
             web_sys::Node::ELEMENT_NODE => {
                 let name = k.node_name().to_ascii_lowercase();
                 let skip = matches!(name.as_str(), "script" | "style")
-                    || k.dyn_ref::<web_sys::Element>()
-                        .is_some_and(|e| e.class_list().contains("ferry-next"));
+                    || element(&k).is_some_and(|e| e.class_list().contains("ferry-next"));
                 if INLINE.contains(&name.as_str()) && !skip {
                     runs(&k, out);
                 } else {
@@ -403,7 +409,7 @@ fn runs(node: &web_sys::Node, out: &mut Vec<Vec<web_sys::Node>>) {
 /// the search does, so the page's matches are the search's in the same order: a match that
 /// crosses formatting is marked in each of its parts. Each mark says which match it's part of
 /// (`data-hit`). How many matches it marked.
-pub(super) fn mark(frame: &web_sys::HtmlIFrameElement, q: &Query) -> usize {
+pub(crate) fn mark(frame: &web_sys::HtmlIFrameElement, q: &Query) -> usize {
     unmark(frame);
     let Some(doc) = frame.content_document() else {
         return 0;
@@ -467,22 +473,66 @@ pub(super) fn mark(frame: &web_sys::HtmlIFrameElement, q: &Query) -> usize {
     hit
 }
 
-/// Takes the marks out of the page in `frame`, leaving its text as it was.
-pub(super) fn unmark(frame: &web_sys::HtmlIFrameElement) {
-    let Some(doc) = frame.content_document() else {
-        return;
-    };
-    let Ok(marks) = doc.query_selector_all("mark.ferry-hit") else {
+/// Takes the marks out of the page in `frame`, leaving its text (and any formatting put inside
+/// a mark since) as it was.
+pub(crate) fn unmark(frame: &web_sys::HtmlIFrameElement) {
+    if let Some(body) = frame.content_document().and_then(|d| d.body()) {
+        unwrap_marks(&body);
+    }
+}
+
+/// Takes the search's marks out from under `root`, their contents left in their place.
+pub(crate) fn unwrap_marks(root: &web_sys::Element) {
+    let Ok(marks) = root.query_selector_all("mark.ferry-hit") else {
         return;
     };
     for i in 0..marks.length() {
         let Some(m) = marks.item(i) else { continue };
-        if let (Some(parent), Some(text)) = (m.parent_node(), m.text_content()) {
-            let t = doc.create_text_node(&text);
-            let _ = parent.replace_child(&t, &m);
-            parent.normalize();
+        let Some(parent) = m.parent_node() else {
+            continue;
+        };
+        while let Some(c) = m.first_child() {
+            let _ = parent.insert_before(&c, Some(&m));
         }
+        let _ = parent.remove_child(&m);
+        parent.normalize();
     }
+}
+
+/// What `q` finds in a chapter's XHTML `source`, as byte ranges, leaving out what's inside tags
+/// (names, attributes) and comments. Near the search's matches, which read the text: a match
+/// that crosses formatting, or text written as an entity, isn't found here.
+pub(crate) fn source_hits(source: &str, q: &Query) -> Vec<(usize, usize)> {
+    if q.find.trim().is_empty() {
+        return vec![];
+    }
+    let found = if q.regex {
+        find_regex(source, q)
+    } else {
+        find_all(source, &q.find, q.match_case, q.whole_word)
+    };
+    // The text between tags in the body, as byte ranges.
+    let mut text = vec![];
+    let mut at = source.find("<body").unwrap_or(0);
+    while at < source.len() {
+        let open = source[at..].find('<').map_or(source.len(), |k| at + k);
+        if open > at {
+            text.push((at, open));
+        }
+        if open == source.len() {
+            break;
+        }
+        let close = if source[open..].starts_with("<!--") {
+            source[open..].find("-->").map(|k| open + k + 3)
+        } else {
+            source[open..].find('>').map(|k| open + k + 1)
+        };
+        at = close.unwrap_or(source.len());
+    }
+    found
+        .into_iter()
+        .filter(|&(a, b)| text.iter().any(|&(s, e)| s <= a && b <= e))
+        .collect()
 }
 
 /// What the Search tab calls what it searches: the find box's label, and the parts the matches
@@ -515,7 +565,7 @@ pub(super) const PDF_WORDS: FindWords = FindWords {
 /// the next ones (going to a match lists as far as it).
 /// `words` names what's searched and its parts: a book's chapters, a PDF's pages.
 /// How many matches the Search tab lists at first, and how many more Show more adds.
-const FIND_PAGE: usize = 100;
+pub(crate) const FIND_PAGE: usize = 100;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn find_bar(
@@ -575,36 +625,11 @@ pub(super) fn find_bar(
     let step = move |by: isize| {
         let to = found.with_untracked(|f| {
             let f = f.as_ref()?.as_ref().ok()?;
-            let order = || {
-                f.hits
-                    .iter()
-                    .flat_map(|h| (0..h.count).map(move |k| (&h.path, k)))
-            };
-            let n = f.total.max(1) as isize;
-            let at = current.with_untracked(|c| {
-                c.as_ref()
-                    .and_then(|(p, k)| order().position(|(q, j)| q == p && j == *k))
-            });
-            let i = match at {
-                Some(i) => (i as isize + by).rem_euclid(n),
-                None if by < 0 => n - 1,
-                None => 0,
-            };
-            order().nth(i as usize).map(|(p, k)| (p.clone(), k))
+            current.with_untracked(|c| step_hit(f, c.as_ref(), by))
         });
         if let Some((p, k)) = to {
             // List as far as the match, when it's one with its text listed.
-            let at = found.with_untracked(|f| {
-                let f = f.as_ref()?.as_ref().ok()?;
-                let mut before = 0;
-                for h in &f.hits {
-                    if h.path == p {
-                        return (k < h.snippets.len()).then_some(before + k);
-                    }
-                    before += h.snippets.len();
-                }
-                None
-            });
+            let at = found.with_untracked(|f| listed_at(f.as_ref()?.as_ref().ok()?, &p, k));
             if let Some(at) = at.filter(|&at| at >= listed.get_untracked()) {
                 listed.set((at / FIND_PAGE + 1) * FIND_PAGE);
             }
@@ -621,17 +646,7 @@ pub(super) fn find_bar(
     };
     let which = move || {
         let (p, k) = current.get()?;
-        found.with(|f| {
-            let f = f.as_ref()?.as_ref().ok()?;
-            let mut before = 0;
-            for h in &f.hits {
-                if h.path == p {
-                    return Some(format!("{} / {}", before + k + 1, f.total));
-                }
-                before += h.count;
-            }
-            None
-        })
+        found.with(|f| which_hit(f.as_ref()?.as_ref().ok()?, &p, k))
     };
     let has_hits = move || found.with(|f| matches!(f, Some(Ok(f)) if f.total > 0));
     let count = move || {
@@ -760,135 +775,228 @@ pub(super) fn find_bar(
                     .get()
                     .map(|f| match f {
                         Err(e) => view! { <p class="hint">{e}</p> }.into_any(),
-                        Ok(f) => {
-                            let limit = listed.get();
-                            let all: usize = f.hits.iter().map(|h| h.snippets.len()).sum();
-                            let left = all.saturating_sub(limit);
-                            let mut room = limit;
-                            let hits: Vec<_> = f
-                                .hits
-                                .into_iter()
-                                .map_while(|mut h| {
-                                    if room == 0 {
-                                        return None;
-                                    }
-                                    let whole = h.snippets.len() <= room;
-                                    h.snippets.truncate(room);
-                                    room -= h.snippets.len();
-                                    Some((h, whole))
-                                })
-                                .collect();
-                            // The parts with a match still listed, each with as many as there's room for.
-                            view! {
-                                <ul class="hit-tree" role="tree">
-                                    {hits
-                                        .into_iter()
-                                        .map(|(h, whole)| {
-                                            let open = RwSignal::new(true);
-                                            let path = StoredValue::new(h.path.clone());
-                                            let more = if whole {
-                                                h.count.saturating_sub(h.snippets.len())
-                                            } else {
-                                                0
-                                            };
-                                            // Past the text listed for a part, matches are only counted.
-                                            view! {
-                                                <li
-                                                    role="treeitem"
-                                                    aria-expanded=move || open.get().to_string()
-                                                >
-                                                    <div class="hit-head">
-                                                        <button
-                                                            class="twisty"
-                                                            title=move || {
-                                                                if open.get() {
-                                                                    "Hide the matches"
-                                                                } else {
-                                                                    "Show the matches"
-                                                                }
-                                                            }
-                                                            aria-label="Show or hide the matches"
-                                                            on:click=move |_| open.update(|o| *o = !*o)
-                                                        >
-                                                            {super::sidebar::chev(open.into())}
-                                                        </button>
-                                                        <button
-                                                            class="name"
-                                                            title=h.label.clone()
-                                                            on:click=move |_| pick(path.get_value(), 0)
-                                                        >
-                                                            <span class="label">{h.label.clone()}</span>
-                                                            <span class="kind">{h.count}</span>
-                                                        </button>
-                                                    </div>
-                                                    {move || {
-                                                        open.get()
-                                                            .then(|| {
-                                                                view! {
-                                                                    <ul role="group">
-                                                                        {h
-                                                                            .snippets
-                                                                            .clone()
-                                                                            .into_iter()
-                                                                            .enumerate()
-                                                                            .map(|(k, s)| {
-                                                                                let here = move || {
-                                                                                    current
-                                                                                        .with(|c| {
-                                                                                            c.as_ref()
-                                                                                                .is_some_and(|(p, i)| {
-                                                                                                    *i == k && path.with_value(|q| q == p)
-                                                                                                })
-                                                                                        })
-                                                                                };
-                                                                                view! {
-                                                                                    <li role="treeitem">
-                                                                                        <button
-                                                                                            class="hit"
-                                                                                            class:here=here
-                                                                                            on:click=move |_| pick(path.get_value(), k)
-                                                                                        >
-                                                                                            {s.before}
-                                                                                            <mark>{s.text}</mark>
-                                                                                            {s.after}
-                                                                                        </button>
-                                                                                    </li>
-                                                                                }
-                                                                            })
-                                                                            .collect_view()}
-                                                                        {(more > 0)
-                                                                            .then(|| {
-                                                                                view! {
-                                                                                    <li class="hint">{format!("{more} more, not listed")}</li>
-                                                                                }
-                                                                            })}
-                                                                    </ul>
-                                                                }
-                                                            })
-                                                    }}
-                                                </li>
-                                            }
-                                        })
-                                        .collect_view()}
-                                </ul>
-                                {(left > 0)
-                                    .then(|| {
-                                        view! {
-                                            <button
-                                                class="btn small find-more"
-                                                title="List more of the matches"
-                                                aria-label="List more of the matches"
-                                                on:click=move |_| listed.update(|n| *n += FIND_PAGE)
-                                            >
-                                                {format!("Show {} more", left.min(FIND_PAGE))}
-                                            </button>
-                                        }
-                                    })}
-                            }
-                                .into_any()
-                        }
+                        Ok(f) => hit_tree(f, listed, current, pick).into_any(),
                     })
             }}
         </div>
+    }
+}
+
+/// Every match in `f` in order, as (part, its place in the part).
+fn all_hits(f: &Found) -> impl Iterator<Item = (&String, usize)> {
+    f.hits
+        .iter()
+        .flat_map(|h| (0..h.count).map(move |k| (&h.path, k)))
+}
+
+/// The match `by` on from `current`, round from the end to the start; the first (or, going
+/// back, the last) when none is current.
+pub(crate) fn step_hit(
+    f: &Found,
+    current: Option<&(String, usize)>,
+    by: isize,
+) -> Option<(String, usize)> {
+    let n = f.total.max(1) as isize;
+    let at = current.and_then(|(p, k)| all_hits(f).position(|(q, j)| q == p && j == *k));
+    let i = match at {
+        Some(i) => (i as isize + by).rem_euclid(n),
+        None if by < 0 => n - 1,
+        None => 0,
+    };
+    all_hits(f).nth(i as usize).map(|(p, k)| (p.clone(), k))
+}
+
+/// Which match it is, as "3 / 12".
+pub(crate) fn which_hit(f: &Found, p: &str, k: usize) -> Option<String> {
+    let i = all_hits(f).position(|(q, j)| q == p && j == k)?;
+    Some(format!("{} / {}", i + 1, f.total))
+}
+
+/// The match's place among the matches listed with their text, when its text is listed.
+pub(crate) fn listed_at(f: &Found, p: &str, k: usize) -> Option<usize> {
+    let mut before = 0;
+    for h in &f.hits {
+        if h.path == p {
+            return (k < h.snippets.len()).then_some(before + k);
+        }
+        before += h.snippets.len();
+    }
+    None
+}
+
+/// The matches, as a tree under the find box: the parts (chapters, pages), each by its name
+/// (cut short with an ellipsis) and how many, and under it a line for each match. A click on a
+/// part goes to its first match, on a line to that match (`pick`); `current` is marked. The
+/// first `listed` are shown, and Show more lists `FIND_PAGE` more.
+pub(crate) fn hit_tree(
+    f: Found,
+    listed: RwSignal<usize>,
+    current: RwSignal<Option<(String, usize)>>,
+    pick: impl Fn(String, usize) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let limit = listed.get();
+    let all: usize = f.hits.iter().map(|h| h.snippets.len()).sum();
+    let left = all.saturating_sub(limit);
+    let mut room = limit;
+    let hits: Vec<_> = f
+        .hits
+        .into_iter()
+        .map_while(|mut h| {
+            if room == 0 {
+                return None;
+            }
+            let whole = h.snippets.len() <= room;
+            h.snippets.truncate(room);
+            room -= h.snippets.len();
+            Some((h, whole))
+        })
+        .collect();
+    // The parts with a match still listed, each with as many as there's room for. Past the
+    // text listed for a part, matches are only counted.
+    view! {
+        <ul class="hit-tree" role="tree">
+            {hits
+                .into_iter()
+                .map(|(h, whole)| {
+                    let open = RwSignal::new(true);
+                    let path = StoredValue::new(h.path.clone());
+                    let more = if whole { h.count.saturating_sub(h.snippets.len()) } else { 0 };
+                    view! {
+                        <li role="treeitem" aria-expanded=move || open.get().to_string()>
+                            <div class="hit-head">
+                                <button
+                                    class="twisty"
+                                    title=move || {
+                                        if open.get() {
+                                            "Hide the matches"
+                                        } else {
+                                            "Show the matches"
+                                        }
+                                    }
+                                    aria-label="Show or hide the matches"
+                                    on:click=move |_| open.update(|o| *o = !*o)
+                                >
+                                    {super::sidebar::chev(open.into())}
+                                </button>
+                                <button
+                                    class="name"
+                                    title=h.label.clone()
+                                    on:click=move |_| pick(path.get_value(), 0)
+                                >
+                                    <span class="label">{h.label.clone()}</span>
+                                    <span class="kind">{h.count}</span>
+                                </button>
+                            </div>
+                            {move || {
+                                open.get()
+                                    .then(|| {
+                                        view! {
+                                            <ul role="group">
+                                                {h
+                                                    .snippets
+                                                    .clone()
+                                                    .into_iter()
+                                                    .enumerate()
+                                                    .map(|(k, s)| {
+                                                        let here = move || {
+                                                            current
+                                                                .with(|c| {
+                                                                    c.as_ref()
+                                                                        .is_some_and(|(p, i)| {
+                                                                            *i == k && path.with_value(|q| q == p)
+                                                                        })
+                                                                })
+                                                        };
+                                                        view! {
+                                                            <li role="treeitem">
+                                                                <button
+                                                                    class="hit"
+                                                                    class:here=here
+                                                                    on:click=move |_| pick(path.get_value(), k)
+                                                                >
+                                                                    {s.before}
+                                                                    <mark>{s.text}</mark>
+                                                                    {s.after}
+                                                                </button>
+                                                            </li>
+                                                        }
+                                                    })
+                                                    .collect_view()}
+                                                {(more > 0)
+                                                    .then(|| {
+                                                        view! {
+                                                            <li class="hint">{format!("{more} more, not listed")}</li>
+                                                        }
+                                                    })}
+                                            </ul>
+                                        }
+                                    })
+                            }}
+                        </li>
+                    }
+                })
+                .collect_view()}
+        </ul>
+        {(left > 0)
+            .then(|| {
+                view! {
+                    <button
+                        class="btn small find-more"
+                        title="List more of the matches"
+                        aria-label="List more of the matches"
+                        on:click=move |_| listed.update(|n| *n += FIND_PAGE)
+                    >
+                        {format!("Show {} more", left.min(FIND_PAGE))}
+                    </button>
+                }
+            })}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::Hit;
+
+    fn found(parts: &[(&str, usize)]) -> Found {
+        Found {
+            total: parts.iter().map(|p| p.1).sum(),
+            hits: parts
+                .iter()
+                .map(|&(path, count)| Hit {
+                    path: path.into(),
+                    label: path.into(),
+                    count,
+                    snippets: vec![],
+                })
+                .collect(),
+            skipped: vec![],
+        }
+    }
+
+    #[test]
+    fn steps_go_round_every_match() {
+        let f = found(&[("a", 2), ("b", 1)]);
+        assert_eq!(step_hit(&f, None, 1), Some(("a".into(), 0)));
+        assert_eq!(step_hit(&f, None, -1), Some(("b".into(), 0)));
+        let at = ("a".to_string(), 1);
+        assert_eq!(step_hit(&f, Some(&at), 1), Some(("b".into(), 0)));
+        let at = ("b".to_string(), 0);
+        assert_eq!(step_hit(&f, Some(&at), 1), Some(("a".into(), 0)));
+        assert_eq!(which_hit(&f, "b", 0).as_deref(), Some("3 / 3"));
+        assert_eq!(step_hit(&found(&[]), None, 1), None);
+    }
+
+    #[test]
+    fn source_hits_leave_out_markup() {
+        let q = Query {
+            find: "class".into(),
+            ..Query::default()
+        };
+        let src = r#"<html><head><title>class</title></head><body><p class="x">A class <!-- class --> here.</p></body></html>"#;
+        let hits = source_hits(src, &q);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&src[hits[0].0..hits[0].1], "class");
+        assert!(src[..hits[0].0].ends_with("A "));
     }
 }

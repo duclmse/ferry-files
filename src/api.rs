@@ -196,6 +196,12 @@ pub struct FileDrop {
     pub position: Pos,
 }
 
+/// Where a drag is, from Tauri's drag-over.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DragAt {
+    pub position: Pos,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Pos {
     pub x: f64,
@@ -450,6 +456,8 @@ pub struct EpubContents {
 pub struct ChapterRef {
     pub path: String,
     pub label: String,
+    /// How deep the contents list it, 1 for the outer list.
+    pub depth: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

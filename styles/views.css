@@ -445,17 +445,12 @@
   white-space: nowrap;
 }
 
-.preview .meta > .peek-as {
+/* "Open as…", at the end of the line: after the EPUB's Read and Edit too. */
+.preview .meta > .peek-as,
+.preview .meta-tools > .peek-as {
   flex: none;
   display: flex;
   gap: 6px;
-}
-
-/* Under a file shown another way than its type says. */
-.preview > .peek-as {
-  flex: none;
-  display: flex;
-  justify-content: center;
 }
 
 .preview .pic {
@@ -2231,43 +2226,6 @@ td.name .ext {
   line-height: 1;
 }
 
-.read-find .read-results {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.read-find .read-results button {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.read-find .read-results button:hover {
-  background: var(--hover);
-}
-
-.read-find .read-results .kind {
-  align-self: flex-start;
-}
-
-.read-find .snip {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .read-find mark {
   background: #ffe58a;
   color: #1b1f27;
@@ -2436,4 +2394,15 @@ td.name .ext {
 .read-find .hit-tree .hint {
   padding: 3px 6px 3px 24px;
   font-size: 11px;
+}
+
+/* A tab dragged from the other pane, over this one: it would drop here. */
+.pane.tab-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Reading or editing a book: the way it's shown, marked as the other bars mark theirs. */
+.preview .meta-tools .btn.active {
+  background: var(--sel);
 }

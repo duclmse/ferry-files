@@ -68,8 +68,14 @@ pub struct Ep {
     find_focus: RwSignal<(u32, bool)>,
     /// The pane beside the page shows its Search tab (find & replace), not the chapters.
     finding: RwSignal<bool>,
-    /// …or its Contents tab (the table of contents), when not Search.
-    contents: RwSignal<bool>,
+    /// The match gone to in the Search tab: its chapter and its place among the chapter's.
+    hit: RwSignal<Option<(String, usize)>>,
+    /// The match to show once its chapter has loaded.
+    pending_hit: StoredValue<Option<usize>>,
+    /// How many matches the Search tab lists.
+    listed: RwSignal<usize>,
+    /// Typed in the find box since the last search: Enter searches instead of going on.
+    typed: StoredValue<bool>,
     /// A place (an id) to scroll the page to once its chapter has loaded.
     anchor: StoredValue<Option<String>>,
     /// The search waiting for typing to stop.
@@ -81,9 +87,17 @@ pub struct Ep {
     pub host: RwSignal<Option<usize>>,
     /// The visual view's edits, taken as its frame went away (the preview moved to another file).
     kept: StoredValue<Option<String>>,
-    /// The visual page's last cursor or selection, put back when the page gets the focus again
-    /// (clicking anywhere outside it takes the focus and, in a frame, the selection with it).
+    /// The visual page's cursor or selection as it lost the focus, put back when it gets the
+    /// focus again (clicking anywhere outside it takes the focus and, in a frame, the selection
+    /// with it).
     range: StoredValue<Option<web_sys::Range>, LocalStorage>,
+    /// Watches the visual page for edits. The page's own events never reach the app: WebKit
+    /// runs no listeners in a frame without `allow-scripts`, but an observer made out here
+    /// still sees its changes.
+    watch: StoredValue<Option<web_sys::MutationObserver>, LocalStorage>,
+    /// The visual page's body as loaded or last sent. WebKit can touch the page without an
+    /// edit, so a chapter only counts as changed when its body differs from this.
+    loaded: StoredValue<Option<String>>,
 }
 
 const COLOURS_KEY: &str = "ferry-files.epub-colours";
@@ -138,7 +152,10 @@ impl Ep {
             replacing: RwSignal::new(false),
             find_focus: RwSignal::new((0, false)),
             finding: RwSignal::new(false),
-            contents: RwSignal::new(false),
+            hit: RwSignal::new(None),
+            pending_hit: StoredValue::new(None),
+            listed: RwSignal::new(crate::app::FIND_PAGE),
+            typed: StoredValue::new(false),
             anchor: StoredValue::new(None),
             find_timer: StoredValue::new(None),
             replace_from: StoredValue::new(None),
@@ -158,6 +175,8 @@ impl Ep {
             host: RwSignal::new(None),
             kept: StoredValue::new(None),
             range: StoredValue::new_local(None),
+            watch: StoredValue::new_local(None),
+            loaded: StoredValue::new(None),
         }
     }
 
@@ -268,11 +287,22 @@ impl Ep {
                         .inspect_err(|_| self.chapter_dirty.set(false))
                         .map_err(|e| format!("The last edits to this chapter were lost. {e}"))?,
                 };
-                call::<Book>(
+                if self
+                    .loaded
+                    .with_value(|l| l.as_deref() == Some(body.as_str()))
+                {
+                    self.chapter_dirty.set(false);
+                    return Ok(());
+                }
+                let r = call::<Book>(
                     "epub_set_body",
                     json!({ "id": id, "path": path, "body": body }),
                 )
-                .await
+                .await;
+                if r.is_ok() {
+                    self.loaded.set_value(Some(body));
+                }
+                r
             }
         }
         .map_err(|e| format!("This chapter can't be kept as it is. {e}"))?;
@@ -388,6 +418,10 @@ impl Ep {
     }
 
     pub fn close(self, force: bool) {
+        // Marked as changed, but the page is as it was loaded: nothing to ask about.
+        if !force && self.chapter_dirty.get_untracked() && self.visual_unchanged() {
+            self.chapter_dirty.set(false);
+        }
         if !force && self.dirty() {
             self.confirm_close.set(true);
             return;
@@ -399,6 +433,7 @@ impl Ep {
         self.chapter_dirty.set(false);
         self.confirm_close.set(false);
         self.kept.set_value(None);
+        self.loaded.set_value(None);
         self.doc.set(None);
         self.host.set(None);
         self.book.set(None);
@@ -553,13 +588,13 @@ pub fn EditBar() -> impl IntoView {
     on_cleanup(move || away.remove());
     // In the order of the bar when reading: contents, zoom, the part shown, previous and next.
     view! {
-        // The pane beside the page: its Chapters tab, and its Search tab (find & replace).
+        // The pane beside the page: its Contents tab, and its Search tab (find & replace).
         <span class="btn-group" role="group">
             <button
                 class="btn"
                 class:active=move || ep.outline.get() && !ep.finding.get()
-                title="Chapters"
-                aria-label="Chapters"
+                title="Contents"
+                aria-label="Contents"
                 on:click=move |_| ep.show_chapters()
             >
                 {ico(Icon::Contents)}
@@ -658,7 +693,8 @@ pub fn EditBar() -> impl IntoView {
         <span class="spin bar-spin" class:on=move || ep.busy.get()></span>
         <span class="btn-group epub-save" role="group" node_ref=save_menu>
             <button
-                class="btn primary"
+                class="btn"
+                class:primary=dirty
                 title=save_title
                 aria-label=save_title
                 disabled=move || !dirty.get()
@@ -701,54 +737,15 @@ pub fn EditBar() -> impl IntoView {
     }
 }
 
-/// The editor's notices and the part of the book shown, under the preview's bar.
+/// The part of the book shown, under the preview's bar, with the editor's notices: asking
+/// before closing over it, what was done under it.
 #[component]
 pub fn EditBody() -> impl IntoView {
     let ep = expect_context::<Ep>();
     ep.reshow();
-    let shown = move |v: &View| ep.view.with(|w| w == v);
     let in_chapter = Memo::new(move |_| ep.view.with(|v| matches!(v, View::Chapter(_))));
     // The side pane's width, dragged: the same for the book in the preview and here.
     let side_w = crate::app::stored_px(EPUB_SIDE_W_KEY);
-    let outline = move || {
-        let chapters = ep
-            .book
-            .with(|b| b.as_ref().map(|b| b.chapters.clone()).unwrap_or_default());
-        let item = move |v: View, label: String| {
-            let here = v.clone();
-            view! {
-                <button
-                    class="pdf-head"
-                    class:here=move || shown(&here)
-                    title=label.clone()
-                    on:click=move |_| ep.go(v.clone())
-                >
-                    <span class="name">{label.clone()}</span>
-                </button>
-            }
-        };
-        view! {
-            {item(View::Info, "Book info".into())}
-            <div class="epub-outline-rule"></div>
-            {
-                let n = chapters.len();
-                chapters
-                    .into_iter()
-                    .enumerate()
-                    .map(|(k, c)| {
-                        view! {
-                            <OutlineChapter
-                                path=c.path
-                                label=c.label
-                                first=k == 0
-                                last=k + 1 == n
-                            />
-                        }
-                    })
-                    .collect_view()
-            }
-        }
-    };
     view! {
         <div class="epub-body book-editor">
             {move || {
@@ -758,34 +755,19 @@ pub fn EditBody() -> impl IntoView {
                         view! {
                             <nav
                                 class="pdf-outline epub-outline"
-                                aria-label="Chapters and search"
+                                aria-label="Contents and search"
                                 style=move || match side_w.get() {
                                     w if w > 0.0 => format!("flex-basis: {w}px; max-width: none"),
                                     _ => String::new(),
                                 }
                             >
-                                <div class="outline-tabs many" role="tablist">
+                                <div class="outline-tabs" role="tablist">
                                     {crate::app::tab_pick(
                                         vec![
                                             (
-                                                "Chapters",
-                                                Signal::derive(move || {
-                                                    !ep.finding.get() && !ep.contents.get()
-                                                }),
-                                                Callback::new(move |_| {
-                                                    ep.finding.set(false);
-                                                    ep.contents.set(false);
-                                                }),
-                                            ),
-                                            (
                                                 "Contents",
-                                                Signal::derive(move || {
-                                                    !ep.finding.get() && ep.contents.get()
-                                                }),
-                                                Callback::new(move |_| {
-                                                    ep.finding.set(false);
-                                                    ep.contents.set(true);
-                                                }),
+                                                Signal::derive(move || !ep.finding.get()),
+                                                Callback::new(move |_| ep.finding.set(false)),
                                             ),
                                             (
                                                 "Search",
@@ -796,30 +778,10 @@ pub fn EditBody() -> impl IntoView {
                                     )}
                                     <button
                                         role="tab"
-                                        class:on=move || !ep.finding.get() && !ep.contents.get()
-                                        aria-selected=move || {
-                                            (!ep.finding.get() && !ep.contents.get()).to_string()
-                                        }
-                                        title="The chapters, in reading order"
-                                        on:click=move |_| {
-                                            ep.finding.set(false);
-                                            ep.contents.set(false);
-                                        }
-                                    >
-                                        {ico(Icon::File)}
-                                        "Chapters"
-                                    </button>
-                                    <button
-                                        role="tab"
-                                        class:on=move || !ep.finding.get() && ep.contents.get()
-                                        aria-selected=move || {
-                                            (!ep.finding.get() && ep.contents.get()).to_string()
-                                        }
-                                        title="The table of contents"
-                                        on:click=move |_| {
-                                            ep.finding.set(false);
-                                            ep.contents.set(true);
-                                        }
+                                        class:on=move || !ep.finding.get()
+                                        aria-selected=move || (!ep.finding.get()).to_string()
+                                        title="The chapters in reading order, each with its entries in the table of contents"
+                                        on:click=move |_| ep.finding.set(false)
                                     >
                                         {ico(Icon::Contents)}
                                         "Contents"
@@ -838,10 +800,8 @@ pub fn EditBody() -> impl IntoView {
                                 {move || {
                                     if ep.finding.get() {
                                         view! { <FindView /> }.into_any()
-                                    } else if ep.contents.get() {
-                                        view! { <ContentsView /> }.into_any()
                                     } else {
-                                        outline().into_any()
+                                        view! { <ContentsView /> }.into_any()
                                     }
                                 }}
                             </nav>
@@ -886,6 +846,15 @@ pub fn EditBody() -> impl IntoView {
                             }
                         })
                 }}
+                // Drawn anew only between Book info and the chapters: going from one chapter to the
+                // next keeps the chapter's bar and page, so they don't flicker.
+                {move || {
+                    if in_chapter.get() {
+                        view! { <ChapterView /> }.into_any()
+                    } else {
+                        view! { <InfoView /> }.into_any()
+                    }
+                }}
                 {move || {
                     let (msg, kind) = ep.status.get();
                     (!msg.is_empty())
@@ -904,15 +873,6 @@ pub fn EditBody() -> impl IntoView {
                                 </div>
                             }
                         })
-                }}
-                // Drawn anew only between Book info and the chapters: going from one chapter to the
-                // next keeps the chapter's bar and page, so they don't flicker.
-                {move || {
-                    if in_chapter.get() {
-                        view! { <ChapterView /> }.into_any()
-                    } else {
-                        view! { <InfoView /> }.into_any()
-                    }
                 }}
             </div>
         </div>

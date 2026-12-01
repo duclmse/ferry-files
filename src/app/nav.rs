@@ -560,6 +560,8 @@ impl Ctx {
         }
         if on {
             let p = self.panes[1];
+            // The pane just opened is the one worked in next.
+            self.active.set(1);
             // Its shown tab: a folder brought back from the last session, or the remembered one.
             if p.cwd.get_untracked().is_empty() {
                 self.go_to_tab(p);

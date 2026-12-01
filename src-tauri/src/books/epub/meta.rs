@@ -159,16 +159,26 @@ impl Book {
     pub fn chapters(&self) -> Result<Vec<ChapterRef>> {
         let p = self.package()?;
         let labels = self.toc_labels(&p);
+        // Each chapter's depth: its first entry's in the contents.
+        let mut depths = HashMap::new();
+        for e in self.toc().unwrap_or_default() {
+            depths.entry(e.path).or_insert(e.depth.max(1));
+        }
+        let mut depth = 1;
         Ok(p.spine
             .iter()
             .filter_map(|id| p.item_by_id(id))
             .filter(|i| i.media.contains("html") && !i.path.is_empty())
-            .map(|i| ChapterRef {
-                path: i.path.clone(),
-                label: labels
-                    .get(&i.path)
-                    .cloned()
-                    .unwrap_or_else(|| unlisted_label(&i.path, &i.props)),
+            .map(|i| {
+                depth = depths.get(&i.path).copied().unwrap_or(depth);
+                ChapterRef {
+                    path: i.path.clone(),
+                    label: labels
+                        .get(&i.path)
+                        .cloned()
+                        .unwrap_or_else(|| unlisted_label(&i.path, &i.props)),
+                    depth,
+                }
             })
             .collect())
     }

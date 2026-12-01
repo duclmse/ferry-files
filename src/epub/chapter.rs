@@ -7,9 +7,9 @@ impl Ep {
     pub(super) fn frame_doc(self) -> Option<web_sys::HtmlDocument> {
         self.frame
             .get_untracked()?
-            .content_document()?
-            .dyn_into()
-            .ok()
+            .content_document()
+            // The page's own HTMLDocument, which `dyn_into` doesn't match (see `app::element`).
+            .map(|d| d.unchecked_into())
     }
 
     /// The edited <body> content as XHTML.
@@ -18,6 +18,12 @@ impl Ep {
             .frame_doc()
             .ok_or("The chapter view isn't ready yet.")?;
         let body = doc.body().ok_or("The chapter has no body.")?;
+        // A copy without the search's marks, which are only on screen.
+        let body: web_sys::Element = body
+            .clone_node_with_deep(true)
+            .map_err(|e| format!("{e:?}"))?
+            .unchecked_into();
+        crate::app::unwrap_marks(&body);
         let ser = web_sys::XmlSerializer::new().map_err(|e| format!("{e:?}"))?;
         let kids = body.child_nodes();
         let mut out = String::new();
@@ -72,32 +78,42 @@ impl Ep {
 
     pub(super) fn frame_loaded(self) {
         self.range.set_value(None);
-        if let Some(id) = self.anchor.try_update_value(Option::take).flatten() {
-            self.scroll_to(&id);
+        // The search's matches marked, and the one gone to scrolled to; or a place in the chapter.
+        self.mark_page();
+        if self
+            .pending_hit
+            .try_update_value(Option::take)
+            .flatten()
+            .is_none()
+        {
+            if let Some(id) = self.anchor.try_update_value(Option::take).flatten() {
+                self.scroll_to(&id);
+            }
         }
         let Some(doc) = self.frame_doc() else { return };
-        let kept = doc.clone();
-        let moved = Closure::<dyn FnMut()>::new(move || {
-            let r = kept
-                .get_selection()
-                .ok()
-                .flatten()
-                .filter(|s| s.range_count() > 0)
-                .and_then(|s| s.get_range_at(0).ok());
-            if r.is_some() {
-                self.range.set_value(r);
-            }
-        });
-        let _ =
-            doc.add_event_listener_with_callback("selectionchange", moved.as_ref().unchecked_ref());
-        moved.forget();
         doc.set_design_mode("on");
         let _ = doc.exec_command_with_show_ui_and_value("defaultParagraphSeparator", false, "p");
-        let input =
-            Closure::<dyn FnMut(web_sys::Event)>::new(move |_| self.chapter_dirty.set(true));
-        let _ = doc.add_event_listener_with_callback("input", input.as_ref().unchecked_ref());
-        input.forget();
-        // Key presses inside the iframe don't reach the app window, so ⌘S is caught here too.
+        self.loaded.set_value(self.visual_body().ok());
+        // Any change to the page is an edit (the search's marks are taken back out of the
+        // records: see `unwatched`). Listeners on the page, as for "input", never run in WebKit.
+        if let Some(old) = self.watch.get_value() {
+            old.disconnect();
+        }
+        let changed = Closure::<dyn FnMut()>::new(move || self.chapter_dirty.set(true));
+        if let Ok(o) = web_sys::MutationObserver::new(changed.as_ref().unchecked_ref()) {
+            let opts = web_sys::MutationObserverInit::new();
+            opts.set_subtree(true);
+            opts.set_child_list(true);
+            opts.set_character_data(true);
+            opts.set_attributes(true);
+            if let Some(root) = doc.document_element() {
+                let _ = o.observe_with_options(&root, &opts);
+            }
+            self.watch.set_value(Some(o));
+        }
+        changed.forget();
+        // Key presses inside the iframe don't reach the app window, so ⌘S is caught here too
+        // where the web view runs the listener (WebKit doesn't).
         let keys =
             Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
                 if !(e.meta_key() || e.ctrl_key()) {
@@ -113,6 +129,39 @@ impl Ep {
             });
         let _ = doc.add_event_listener_with_callback("keydown", keys.as_ref().unchecked_ref());
         keys.forget();
+    }
+
+    /// Whether the visual page shows, with the same body as when it was loaded or last sent.
+    pub(super) fn visual_unchanged(self) -> bool {
+        if self.mode.get_untracked() != Mode::Visual
+            || self.kept.with_value(Option::is_some)
+            || self.frame_doc().is_none()
+        {
+            return false;
+        }
+        let now = self.visual_body().ok();
+        now.is_some() && self.loaded.with_value(|l| *l == now)
+    }
+
+    /// Runs `f`, which changes the visual page only for the screen (the search's marks), without
+    /// it counting as an edit.
+    pub(super) fn unwatched(self, f: impl FnOnce()) {
+        f();
+        if let Some(o) = self.watch.get_value() {
+            o.take_records();
+        }
+    }
+
+    /// Keeps the visual page's cursor or selection as the page loses the focus.
+    fn keep_range(self) {
+        let r = self
+            .frame_doc()
+            .and_then(|d| d.get_selection().ok().flatten())
+            .filter(|s| s.range_count() > 0)
+            .and_then(|s| s.get_range_at(0).ok());
+        if r.is_some() {
+            self.range.set_value(r);
+        }
     }
 
     /// Where to cut the open chapter to move part of it, from the cursor or selection, as the
@@ -197,7 +246,7 @@ impl Ep {
                 };
                 let names: Vec<String> = kids
                     .iter()
-                    .filter_map(|n| n.dyn_ref::<web_sys::Element>().map(|e| e.local_name()))
+                    .filter_map(|n| crate::app::element(n).map(|e| e.local_name()))
                     .collect();
                 Ok(json!({ "block": block, "names": names }))
             }
@@ -248,6 +297,153 @@ impl Ep {
     }
 }
 
+/// The list item `n` is in, if any.
+fn item_of(n: &web_sys::Node) -> Option<web_sys::Element> {
+    let el = if n.node_type() == web_sys::Node::ELEMENT_NODE {
+        n.clone().unchecked_into::<web_sys::Element>()
+    } else {
+        n.parent_element()?
+    };
+    el.closest("li").ok().flatten()
+}
+
+fn is_list(el: &web_sys::Element) -> bool {
+    matches!(el.local_name().as_str(), "ul" | "ol")
+}
+
+impl Ep {
+    /// Moves the list items the cursor or selection is in one level in (into the item above, as
+    /// a list inside it) or out (after the item they're inside). The markup stays valid: a
+    /// nested list goes inside an item, never straight inside another list.
+    pub(super) fn indent(self, deeper: bool) {
+        self.refocus();
+        let Some(doc) = self.frame_doc() else { return };
+        let Some(sel) = doc
+            .get_selection()
+            .ok()
+            .flatten()
+            .filter(|s| s.range_count() > 0)
+        else {
+            return;
+        };
+        let Ok(r) = sel.get_range_at(0) else { return };
+        let (Ok(a), Ok(b)) = (r.start_container(), r.end_container()) else {
+            return;
+        };
+        let (a_off, b_off) = (r.start_offset().unwrap_or(0), r.end_offset().unwrap_or(0));
+        let Some(first) = item_of(&a) else {
+            self.say("Put the cursor in a list item first.", "error");
+            return;
+        };
+        let Some(list) = first.parent_element().filter(is_list) else {
+            return;
+        };
+        // The items from the first to the last selected, in the same list.
+        let mut items = vec![first.clone()];
+        if let Some(last) = item_of(&b).filter(|l| l.parent_element().as_ref() == Some(&list)) {
+            let mut at = first.clone();
+            while at != last {
+                let Some(next) = at.next_element_sibling() else {
+                    break;
+                };
+                if next.local_name() == "li" {
+                    items.push(next.clone());
+                }
+                at = next;
+            }
+        }
+        let moved = if deeper {
+            indent_items(&doc, &list, &items)
+        } else {
+            outdent_items(&doc, &list, &items)
+        };
+        match moved {
+            Ok(()) => {
+                let _ = sel.remove_all_ranges();
+                if let Ok(r) = doc.create_range() {
+                    if r.set_start(&a, a_off).is_ok() && r.set_end(&b, b_off).is_ok() {
+                        let _ = sel.add_range(&r);
+                        self.range.set_value(Some(r));
+                    }
+                }
+                self.chapter_dirty.set(true);
+            }
+            Err(msg) => self.say(msg, "error"),
+        }
+    }
+}
+
+fn indent_items(
+    doc: &web_sys::Document,
+    list: &web_sys::Element,
+    items: &[web_sys::Element],
+) -> Result<(), &'static str> {
+    let above = items[0]
+        .previous_element_sibling()
+        .filter(|e| e.local_name() == "li")
+        .ok_or("The first item of a list can't go further in.")?;
+    let sub = match above.last_element_child().filter(is_list) {
+        Some(sub) => sub,
+        None => {
+            let sub = doc
+                .create_element_ns(list.namespace_uri().as_deref(), &list.local_name())
+                .map_err(|_| "The list couldn't be changed.")?;
+            above
+                .append_child(&sub)
+                .map_err(|_| "The list couldn't be changed.")?;
+            sub
+        }
+    };
+    for it in items {
+        sub.append_child(it)
+            .map_err(|_| "The list couldn't be changed.")?;
+    }
+    Ok(())
+}
+
+fn outdent_items(
+    doc: &web_sys::Document,
+    list: &web_sys::Element,
+    items: &[web_sys::Element],
+) -> Result<(), &'static str> {
+    const FAILED: &str = "The list couldn't be changed.";
+    let holder = list
+        .parent_element()
+        .filter(|p| p.local_name() == "li")
+        .ok_or("These items are already at the outer level.")?;
+    let outer = holder.parent_node().ok_or(FAILED)?;
+    let last = items.last().ok_or(FAILED)?;
+    // The items after the ones moved stay under the last of them.
+    let mut rest = Vec::new();
+    let mut at = last.next_sibling();
+    while let Some(n) = at {
+        at = n.next_sibling();
+        rest.push(n);
+    }
+    if rest
+        .iter()
+        .any(|n| n.node_type() == web_sys::Node::ELEMENT_NODE)
+    {
+        let tail = doc
+            .create_element_ns(list.namespace_uri().as_deref(), &list.local_name())
+            .map_err(|_| FAILED)?;
+        for n in &rest {
+            tail.append_child(n).map_err(|_| FAILED)?;
+        }
+        last.append_child(&tail).map_err(|_| FAILED)?;
+    }
+    let after = holder.next_sibling();
+    for it in items {
+        outer
+            .insert_before(it, after.as_ref())
+            .map_err(|_| FAILED)?;
+    }
+    if list.first_element_child().is_none() {
+        list.remove();
+    }
+    Ok(())
+}
+
 type Format = (&'static str, &'static str, &'static str, &'static str);
 
 const INLINE: &[Format] = &[("bold", "", "B", "Bold"), ("italic", "", "I", "Italic")];
@@ -261,8 +457,12 @@ const BLOCKS: &[Format] = &[
     ("formatBlock", "blockquote", "“ ”", "Quote"),
 ];
 
-const MORE: &[Format] = &[
+const LISTS: &[Format] = &[
     ("insertUnorderedList", "", "• List", "Bulleted list"),
+    ("insertOrderedList", "", "1. List", "Numbered list"),
+];
+
+const MORE: &[Format] = &[
     ("removeFormat", "", "Clear", "Clear formatting"),
     ("undo", "", "↶", "Undo"),
     ("redo", "", "↷", "Redo"),
@@ -515,7 +715,21 @@ pub(super) fn ChapterView() -> impl IntoView {
                                 <div class="fmt">
                                     {fmt_buttons(ep, INLINE)}
                                     <span class="fmt-blocks">{fmt_buttons(ep, BLOCKS)}</span>
-                                    <BlockMenu /> {fmt_buttons(ep, MORE)}
+                                    <BlockMenu /> {fmt_buttons(ep, LISTS)}
+                                    <button
+                                        title="Move the list items in a level"
+                                        aria-label="Move the list items in a level"
+                                        on:click=move |_| ep.indent(true)
+                                    >
+                                        {ico(Icon::Indent)}
+                                    </button>
+                                    <button
+                                        title="Move the list items out a level"
+                                        aria-label="Move the list items out a level"
+                                        on:click=move |_| ep.indent(false)
+                                    >
+                                        {ico(Icon::Outdent)}
+                                    </button> {fmt_buttons(ep, MORE)}
                                 </div>
                             }
                         })
@@ -549,6 +763,7 @@ pub(super) fn ChapterView() -> impl IntoView {
                         node_ref=ep.frame
                         srcdoc=page
                         on:load=move |_| ep.frame_loaded()
+                        on:blur=move |_| ep.keep_range()
                     ></iframe>
                 }
                     .into_any()
@@ -586,6 +801,7 @@ pub(super) fn SourceEdit(path: String) -> impl IntoView {
     let ep = expect_context::<Ep>();
     let layer = NodeRef::<html::Pre>::new();
     let ta = ep.source_box;
+    let here = StoredValue::new(path.clone());
     // The runs and the text they were for, and which colouring is the latest.
     let runs = StoredValue::new(None::<Vec<(u8, u32)>>);
     let ran_on = StoredValue::new(String::new());
@@ -610,11 +826,23 @@ pub(super) fn SourceEdit(path: String) -> impl IntoView {
                 })
             })
         });
+        // The search's matches while the Search tab shows, the one gone to picked out.
+        let (hits, shown) = if ep.outline.get_untracked() && ep.finding.get_untracked() {
+            let hits = crate::app::source_hits(&t, &ep.query.get_untracked());
+            let shown = ep.hit.with_untracked(|h| {
+                h.as_ref()
+                    .filter(|(p, _)| here.with_value(|q| q == p))
+                    .map(|h| h.1.min(hits.len().saturating_sub(1)))
+            });
+            (hits, shown)
+        } else {
+            (vec![], None)
+        };
         l.set_inner_html(&crate::app::code_html(
             &t,
             r.as_deref(),
-            &[],
-            None,
+            &hits,
+            shown,
             1..usize::MAX,
         ));
         if let Some(b) = ta.get_untracked() {
@@ -658,6 +886,27 @@ pub(super) fn SourceEdit(path: String) -> impl IntoView {
     on_cleanup(move || {
         if let Some(h) = timer.try_update_value(Option::take).flatten() {
             h.clear();
+        }
+    });
+    // The matches drawn again as they change, or as the one gone to does.
+    Effect::new(move |_| {
+        ep.found.track();
+        ep.hit.track();
+        ep.finding.track();
+        ep.outline.track();
+        if untrack(layered) {
+            draw();
+        }
+    });
+    // A match gone to in another chapter: shown once this one's text is in the box.
+    request_animation_frame(move || {
+        if ep
+            .pending_hit
+            .try_update_value(Option::take)
+            .flatten()
+            .is_some()
+        {
+            ep.show_hit();
         }
     });
     let scrolled = move |_| {

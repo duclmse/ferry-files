@@ -738,6 +738,9 @@ fn contents_entries_move_in_and_out() {
         outline(&b),
         pairs(&[("Chapter One", 1), ("A part of it", 2), ("Two", 2)])
     );
+    // The chapters list each at its first entry's depth.
+    let depths: Vec<usize> = b.chapters().unwrap().iter().map(|c| c.depth).collect();
+    assert_eq!(depths, [1, 2]);
     assert_eq!(
         ncx_outline(&b),
         pairs(&[("One", 1), ("A part of it", 2), ("Two", 2)])

@@ -42,32 +42,47 @@ impl PeekAs {
     }
 }
 
-/// "Open as…": at the end of the line above what's shown, or under it when it's shown as `now`
-/// (one of the ways "Open as…" lists) instead of how its type shows.
+/// "Open as…", at the end of the line above what's shown: the icon and the arrow. `now`: the way
+/// it's shown, when that's not how its type shows; `own` names how its type shows (the list's
+/// first way, which goes back to it).
 fn peek_as_buttons(
     now: Option<PeekAs>,
     zip: bool,
+    own: String,
     set: impl Fn(Option<PeekAs>) + Clone + Send + Sync + 'static,
 ) -> impl IntoView {
+    let back = set.clone();
     let pick = move |h| set(Some(h));
+    let own = (own, Callback::new(move |()| back(None)));
     view! {
         <div class="peek-as">
             {match now {
-                Some(now) => view! { <OpenAs now zip small=true pick /> }.into_any(),
-                None => view! { <OpenAs zip small=true pick /> }.into_any(),
+                Some(now) => view! { <OpenAs now zip compact=true own pick /> }.into_any(),
+                None => view! { <OpenAs zip compact=true own pick /> }.into_any(),
             }}
         </div>
     }
 }
 
+/// How a file's own type shows, in "Open as…": its extension ("EPUB", "PDF").
+pub(super) fn own_way(name: &str) -> String {
+    match ext(name) {
+        x if x.is_empty() => "Its own type".to_string(),
+        x => x.to_uppercase(),
+    }
+}
+
 /// "Open as…": opens as text; its arrow lists the other ways (text, binary, picture, video, and
-/// ZIP when `zip`). `now`, the way shown, is marked.
+/// ZIP when `zip`). `now`, the way shown, is marked. `compact`: the icon without the words, for
+/// when the file is shown already. `own`: how the file's type shows and going back to it, listed
+/// first (marked while `now` is None).
 #[component]
 fn OpenAs(
     #[prop(into)] pick: Callback<PeekAs>,
     #[prop(optional)] now: Option<PeekAs>,
     #[prop(optional)] zip: bool,
-    #[prop(optional)] small: bool,
+    #[prop(optional)] compact: bool,
+    #[prop(optional)] own: Option<(String, Callback<()>)>,
 ) -> impl IntoView {
     // Where the list is, under the arrow; None while closed.
     let at = RwSignal::new(None::<(f64, f64)>);
@@ -75,7 +90,7 @@ fn OpenAs(
         .into_iter()
         .chain(zip.then_some(PeekAs::Zip))
         .collect();
-    let rows = ways.len();
+    let rows = ways.len() + usize::from(own.is_some());
     let wrap = NodeRef::<html::Span>::new();
     // Under the whole button, or over it when there's no room below; kept in the window.
     let toggle = move |_| {
@@ -100,19 +115,19 @@ fn OpenAs(
         at.set(Some((x, y)));
     };
     view! {
-        <span class="open-as" class:small=small node_ref=wrap>
+        <span class="open-as" node_ref=wrap>
             <button
                 class="btn open-text"
-                class:small=small
+                class:icon-only=compact
                 title="Open as text"
+                aria-label="Open as text"
                 on:click=move |_| pick.run(PeekAs::Text)
             >
                 {ico(Icon::Text)}
-                "Open as…"
+                {(!compact).then_some("Open as…")}
             </button>
             <button
                 class="btn open-list"
-                class:small=small
                 title="Open as…"
                 aria-label="Other ways to open it"
                 aria-haspopup="menu"
@@ -125,6 +140,7 @@ fn OpenAs(
                 at.get()
                     .map(|(x, y)| {
                         let ways = ways.clone();
+                        let own = own.clone();
                         view! {
                             <div
                                 class="menu-backdrop"
@@ -152,6 +168,22 @@ fn OpenAs(
                                     }
                                 }
                             >
+                                {own
+                                    .map(|(label, back)| {
+                                        view! {
+                                            <button
+                                                role="menuitemradio"
+                                                aria-checked=now.is_none().to_string()
+                                                class:on=now.is_none()
+                                                on:click=move |_| {
+                                                    at.set(None);
+                                                    back.run(())
+                                                }
+                                            >
+                                                {label}
+                                            </button>
+                                        }
+                                    })}
                                 {ways
                                     .into_iter()
                                     .map(|w| {
@@ -228,11 +260,13 @@ pub(super) fn Preview(
             let forced = p
                 .peek_as
                 .with(|f| f.as_ref().filter(|(path, _)| *path == e.path).map(|f| f.1));
-            // A file picked in this ZIP's columns.
+            // A file picked in this ZIP's columns, while it's shown as a ZIP: an EPUB shown as
+            // one and then as itself again is the book, not the file last picked inside it.
             let src = p.src.get();
+            let as_zip = has_ext(&e, ZIP_EXTS) || forced == Some(PeekAs::Zip);
             let inner = p.zip_pick.with(|z| {
                 z.as_ref()
-                    .filter(|z| z.0 == src && z.1 == e.path)
+                    .filter(|z| as_zip && z.0 == src && z.1 == e.path)
                     .map(|z| (z.2.clone(), z.3, z.4))
             });
             // A file picked in the columns of something opened as a ZIP (an EPUB, say) is what
@@ -364,9 +398,22 @@ pub(super) fn Preview(
                     });
                     let mut text = false;
                     let mut unknown = e.dir;
+                    let open_as = {
+                        let path = StoredValue::new(e.path.clone());
+                        let own = own_way(&e.name);
+                        move || {
+                            peek_as_buttons(
+                                forced,
+                                true,
+                                own.clone(),
+                                move |how| p.peek_as.set(how.map(|h| (path.get_value(), h))),
+                            )
+                        }
+                    };
                     let body = match (forced, media(&e)) {
                         (Some(PeekAs::Text), _) => {
                             text = true;
+                            // "Open as…", at the end of the line above what's shown, however it's shown.
                             // The pane's columns show what's in a ZIP already: not in a preview of its own.
                             // Set when the body is text, which puts the wrap and line-number toggles in the line.
                             // Set when the preview can't tell how to show it: "Open as…" goes under its
@@ -465,7 +512,9 @@ pub(super) fn Preview(
                         }
                         _ if has_ext(&e, &["epub"]) => {
                             let line = line.take().unwrap_or_else(|| ().into_any());
-                            view! { <EpubView pane=p src entry=e.clone() line /> }.into_any()
+                            let open_as = open_as().into_any();
+                            view! { <EpubView pane=p src entry=e.clone() line open_as /> }
+                                .into_any()
                         }
                         _ if has_ext(&e, ZIP_EXTS) => {
                             view! { <ZipList src entry=e.clone() columns /> }.into_any()
@@ -504,21 +553,9 @@ pub(super) fn Preview(
                                 .into_any()
                         }
                     };
-                    let path = e.path.clone();
-                    let open_as = (!unknown)
-                        .then(|| peek_as_buttons(
-                            forced,
-                            true,
-                            move |how| p.peek_as.set(how.map(|h| (path.clone(), h))),
-                        ));
-                    let (in_line, below) = if forced.is_some() {
-                        (None, open_as)
-                    } else {
-                        (open_as, None)
-                    };
+                    let in_line = (!unknown).then(open_as);
                     match line {
                         Some(line) => {
-                            // Shown another way: "Open as…" under it; otherwise at the end of the line.
                             // (With no line, the EPUB drew the line itself.)
                             view! {
                                 <div class="meta">
@@ -527,7 +564,6 @@ pub(super) fn Preview(
                                     {in_line}
                                 </div>
                                 <div class="view">{body}</div>
-                                {below}
                             }
                                 .into_any()
                         }

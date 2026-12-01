@@ -303,9 +303,10 @@ pub(super) fn Sidebar() -> impl IntoView {
                 "Show folders"
             }
         };
-        // Items dragged from a pane drop at the top of its storage.
-        let (drag_over, drop) = place_drop_events(ctx, src, "/".into());
-        let key = place_key(src, "/");
+        // Items dragged from a pane drop in the folder it opens at (the top of its storage, or
+        // the shared storage on Android: "/" is read-only there, and on MTP it's the storages).
+        let (drag_over, drop) = place_drop_events(ctx, src, i.default_dir.clone());
+        let key = place_key(src, &i.default_dir);
         view! {
             <div
                 class="device"

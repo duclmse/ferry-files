@@ -626,11 +626,26 @@ pub fn App() -> impl IntoView {
     });
     // Files dragged in from the file manager are copied to the folder (or pane) they're dropped on,
     // except subtitles dropped on a video.
+    // Drags within the window come through here too on the Mac, with no files (`drag_relay`).
+    drag_relay::install();
+    if drag_relay::needed() {
+        crate::api::listen("tauri://drag-enter", |d: FileDrop| {
+            if d.paths.is_empty() {
+                drag_relay::over(&page_point(&d.position));
+            }
+        });
+        crate::api::listen("tauri://drag-over", |d: crate::api::DragAt| {
+            drag_relay::over(&page_point(&d.position))
+        });
+        crate::api::listen("tauri://drag-leave", |()| drag_relay::leave());
+    }
     crate::api::listen("tauri://drag-drop", move |d: FileDrop| {
-        let dpr = window().device_pixel_ratio().max(1.0);
-        let Some(el) =
-            document().element_from_point((d.position.x / dpr) as f32, (d.position.y / dpr) as f32)
-        else {
+        let at = page_point(&d.position);
+        if d.paths.is_empty() {
+            drag_relay::drop(&at);
+            return;
+        }
+        let Some(el) = document().element_from_point(at.x as f32, at.y as f32) else {
             return;
         };
         // Subtitle files dropped on a video are shown with it.
@@ -819,4 +834,10 @@ fn Browser() -> impl IntoView {
             </div>
         }
     }
+}
+
+/// A drag's place from Tauri, on the page.
+fn page_point(p: &crate::api::Pos) -> crate::api::Pos {
+    let (x, y) = crate::os::drag_point(p.x, p.y);
+    crate::api::Pos { x, y }
 }

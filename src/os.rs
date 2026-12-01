@@ -29,6 +29,19 @@ pub fn is_mac() -> bool {
     os() == Os::Mac
 }
 
+/// Where on the page a drag that Tauri reports is. The Mac gives points, as the page uses;
+/// elsewhere it's taken as device pixels.
+pub fn drag_point(x: f64, y: f64) -> (f64, f64) {
+    if is_mac() {
+        (x, y)
+    } else {
+        let dpr = web_sys::window()
+            .map_or(1.0, |w| w.device_pixel_ratio())
+            .max(1.0);
+        (x / dpr, y / dpr)
+    }
+}
+
 /// The command key: ⌘ on the Mac, Ctrl elsewhere.
 pub fn cmd(meta: bool, ctrl: bool) -> bool {
     if is_mac() {

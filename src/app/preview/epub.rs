@@ -10,7 +10,13 @@ const EPUB_ZOOM_KEY: &str = "ferry-files.epub-zoom";
 /// chapter shown are read (and its pictures, as they show), not the whole book. `line` is the
 /// name and facts; the book's buttons go at the end of that line.
 #[component]
-pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> impl IntoView {
+pub(super) fn EpubView(
+    pane: Pane,
+    src: Src,
+    entry: Entry,
+    line: AnyView,
+    open_as: AnyView,
+) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let ep = ctx.ep;
     // Editing reads the whole book into the app; reading takes a chapter at a time.
@@ -340,9 +346,15 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
                 .enumerate()
                 .map(|(k, ch)| {
                     let label = ch.label.clone();
+                    // A tree as the book's contents nest it, as the PDF outline indents.
+                    let indent = format!(
+                        "padding-left: {}px",
+                        8 + 12 * ch.depth.saturating_sub(1).min(8)
+                    );
                     view! {
                         <button
                             class="pdf-head"
+                            style=indent
                             class:here=move || at.get() == k
                             title=label.clone()
                             on:click=move |_| at.set(k)
@@ -406,29 +418,10 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
                     >
                         {ico(Icon::Edit)}
                     </button>
-                </span>
+                </span> {open_as}
             </div>
         </div>
         <div class="view" class:epub-view=move || editing.get() || reading.get()>
-            {move || {
-                edit_error
-                    .get()
-                    .map(|e| {
-                        view! {
-                            <div class="notice error">
-                                <span class="text">{e}</span>
-                                <button
-                                    class="btn"
-                                    title="Dismiss"
-                                    aria-label="Dismiss"
-                                    on:click=move |_| edit_error.set(None)
-                                >
-                                    {ico(Icon::Close)}
-                                </button>
-                            </div>
-                        }
-                    })
-            }}
             {move || {
                 if editing.get() {
                     view! {
@@ -622,6 +615,25 @@ pub(super) fn EpubView(pane: Pane, src: Src, entry: Entry, line: AnyView) -> imp
                     }
                         .into_any()
                 }
+            }}
+            {move || {
+                edit_error
+                    .get()
+                    .map(|e| {
+                        view! {
+                            <div class="notice error at-foot">
+                                <span class="text">{e}</span>
+                                <button
+                                    class="btn"
+                                    title="Dismiss"
+                                    aria-label="Dismiss"
+                                    on:click=move |_| edit_error.set(None)
+                                >
+                                    {ico(Icon::Close)}
+                                </button>
+                            </div>
+                        }
+                    })
             }}
         </div>
     }

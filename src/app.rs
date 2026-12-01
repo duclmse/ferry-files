@@ -22,6 +22,7 @@ mod connections;
 mod context;
 mod db;
 mod devices;
+mod drag_relay;
 mod dupes;
 mod editor;
 mod everything;
@@ -75,10 +76,15 @@ use import::*;
 use keymap::*;
 /// For the EPUB editor's side pane.
 pub(crate) use layout::{stored_px, tab_pick, Grip, Target};
+pub(crate) use menu::menu_at;
 use menu::*;
 use palette::*;
 use pane::*;
 use preview::*;
+pub(crate) use reading::{
+    element, focus_mark, hit_tree, listed_at, mark, source_hits, step_hit, unmark, unwrap_marks,
+    which_hit, FIND_PAGE,
+};
 use safety::*;
 use search::*;
 pub use shell::App;
