@@ -137,6 +137,7 @@ fn os_hint(s: &FsdStatus, os: Os) -> Option<&'static str> {
         return None;
     }
     Some(match os {
+        Os::Mac if s.outdated => "This service was installed by an older Ferry Files: it runs fsd where it was built, an older fsd that may read Desktop, Downloads and the Music library, so macOS asks about them, and again after each build. Install fsd again to update it.",
         // Not once fsd has shown it can look in them.
         Os::Mac if s.sees_protected == Some(true) => return None,
         Os::Mac => "fsd stays out of Desktop, Documents, Downloads, other apps' data and the Photos and Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To search them: open Full Disk Access (the lock button), turn on the program above or drag it in from Finder, then install fsd again to restart it.",
@@ -616,6 +617,7 @@ mod tests {
             entries: 12,
             sees_protected: None,
             problem: None,
+            outdated: false,
         }
     }
 
@@ -663,6 +665,9 @@ mod tests {
         s.sees_protected = Some(true);
         assert!(os_hint(&s, Os::Mac).is_none());
         assert!(os_hint(&s, Os::Linux).is_none());
+        // A service from before Ferry kept its own copy is told to update, whatever fsd sees.
+        s.outdated = true;
+        assert!(os_hint(&s, Os::Mac).unwrap().contains("Install fsd again"));
     }
 
     #[test]

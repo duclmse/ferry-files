@@ -28,6 +28,8 @@ pub(super) struct FsdStatus {
     sees_protected: Option<bool>,
     /// Why fsd's answer couldn't be read.
     problem: Option<String>,
+    /// On macOS, Ferry's service runs fsd from somewhere other than its own copy (`outdated`).
+    outdated: bool,
 }
 
 /// What fsd is called on this system.
@@ -659,6 +661,7 @@ fn status() -> FsdStatus {
         .as_ref()
         .filter(|r| cfg!(target_os = "macos") && ours(r))
         .and_then(|r| service_program(&r.text));
+    let outdated = running.as_deref().is_some_and(outdated);
     #[cfg_attr(not(feature = "fsd"), allow(unused_mut))]
     let mut s = FsdStatus {
         exe: running.or_else(fsd_exe).map(|e| app_path(&e)),
@@ -670,6 +673,7 @@ fn status() -> FsdStatus {
         entries: 0,
         sees_protected: None,
         problem: None,
+        outdated,
     };
     #[cfg(feature = "fsd")]
     match crate::fsd::index() {
@@ -770,6 +774,14 @@ pub(super) async fn fsd_allow() -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+/// Whether the program Ferry's service runs isn't Ferry's own copy of fsd (`lasting_exe`): the
+/// service was installed before Ferry kept one, so it runs fsd where it's built or updated, with
+/// whatever that build was, and macOS asks about folders again after each build. Installing again
+/// moves it to the copy.
+fn outdated(program: &Path) -> bool {
+    program != fsd_dir().join(bundled_name())
 }
 
 /// The program a launchd service runs: the first of its ProgramArguments.

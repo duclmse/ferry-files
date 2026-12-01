@@ -234,6 +234,10 @@ pub struct FsdStatus {
     pub sees_protected: Option<bool>,
     /// Why fsd's answer couldn't be read.
     pub problem: Option<String>,
+    /// On macOS, Ferry's service was installed by an older Ferry Files and runs fsd where it
+    /// was built, not Ferry's own copy: installing again updates it.
+    #[serde(default)]
+    pub outdated: bool,
 }
 
 impl FsdStatus {
