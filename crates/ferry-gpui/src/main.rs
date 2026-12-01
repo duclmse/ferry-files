@@ -5,6 +5,7 @@
 //! `docs/gpui.md`.
 
 mod app;
+mod editor;
 mod folder;
 mod icons;
 mod pane;
@@ -46,6 +47,7 @@ fn main() {
             pane::bind_keys(cx);
             app::bind_keys(cx);
             text_field::bind_keys(cx);
+            editor::bind_keys(cx);
             cx.set_menus(vec![Menu {
                 name: "Ferry Files".into(),
                 items: vec![MenuItem::action("Quit Ferry Files", Quit)],

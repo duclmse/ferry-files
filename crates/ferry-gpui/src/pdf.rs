@@ -159,10 +159,10 @@ impl PdfView {
             },
             dev,
         };
-        Some(src.doc().and_then(|doc| {
+        Some(src.doc().map(|doc| {
             let sizes = pdfium::sizes(&doc);
             let outline = pdf::outline(&doc).map(|o| o.headings).unwrap_or_default();
-            Ok((OpenedPdf(src), sizes, outline))
+            (OpenedPdf(src), sizes, outline)
         }))
     }
 

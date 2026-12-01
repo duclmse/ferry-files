@@ -199,7 +199,7 @@ fn read(key: &str, dev: Arc<Device>, e: Entry) -> Shown {
 }
 
 /// The text as lines, each with its coloured runs (byte ranges in the line, and their kind).
-fn lines(text: &str, runs: Option<&[(u8, u32)]>) -> Vec<Line> {
+pub(crate) fn lines(text: &str, runs: Option<&[(u8, u32)]>) -> Vec<Line> {
     let mut spans: Vec<(Range<usize>, u8)> = vec![];
     if let Some(runs) = runs {
         let mut at = 0;
@@ -247,7 +247,7 @@ fn lines(text: &str, runs: Option<&[(u8, u32)]>) -> Vec<Line> {
     out
 }
 
-fn style_of(kind: u8, t: &Theme) -> HighlightStyle {
+pub(crate) fn style_of(kind: u8, t: &Theme) -> HighlightStyle {
     let colour = |i: usize| Some(t.tok[i].into());
     let mut s = HighlightStyle::default();
     match kind {

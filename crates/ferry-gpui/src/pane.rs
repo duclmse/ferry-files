@@ -3,6 +3,7 @@
 //! folder's `Device`, on a background thread; the window (`app::Ferry`) is told what needs it
 //! (`PaneEvent`): which pane is in use, copies, and changes other panes may show.
 
+use crate::editor::{Editor, EditorEvent};
 use crate::folder::{self, Entry, Sort, SortKey};
 use crate::icons::Icon;
 use crate::preview::Preview;
@@ -48,6 +49,7 @@ actions!(
         Find,
         AddFav,
         OpenInTab,
+        EditText,
     ]
 );
 
@@ -62,6 +64,59 @@ const COLUMNS: usize = 3;
 const COLUMN_W: f32 = 220.0;
 const TILE_H: f32 = 150.0;
 const PICTURE: f32 = 112.0;
+/// Kinds of file that open in the editor, as in the Tauri app (`src/app/util.rs`), with code.
+const TEXT_EXTS: &[&str] = &[
+    "txt",
+    "md",
+    "markdown",
+    "json",
+    "xml",
+    "html",
+    "htm",
+    "xhtml",
+    "css",
+    "js",
+    "ts",
+    "csv",
+    "tsv",
+    "log",
+    "ini",
+    "conf",
+    "cfg",
+    "yaml",
+    "yml",
+    "toml",
+    "properties",
+    "opf",
+    "ncx",
+    "svg",
+    "srt",
+    "vtt",
+    "sh",
+    "rs",
+    "py",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
+    "java",
+    "kt",
+    "go",
+    "rb",
+    "php",
+    "lua",
+    "sql",
+    "swift",
+    "cs",
+    "jsx",
+    "tsx",
+    "vue",
+    "scss",
+    "less",
+    "bat",
+    "ps1",
+    "gradle",
+];
 /// Files bigger than this get no thumbnail (unless the system makes it), as in the Tauri app.
 const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"];
 
@@ -174,6 +229,8 @@ pub struct Pane {
     searching: bool,
     sort: Sort,
     pub view: View,
+    /// A text file being edited, shown in place of the files.
+    editor: Option<(Entity<Editor>, Subscription)>,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: HashMap<String, Thumb>,
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
@@ -186,6 +243,8 @@ pub struct Pane {
     cursor: Option<usize>,
     loading: bool,
     asked: u64,
+    /// Give the keyboard to the editor (or back to the list) when next drawn.
+    focus_next: bool,
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
     notice: Option<Notice>,
@@ -228,6 +287,7 @@ impl Pane {
             searching: false,
             sort: Sort::default(),
             view: View::List,
+            editor: None,
             thumbs: HashMap::new(),
             columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
@@ -235,6 +295,7 @@ impl Pane {
             cursor: None,
             loading: false,
             asked: 0,
+            focus_next: false,
             pending_select: None,
             notice: None,
             edit: None,
@@ -433,6 +494,15 @@ impl Pane {
         }
     }
 
+    /// Whether a file of this name opens in the editor rather than its own app.
+    fn edits_as_text(name: &str) -> bool {
+        let x = name
+            .rsplit_once('.')
+            .map(|(_, x)| x.to_lowercase())
+            .unwrap_or_default();
+        TEXT_EXTS.contains(&x.as_str())
+    }
+
     /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, as
     /// the Tauri app does, so changes don't go back to the phone).
     fn open_entry(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -442,6 +512,10 @@ impl Pane {
         if e.dir {
             let src = self.src.clone();
             self.go(&src, e.path, cx);
+            return;
+        }
+        if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
+            self.open_editor(e.path, cx);
             return;
         }
         let (dev, mac) = (self.dev.clone(), self.src == "mac");
@@ -993,6 +1067,53 @@ impl Pane {
         }
         cx.emit(PaneEvent::Moved);
         cx.notify();
+    }
+
+    /// Edits the selected file as text, in the pane.
+    fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice() {
+            if !e.dir {
+                let path = e.path.clone();
+                self.open_editor(path, cx);
+            }
+        }
+    }
+
+    /// Reads `path` (in the background) and edits it in the pane.
+    fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        let (dev, key) = (self.dev.clone(), self.cache_key());
+        let name = basename(&path).to_string();
+        self.notice = Some(Notice::Working(format!("Opening {name}")));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let d = dev.clone();
+            let p = path.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { Editor::read(&d, &p) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok((text, version)) => {
+                        this.notice = None;
+                        let ed = cx.new(|cx| Editor::new(dev, key, path, text, version, cx));
+                        let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
+                            EditorEvent::Closed => {
+                                this.editor = None;
+                                this.focus_next = true;
+                                cx.notify();
+                            }
+                            EditorEvent::Saved => this.changed(cx),
+                        });
+                        this.editor = Some((ed, sub));
+                        this.focus_next = true;
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens the selected folder in a new tab.
@@ -1774,6 +1895,15 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-edit",
+                    Icon::Edit,
+                    "Edit as text",
+                    "",
+                    one && self.chosen().first().is_some_and(|e| !e.dir),
+                    Box::new(EditText),
+                    cx,
+                ))
+                .child(item(
                     "m-tab",
                     Icon::Plus,
                     "Open in a new tab",
@@ -1884,8 +2014,33 @@ fn trash_name() -> &'static str {
 }
 
 impl Render for Pane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        if std::mem::take(&mut self.focus_next) {
+            match &self.editor {
+                Some((ed, _)) => ed.read(cx).focus(window),
+                None => window.focus(&self.focus),
+            }
+        }
+        if let Some((ed, _)) = &self.editor {
+            let ed = ed.clone();
+            return div()
+                .track_focus(&self.focus)
+                .size_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .bg(t.bg)
+                .text_color(t.text)
+                .when(self.active, |d| d.border_t_2().border_color(t.accent))
+                .when(!self.active, |d| d.border_t_2().border_color(t.side))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
+                )
+                .child(ed)
+                .into_any_element();
+        }
         let left = if self.view == View::Columns {
             self.left_columns(cx)
         } else {
@@ -1924,6 +2079,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::toggle_view))
             .on_action(cx.listener(Self::add_fav))
             .on_action(cx.listener(Self::open_in_tab))
+            .on_action(cx.listener(Self::edit_text))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -1968,6 +2124,7 @@ impl Render for Pane {
             )
             .child(self.status(cx))
             .children(self.context_menu(cx))
+            .into_any_element()
     }
 }
 
