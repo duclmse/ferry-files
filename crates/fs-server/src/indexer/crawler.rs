@@ -213,6 +213,7 @@ fn crawl_from_mft(
     side_work: &SideWork,
     side_tx: &mpsc::SyncSender<FileRecord>,
 ) -> bool {
+    let started = std::time::Instant::now();
     let index = match cache.for_root(root) {
         Ok(index) => index,
         Err(e) => {
@@ -229,8 +230,10 @@ fn crawl_from_mft(
             store.reserve(entries, name_bytes + entries);
         }
     }
+    let read = started.elapsed();
     let now = unix_now();
     let mut sent = 0u64;
+    let walking = std::time::Instant::now();
     let walked = index.walk(root, |path, file| {
         let is_hidden = is_hidden_name(path);
         if excl.should_exclude(path, is_hidden) {
@@ -249,7 +252,14 @@ fn crawl_from_mft(
         tracing::warn!("file table unusable, walking {}: {e}", root.display());
         return false;
     }
-    tracing::info!("file table: {sent} entries under {}", root.display());
+    // The two parts' times, to tell the disk (reading the table) from the work on each entry
+    // (the walk, which also waits while the store's writer is behind).
+    tracing::info!(
+        "file table: {sent} entries under {} (table {:.1} s, walk {:.1} s)",
+        root.display(),
+        read.as_secs_f64(),
+        walking.elapsed().as_secs_f64()
+    );
     true
 }
 
@@ -405,8 +415,10 @@ pub async fn crawl_roots(
                     std::thread::spawn(move || {
                         let mut buf: Vec<(FileRecord, String)> = Vec::with_capacity(BATCH_SIZE);
                         let mut entries: u64 = 0;
+                        let mut busy = std::time::Duration::ZERO;
                         // One add per counter per batch, not per row.
-                        let write = |buf: &mut Vec<(FileRecord, String)>| {
+                        let mut write = |buf: &mut Vec<(FileRecord, String)>| {
+                            let t = std::time::Instant::now();
                             if let Err(e) = sqlite_b.batch_upsert_crawl(buf, gen) {
                                 tracing::warn!("batch_upsert_crawl error: {e}");
                             } else {
@@ -419,6 +431,7 @@ pub async fn crawl_roots(
                                 root_count.fetch_add(all, Ordering::Relaxed);
                             }
                             buf.clear();
+                            busy += t.elapsed();
                         };
                         for item in rx {
                             entries += 1;
@@ -430,6 +443,11 @@ pub async fn crawl_roots(
                         if !buf.is_empty() {
                             write(&mut buf);
                         }
+                        drop(write);
+                        tracing::info!(
+                            "crawl writer: {entries} entries stored in {:.1} s",
+                            busy.as_secs_f64()
+                        );
                         entries
                     })
                 };

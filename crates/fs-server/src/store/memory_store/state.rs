@@ -501,6 +501,21 @@ pub(super) struct EntryRef<'a> {
     i: u32,
 }
 
+/// The last parent folder `parent_of` found, and its entry number.
+pub(super) struct ParentHint {
+    path: String,
+    at: u32,
+}
+
+impl Default for ParentHint {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            at: NO_PARENT,
+        }
+    }
+}
+
 impl IndexState {
     pub(super) fn empty() -> Self {
         Self {
@@ -610,7 +625,11 @@ impl IndexState {
 
     /// Includes dead entries.
     pub(super) fn find_any(&self, path: &str) -> Option<u32> {
-        let h = self.hash(path);
+        self.find_hashed(self.hash(path), path)
+    }
+
+    /// `find_any` with the path's hash already worked out.
+    fn find_hashed(&self, h: u64, path: &str) -> Option<u32> {
         self.index
             .find(h, |&i| path_eq(&self.entries, &self.tails, i, path))
             .copied()
@@ -707,13 +726,19 @@ impl IndexState {
 
     /// The entry a new `path` should extend, and where its tail starts. The
     /// parent directory if it is indexed; for `outer.zip!/top`, the archive.
-    fn parent_of(&self, path: &str) -> (u32, usize) {
+    fn parent_of(&self, path: &str, hint: &mut ParentHint) -> (u32, usize) {
         let cut = match path.rfind(['/', '\\']) {
             None | Some(0) => return (NO_PARENT, 0),
             Some(c) => c,
         };
         let head = &path[..cut];
+        if hint.at != NO_PARENT && hint.path == head {
+            return (hint.at, cut);
+        }
         if let Some(p) = self.find_any(head) {
+            hint.path.clear();
+            hint.path.push_str(head);
+            hint.at = p;
             return (p, cut);
         }
         if let Some(archive) = head.strip_suffix('!') {
@@ -806,7 +831,15 @@ impl IndexState {
     /// replace (watcher updates do not un-tag a crawled entry). Returns the
     /// entry number.
     pub(super) fn upsert(&mut self, r: &FileRecord) -> u32 {
-        if let Some(i) = self.find_any(&r.path) {
+        self.upsert_with(r, &mut ParentHint::default())
+    }
+
+    /// `upsert`, for one of many records in a row: `hint` remembers the last
+    /// parent found, which the files of one folder share, as a crawl sends
+    /// them. Only good while no entry is renumbered (`compact`).
+    pub(super) fn upsert_with(&mut self, r: &FileRecord, hint: &mut ParentHint) -> u32 {
+        let h = self.hash(&r.path);
+        if let Some(i) = self.find_hashed(h, &r.path) {
             let old = self.entries[i as usize];
             let cut = r.path.len() - old.tail_len as usize;
             // A filter built while the entry was dead left its name out.
@@ -825,7 +858,7 @@ impl IndexState {
             self.touched(i);
             return i;
         }
-        let (parent, cut) = self.parent_of(&r.path);
+        let (parent, cut) = self.parent_of(&r.path, hint);
         let tail_off = self.tails.len() as u64;
         let tail = &r.path[cut..];
         if let Some(n) = growth(self.tails.len(), self.tails.capacity(), tail.len()) {
@@ -841,7 +874,6 @@ impl IndexState {
         self.set_extra(i, extra);
         self.names.changed(i);
         self.touched(i);
-        let h = self.hash(&r.path);
         let (entries, tails, hasher) = (&self.entries, &self.tails, &self.hasher);
         self.index
             .insert_unique(h, i, |&j| hash_entry(entries, tails, hasher, j));

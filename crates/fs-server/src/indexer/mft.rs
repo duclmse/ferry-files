@@ -26,6 +26,7 @@ const ATTR_ATTRIBUTE_LIST: u32 = 0x20;
 const ATTR_FILE_NAME: u32 = 0x30;
 const ATTR_DATA: u32 = 0x80;
 const ATTR_REPARSE_POINT: u32 = 0xC0;
+const ATTR_BITMAP: u32 = 0xB0;
 const ATTR_END: u32 = 0xFFFF_FFFF;
 
 const RECORD_IN_USE: u16 = 1;
@@ -39,12 +40,19 @@ const REPARSE_MOUNT_POINT: u32 = 0xA000_0003;
 const FIXUP_STRIDE: usize = 512;
 const FILETIME_TICKS_PER_SEC: u64 = 10_000_000;
 const FILETIME_TO_UNIX_SECS: i64 = 11_644_473_600;
-/// Bytes per read; aligned to whole clusters when used.
-const READ_CHUNK: u64 = 1 << 24;
+/// Bytes per read; aligned to whole clusters when used. Three are held per
+/// volume (one being read, one being parsed, one waiting), and the volumes of
+/// several disks are read at once.
+const READ_CHUNK: u64 = 1 << 22;
+/// Records not in use are skipped only in runs at least this long: on a hard
+/// disk a seek costs about as much as reading a few MB, so reading through a
+/// shorter gap is quicker than going round it.
+const SKIP_GAP: u64 = 4 << 20;
 /// Raw volume reads must be sector aligned; this suits 512 and 4096 sectors.
 const BOOT_READ: usize = 4096;
 
-pub trait Volume {
+/// `Sync`, since one thread reads the table while another parses it.
+pub trait Volume: Sync {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
 }
 
@@ -198,7 +206,35 @@ fn data_runs(attr: &Attribute<'_>, cluster: u64) -> Option<Vec<(u64, u64)>> {
     }
 }
 
-fn mft_extents(vol: &impl Volume, geo: &Geometry) -> Result<(Vec<(u64, u64)>, u64), String> {
+/// Where the file table is and how big: its extents on disk (byte offset,
+/// bytes), its size, and the bitmap of records in use, when it can be read.
+struct Layout {
+    extents: Vec<(u64, u64)>,
+    size: u64,
+    bitmap: Option<Vec<u8>>,
+}
+
+/// The `$MFT`'s `$BITMAP`: one bit per record, set if it's in use. Without
+/// it every record is read, as before.
+fn read_bitmap(vol: &impl Volume, geo: &Geometry, attr: &Attribute<'_>) -> Option<Vec<u8>> {
+    if !attr.non_resident {
+        return attr.content().map(<[u8]>::to_vec);
+    }
+    let size = usize::try_from(attr.data_size()?).ok()?;
+    let mut out = Vec::with_capacity(size);
+    for (start, length) in data_runs(attr, geo.cluster)? {
+        if out.len() >= size {
+            break;
+        }
+        let mut part = vec![0u8; usize::try_from(length).ok()?];
+        vol.read_at(start, &mut part).ok()?;
+        out.extend_from_slice(&part);
+    }
+    out.truncate(size);
+    (out.len() == size).then_some(out)
+}
+
+fn mft_layout(vol: &impl Volume, geo: &Geometry) -> Result<Layout, String> {
     let mut first = vec![0u8; (geo.record as u64).max(geo.cluster) as usize];
     vol.read_at(geo.mft_offset, &mut first)
         .map_err(|e| format!("read $MFT record: {e}"))?;
@@ -213,8 +249,79 @@ fn mft_extents(vol: &impl Volume, geo: &Geometry) -> Result<(Vec<(u64, u64)>, u6
         .find(|a| a.kind == ATTR_DATA && !a.named && a.non_resident)
         .ok_or("$MFT has no data attribute")?;
     let size = data.data_size().ok_or("$MFT has no size")?;
-    let runs = data_runs(&data, geo.cluster).ok_or("$MFT data runs are damaged")?;
-    Ok((runs, size))
+    let extents = data_runs(&data, geo.cluster).ok_or("$MFT data runs are damaged")?;
+    let bitmap = attributes(record)
+        .find(|a| a.kind == ATTR_BITMAP && !a.named)
+        .and_then(|a| read_bitmap(vol, geo, &a));
+    Ok(Layout {
+        extents,
+        size,
+        bitmap,
+    })
+}
+
+/// One read of the table: `bytes` at `offset` on the disk, holding the
+/// records from `first` on.
+#[derive(Debug, PartialEq)]
+struct Piece {
+    offset: u64,
+    bytes: u64,
+    first: u32,
+}
+
+/// The reads that cover every record in use, in order, each at most `chunk`
+/// bytes. They go by blocks of whole clusters (or records, if larger), so each
+/// read stays aligned to the disk's sectors. A gap of unused blocks shorter
+/// than `SKIP_GAP` is read through.
+fn plan(layout: &Layout, record: u64, block: u64, chunk: u64) -> Vec<Piece> {
+    let per_block = (block / record).max(1);
+    let blocks = layout.size.div_ceil(block);
+    let used = |b: u64| -> bool {
+        let Some(bits) = &layout.bitmap else {
+            return true;
+        };
+        (b * per_block..(b + 1) * per_block).any(|n| {
+            // A record past the bitmap's end is read, to be safe.
+            bits.get((n / 8) as usize)
+                .is_none_or(|byte| byte >> (n % 8) & 1 != 0)
+        })
+    };
+    // Runs of blocks to read, [from, to).
+    let gap = (SKIP_GAP / block).max(1);
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    let mut b = 0;
+    while b < blocks {
+        if !used(b) {
+            b += 1;
+            continue;
+        }
+        match runs.last_mut() {
+            Some(last) if b - last.1 < gap => last.1 = b + 1,
+            _ => runs.push((b, b + 1)),
+        }
+        b += 1;
+    }
+
+    let mut pieces = Vec::new();
+    let mut vcn = 0u64; // byte offset in the table where the extent starts
+    for &(start, length) in &layout.extents {
+        let (lo, hi) = (vcn, vcn + length);
+        for &(from, to) in &runs {
+            let (from, to) = ((from * block).max(lo), (to * block).min(hi));
+            let mut at = from;
+            while at < to {
+                let bytes = chunk.min(to - at);
+                pieces.push(Piece {
+                    offset: start + (at - lo),
+                    bytes,
+                    first: (at / record) as u32,
+                });
+                at += bytes;
+            }
+        }
+        vcn = hi;
+    }
+    pieces
 }
 
 const NO_LINK: u32 = u32::MAX;
@@ -404,6 +511,9 @@ pub struct MftIndex {
     /// `(parent, child, link)`, sorted so a directory's children are
     /// one binary search away.
     children: Vec<(u32, u32, u32)>,
+    /// Bytes of the table read, and its size: the records not in use are
+    /// mostly not read.
+    bytes: (u64, u64),
 }
 
 impl MftIndex {
@@ -412,36 +522,55 @@ impl MftIndex {
         vol.read_at(0, &mut boot)
             .map_err(|e| format!("read boot sector: {e}"))?;
         let geo = parse_boot(&boot).ok_or("not an NTFS volume")?;
-        let (extents, size) = mft_extents(vol, &geo)?;
+        let layout = mft_layout(vol, &geo)?;
 
-        let chunk = READ_CHUNK - READ_CHUNK % geo.cluster.max(geo.record as u64);
-        let mut buf = vec![0u8; chunk as usize];
+        let record = geo.record as u64;
+        let block = geo.cluster.max(record);
+        let chunk = READ_CHUNK - READ_CHUNK % block;
+        let total = layout.size / record;
+        let pieces = plan(&layout, record, block, chunk);
+        let bytes = (pieces.iter().map(|p| p.bytes).sum(), layout.size);
         let mut table = Table::default();
-        table.nodes.reserve((size / geo.record as u64) as usize);
-        let mut number = 0u32;
-        let mut left = size;
-        for (start, length) in extents {
-            let mut done = 0;
-            while done < length && left > 0 {
-                let want = chunk.min(length - done);
-                let part = &mut buf[..want as usize];
-                vol.read_at(start + done, part)
-                    .map_err(|e| format!("read $MFT: {e}"))?;
-                done += want;
-                for record in part.chunks_exact_mut(geo.record) {
-                    if left == 0 {
+        table.nodes.reserve(total as usize);
+
+        // One thread reads while this one parses what it read before, so the
+        // disk isn't left idle while records are parsed. Buffers go round
+        // between them.
+        std::thread::scope(|s| -> Result<(), String> {
+            let (full_tx, full_rx) =
+                std::sync::mpsc::sync_channel::<io::Result<(Vec<u8>, &Piece)>>(1);
+            let (empty_tx, empty_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+            for _ in 0..3 {
+                let _ = empty_tx.send(vec![0u8; chunk as usize]);
+            }
+            let pieces = &pieces;
+            s.spawn(move || {
+                for piece in pieces {
+                    let Ok(mut buf) = empty_rx.recv() else { return };
+                    let read = vol.read_at(piece.offset, &mut buf[..piece.bytes as usize]);
+                    let failed = read.is_err();
+                    if full_tx.send(read.map(|()| (buf, piece))).is_err() || failed {
+                        return;
+                    }
+                }
+            });
+            for got in full_rx {
+                let (mut buf, piece) = got.map_err(|e| format!("read $MFT: {e}"))?;
+                let records = buf[..piece.bytes as usize].chunks_exact_mut(geo.record);
+                for (number, rec) in (piece.first..).zip(records) {
+                    if u64::from(number) >= total {
                         break;
                     }
-                    left = left.saturating_sub(geo.record as u64);
-                    if record.starts_with(b"FILE") && apply_fixups(record).is_some() {
+                    if rec.starts_with(b"FILE") && apply_fixups(rec).is_some() {
                         // A record that does not parse is skipped like a torn
                         // one; later changes come from the change log.
-                        let _ = merge_record(&mut table, number, record);
+                        let _ = merge_record(&mut table, number, rec);
                     }
-                    number += 1;
                 }
+                let _ = empty_tx.send(buf);
             }
-        }
+            Ok(())
+        })?;
         if table.nodes.len() <= ROOT_RECORD as usize || !table.nodes[ROOT_RECORD as usize].in_use()
         {
             return Err("$MFT has no root directory".into());
@@ -458,7 +587,11 @@ impl MftIndex {
             }
         }
         children.sort_unstable();
-        Ok(Self { table, children })
+        Ok(Self {
+            table,
+            children,
+            bytes,
+        })
     }
 
     fn children_of(&self, dir: u32) -> &[(u32, u32, u32)] {
@@ -632,7 +765,15 @@ impl MftCache {
         if let Some(index) = self.0.get(&drive) {
             return Ok(Arc::clone(index));
         }
+        let started = std::time::Instant::now();
         let index = Arc::new(MftIndex::read(&open_volume(&drive)?)?);
+        let mb = |b: u64| b as f64 / 1e6;
+        tracing::info!(
+            "file table of {drive}: read {:.0} of {:.0} MB in {:.1} s",
+            mb(index.bytes.0),
+            mb(index.bytes.1),
+            started.elapsed().as_secs_f64()
+        );
         self.0.insert(drive, Arc::clone(&index));
         Ok(index)
     }

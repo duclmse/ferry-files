@@ -1392,3 +1392,45 @@ fn a_name_search_reads_only_blocks_that_may_hold_the_term() {
     assert!(read.contains(&(33_000 / name_filter::FILTER_BLOCK)));
     assert!(read.len() <= 2, "read {read:?} of {blocks}");
 }
+
+/// How long the crawl's writer takes to add 2M entries sent as the file table walk sends them:
+/// a folder, then its files. `cargo test --release --lib crawl_upsert_speed -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn crawl_upsert_speed() {
+    let store = make_store();
+    let mut rows = vec![];
+    for a in 0..200 {
+        let top = format!("/vol/projects/top{a}");
+        let mut d = sample(&top);
+        d.is_dir = true;
+        rows.push((d, String::new()));
+        for b in 0..100 {
+            let dir = format!("{top}/folder-{b}");
+            let mut d = sample(&dir);
+            d.is_dir = true;
+            rows.push((d, String::new()));
+            for c in 0..100 {
+                rows.push((sample(&format!("{dir}/a file named {c}.rs")), String::new()));
+            }
+        }
+    }
+    let mut root = sample("/vol/projects");
+    root.is_dir = true;
+    let mut vol = sample("/vol");
+    vol.is_dir = true;
+    rows.insert(0, (root, String::new()));
+    rows.insert(0, (vol, String::new()));
+    store.reserve(rows.len(), rows.iter().map(|r| r.0.name.len() + 1).sum());
+    let t = std::time::Instant::now();
+    for batch in rows.chunks(10_000) {
+        store.batch_upsert_crawl(batch, 1);
+    }
+    let took = t.elapsed();
+    println!(
+        "{} entries in {:.2} s, {:.0} ns each",
+        rows.len(),
+        took.as_secs_f64(),
+        took.as_nanos() as f64 / rows.len() as f64
+    );
+}

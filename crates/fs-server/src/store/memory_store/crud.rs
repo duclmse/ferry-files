@@ -299,8 +299,9 @@ impl MemoryStore {
     pub fn batch_upsert_crawl(&self, batch: &[(FileRecord, String)], generation: i64) {
         let mut state = self.write_state();
         let generation = generation_u32(generation);
+        let mut hint = super::state::ParentHint::default();
         for (record, _watch_root) in batch {
-            let i = state.upsert(record);
+            let i = state.upsert_with(record, &mut hint);
             state.set_generation(i, generation);
         }
     }

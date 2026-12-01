@@ -110,12 +110,11 @@ fn image(user: Vec<(usize, Vec<u8>)>) -> Image {
     let mft = record(
         RECORD_IN_USE,
         0,
-        &[non_resident(
-            ATTR_DATA,
-            0,
-            (total_records * RECORD) as u64,
-            &runs,
-        )],
+        &[
+            non_resident(ATTR_DATA, 0, (total_records * RECORD) as u64, &runs),
+            // Every record counts as in use, so all are read.
+            resident(ATTR_BITMAP, 0, &[0xFF; 8]),
+        ],
     );
     let root = record(
         RECORD_IN_USE | RECORD_IS_DIRECTORY,
@@ -430,4 +429,133 @@ fn count_under_matches_what_the_walk_visits() {
             "{root}"
         );
     }
+}
+
+#[test]
+fn unused_records_are_skipped_only_in_long_gaps() {
+    const BLOCK: u64 = 4096;
+    let (a, b) = (1u64 << 30, 2u64 << 30);
+    // 16 MiB of table in two extents of 8 MiB: 16,384 records of 1 KiB.
+    let half = 2048 * BLOCK;
+    let mut bits = vec![0u8; 2048];
+    // Records 0-9, at the start, and 16,000, far past a 4 MiB gap.
+    bits[0] = 0xFF;
+    bits[1] = 0x03;
+    bits[16_000 / 8] |= 1 << (16_000 % 8);
+    let mut layout = Layout {
+        extents: vec![(a, half), (b, half)],
+        size: 2 * half,
+        bitmap: Some(bits),
+    };
+    assert_eq!(
+        plan(&layout, 1024, BLOCK, 1 << 20),
+        [
+            Piece {
+                offset: a,
+                bytes: 3 * BLOCK,
+                first: 0
+            },
+            Piece {
+                offset: b + (4000 - 2048) * BLOCK,
+                bytes: BLOCK,
+                first: 16_000
+            },
+        ]
+    );
+
+    // A short gap is read through: records 0-9 and 100 make one read.
+    layout.bitmap.as_mut().unwrap()[16_000 / 8] = 0;
+    layout.bitmap.as_mut().unwrap()[100 / 8] |= 1 << (100 % 8);
+    assert_eq!(
+        plan(&layout, 1024, BLOCK, 1 << 20),
+        [Piece {
+            offset: a,
+            bytes: 26 * BLOCK,
+            first: 0
+        }]
+    );
+
+    // With no bitmap, everything is read, in chunks.
+    layout.bitmap = None;
+    let all = plan(&layout, 1024, BLOCK, 1 << 20);
+    assert_eq!(all.len(), 16);
+    assert_eq!(all.iter().map(|p| p.bytes).sum::<u64>(), layout.size);
+    assert_eq!(all[8].offset, b);
+    assert_eq!(all[8].first, 8192);
+}
+
+/// How long walking a table of 2M entries takes, without the disk:
+/// `cargo test --release --lib mft_walk_speed -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn mft_walk_speed() {
+    let mut table = Table::default();
+    table.nodes.resize_with(24, Node::default);
+    let add = |table: &mut Table, parent: u32, name: &str, dir: bool| -> u32 {
+        let n = table.nodes.len() as u32;
+        let mut node = Node::default();
+        node.set(NODE_IN_USE, true);
+        node.set(NODE_DIR, dir);
+        table.nodes.push(node);
+        table.add_link(n, parent, name.encode_utf16());
+        n
+    };
+    table.nodes[5].set(NODE_IN_USE, true);
+    table.nodes[5].set(NODE_DIR, true);
+    for a in 0..200 {
+        let top = add(&mut table, 5, &format!("top{a}"), true);
+        for b in 0..100 {
+            let dir = add(&mut table, top, &format!("folder-{b}"), true);
+            for c in 0..100 {
+                add(&mut table, dir, &format!("a file named {c}.rs"), false);
+            }
+        }
+    }
+    let mut children = vec![];
+    for (child, _) in table
+        .nodes
+        .iter()
+        .enumerate()
+        .skip(FIRST_USER_RECORD as usize)
+    {
+        for link in table.links_of(child as u32) {
+            children.push((table.links[link as usize].parent, child as u32, link));
+        }
+    }
+    children.sort_unstable();
+    let index = MftIndex {
+        table,
+        children,
+        bytes: (0, 0),
+    };
+    let root = if cfg!(windows) { r"E:\" } else { "/" };
+
+    let t = std::time::Instant::now();
+    let mut n = 0;
+    index
+        .walk(Path::new(root), |_, _| {
+            n += 1;
+            true
+        })
+        .unwrap();
+    let bare = t.elapsed();
+
+    let t = std::time::Instant::now();
+    let mut bytes = 0;
+    index
+        .walk(Path::new(root), |p, _| {
+            let path = p.to_string_lossy().into_owned();
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase());
+            bytes += path.len() + name.map_or(0, |n| n.len()) + ext.map_or(0, |e| e.len());
+            true
+        })
+        .unwrap();
+    let strings = t.elapsed();
+    println!(
+        "{n} entries: walk {:.2} s ({:.0} ns each), with the path's strings {:.2} s ({bytes})",
+        bare.as_secs_f64(),
+        bare.as_nanos() as f64 / n as f64,
+        strings.as_secs_f64()
+    );
 }
