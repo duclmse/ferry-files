@@ -14,6 +14,7 @@ mod drivers;
 mod grid;
 mod manage;
 mod query;
+mod scripts;
 mod split;
 
 use diagram::{DiagramTab, DiagramView};
@@ -21,6 +22,7 @@ pub(super) use drivers::DriverSettings;
 use grid::{Grid, GridView};
 use manage::ManageDialog;
 use query::{QueryTab, QueryView};
+use scripts::{ScriptFile, ScriptsNode};
 
 /// The connections kept across launches.
 const CONNS_KEY: &str = "ferry-files.db.conns";
@@ -50,6 +52,10 @@ pub(super) struct DbConn {
     /// Connections). Empty: connected to directly.
     #[serde(default)]
     pub ssh: String,
+    /// The folder of its SQL scripts, on the computer (an app path). Connections can share one.
+    /// Empty: none.
+    #[serde(default)]
+    pub sql_dir: String,
 }
 
 /// What a database choice in the command palette does.
@@ -106,7 +112,8 @@ pub(super) struct Tab {
     /// The connection's key, and the backend's session id.
     conn: u32,
     session: u32,
-    title: StoredValue<String>,
+    /// A script's tab is renamed when it's saved under another name.
+    title: RwSignal<String>,
     what: What,
     /// What its signals belong to: let go of when the tab closes.
     owner: StoredValue<Owner>,
@@ -138,6 +145,8 @@ pub(super) struct Db {
     managing: RwSignal<bool>,
     /// The drivers and the fields each asks for, once read.
     drivers: RwSignal<Option<Result<Vec<DbDriver>, String>>>,
+    /// Counts changes to the SQL scripts, so their trees list again.
+    scripts_gen: RwSignal<u32>,
 }
 
 impl Db {
@@ -158,6 +167,7 @@ impl Db {
             editing: RwSignal::new(None),
             managing: RwSignal::new(false),
             drivers: RwSignal::new(None),
+            scripts_gen: RwSignal::new(0),
         }
     }
 
@@ -199,6 +209,7 @@ impl Db {
                     secret: false,
                     allow_changes: false,
                     ssh: String::new(),
+                    sql_dir: String::new(),
                 })
             });
             self.save();
@@ -314,14 +325,17 @@ impl Db {
         self.save();
     }
 
-    /// Allows changes on the connection, or makes it read-only again: it connects again, so its
-    /// tabs close. Not while a tab has changes not saved.
-    /// Whether a table tab picked by `which` holds changes not saved, which closing it would lose.
+    /// Whether a tab picked by `which` holds changes not saved, which closing it would lose: a
+    /// table's staged rows, or a script's text.
     fn unsaved(self, which: impl Fn(&Tab) -> bool) -> bool {
         self.tabs.with_untracked(|ts| {
             ts.iter().any(|t| {
                 which(t)
-                    && matches!(t.what, What::Table(tt) if !tt.grid.staged.with_untracked(|s| s.is_empty()))
+                    && match t.what {
+                        What::Table(tt) => !tt.grid.staged.with_untracked(|s| s.is_empty()),
+                        What::Query(q) => q.dirty_untracked(),
+                        What::Diagram(_) => false,
+                    }
             })
         })
     }
@@ -346,6 +360,8 @@ impl Db {
         }
     }
 
+    /// Allows changes on the connection, or makes it read-only again: it connects again, so its
+    /// tabs close. Not while a tab has changes not saved.
     fn set_allow(self, key: u32, on: bool, status: RwSignal<(String, &'static str)>) {
         if self.holds_changes(|t| t.conn == key, status) {
             return;
@@ -378,14 +394,14 @@ impl Db {
             return;
         };
         let owner = self.owner.with_value(Owner::child);
-        let what = owner.with(make);
+        let (what, title) = owner.with(|| (make(), RwSignal::new(title)));
         let id = self.next_id();
         self.tabs.update(|ts| {
             ts.push(Tab {
                 id,
                 conn,
                 session,
-                title: StoredValue::new(title),
+                title,
                 what,
                 owner: StoredValue::new(owner),
             })
@@ -434,7 +450,7 @@ impl Db {
             Some(c) => format!("Query {n} · {}", c.title),
             None => format!("Query {n}"),
         };
-        self.add_tab(conn, title, move || What::Query(QueryTab::new(sql)));
+        self.add_tab(conn, title, move || What::Query(QueryTab::new(sql, None)));
     }
 
     /// Shows the diagram of a schema's foreign keys, opening a tab for it if there's none.
@@ -467,7 +483,7 @@ impl Db {
         }
         out.extend(self.tabs.get_untracked().into_iter().map(|t| {
             (
-                format!("Show the tab {}", t.title.get_value()),
+                format!("Show the tab {}", t.title.get_untracked()),
                 DbCmd::Tab(t.id),
             )
         }));
@@ -541,7 +557,8 @@ impl Ctx {
 }
 
 /// What's said when closing a tab would lose changes not saved.
-const UNSAVED: &str = "A table has changes not saved. Save or discard them first.";
+const UNSAVED: &str = "A tab has changes not saved: a table's rows or a script. Save or discard \
+                       them first.";
 
 /// Whether a file is opened as a database.
 pub(super) fn is_db_name(name: &str) -> bool {
@@ -779,6 +796,7 @@ fn ConnRow(conn: DbConn) -> impl IntoView {
             (open.get() && live.with(Option::is_some))
                 .then(|| view! { <Branch conn=key at=vec![] depth=1 /> })
         }}
+        {move || open.get().then(|| view! { <ScriptsNode conn=key /> })}
     }
 }
 
@@ -954,13 +972,18 @@ pub(super) fn DbMain() -> impl IntoView {
                                                 What::Query(_) => Icon::Code,
                                                 What::Diagram(_) => Icon::Diagram,
                                             };
-                                            let title = t.title.get_value();
+                                            let title = t.title;
+                                            let dirty = move || match t.what {
+                                                What::Query(q) => q.dirty(),
+                                                _ => false,
+                                            };
+                                            // A script's tab with changes not saved.
                                             view! {
                                                 <div
                                                     class="tab"
                                                     class:shown=move || db.shown.get() == Some(id)
                                                     role="tab"
-                                                    title=title.clone()
+                                                    title=move || title.get()
                                                     on:click=move |_| db.shown.set(Some(id))
                                                     on:mouseup=move |ev| {
                                                         if ev.button() == 1 {
@@ -969,7 +992,9 @@ pub(super) fn DbMain() -> impl IntoView {
                                                     }
                                                 >
                                                     {ico(icon)}
-                                                    <span class="name">{title.clone()}</span>
+                                                    <span class="name">
+                                                        {move || title.get()} {move || dirty().then_some(" •")}
+                                                    </span>
                                                     <button
                                                         class="close"
                                                         title="Close the tab"
@@ -1011,7 +1036,10 @@ pub(super) fn DbMain() -> impl IntoView {
                                     .into_any()
                             }
                             What::Query(q) => {
-                                view! { <QueryView tab=q session=t.session /> }.into_any()
+                                view! {
+                                    <QueryView tab=q conn=t.conn session=t.session title=t.title />
+                                }
+                                    .into_any()
                             }
                             What::Diagram(d) => {
                                 view! { <DiagramView tab=d conn=t.conn session=t.session /> }

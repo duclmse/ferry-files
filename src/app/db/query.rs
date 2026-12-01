@@ -28,7 +28,13 @@ struct Confirm {
 
 #[derive(Clone, Copy)]
 pub(super) struct QueryTab {
-    text: RwSignal<String>,
+    pub(super) text: RwSignal<String>,
+    /// The script file it's saved in; None for a query not saved.
+    pub(super) file: RwSignal<Option<ScriptFile>>,
+    /// Save as… is asking for a name.
+    pub(super) naming: RwSignal<bool>,
+    /// A save found the script changed since it was read: Reload, or Save as….
+    pub(super) stale: RwSignal<bool>,
     results: RwSignal<Vec<Ran>>,
     shown: RwSignal<usize>,
     running: RwSignal<bool>,
@@ -41,9 +47,12 @@ pub(super) struct QueryTab {
 }
 
 impl QueryTab {
-    pub(super) fn new(sql: String) -> Self {
+    pub(super) fn new(sql: String, file: Option<ScriptFile>) -> Self {
         QueryTab {
             text: RwSignal::new(sql),
+            file: RwSignal::new(file),
+            naming: RwSignal::new(false),
+            stale: RwSignal::new(false),
             results: RwSignal::new(vec![]),
             shown: RwSignal::new(0),
             running: RwSignal::new(false),
@@ -52,6 +61,18 @@ impl QueryTab {
             run_owner: StoredValue::new(None),
             owner: StoredValue::new(Owner::current().unwrap_or_default()),
         }
+    }
+
+    /// Whether its script has changes not saved (a query not saved has none to lose).
+    pub(super) fn dirty(self) -> bool {
+        self.file.with(|f| {
+            f.as_ref()
+                .is_some_and(|f| self.text.with(|t| *t != f.saved))
+        })
+    }
+
+    pub(super) fn dirty_untracked(self) -> bool {
+        untrack(|| self.dirty())
     }
 
     pub(super) fn close(self, session: u32) {
@@ -179,10 +200,19 @@ fn byte_at(t: &str, u: u32) -> usize {
 }
 
 #[component]
-pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
+pub(super) fn QueryView(
+    tab: QueryTab,
+    conn: u32,
+    session: u32,
+    title: RwSignal<String>,
+) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    let db = ctx.db;
     let QueryTab {
         text,
+        file,
+        naming,
+        stale,
         results,
         shown,
         running,
@@ -252,6 +282,19 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
         }
         timer.set_value(set_timeout_with_handle(colour_now, COLOUR_DELAY).ok());
     };
+    // Text set from outside (Reload, or the same script saved on another connection) is shown.
+    Effect::new(move |_| {
+        let t = text.get();
+        if let Some(el) = ta.get_untracked() {
+            if el.value() != t {
+                el.set_value(&t);
+                runs.set_value(None);
+                edits.update_value(|n| *n += 1);
+                draw();
+                colour_now();
+            }
+        }
+    });
     ta.on_load(move |el| {
         let _ = el.set_attribute("autocorrect", "off");
         text.with_untracked(|t| el.set_value(t));
@@ -288,9 +331,60 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
             tab.run(session, sql, rs);
         }
     };
+    // Lays out the selected SQL, or else all of it, as one edit that Undo takes back.
+    let format = move || {
+        let Some(el) = ta.get_untracked() else {
+            return;
+        };
+        let sql = el.value();
+        let from = el.selection_start().ok().flatten().unwrap_or(0);
+        let to = el.selection_end().ok().flatten().unwrap_or(0);
+        let whole = to <= from;
+        let part = if whole {
+            sql.clone()
+        } else {
+            sql[byte_at(&sql, from)..byte_at(&sql, to)].to_string()
+        };
+        if part.trim().is_empty() {
+            return;
+        }
+        let driver = db.conn(conn).map(|c| c.driver).unwrap_or_default();
+        spawn_local(async move {
+            match call::<String>("db_format", json!({ "sql": part, "driver": driver })).await {
+                Ok(out) => {
+                    // Not over what was typed meanwhile.
+                    let Some(el) = ta.get_untracked().filter(|el| el.value() == sql) else {
+                        return;
+                    };
+                    if whole {
+                        el.select();
+                    } else {
+                        let _ = el.set_selection_range(from, to);
+                    }
+                    type_text(&el, &out);
+                }
+                Err(e) => ctx.status.set((e, "error")),
+            }
+        });
+    };
+    let save = move || db.save_script(ctx, tab);
     let keys = move |ev: web_sys::KeyboardEvent| {
         let cmd = ev.meta_key() || ev.ctrl_key();
+        // ⇧⌥F, as a code editor's Format Document; the key reads "Ï" with ⌥ on a Mac.
+        if ev.shift_key() && ev.alt_key() && !cmd && ev.code() == "KeyF" {
+            ev.prevent_default();
+            format();
+            return;
+        }
         match ev.key().as_str() {
+            "s" | "S" if cmd => {
+                ev.prevent_default();
+                if ev.shift_key() {
+                    naming.set(true);
+                } else {
+                    save();
+                }
+            }
             "Enter" if cmd => {
                 ev.prevent_default();
                 run(ev.shift_key());
@@ -347,6 +441,57 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
     });
     let run_tip = crate::os::keys("Run the statement at the caret, or those selected (⌘Enter)");
     let all_tip = crate::os::keys("Run every statement, in turn (⇧⌘Enter)");
+    let save_tip = crate::os::keys("Save the script (⌘S)");
+    let save_as_tip = crate::os::keys("Save as a new script in the connection's folder (⇧⌘S)");
+    let format_tip =
+        crate::os::keys("Format: lay out the selected SQL, or all of it, a clause a line (⇧⌥F)");
+    let name_box = move || {
+        naming.get().then(|| {
+            let input = NodeRef::<html::Input>::new();
+            input.on_load(move |el| {
+                request_animation_frame(move || {
+                    let _ = el.focus();
+                });
+            });
+            let keep = move || {
+                if let Some(el) = input.get_untracked() {
+                    db.save_script_as(ctx, conn, tab, title, el.value());
+                }
+            };
+            view! {
+                <input
+                    class="db-name"
+                    node_ref=input
+                    type="text"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="Script name"
+                    aria-label="Script name"
+                    on:keydown=move |ev| match ev.key().as_str() {
+                        "Enter" => {
+                            ev.prevent_default();
+                            keep();
+                        }
+                        "Escape" => {
+                            ev.prevent_default();
+                            ev.stop_propagation();
+                            naming.set(false);
+                            if let Some(el) = ta.get_untracked() {
+                                let _ = el.focus();
+                            }
+                        }
+                        _ => {}
+                    }
+                />
+                <button class="btn small" on:click=move |_| keep()>
+                    "Save"
+                </button>
+                <button class="btn small" on:click=move |_| naming.set(false)>
+                    "Cancel"
+                </button>
+            }
+        })
+    };
     view! {
         <div class="db-query">
             <div class="bar db-bar">
@@ -377,6 +522,57 @@ pub(super) fn QueryView(tab: QueryTab, session: u32) -> impl IntoView {
                 >
                     {ico(Icon::Stop)}
                 </button>
+                <button
+                    class="btn small"
+                    title=format_tip
+                    aria-label="Format"
+                    on:click=move |_| format()
+                >
+                    {ico(Icon::Format)}
+                </button>
+                <button
+                    class="btn small"
+                    title=move || {
+                        if file.with(Option::is_some) { save_tip } else { save_as_tip }
+                    }
+                    aria-label="Save"
+                    disabled=move || file.with(Option::is_some) && !tab.dirty()
+                    on:click=move |_| save()
+                >
+                    {ico(Icon::Save)}
+                </button>
+                {move || {
+                    file.with(Option::is_some)
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn small"
+                                    title=save_as_tip
+                                    aria-label="Save as"
+                                    on:click=move |_| naming.set(true)
+                                >
+                                    "Save as…"
+                                </button>
+                            }
+                        })
+                }}
+                {move || {
+                    stale
+                        .get()
+                        .then(|| {
+                            view! {
+                                <button
+                                    class="btn small"
+                                    title="The script changed since it was opened. Read it again, dropping the changes here (Save as… keeps them)"
+                                    aria-label="Reload"
+                                    on:click=move |_| db.reload_script(ctx, tab)
+                                >
+                                    {ico(Icon::Refresh)}
+                                </button>
+                            }
+                        })
+                }}
+                {name_box}
                 <span class="db-grow"></span>
                 {move || running.get().then(|| view! { <span class="db-note">"Running…"</span> })}
             </div>

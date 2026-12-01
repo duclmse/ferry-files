@@ -7,6 +7,7 @@
 pub(crate) mod ext;
 pub(crate) mod guard;
 mod postgres;
+pub(crate) mod script;
 mod sqlite;
 #[cfg(test)]
 pub(crate) mod testdb;
@@ -194,12 +195,13 @@ pub(crate) struct Connected {
     pub copy: bool,
 }
 
-/// Asks for a database file on the computer (with `certificate`, a CA certificate's file), as an
-/// app path; None when cancelled.
+/// Asks for a database file on the computer (with `certificate`, a CA certificate's file; with
+/// `folder`, a folder of SQL scripts), as an app path; None when cancelled.
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn db_pick(
     app: tauri::AppHandle,
     certificate: Option<bool>,
+    folder: Option<bool>,
 ) -> Result<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
     let (what, exts): (&str, &[&str]) = if certificate.unwrap_or(false) {
@@ -208,12 +210,16 @@ pub(crate) async fn db_pick(
         ("SQLite databases", &["sqlite", "sqlite3", "db", "db3"])
     };
     blocking(move || {
-        Ok(app
-            .dialog()
-            .file()
-            .add_filter(what, exts)
-            .add_filter("All files", &["*"])
-            .blocking_pick_file()
+        let dialog = app.dialog().file();
+        let picked = if folder.unwrap_or(false) {
+            dialog.blocking_pick_folder()
+        } else {
+            dialog
+                .add_filter(what, exts)
+                .add_filter("All files", &["*"])
+                .blocking_pick_file()
+        };
+        Ok(picked
             .and_then(|f| f.into_path().ok())
             .map(|p| crate::platform::app_path(&p)))
     })

@@ -462,7 +462,7 @@ pub(super) fn Sidebar() -> impl IntoView {
                                 aria-label="Disconnect"
                                 on:click=move |_| ctx.disconnect(src)
                             >
-                                {ico(Icon::Eject)}
+                                {ico(Icon::Unplug)}
                             </button>
                         }
                             .into_any()
@@ -759,7 +759,7 @@ pub(super) fn Sidebar() -> impl IntoView {
                     aria-label="Disconnect"
                     on:click=move |_| ctx.unmount_smb(at.clone(), n.clone())
                 >
-                    {ico(Icon::Eject)}
+                    {ico(Icon::Unplug)}
                 </button>
             }
         });

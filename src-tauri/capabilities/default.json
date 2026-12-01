@@ -138,6 +138,8 @@
     "allow-db-pick",
     "allow-db-guard",
     "allow-db-apply",
-    "allow-db-export"
+    "allow-db-export",
+    "allow-db-format",
+    "allow-db-sql-dir"
   ]
 }

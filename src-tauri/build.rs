@@ -143,6 +143,8 @@ fn main() {
             "db_guard",
             "db_apply",
             "db_export",
+            "db_format",
+            "db_sql_dir",
         ]),
     ))
     .expect("failed to run tauri-build");

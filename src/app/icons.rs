@@ -111,6 +111,10 @@ pub(crate) enum Icon {
     RowPlus,
     /// A plug: connect.
     Plug,
+    /// A plug struck through: disconnect.
+    Unplug,
+    /// Lines indented under a heading: lay out (SQL's Format).
+    Format,
 }
 
 impl Icon {
@@ -263,6 +267,10 @@ impl Icon {
             Icon::Plug => {
                 r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>"#
             }
+            Icon::Unplug => {
+                r#"<path d="M5.5 1.5v3.5M10.5 1.5v3.5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3M1.5 1.5l13 13"/>"#
+            }
+            Icon::Format => r#"<path d="M2 3h12M5 6.5h9M5 10h9M2 13.5h8"/>"#,
             Icon::LineNumbers => {
                 r#"<path d="M2.5 3.5l1-.75V6.5M2 9.5h2l-2 3h2M7 4h7M7 8h7M7 12h7"/>"#
             }

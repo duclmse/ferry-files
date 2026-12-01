@@ -323,6 +323,8 @@ pub fn run() {
             db::db_guard,
             db::db_apply,
             db::db_export,
+            db::script::db_format,
+            db::script::db_sql_dir,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Ferry Files");

@@ -54,6 +54,7 @@ impl Db {
             secret: false,
             allow_changes: false,
             ssh: String::new(),
+            sql_dir: String::new(),
         }));
     }
 
@@ -88,6 +89,7 @@ impl Db {
         if c.key == 0 {
             c.key = self.next_id();
         }
+        c.sql_dir = c.sql_dir.trim().to_string();
         let typed = c.title.trim().to_string();
         c.title = if typed.is_empty() {
             auto_title(&c.fields)
@@ -394,6 +396,103 @@ pub(super) fn ConnForm() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    // The folder of SQL scripts: typed, chosen, or made in the app's data; connections can share
+    // one.
+    let sql_dir = Signal::derive(move || {
+        editing.with(|e| e.as_ref().map(|c| c.sql_dir.clone()).unwrap_or_default())
+    });
+    let set_dir = move |v: String| {
+        editing.update(|x| {
+            if let Some(c) = x {
+                c.sql_dir = v;
+            }
+        })
+    };
+    let shared = Memo::new(move |_| {
+        let (key, d) = editing.with(|e| {
+            e.as_ref()
+                .map(|c| (c.key, c.sql_dir.trim().to_string()))
+                .unwrap_or_default()
+        });
+        if d.is_empty() {
+            return vec![];
+        }
+        db.conns.with(|cs| {
+            cs.iter()
+                .filter(|c| c.key != key && c.sql_dir == d)
+                .map(|c| c.title.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    let choose_dir = move |_| {
+        spawn_local(async move {
+            match call::<Option<String>>("db_pick", json!({ "folder": true })).await {
+                Ok(Some(p)) => set_dir(p),
+                Ok(None) => {}
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    let make_dir = move |_| {
+        let name = editing.with_untracked(|e| {
+            e.as_ref()
+                .map(|c| {
+                    let t = c.title.trim();
+                    if t.is_empty() {
+                        auto_title(&c.fields)
+                    } else {
+                        t.to_string()
+                    }
+                })
+                .unwrap_or_default()
+        });
+        spawn_local(async move {
+            match call::<String>("db_sql_dir", json!({ "name": name })).await {
+                Ok(p) => set_dir(p),
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    let scripts_field = move || {
+        view! {
+            <div class="row2">
+                <label class="field">
+                    <span>"SQL scripts"</span>
+                    <input
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="A folder on the computer"
+                        prop:value=move || sql_dir.get()
+                        on:input=move |e| set_dir(event_target_value(&e))
+                        on:keydown=enter
+                    />
+                </label>
+                <button class="btn" on:click=choose_dir>
+                    "Choose…"
+                </button>
+                <button
+                    class="btn icon-only"
+                    title="Make a folder for it in Ferry's data"
+                    aria-label="Make a folder"
+                    on:click=make_dir
+                >
+                    {ico(Icon::FolderPlus)}
+                </button>
+            </div>
+            <p class="hint">
+                {move || {
+                    let with = shared.get();
+                    if with.is_empty() {
+                        "The scripts saved for this connection. Connections can share a folder."
+                            .to_string()
+                    } else {
+                        format!("Shared with {}.", with.join(", "))
+                    }
+                }}
+            </p>
+        }
+    };
     // The server and port share a row, as in Settings > Connections.
     let form = move || match servers.get() {
         None => view! { <p class="hint">"Reading…"</p> }.into_any(),
@@ -419,26 +518,35 @@ pub(super) fn ConnForm() -> impl IntoView {
             view! {
                 {(ds.len() > 1)
                     .then(|| {
+                        let options = ds.clone();
                         view! {
-                            <div class="seg" role="group" aria-label="Database">
-                                {ds
-                                    .into_iter()
-                                    .map(|x| {
-                                        let on = x.name == chosen;
-                                        let title = x.title.clone();
-                                        view! {
-                                            <button
-                                                class:active=on
-                                                aria-pressed=on.to_string()
-                                                disabled=!is_new
-                                                on:click=move |_| choose(&x)
-                                            >
-                                                {title}
-                                            </button>
+                            <label class="field">
+                                <span>"Database"</span>
+                                <select
+                                    prop:value=chosen.clone()
+                                    disabled=!is_new
+                                    title=if is_new {
+                                        "The kind of database"
+                                    } else {
+                                        "A connection's kind can't be changed: add a new one"
+                                    }
+                                    on:change=move |e| {
+                                        let v = event_target_value(&e);
+                                        if let Some(d) = ds.iter().find(|d| d.name == v) {
+                                            choose(d)
                                         }
-                                    })
-                                    .collect_view()}
-                            </div>
+                                    }
+                                >
+                                    {options
+                                        .into_iter()
+                                        .map(|x| {
+                                            view! {
+                                                <option value=x.name.clone()>{x.title.clone()}</option>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </select>
+                            </label>
                         }
                     })}
                 {rows}
@@ -463,6 +571,7 @@ pub(super) fn ConnForm() -> impl IntoView {
                         on:keydown=enter
                     />
                 </label>
+                {scripts_field}
                 <label class="check">
                     <input
                         type="checkbox"

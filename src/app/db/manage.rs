@@ -277,7 +277,7 @@ pub(super) fn ManageDialog() -> impl IntoView {
                                         }
                                     }
                                 >
-                                    {ico(Icon::Eject)}
+                                    {ico(Icon::Unplug)}
                                 </button>
                             }
                                 .into_any()
@@ -450,7 +450,7 @@ pub(super) fn ManageDialog() -> impl IntoView {
                         disabled=move || !any_live.get()
                         on:click=disconnect_all
                     >
-                        {ico(Icon::Eject)}
+                        {ico(Icon::Unplug)}
                     </button>
                     <span class="grow"></span>
                     <button

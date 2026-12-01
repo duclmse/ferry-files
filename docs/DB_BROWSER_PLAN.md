@@ -366,6 +366,9 @@ in `src/api.rs`.
      connections);
    - a diagram of foreign keys;
    - a Databases section in the command palette.
+6. **SQL scripts (M).** A folder of `.sql` files for each connection, shown in
+   its tree and opened as query tabs that save back to the file. See "SQL
+   scripts" below.
 
 ## Phase 0 findings
 
@@ -764,6 +767,76 @@ down (the sidebar's order), and removed, after asking. Removing or
 disconnecting a connection whose tabs hold unsaved row changes is refused, as
 in the sidebar. Escape closes the open form, then the dialog. The dialog lives
 in the main area, so it opens with the sidebar hidden too.
+
+## SQL scripts
+
+Each connection can have a folder of SQL scripts. Two connections can use the
+same folder, for example a test and a live copy of one database. A query tab
+today keeps its SQL only in memory (`QueryTab.text`), and closing it loses the
+SQL. The UI says "SQL scripts", not "scripts", which already means the Lua
+scripts (Run script…).
+
+The file work is done by the file commands there are: `list`, `read_text`,
+`write_text` (with `base_version`), `mkdir`, `rename` and `remove`, so every
+write and delete goes through `Device`, checked and backed up. Two commands are
+new (`src-tauri/src/db/script.rs`): `db_sql_dir`, which makes a connection's
+folder in the app's data, and `db_format`, Format's layout (the `sqlformat`
+crate). The frontend is `src/app/db/scripts.rs`.
+
+Status: 1 to 4 and Format are built; 5 is not.
+
+1. **A folder for each connection (S).**
+   - `DbConn` gains `#[serde(default)] sql_dir: String`: the folder's app path
+     on the computer, empty for none.
+   - The connection form gets an "SQL scripts" field with Choose… (`db_pick`
+     with `folder`) and a button that makes one (`db_sql_dir`):
+     `<app data>/ferry-files/sql/<connection name>`.
+   - Sharing needs nothing stored: connections with the same path list the same
+     files. The form says "Shared with …" when another connection uses the
+     folder.
+   - A connection without a folder, such as one opened from the file browser,
+     gets one made when it first needs one: a new script or folder in the
+     sidebar, or Save as….
+2. **The folder in the sidebar (M).**
+   - Under each open connection, a "SQL scripts" branch after the schemas,
+     listed a level at a time like `Branch`: folders, then `.sql` files.
+   - It's listed even when the connection can't connect, since the files don't
+     need the session. Opening a script connects first, as "New query on …"
+     does.
+   - The branch's buttons: new script, new folder, show in Files, refresh. A
+     folder's: new script, rename, show in Files, delete; a script's: rename,
+     show in Files, delete (backed up, through `remove`). Names are typed in the
+     tree; a name with no extension gets `.sql`.
+   - Renaming moves the open tabs with the file. Deleting closes them, and is
+     refused while one has unsaved changes.
+3. **Query tabs tied to a file (M).**
+   - `QueryTab` gains `file: Option<ScriptFile>` with `path`, `version` and the
+     saved text. The tab is titled `name.sql · connection`, with `•` while it
+     has unsaved changes.
+   - ⌘S saves with `write_text` and `base_version`. If the file changed since it
+     was read, the save is refused and the tab shows Reload, which reads it
+     again and drops the tab's changes; Save as… keeps them instead.
+   - ⇧⌘S, or Save on a "Query n" tab, is Save as…: a name typed in the bar,
+     saved in the connection's folder, and the tab is that script's from then.
+   - Closing a tab with unsaved changes is refused, like a grid's unsaved row
+     changes (`holds_changes`), and so are disconnecting and changing the
+     connection.
+   - Format (⇧⌥F) lays out the selection, or else all the SQL: a clause a line,
+     keywords in capitals, four spaces. It's one edit, so Undo takes it back.
+4. **One script open on two connections (S).**
+   - It opens in one tab per connection. A tab is tied to one session, and so
+     are its results' grids, so this is the smallest change.
+   - When one tab saves, the others with the same file read it again if they
+     have no unsaved changes. A tab that has them keeps its text and its old
+     version, so its next save is refused and nothing is overwritten.
+   - The alternative, one tab per file with a connection picker, would move
+     result grids between sessions: much larger.
+5. **Later (S each).**
+   - Re-list the folder when fsd sees it change, as the file panes do.
+   - "Open script … on …" in the command palette.
+   - Folders on servers and phones. The commands already work on any device,
+     but such a folder can be listed only while its device is connected, so
+     the computer comes first.
 
 ## Open decisions
 

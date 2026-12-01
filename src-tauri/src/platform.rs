@@ -100,7 +100,6 @@ pub fn backup_dir() -> PathBuf {
     }
 }
 
-/// Where the user's Lua scripts are (Run script… in the context menu): with the app's data.
 /// Extension database drivers (`ferry-db-*` executables, Settings > Databases).
 pub fn db_ext_dir() -> PathBuf {
     dirs::data_dir()
@@ -109,6 +108,15 @@ pub fn db_ext_dir() -> PathBuf {
         .join("db-drivers")
 }
 
+/// The SQL scripts folders made for database connections (each can be given any folder instead).
+pub fn sql_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ferry-files")
+        .join("sql")
+}
+
+/// Where the user's Lua scripts are (Run script… in the context menu): with the app's data.
 pub fn scripts_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)

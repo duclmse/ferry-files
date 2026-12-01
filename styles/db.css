@@ -170,7 +170,8 @@ button.db-badge:focus-visible {
   font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.db-filter {
+.db-filter,
+.db-name {
   flex: 1 1 16em;
   min-width: 8em;
   height: 26px;
@@ -182,7 +183,13 @@ button.db-badge:focus-visible {
   font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.db-filter:focus {
+.db-name {
+  flex: 0 1 16em;
+  font: 12px system-ui, sans-serif;
+}
+
+.db-filter:focus,
+.db-name:focus {
   outline: none;
   border-color: var(--accent);
 }

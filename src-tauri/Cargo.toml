@@ -53,6 +53,8 @@ syntect = { version = "5", default-features = false, features = [
     "default-syntaxes",
     "regex-fancy",
 ] }
+# Laying out SQL scripts (Format in a query tab). 0.5.1 is held back until it has been out a while.
+sqlformat = "=0.5.0"
 # HTTP: Everything (plain http), WebDAV and S3 (https too, with rustls and its root certificates).
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # S3's request signatures (AWS Signature Version 4).
