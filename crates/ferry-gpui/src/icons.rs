@@ -63,6 +63,8 @@ icons! {
     ActualSize => "actual-size", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M5 6v4M9.5 6v4M7.25 7h.01M7.25 9h.01"/>"#;
     Down => "down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
     Save => "save", r#"<path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 10.5v3h11v-3"/>"#;
+    Restore => "restore", r#"<path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8h-3"/>"#;
+    Settings => "settings", r#"<path d="M12.73 6.38 14.5 6.87v2.26l-1.77.49-.24.58.91 1.6-1.6 1.6-1.6-.91-.58.24-.49 1.77H6.87l-.49-1.77-.58-.24-1.6.91-1.6-1.6.91-1.6-.24-.58-1.77-.49V6.87l1.77-.49.24-.58-.91-1.6 1.6-1.6 1.6.91.58-.24.49-1.77h2.26l.49 1.77.58.24 1.6-.91 1.6 1.6-.91 1.6z"/><circle cx="8" cy="8" r="2"/>"#;
     Search => "search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>"#;
     Grid => "grid", r#"<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>"#;
     Columns => "columns", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/>"#;

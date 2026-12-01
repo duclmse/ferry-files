@@ -2,6 +2,7 @@
 //! two panes, and the transfers running between them. Devices are looked for again every few
 //! seconds (`devices::connect::look`, as the Tauri app does when it can't watch USB).
 
+use crate::backups::{BackupsEvent, BackupsView};
 use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
@@ -70,6 +71,18 @@ enum Server {
     Failed(String),
 }
 
+/// A panel shown in place of the panes: Backups, Settings and the rest.
+struct Panel {
+    view: gpui::AnyView,
+    _sub: Subscription,
+}
+
+impl Panel {
+    fn view(&self) -> gpui::AnyView {
+        self.view.clone()
+    }
+}
+
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
 struct Clip {
     src: String,
@@ -107,6 +120,8 @@ pub struct Ferry {
     favs: Vec<String>,
     /// The sidebar is shown (⌥⌘S hides it).
     sidebar_on: bool,
+    /// The panel shown in place of the panes, when one is open.
+    panel: Option<Panel>,
     _subs: Vec<Subscription>,
 }
 
@@ -184,6 +199,7 @@ impl Ferry {
             form: None,
             favs: saved.favs,
             sidebar_on: true,
+            panel: None,
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -954,6 +970,58 @@ impl Ferry {
         cx.notify();
     }
 
+    fn open_backups(&mut self, cx: &mut Context<Self>) {
+        let v = cx.new(|cx| BackupsView::new(self.st.clone(), cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &BackupsEvent, cx| match ev {
+            BackupsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            BackupsEvent::Show(dir) => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.go("mac", dir.clone(), cx));
+                cx.notify();
+            }
+            BackupsEvent::Restored { src, dir } => {
+                for p in this.every() {
+                    let (src, dir) = (src.clone(), dir.clone());
+                    p.update(cx, |p, cx| {
+                        if p.src == src && p.path == dir {
+                            p.load(cx);
+                        }
+                    });
+                }
+            }
+        });
+        self.panel = Some(Panel {
+            view: v.into(),
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    /// The buttons at the sidebar's foot, each opening a panel in place of the panes.
+    fn panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .p_2()
+            .border_t_1()
+            .border_color(t.line)
+            .child(icon_button(
+                "open-backups",
+                Icon::Restore,
+                "Backups: files kept before they were replaced or deleted",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.open_backups(cx)),
+            ))
+    }
+
     /// Ejects the disk at `path`, once no copy is running; panes on it go home first.
     fn eject(&mut self, path: String, cx: &mut Context<Self>) {
         if !self.jobs.is_empty() {
@@ -1577,7 +1645,16 @@ impl Render for Ferry {
             .bg(t.bg)
             .text_color(t.text)
             .text_sm()
-            .when(self.sidebar_on, |d| d.child(self.sidebar(cx)))
+            .when(self.sidebar_on, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h_full()
+                        .child(div().flex_1().min_h_0().child(self.sidebar(cx)))
+                        .child(self.panel_buttons(cx)),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -1585,25 +1662,32 @@ impl Render for Ferry {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(
-                        div().flex_1().min_h_0().flex().flex_row().children(
-                            self.panes
-                                .iter()
-                                .zip(bars)
-                                .enumerate()
-                                .map(|(i, (p, bar))| {
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .flex()
-                                        .flex_col()
-                                        .when(i + 1 < n, |d| d.border_r_1().border_color(t.line))
-                                        .children(bar)
-                                        .child(div().flex_1().min_h_0().child(p.clone()))
-                                }),
-                        ),
-                    )
+                    .when_some(self.panel.as_ref().map(Panel::view), |d, v| {
+                        d.child(div().flex_1().min_h_0().child(v))
+                    })
+                    .when(self.panel.is_none(), |d| {
+                        d.child(
+                            div().flex_1().min_h_0().flex().flex_row().children(
+                                self.panes
+                                    .iter()
+                                    .zip(bars)
+                                    .enumerate()
+                                    .map(|(i, (p, bar))| {
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .when(i + 1 < n, |d| {
+                                                d.border_r_1().border_color(t.line)
+                                            })
+                                            .children(bar)
+                                            .child(div().flex_1().min_h_0().child(p.clone()))
+                                    }),
+                            ),
+                        )
+                    })
                     .children(self.progress(cx)),
             )
             .when_some(self.form.as_ref().map(|f| f.0.clone()), |d, form| {

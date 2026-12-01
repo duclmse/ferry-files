@@ -5,6 +5,7 @@
 //! `docs/gpui.md`.
 
 mod app;
+mod backups;
 mod editor;
 mod folder;
 mod icons;

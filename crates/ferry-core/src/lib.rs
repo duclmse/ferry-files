@@ -17,6 +17,7 @@ pub mod migrate;
 pub mod platform;
 pub mod preview;
 pub mod runtime;
+pub mod safety;
 pub mod servers;
 pub mod state;
 pub mod transfer;
