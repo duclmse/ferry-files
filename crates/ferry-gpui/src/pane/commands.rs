@@ -90,11 +90,46 @@ impl Pane {
         self.start_edit(Edit::NewFolder(field), window, cx);
     }
 
+    /// Find and replace in names (⌥⌘F, ⌘R): in what's picked when that's several items, else in
+    /// everything shown, with the filter's words (when they aren't a pattern) to find.
+    pub(super) fn replace_names(
+        &mut self,
+        _: &ReplaceNames,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.found.is_some() {
+            self.tell(
+                "Replace in names works in one folder: clear the search first.".into(),
+                true,
+                cx,
+            );
+            return;
+        }
+        let chosen = self.chosen();
+        let items = if chosen.len() > 1 {
+            chosen
+        } else {
+            self.entries.clone()
+        };
+        if items.is_empty() {
+            return;
+        }
+        let words = self.filter_text.trim();
+        let find = if words.contains(['*', '?']) {
+            String::new()
+        } else {
+            words.to_string()
+        };
+        let names = self.all.iter().map(|e| e.name.clone()).collect();
+        cx.emit(PaneEvent::RenameMany(items, names, find));
+    }
+
     pub(super) fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.chosen();
         if chosen.len() > 1 && self.found.is_none() {
             let names = self.all.iter().map(|e| e.name.clone()).collect();
-            cx.emit(PaneEvent::RenameMany(chosen, names));
+            cx.emit(PaneEvent::RenameMany(chosen, names, String::new()));
             return;
         }
         let [e] = chosen.as_slice() else {

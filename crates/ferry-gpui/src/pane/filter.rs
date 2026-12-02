@@ -247,9 +247,8 @@ impl Pane {
                     "Rename the items shown (Replace with)",
                     !self.entries.is_empty() && self.found.is_none(),
                     t,
-                    cx.listener(|this, _, _, cx| {
-                        let names = this.all.iter().map(|e| e.name.clone()).collect();
-                        cx.emit(PaneEvent::RenameMany(this.entries.clone(), names));
+                    cx.listener(|this, _, window, cx| {
+                        this.replace_names(&ReplaceNames, window, cx)
                     }),
                 ))
                 .child(icon_button(

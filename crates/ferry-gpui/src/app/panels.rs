@@ -24,6 +24,7 @@ impl Ferry {
         src: String,
         items: Vec<ferry_core::device::Entry>,
         names: Vec<String>,
+        find: &str,
         cx: &mut Context<Self>,
     ) {
         let dev = match self.st.source(Some(&src)) {
@@ -33,7 +34,11 @@ impl Ferry {
                 return;
             }
         };
-        let v = cx.new(|cx| BatchView::new(src, dev, items, names, cx));
+        let v = cx.new(|cx| {
+            let mut v = BatchView::new(src, dev, items, names, cx);
+            v.find_words(find, cx);
+            v
+        });
         let sub = cx.subscribe(&v, |this, _, ev: &BatchEvent, cx| match ev {
             BatchEvent::Close => {
                 this.panel = None;

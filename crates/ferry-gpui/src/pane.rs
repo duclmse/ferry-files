@@ -77,6 +77,7 @@ actions!(
         SortBySize,
         SortAscending,
         SortDescending,
+        ReplaceNames,
     ]
 );
 
@@ -204,6 +205,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, c),
         KeyBinding::new("secondary-i", GetInfo, c),
         KeyBinding::new("escape", ClearSelection, c),
+        KeyBinding::new("secondary-r", ReplaceNames, c),
+        KeyBinding::new("alt-secondary-f", ReplaceNames, c),
     ]);
 }
 
@@ -234,7 +237,8 @@ pub enum PaneEvent {
     /// Write these newer files over the other pane's older ones (backed up first).
     ReplaceOlder(Vec<String>),
     /// Rename these, several at once; the names in the folder are the second.
-    RenameMany(Vec<Entry>, Vec<String>),
+    /// Rename these together; the folder's names, and what to put in Find.
+    RenameMany(Vec<Entry>, Vec<String>, String),
     /// Items dropped here: copy (or move) `paths` on `src` into `to_dir` on this pane's device.
     Drop {
         src: String,
@@ -764,6 +768,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_name))
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::get_info))
+            .on_action(cx.listener(Self::replace_names))
             .on_action(cx.listener(|this, _: &SortByName, _, cx| {
                 this.set_sort(this.sort.by(SortKey::Name), cx)
             }))

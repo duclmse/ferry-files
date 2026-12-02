@@ -115,6 +115,14 @@ impl BatchView {
     }
 
     /// The new names again, from what's typed.
+    /// Starts with `words` in Find (the filter's, for ⌘R).
+    pub fn find_words(&mut self, words: &str, cx: &mut Context<Self>) {
+        if !words.is_empty() {
+            self.find.update(cx, |f, cx| f.set_text(words, cx));
+            self.again(cx);
+        }
+    }
+
     fn again(&mut self, cx: &mut Context<Self>) {
         self.rule.find = self.find.read(cx).text().to_string();
         self.rule.replace = self.with.read(cx).text().to_string();

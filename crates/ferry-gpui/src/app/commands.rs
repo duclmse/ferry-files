@@ -72,6 +72,12 @@ impl Ferry {
             act("Here", "List again", "", Box::new(p::Refresh)),
             act("Here", crate::pane::QUICK_LOOK, "", Box::new(p::QuickLook)),
             act("Here", "Open in default app", "", Box::new(p::OpenInApp)),
+            act(
+                "Here",
+                "Find and replace in names…",
+                k("⌥⌘F", "Ctrl+Alt+F"),
+                Box::new(p::ReplaceNames),
+            ),
             act("Here", "Copy name", "", Box::new(p::CopyName)),
             act("Sort by", "Name", "", Box::new(p::SortByName)),
             act("Sort by", "Kind", "", Box::new(p::SortByKind)),

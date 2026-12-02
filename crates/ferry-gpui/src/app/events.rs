@@ -67,9 +67,9 @@ impl Ferry {
                     cx,
                 );
             }
-            PaneEvent::RenameMany(items, names) => {
+            PaneEvent::RenameMany(items, names, find) => {
                 let src = pane.read(cx).src.clone();
-                self.open_batch(src, items.clone(), names.clone(), cx);
+                self.open_batch(src, items.clone(), names.clone(), find, cx);
             }
             PaneEvent::ReplaceOlder(paths) => {
                 if let Some(other) = self

@@ -246,6 +246,15 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-replace",
+                    Icon::Rename,
+                    "Find and replace in names…",
+                    keys("⌥⌘F", "Ctrl+Alt+F"),
+                    !self.entries.is_empty() && self.found.is_none(),
+                    Box::new(ReplaceNames),
+                    cx,
+                ))
+                .child(item(
                     "m-copy-here",
                     Icon::Path,
                     "Copy path",
