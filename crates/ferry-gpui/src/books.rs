@@ -496,6 +496,49 @@ impl BookView {
         self.search(cx);
     }
 
+    /// Save a copy on the computer…: the book as it is now, edits and all, written where it's
+    /// saved; the book itself isn't changed.
+    fn save_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        let bytes = match book.borrow().to_bytes() {
+            Ok(b) => b,
+            Err(e) => {
+                self.note = Some((e.to_string(), true));
+                cx.notify();
+                return;
+            }
+        };
+        let home = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let to = cx.prompt_for_new_path(&home, Some(&self.name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dest))) = to.await else {
+                return;
+            };
+            let done = cx
+                .background_executor()
+                .spawn({
+                    let dest = dest.clone();
+                    async move { std::fs::write(&dest, bytes) }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.note = Some(match done {
+                    Ok(()) => (format!("Copy saved to {}.", dest.display()), false),
+                    Err(e) => (format!("Couldn't write {}: {e}", dest.display()), true),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(book) = self.book.clone() else {
             return;
@@ -896,6 +939,14 @@ impl Render for BookView {
                         dirty,
                         t,
                         cx.listener(|this, _, _, cx| this.save(cx)),
+                    ))
+                    .child(word_button(
+                        "book-copy",
+                        None,
+                        format!("Save a copy on {}…", ferry_core::platform::COMPUTER),
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| this.save_copy(cx)),
                     ))
                     .child(icon_button(
                         "book-close",

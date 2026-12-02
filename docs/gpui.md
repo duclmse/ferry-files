@@ -127,7 +127,7 @@ In about the order they matter, with where the Tauri app has them:
 - **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
   preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
-  can't show), the table of contents, Save a copy, the reading view, and the Library's batch actions
+  can't show), the table of contents, the reading view, and the Library's batch actions
   (`epub.rs`, `src/epub/`, `books.rs`).
 - **Search and the palette**: case, whole word and regex in the filter; the
   palette's `:` options and paging; saving results as `.efu`; Everything's
