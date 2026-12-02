@@ -64,27 +64,10 @@ pub(crate) async fn subtitles(
 ) -> Result<Vec<Subtitle>, String> {
     let dev = state.source(src.as_deref())?;
     blocking(move || {
-        let (dir, video) = match path.rsplit_once('/') {
-            Some(("", v)) => ("/", v),
-            Some((d, v)) => (d, v),
-            None => return Ok(vec![]),
-        };
-        let mut found: Vec<Subtitle> = dev
-            .listdir(dir)
-            .map_err(msg)?
+        Ok(crate::preview::subs::beside(&dev, &path)?
             .into_iter()
-            .filter(|e| {
-                !e.dir
-                    && e.size <= crate::preview::subs::MAX
-                    && crate::preview::subs::goes_with(video, &e.name)
-            })
-            .map(|e| Subtitle {
-                name: e.name,
-                path: e.path,
-            })
-            .collect();
-        found.sort_by_key(|s| s.name.to_lowercase());
-        Ok(found)
+            .map(|(name, path)| Subtitle { name, path })
+            .collect())
     })
     .await
 }
@@ -97,18 +80,7 @@ pub(crate) async fn subtitle(
     path: String,
 ) -> Result<String, String> {
     let dev = state.source(src.as_deref())?;
-    blocking(move || {
-        let st = dev
-            .stat(&path)
-            .map_err(msg)?
-            .ok_or_else(|| format!("No such file: {path}"))?;
-        if st.dir || st.size > crate::preview::subs::MAX {
-            return Err(format!("{path} isn't a subtitle file."));
-        }
-        let data = dev.read_range(&path, 0, st.size).map_err(msg)?;
-        crate::preview::subs::to_vtt(&data, &path)
-    })
-    .await
+    blocking(move || crate::preview::subs::read(&dev, &path)).await
 }
 
 /// Files packed in a ZIP are unpacked whole for the preview, up to this size.

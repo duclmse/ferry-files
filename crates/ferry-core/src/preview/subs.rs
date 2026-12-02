@@ -34,6 +34,113 @@ pub fn goes_with(video: &str, name: &str) -> bool {
         .is_some_and(|c| matches!(c, '.' | '_' | '-' | ' '))
 }
 
+/// The subtitle files in the folder of the video at `path` with a name like it (`goes_with`), as
+/// name and path, by name.
+pub fn beside(dev: &crate::device::Device, path: &str) -> Result<Vec<(String, String)>, String> {
+    let (dir, video) = match path.rsplit_once('/') {
+        Some(("", v)) => ("/", v),
+        Some((d, v)) => (d, v),
+        None => return Ok(vec![]),
+    };
+    let mut found: Vec<(String, String)> = dev
+        .listdir(dir)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|e| !e.dir && e.size <= MAX && goes_with(video, &e.name))
+        .map(|e| (e.name, e.path))
+        .collect();
+    found.sort_by_key(|s| s.0.to_lowercase());
+    Ok(found)
+}
+
+/// The subtitle file at `path` (.srt, .sub or .vtt) as WebVTT.
+pub fn read(dev: &crate::device::Device, path: &str) -> Result<String, String> {
+    let st = dev
+        .stat(path)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No such file: {path}"))?;
+    if st.dir || st.size > MAX {
+        return Err(format!("{path} isn't a subtitle file."));
+    }
+    let data = dev
+        .read_range(path, 0, st.size)
+        .map_err(|e| e.to_string())?;
+    to_vtt(&data, path)
+}
+
+/// One subtitle: shown from `start` to `end` (seconds), its lines without their tags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// The cues of a WebVTT file (as `to_vtt` gives), for a player that draws them itself.
+pub fn cues(vtt: &str) -> Vec<Cue> {
+    fn time(s: &str) -> Option<f64> {
+        let s = s.trim().replace(',', ".");
+        let mut t = 0.0;
+        for p in s.split(':') {
+            t = t * 60.0 + p.parse::<f64>().ok()?;
+        }
+        Some(t)
+    }
+    fn untag(line: &str) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut in_tag = false;
+        for c in line.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' if in_tag => in_tag = false,
+                _ if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out.replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", "\u{a0}")
+    }
+    let mut out = vec![];
+    let mut lines = vtt.lines();
+    while let Some(line) = lines.next() {
+        let Some((a, b)) = line.split_once("-->") else {
+            continue;
+        };
+        // After the end time come the cue's settings ("line:0").
+        let b = b.split_whitespace().next().unwrap_or("");
+        let (Some(start), Some(end)) = (time(a), time(b)) else {
+            continue;
+        };
+        let mut text = vec![];
+        for l in lines.by_ref() {
+            if l.trim().is_empty() {
+                break;
+            }
+            text.push(untag(l));
+        }
+        out.push(Cue {
+            start,
+            end,
+            text: text.join("\n"),
+        });
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
+}
+
+/// The text of the cues showing at `t` seconds, a line each.
+pub fn at(cues: &[Cue], t: f64) -> String {
+    let n = cues.partition_point(|c| c.start <= t);
+    cues[..n]
+        .iter()
+        .filter(|c| t < c.end)
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The text of a subtitle file: UTF-8 (with or without a BOM), UTF-16 with a BOM, or else
 /// Windows-1252, which older files often are.
 pub fn decode(data: &[u8]) -> String {
@@ -111,7 +218,7 @@ pub fn to_vtt(data: &[u8], name: &str) -> Result<String, String> {
 }
 
 /// A cue: start and end in milliseconds, and its text (lines with tags VTT knows).
-type Cue = (u64, u64, String);
+type Raw = (u64, u64, String);
 
 /// Milliseconds as "00:01:02.345".
 fn stamp(ms: u64) -> String {
@@ -154,7 +261,7 @@ fn time(s: &str) -> Option<u64> {
 }
 
 /// SubRip: numbered blocks of "start --> end" and lines of text.
-fn srt(text: &str) -> Vec<Cue> {
+fn srt(text: &str) -> Vec<Raw> {
     let mut cues = vec![];
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
@@ -181,7 +288,7 @@ fn srt(text: &str) -> Vec<Cue> {
 
 /// MicroDVD: "{start}{end}text" in frames, with "|" between lines. A first line of
 /// "{1}{1}23.976" gives the frame rate.
-fn microdvd(text: &str) -> Vec<Cue> {
+fn microdvd(text: &str) -> Vec<Raw> {
     let mut fps = FPS;
     let mut cues = vec![];
     for (i, line) in text.lines().enumerate() {
@@ -217,7 +324,7 @@ fn frames(s: &str) -> Option<(u64, &str)> {
 }
 
 /// SubViewer: a line "00:00:01.00,00:00:03.00", then the text, with "[br]" between lines.
-fn subviewer(text: &str) -> Vec<Cue> {
+fn subviewer(text: &str) -> Vec<Raw> {
     let mut cues = vec![];
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -295,6 +402,20 @@ fn clean(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cues_are_read_and_found_by_time() {
+        let vtt = "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500 line:0\n<i>Hello</i> &amp; bye\nmore\n\n00:01:00,000 --> 00:01:01,000\nLater\n";
+        let c = super::cues(vtt);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].start, 1.0);
+        assert_eq!(c[0].end, 2.5);
+        assert_eq!(c[0].text, "Hello & bye\nmore");
+        assert_eq!(c[1].start, 60.0);
+        assert_eq!(super::at(&c, 1.5), "Hello & bye\nmore");
+        assert_eq!(super::at(&c, 3.0), "");
+        assert_eq!(super::at(&c, 60.5), "Later");
+    }
+
     use super::*;
 
     #[test]

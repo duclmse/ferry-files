@@ -79,16 +79,22 @@ impl Pane {
             return;
         }
         if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_some() {
-            let (dev, mac) = (self.dev.clone(), self.src == "mac");
-            let v = cx.new(|cx| {
-                crate::player::PlayerView::new(dev, e.path.clone(), e.size, mac, e.name.clone(), cx)
-            });
+            let m = crate::player::Media {
+                dev: self.dev.clone(),
+                path: e.path.clone(),
+                size: e.size,
+                mtime: e.mtime,
+                on_computer: self.src == "mac",
+                name: e.name.clone(),
+            };
+            let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
             let sub = cx.subscribe(&v, |this, _, _: &crate::player::PlayerEvent, cx| {
                 this.player = None;
                 this.focus_next = true;
                 cx.notify();
             });
             self.player = Some((v, sub));
+            self.focus_next = true;
             cx.notify();
             return;
         }

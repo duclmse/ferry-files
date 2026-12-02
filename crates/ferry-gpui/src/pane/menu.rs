@@ -3,16 +3,6 @@
 use super::*;
 
 impl Pane {
-    pub(super) fn with_player(
-        &self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut crate::player::PlayerView, &mut Context<crate::player::PlayerView>),
-    ) {
-        if let Some((p, _)) = &self.player {
-            p.update(cx, f);
-        }
-    }
-
     /// Upload: files picked on the computer are copied into this folder on the device.
     pub(super) fn upload(&mut self, _: &Upload, _: &mut Window, cx: &mut Context<Self>) {
         if self.src == "mac" {

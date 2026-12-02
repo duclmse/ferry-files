@@ -51,8 +51,10 @@ feature. The root `AGENTS.md` applies here too.
   tab, selecting text to copy) when PDFium is there;
   a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the text editor (find and replace, undo, Save through
-  `Device::write`), the player (video and sound through ffmpeg; K, J, L and M play or pause, go back
-  5 s, on 10 s and turn the sound off), books (the
+  `Device::write`), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
+  pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
+  beside the video; it goes on from where a file was stopped, and plays in a window of its
+  own), books (the
   Library, reading chapters as text, editing their XHTML, Check, Find and
   replace, Save), and the terminal under the pane.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
@@ -116,8 +118,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: subtitles and resuming in the player, its keys, full screen and
-  pop-out (`video.rs`); the EPUB preview; WOFF fonts' samples.
+- **Preview**: the EPUB preview; WOFF fonts' samples; the player's subtitle languages
+  (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
 - **The editor**: its file tree and tabs, find options, status bar and CRLF
   line endings (`editor.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
