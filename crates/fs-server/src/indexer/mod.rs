@@ -5,6 +5,7 @@ pub mod disks;
 pub mod exclusions;
 pub mod file_lists;
 pub mod mft;
+pub mod priority;
 
 /// The walk settings every crawl and scan shares: hidden entries included,
 /// `.ignore` files honoured, git's ignore rules not. `git_global` and

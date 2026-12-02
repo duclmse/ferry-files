@@ -214,7 +214,12 @@ fn crawl_from_mft(
     side_tx: &mpsc::SyncSender<FileRecord>,
 ) -> bool {
     let started = std::time::Instant::now();
-    let index = match cache.for_root(root) {
+    // The crawl indexes the root itself, so an indexed root has been crawled.
+    let first = store.get_by_path(root_str).ok().flatten().is_none();
+    // A rescan, of a root already searchable, yields to the computer's own
+    // work; a first crawl doesn't, as nothing can be found until it ends.
+    let _priority = (!first).then(super::priority::Background::begin);
+    let index = match cache.for_root(root, !first) {
         Ok(index) => index,
         Err(e) => {
             tracing::warn!("file table unavailable, walking {}: {e}", root.display());
@@ -222,9 +227,8 @@ fn crawl_from_mft(
         }
     };
     // Only a root's first crawl adds its entries; later ones mostly update
-    // entries in place, and reserving for them would double the store. The
-    // crawl indexes the root itself, so an indexed root has been crawled.
-    if store.get_by_path(root_str).ok().flatten().is_none() {
+    // entries in place, and reserving for them would double the store.
+    if first {
         if let Ok((entries, name_bytes)) = index.count_under(root) {
             // A tail is the name and the separator before it.
             store.reserve(entries, name_bytes + entries);

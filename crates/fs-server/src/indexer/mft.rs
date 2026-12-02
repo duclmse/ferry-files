@@ -16,6 +16,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use super::priority::Background;
+
 const ROOT_RECORD: u32 = 5;
 /// Records below this are NTFS's own metafiles (`$MFT`, `$Bitmap`, ...),
 /// which directory listings never show.
@@ -44,6 +46,10 @@ const FILETIME_TO_UNIX_SECS: i64 = 11_644_473_600;
 /// volume (one being read, one being parsed, one waiting), and the volumes of
 /// several disks are read at once.
 const READ_CHUNK: u64 = 1 << 22;
+/// Bytes per read on a drive with a seek penalty (a hard disk): another
+/// program's read that arrives meanwhile waits behind one of these, about
+/// 6 ms at a hard disk's speed rather than 25 ms.
+const SEEK_READ_CHUNK: u64 = 1 << 20;
 /// Records not in use are skipped only in runs at least this long: on a hard
 /// disk a seek costs about as much as reading a few MB, so reading through a
 /// shorter gap is quicker than going round it.
@@ -54,6 +60,20 @@ const BOOT_READ: usize = 4096;
 /// `Sync`, since one thread reads the table while another parses it.
 pub trait Volume: Sync {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()>;
+
+    /// Whether the drive pays for seeks, as a hard disk does; `None` when it
+    /// doesn't say.
+    fn seek_penalty(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// Bytes per read for a drive that reports `seek_penalty`.
+fn read_chunk(seek_penalty: Option<bool>) -> u64 {
+    match seek_penalty {
+        Some(true) => SEEK_READ_CHUNK,
+        _ => READ_CHUNK,
+    }
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -518,6 +538,13 @@ pub struct MftIndex {
 
 impl MftIndex {
     pub fn read(vol: &impl Volume) -> Result<Self, String> {
+        Self::read_with(vol, false)
+    }
+
+    /// Reads the table; `background` runs the thread reading the disk at
+    /// background priority ([`Background`]), for a rescan. The calling
+    /// thread, which parses, keeps the priority it has.
+    pub fn read_with(vol: &impl Volume, background: bool) -> Result<Self, String> {
         let mut boot = vec![0u8; BOOT_READ];
         vol.read_at(0, &mut boot)
             .map_err(|e| format!("read boot sector: {e}"))?;
@@ -526,7 +553,8 @@ impl MftIndex {
 
         let record = geo.record as u64;
         let block = geo.cluster.max(record);
-        let chunk = READ_CHUNK - READ_CHUNK % block;
+        let chunk = read_chunk(vol.seek_penalty());
+        let chunk = (chunk - chunk % block).max(block);
         let total = layout.size / record;
         let pieces = plan(&layout, record, block, chunk);
         let bytes = (pieces.iter().map(|p| p.bytes).sum(), layout.size);
@@ -545,6 +573,7 @@ impl MftIndex {
             }
             let pieces = &pieces;
             s.spawn(move || {
+                let _priority = background.then(Background::begin);
                 for piece in pieces {
                     let Ok(mut buf) = empty_rx.recv() else { return };
                     let read = vol.read_at(piece.offset, &mut buf[..piece.bytes as usize]);
@@ -694,6 +723,42 @@ fn open_volume(drive: &str) -> Result<impl Volume, String> {
     struct Disk(std::fs::File);
 
     impl Volume for Disk {
+        fn seek_penalty(&self) -> Option<bool> {
+            use std::os::windows::io::AsRawHandle;
+            use windows::Win32::Foundation::HANDLE;
+            use windows::Win32::System::Ioctl::{
+                PropertyStandardQuery, StorageDeviceSeekPenaltyProperty,
+                DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
+                STORAGE_PROPERTY_QUERY,
+            };
+            use windows::Win32::System::IO::DeviceIoControl;
+
+            let query = STORAGE_PROPERTY_QUERY {
+                PropertyId: StorageDeviceSeekPenaltyProperty,
+                QueryType: PropertyStandardQuery,
+                ..Default::default()
+            };
+            let mut out = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+            let mut got = 0u32;
+            // SAFETY: `query` and `out` are valid for the sizes passed and
+            // outlive the synchronous call; the handle is the open volume's.
+            unsafe {
+                DeviceIoControl(
+                    HANDLE(self.0.as_raw_handle()),
+                    IOCTL_STORAGE_QUERY_PROPERTY,
+                    Some((&raw const query).cast()),
+                    size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+                    Some((&raw mut out).cast()),
+                    size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+                    Some(&mut got),
+                    None,
+                )
+            }
+            .ok()?;
+            (got as usize >= size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>())
+                .then_some(out.IncursSeekPenalty)
+        }
+
         fn read_at(&self, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
             while !buf.is_empty() {
                 match self.0.seek_read(buf, offset)? {
@@ -760,13 +825,19 @@ impl MftCache {
         }
     }
 
-    pub fn for_root(&mut self, root: &Path) -> Result<Arc<MftIndex>, String> {
+    /// The table of `root`'s drive, read now unless it was already;
+    /// `background` reads it at background priority, for a rescan.
+    pub fn for_root(&mut self, root: &Path, background: bool) -> Result<Arc<MftIndex>, String> {
         let drive = drive_of(root)?;
         if let Some(index) = self.0.get(&drive) {
             return Ok(Arc::clone(index));
         }
         let started = std::time::Instant::now();
-        let index = Arc::new(MftIndex::read(&open_volume(&drive)?)?);
+        let vol = open_volume(&drive)?;
+        if vol.seek_penalty() == Some(true) {
+            tracing::info!("{drive} is on a hard disk: reading its file table 1 MB at a time");
+        }
+        let index = Arc::new(MftIndex::read_with(&vol, background)?);
         let mb = |b: u64| b as f64 / 1e6;
         tracing::info!(
             "file table of {drive}: read {:.0} of {:.0} MB in {:.1} s",

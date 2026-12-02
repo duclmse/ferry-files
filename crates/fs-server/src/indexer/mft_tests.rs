@@ -381,7 +381,7 @@ fn a_negative_run_offset_moves_backwards() {
 fn only_lettered_drives_are_accepted_off_windows() {
     let root = Path::new("/");
     assert!(drive_of(root).is_err());
-    assert!(MftCache::default().for_root(root).is_err());
+    assert!(MftCache::default().for_root(root, false).is_err());
 }
 
 #[cfg(windows)]
@@ -558,4 +558,11 @@ fn mft_walk_speed() {
         bare.as_nanos() as f64 / n as f64,
         strings.as_secs_f64()
     );
+}
+
+#[test]
+fn a_drive_with_a_seek_penalty_is_read_in_smaller_pieces() {
+    assert_eq!(read_chunk(Some(true)), SEEK_READ_CHUNK);
+    assert_eq!(read_chunk(Some(false)), READ_CHUNK);
+    assert_eq!(read_chunk(None), READ_CHUNK);
 }
