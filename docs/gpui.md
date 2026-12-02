@@ -100,7 +100,8 @@ Where it differs from the Tauri app:
 - **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
   each chapter's headings and paragraphs (`books::blocks`), and editing is of
   the chapter's XHTML in the editor. The Tauri app's visual chapter view has no
-  counterpart.
+  counterpart. The Contents tab acts on the row picked with the buttons above
+  the list (move, a level in or out, take out, rename) instead of a menu.
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`) instead of feeding a `<video>`. It needs
   an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
@@ -127,7 +128,8 @@ In about the order they matter, with where the Tauri app has them:
 - **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
   preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
-  can't show), the table of contents, the reading view, and the Library's batch actions
+  can't show) and so adding an entry to the contents, which takes a place
+  picked in it; the reading view; and the Library's batch actions
   (`epub.rs`, `src/epub/`, `books.rs`).
 - **Search and the palette**: case, whole word and regex in the filter; the
   palette's `:` options and paging; saving results as `.efu`; Everything's

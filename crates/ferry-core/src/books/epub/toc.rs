@@ -887,3 +887,70 @@ const HREF: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b'`')
     .add(b'{')
     .add(b'}');
+
+/// A row of a book's contents as an editor lists them: a chapter (with its own entry in the table
+/// of contents, the one its name comes from, when it has one), or another entry of the contents.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContentsRow {
+    Chapter { at: usize, entry: Option<usize> },
+    Entry(usize),
+}
+
+/// The rows: the chapters in reading order, each followed by the other entries of the contents
+/// that point into it, in the contents' order; then any entries that point to no chapter. A
+/// chapter's own entry is its first.
+pub fn contents_rows(chapters: &[ChapterRef], toc: &[TocEntry]) -> Vec<ContentsRow> {
+    let mut used = vec![false; toc.len()];
+    let mut out = vec![];
+    for (at, c) in chapters.iter().enumerate() {
+        let entry = toc.iter().position(|e| e.path == c.path);
+        if let Some(k) = entry {
+            used[k] = true;
+        }
+        out.push(ContentsRow::Chapter { at, entry });
+        for (k, e) in toc.iter().enumerate() {
+            if e.path == c.path && !used[k] {
+                used[k] = true;
+                out.push(ContentsRow::Entry(k));
+            }
+        }
+    }
+    out.extend((0..toc.len()).filter(|&k| !used[k]).map(ContentsRow::Entry));
+    out
+}
+
+#[cfg(test)]
+mod rows_tests {
+    use super::*;
+
+    #[test]
+    fn entries_follow_their_chapter() {
+        let ch = |p: &str| ChapterRef {
+            path: p.into(),
+            label: String::new(),
+            depth: 1,
+        };
+        let e = |p: &str| TocEntry {
+            label: p.into(),
+            path: p.into(),
+            fragment: None,
+            depth: 1,
+        };
+        let rows = contents_rows(&[ch("a"), ch("b")], &[e("b"), e("a"), e("b"), e("x")]);
+        assert_eq!(
+            rows,
+            vec![
+                ContentsRow::Chapter {
+                    at: 0,
+                    entry: Some(1)
+                },
+                ContentsRow::Chapter {
+                    at: 1,
+                    entry: Some(0)
+                },
+                ContentsRow::Entry(2),
+                ContentsRow::Entry(3),
+            ]
+        );
+    }
+}

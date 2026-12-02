@@ -20,7 +20,7 @@ mod toc;
 
 pub use check::Issue;
 pub use part::{Cut, Moved};
-pub use toc::{Level, TocEntry};
+pub use toc::{contents_rows, ContentsRow, Level, TocEntry};
 
 pub struct Book {
     /// (path inside the zip, bytes), in the zip's order.

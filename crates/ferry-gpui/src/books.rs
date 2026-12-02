@@ -10,7 +10,9 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, toggle_button, word_button};
 use ferry_core::books::batch::Info;
-use ferry_core::books::epub::{media_guess, Book, ChapterRef, Issue, Meta, Query, Stats};
+use ferry_core::books::epub::{
+    media_guess, Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry,
+};
 use ferry_core::books::library as lib;
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
@@ -23,6 +25,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod contents;
 mod library;
 pub use library::{LibraryEvent, LibraryView};
 
@@ -36,6 +39,7 @@ pub enum BookEvent {
 enum Mode {
     Read,
     Source,
+    Contents,
     Info,
     Check,
     Find,
@@ -51,6 +55,10 @@ pub struct BookView {
     chapters: Vec<ChapterRef>,
     at: usize,
     mode: Mode,
+    /// The table of contents, the Contents row picked, and the field renaming it.
+    toc: Vec<TocEntry>,
+    row: Option<ContentsRow>,
+    renaming: Option<(Entity<TextField>, Subscription)>,
     /// The chapter as text: (heading level, 0 for a paragraph; its words).
     text: Vec<(u8, String)>,
     editor: Option<(Entity<Editor>, Subscription)>,
@@ -108,6 +116,9 @@ impl BookView {
             chapters: vec![],
             at: 0,
             mode: Mode::Read,
+            toc: vec![],
+            row: None,
+            renaming: None,
             text: vec![],
             editor: None,
             meta: vec![],
@@ -271,6 +282,7 @@ impl BookView {
         }
         self.mode = m;
         self.note = None;
+        self.renaming = None;
         match m {
             Mode::Source => self.open_source(cx),
             Mode::Info => self.open_meta(cx),
@@ -278,6 +290,7 @@ impl BookView {
                 self.issues = self.book.as_ref().map(|b| b.borrow().check());
             }
             Mode::Find => self.open_find(cx),
+            Mode::Contents => self.reload_contents(),
             Mode::Read => {}
         }
         cx.notify();
@@ -612,6 +625,7 @@ impl BookView {
                 Some((ed, _)) => div().size_full().child(ed.clone()).into_any_element(),
                 None => div().p_4().child("No chapter.").into_any_element(),
             },
+            Mode::Contents => self.contents_view(cx),
             Mode::Read => div()
                 .id("book-text")
                 .size_full()
@@ -929,6 +943,7 @@ impl Render for BookView {
                     ))
                     .child(tab(Mode::Read, "Read", cx))
                     .child(tab(Mode::Source, "Edit the chapter", cx))
+                    .child(tab(Mode::Contents, "Contents", cx))
                     .child(tab(Mode::Info, "Info", cx))
                     .child(tab(Mode::Find, "Find and replace", cx))
                     .child(tab(Mode::Check, "Check", cx))
