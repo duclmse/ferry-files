@@ -71,6 +71,20 @@ pub fn word_button(
         .on_click(on_click)
 }
 
+/// A tick box, ticked or not; the row it's in takes the click.
+pub fn check_box(on: bool, t: Theme) -> impl IntoElement {
+    div()
+        .size(px(16.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .border_1()
+        .border_color(if on { t.accent } else { t.line })
+        .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓"))
+}
+
 pub struct Tip {
     text: SharedString,
 }

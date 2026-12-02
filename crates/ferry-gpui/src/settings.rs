@@ -43,6 +43,13 @@ pub struct Prefs {
     /// Phones' and servers' pictures get thumbnails (each is read whole from the device).
     #[serde(default = "yes")]
     pub phone_thumbs: bool,
+    /// How Import photos last made folders by date (`import::PATTERNS`).
+    #[serde(default = "by_month")]
+    pub import_pattern: String,
+}
+
+fn by_month() -> String {
+    "y/m".into()
 }
 
 fn yes() -> bool {
@@ -59,6 +66,7 @@ impl Default for Prefs {
             verify: false,
             auto_connect: false,
             phone_thumbs: true,
+            import_pattern: by_month(),
         }
     }
 }

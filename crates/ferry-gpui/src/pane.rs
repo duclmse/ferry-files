@@ -926,6 +926,22 @@ impl Pane {
         cx.notify();
     }
 
+    /// Whether hidden files are shown.
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Shows `path` on `src` selected, in its folder.
+    pub fn show_file(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        self.pending_select = Some(path);
+        if src == self.src && dir == self.path {
+            self.load(cx);
+        } else {
+            self.go(src, dir, cx);
+        }
+    }
+
     /// Says something in the pane's notice line: a transfer's result, an error.
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
@@ -2196,6 +2212,25 @@ impl Pane {
                     self.src == "mac",
                     Box::new(AddFav),
                     cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-dupes",
+                    Icon::Copy,
+                    "Find duplicates…",
+                    "",
+                    true,
+                    Box::new(crate::app::FindDupes),
+                    cx,
+                ))
+                .child(item(
+                    "m-import",
+                    Icon::Down,
+                    "Import photos from here…",
+                    "",
+                    true,
+                    Box::new(crate::app::ImportPhotos),
+                    cx,
                 ));
         }
         Some(
@@ -2225,7 +2260,7 @@ fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
 }
 
 /// Keys as each system writes them: the Mac's signs there, words elsewhere.
-const fn keys(mac: &'static str, other: &'static str) -> &'static str {
+pub const fn keys(mac: &'static str, other: &'static str) -> &'static str {
     if cfg!(target_os = "macos") {
         mac
     } else {

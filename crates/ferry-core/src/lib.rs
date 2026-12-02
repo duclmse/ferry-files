@@ -8,10 +8,12 @@ pub mod books;
 pub mod db;
 pub mod device;
 pub mod devices;
+pub mod dupes;
 pub mod files;
 #[cfg(feature = "fsd")]
 pub mod fsd;
 pub mod idle;
+pub mod import;
 pub mod local;
 pub mod migrate;
 pub mod platform;

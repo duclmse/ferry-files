@@ -3,7 +3,9 @@
 //! seconds (`devices::connect::look`, as the Tauri app does when it can't watch USB).
 
 use crate::backups::{BackupsEvent, BackupsView};
+use crate::dupes::{DupesEvent, DupesView};
 use crate::icons::Icon;
+use crate::import::{ImportEvent, ImportView};
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::servers::{FormEvent, ServerForm};
@@ -37,7 +39,9 @@ actions!(
         OtherPane,
         Split,
         ToggleSidebar,
-        UndoLast
+        UndoLast,
+        FindDupes,
+        ImportPhotos
     ]
 );
 
@@ -728,22 +732,252 @@ impl Ferry {
         })
         .detach();
         if ticking {
-            // Shows the progress while any transfer runs.
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(250))
-                    .await;
-                let more = this
-                    .update(cx, |this, cx| {
-                        cx.notify();
-                        !this.jobs.is_empty()
-                    })
-                    .unwrap_or(false);
-                if !more {
-                    break;
+            Self::tick(cx);
+        }
+    }
+
+    /// Shows the progress while any transfer runs.
+    fn tick(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let more = this
+                .update(cx, |this, cx| {
+                    cx.notify();
+                    !this.jobs.is_empty()
+                })
+                .unwrap_or(false);
+            if !more {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// A pane's device, folder and the device's name.
+    fn place_of(p: &Entity<Pane>, cx: &gpui::App) -> (String, String, String) {
+        let p = p.read(cx);
+        (p.src.clone(), p.path.clone(), p.label.clone())
+    }
+
+    /// Panes showing `dir` on `src` list it again.
+    fn reload(&self, src: &str, dir: &str, cx: &mut Context<Self>) {
+        for p in self.every() {
+            p.update(cx, |p, cx| {
+                if p.src == src && p.path == dir {
+                    p.load(cx);
                 }
-            })
-            .detach();
+            });
+        }
+    }
+
+    fn show_panel(&mut self, view: gpui::AnyView, sub: Subscription, cx: &mut Context<Self>) {
+        self.history_on = false;
+        self.panel = Some(Panel { view, _sub: sub });
+        cx.notify();
+    }
+
+    /// Find duplicates, in the active pane's folder and the other pane's.
+    fn open_dupes(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let mut folders = vec![Self::place_of(&act, cx)];
+        for p in &self.panes {
+            let pl = Self::place_of(p, cx);
+            if !folders.iter().any(|f| f.0 == pl.0 && f.1 == pl.1) {
+                folders.push(pl);
+            }
+        }
+        let hidden = act.read(cx).hidden();
+        let st = self.st.clone();
+        let v = cx.new(|_| DupesView::new(st, folders, hidden));
+        let sub = cx.subscribe(&v, |this, _, ev: &DupesEvent, cx| match ev {
+            DupesEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            DupesEvent::Show { src, path } => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
+                cx.notify();
+            }
+            DupesEvent::Changed { src, dir } => this.reload(src, dir, cx),
+            DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Import photos from the active pane's folder into the other pane's, or Pictures.
+    fn open_import(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let from = Self::place_of(&act, cx);
+        let mut targets = vec![];
+        for p in &self.panes {
+            let pl = Self::place_of(p, cx);
+            if !(pl.0 == from.0 && pl.1 == from.1) && !targets.contains(&pl) {
+                targets.push(pl);
+            }
+        }
+        let pics = (
+            "mac".to_string(),
+            ferry_core::device::join(&places::home(), "Pictures"),
+            self.st.mac.label(),
+        );
+        if !targets
+            .iter()
+            .any(|t: &(String, String, String)| t.0 == pics.0 && t.1 == pics.1)
+            && !(pics.0 == from.0 && pics.1 == from.1)
+        {
+            targets.push(pics);
+        }
+        let pattern = prefs(cx).import_pattern;
+        let v = cx.new(|_| ImportView::new(from, targets, &pattern));
+        let sub = cx.subscribe(&v, |this, _, ev: &ImportEvent, cx| match ev {
+            ImportEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            ImportEvent::Start {
+                from,
+                to,
+                pattern,
+                moving,
+            } => {
+                this.panel = None;
+                let mut p = prefs(cx);
+                p.import_pattern = pattern.to_string();
+                cx.set_global(p);
+                this.remember(cx);
+                this.import(from.clone(), to.clone(), pattern, *moving, cx);
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Runs an import as a transfer, telling the active pane how it went.
+    fn import(
+        &mut self,
+        from: (String, String, String),
+        to: (String, String, String),
+        pattern: &'static str,
+        moving: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let tell = self.active_pane();
+        let devs = (self.st.source(Some(&from.0)), self.st.source(Some(&to.0)));
+        let (a, b) = match devs {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                tell.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        if let Err(e) = transfer::refuse_nested(from.0 == to.0, &from.1, &to.1) {
+            tell.update(cx, |p, cx| p.tell(e, true, cx));
+            return;
+        }
+        let id = self.next_job;
+        self.next_job += 1;
+        let progress = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.jobs.push(Job {
+            id,
+            doing: format!(
+                "Importing photos into {}",
+                crate::pane::folder_name(&to.2, &to.1)
+            ),
+            progress: progress.clone(),
+            stop: stop.clone(),
+        });
+        let opts = Opts {
+            moving,
+            verify: prefs(cx).verify,
+            ..Opts::default()
+        };
+        let hidden = tell.read(cx).hidden();
+        cx.notify();
+        let ticking = self.jobs.len() == 1;
+        cx.spawn(async move |this, cx| {
+            let (f, t) = (from.1.clone(), to.1.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    ferry_core::import::run_import(
+                        &a,
+                        &b,
+                        &f,
+                        &t,
+                        pattern,
+                        hidden,
+                        id,
+                        opts,
+                        &stop,
+                        |p| {
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(p);
+                            }
+                        },
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.jobs.retain(|j| j.id != id);
+                let (words, error) = match &done {
+                    Err(e) => (e.clone(), true),
+                    Ok(r) => {
+                        let n = r.copied + r.moved;
+                        let mut w = format!(
+                            "{} {n} {} into {}.",
+                            if moving {
+                                "Imported and removed"
+                            } else {
+                                "Imported"
+                            },
+                            files(n),
+                            to.1
+                        );
+                        if r.cancelled {
+                            w = format!("Stopped. {w}");
+                        }
+                        if r.already > 0 {
+                            w += &format!(
+                                " {} already there from before{}.",
+                                r.already,
+                                if moving {
+                                    "; their originals were kept"
+                                } else {
+                                    ""
+                                }
+                            );
+                        }
+                        if !r.skipped.is_empty() {
+                            w += &format!(" {} skipped.", r.skipped.len());
+                        }
+                        (w, !r.skipped.is_empty())
+                    }
+                };
+                tell.update(cx, |p, cx| p.tell(words, error, cx));
+                // New dated folders under the target, and the originals gone when moving.
+                for p in &this.every() {
+                    p.update(cx, |p, cx| {
+                        let under = |root: &str| {
+                            let root = root.trim_end_matches('/');
+                            p.path == root || p.path.starts_with(&format!("{root}/"))
+                        };
+                        if (p.src == to.0 && under(&to.1))
+                            || (moving && p.src == from.0 && under(&from.1))
+                        {
+                            p.load(cx);
+                        }
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        if ticking {
+            Self::tick(cx);
         }
     }
 
@@ -1158,12 +1392,10 @@ impl Ferry {
                     .border_color(t.line)
                     .child(icon(Icon::History, t.muted))
                     .child(div().text_base().child("History"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child("What can be undone, newest first. ⌘Z undoes the newest."),
-                    )
+                    .child(div().text_xs().text_color(t.muted).child(format!(
+                        "What can be undone, newest first. {} undoes the newest.",
+                        crate::pane::keys("⌘Z", "Ctrl+Z")
+                    )))
                     .child(div().flex_1())
                     .child(icon_button(
                         "history-close",
@@ -1865,6 +2097,8 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
+            .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
+            .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
             .relative()
             .size_full()
             .flex()

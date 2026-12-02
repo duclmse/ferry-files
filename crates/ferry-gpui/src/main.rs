@@ -6,9 +6,11 @@
 
 mod app;
 mod backups;
+mod dupes;
 mod editor;
 mod folder;
 mod icons;
+mod import;
 mod pane;
 mod pdf;
 mod places;
