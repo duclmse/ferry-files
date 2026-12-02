@@ -133,8 +133,9 @@ is only read:
 cargo run --release -p ferry-core --example list_bench
 ```
 
-On an M1 Pro (APFS, warm cache), median of 5 runs: 685 ms in all, of which 467 ms reading the
-folder, 179 ms sorting and 30 ms JSON; peak memory 46 MB.
+On an M1 Pro (APFS, warm cache), medians of 5 runs over three tries: 0.53–0.63 s in all, of
+which 0.46–0.55 s reading the folder (a metadata call per item), 20–32 ms sorting and 29–48 ms
+JSON; peak memory 49 MB. Sorting took 179 ms while it lowercased both names at every comparison.
 
 ## Layout
 

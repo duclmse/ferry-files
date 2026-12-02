@@ -340,7 +340,7 @@ pub struct Device {
 
 /// The order `Device::listdir` gives: folders first, then by name, ignoring case.
 pub fn sort_listing(entries: &mut [Entry]) {
-    entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+    entries.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
 }
 
 impl Device {
