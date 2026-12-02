@@ -12,9 +12,11 @@ path = "src/main.rs"
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
 default = ["rest", "grpc", "ipc"]
-rest    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http"]
-grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored"]
+rest    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http", "os-login"]
+grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
+# Part of rest and grpc: signing in with an account of the computer (api.os_login).
+os-login = ["dep:base64", "dep:libloading", "dep:libc"]
 
 [dependencies]
 # Workspace shared
@@ -78,6 +80,9 @@ encoding_rs = "0.8"
 memmap2     = "0.9"
 blake3      = { workspace = true }
 
+# HTTP Basic credentials for api.os_login
+base64 = { version = "0.23", optional = true }
+
 # Archive inner-file indexing
 zip      = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
@@ -99,6 +104,9 @@ futures      = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["fs", "process", "resource", "signal", "user"] }
+# PAM, loaded when api.os_login first checks a password, so fsd runs without it.
+libloading = { version = "0.9", optional = true }
+libc       = { version = "0.2", optional = true }
 
 # FSEvents history replay (watcher/journal.rs); notify already uses both.
 [target.'cfg(target_os = "macos")'.dependencies]

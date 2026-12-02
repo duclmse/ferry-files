@@ -26,13 +26,14 @@ use axum::{
     middleware::from_fn_with_state,
     response::IntoResponse,
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, RwLock};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 use crate::api::archive::ArchiveRegistry;
+use crate::api::auth::Caller;
 use crate::config::Config;
 use crate::indexer::crawler::IndexMetrics;
 use crate::query::{evaluator, parser};
@@ -141,7 +142,7 @@ pub fn router(state: AppState) -> Router {
     // After the layer, so health probes need no token.
     r.route_layer(from_fn_with_state(
         state.clone(),
-        crate::api::auth::require_token_in_all_mode,
+        crate::api::auth::identify_caller,
     ))
     .route("/health", get(health_handler))
     .with_state(state)
@@ -185,6 +186,7 @@ pub struct SearchParams {
 
 async fn search_handler(
     State(state): State<AppState>,
+    caller: Option<Extension<Caller>>,
     Query(params): Query<SearchParams>,
 ) -> impl IntoResponse {
     let q = match params.q {
@@ -212,6 +214,9 @@ async fn search_handler(
     };
     plan.limit = Some(params.limit.unwrap_or(default_limit));
     plan.offset = params.offset.unwrap_or(0);
+    if let Some(Extension(caller)) = caller {
+        plan.sql_conditions.extend(caller.hidden().conditions());
+    }
 
     let mode = eval_strategy_mode(&plan.strategy);
 
@@ -493,6 +498,7 @@ struct EventsParams {
 /// Notices as server-sent events, one JSON object each, with a `kind`.
 async fn events_handler(
     State(state): State<AppState>,
+    caller: Option<Extension<Caller>>,
     Query(params): Query<EventsParams>,
 ) -> axum::response::Response {
     use axum::response::sse::{Event, KeepAlive, Sse};
@@ -512,9 +518,13 @@ async fn events_handler(
             }
         }
     }
+    let hidden = caller.map(|Extension(c)| c.hidden()).unwrap_or_default();
     let mut rx = state.metrics.subscribe();
     let stream = async_stream::stream! {
         while let Some(n) = crate::indexer::crawler::next_notice(&mut rx).await {
+            let Some(n) = crate::api::privacy::notice_for(n, &hidden) else {
+                continue;
+            };
             if n.wanted(&kinds) {
                 yield Ok::<Event, std::convert::Infallible>(
                     Event::default().json_data(notice_json(&n)).unwrap_or_default(),

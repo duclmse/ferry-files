@@ -836,3 +836,100 @@ async fn all_mode_requires_the_token_everywhere_but_health() {
     let health = full_router_status(state, "GET", "/health", None).await;
     assert_eq!(health, StatusCode::OK);
 }
+
+/// A request to the whole REST router as a user who signed in with their
+/// password, from `peer`.
+async fn signed_in_status(
+    state: AppState,
+    method: &str,
+    uri: &str,
+    user: &str,
+    peer: [u8; 4],
+) -> StatusCode {
+    use base64::Engine;
+    use tower::ServiceExt;
+    let creds = base64::engine::general_purpose::STANDARD.encode(format!("{user}:pw"));
+    let mut request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Basic {creds}"))
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            peer, 50000,
+        ))));
+    crate::api::rest::router(state)
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn a_signed_in_user_only_searches_and_an_administrator_does_anything() {
+    use crate::api::os_login::{Login, Settings, LOGINS};
+    let state = make_test_state();
+    {
+        let mut cfg = state.config.write().await;
+        cfg.api.auth_mode = crate::config::AuthMode::All;
+        cfg.api.os_login = true;
+    }
+    let settings = Settings {
+        pam_service: "login".into(),
+        admin_group: None,
+    };
+    for (name, admin) in [("fs-test-user", false), ("fs-test-admin", true)] {
+        let login = Login {
+            name: name.into(),
+            admin,
+            home: Some(format!("/home/{name}").into()),
+            own: false,
+        };
+        LOGINS.remember_for_test(name, "pw", &settings, login);
+    }
+    let here = [127, 0, 0, 1];
+    let user = "fs-test-user";
+    for (method, uri) in [
+        ("GET", "/stats"),
+        ("GET", "/search?q=a"),
+        ("GET", "/watch_paths"),
+    ] {
+        let status = signed_in_status(state.clone(), method, uri, user, here).await;
+        assert_eq!(status, StatusCode::OK, "{method} {uri}");
+    }
+    for (method, uri) in [
+        ("GET", "/file?path=/x"),
+        ("GET", "/fs/read?path=/x"),
+        ("GET", "/config"),
+        ("POST", "/open"),
+        ("POST", "/reindex"),
+        ("POST", "/fs/mkdir?path=/x"),
+    ] {
+        let status = signed_in_status(state.clone(), method, uri, user, here).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+    // The test state has no config file, so the handler fails past auth.
+    let admin = signed_in_status(state.clone(), "GET", "/config", "fs-test-admin", here).await;
+    assert!(
+        admin != StatusCode::FORBIDDEN && admin != StatusCode::UNAUTHORIZED,
+        "{admin}"
+    );
+    let remote = signed_in_status(
+        state.clone(),
+        "GET",
+        "/stats",
+        "fs-test-admin",
+        [10, 0, 0, 2],
+    )
+    .await;
+    assert_eq!(
+        remote,
+        StatusCode::FORBIDDEN,
+        "passwords only from this computer"
+    );
+    state.config.write().await.api.os_login = false;
+    let off = signed_in_status(state, "GET", "/stats", "fs-test-admin", here).await;
+    assert_eq!(off, StatusCode::UNAUTHORIZED);
+}

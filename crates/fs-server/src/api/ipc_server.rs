@@ -472,7 +472,7 @@ async fn peer_is_admin(ctx: &ConnCtx) -> bool {
             };
             // getgrnam and getpwuid may ask a directory service over the
             // network, so they stay off the runtime's threads.
-            tokio::task::spawn_blocking(move || in_group(uid, gid, &group))
+            tokio::task::spawn_blocking(move || super::privacy::in_group(uid, gid, &group))
                 .await
                 .unwrap_or(false)
         }
@@ -525,20 +525,6 @@ async fn hidden(ctx: &ConnCtx) -> Arc<super::privacy::Hidden> {
         })
         .await
         .clone()
-}
-
-/// `uid` (primary group `gid`) belongs to `group`. Blocking.
-#[cfg(unix)]
-fn in_group(uid: u32, gid: u32, group: &str) -> bool {
-    use nix::unistd::{Group, Uid, User};
-    let Ok(Some(group)) = Group::from_name(group) else {
-        return false;
-    };
-    gid == group.gid.as_raw()
-        || User::from_uid(Uid::from_raw(uid))
-            .ok()
-            .flatten()
-            .is_some_and(|u| group.mem.contains(&u.name))
 }
 
 /// The client's user, and whether its token is elevated: an administrator
@@ -963,8 +949,12 @@ mod tests {
         let primary = nix::unistd::Group::from_gid(nix::unistd::Gid::from_raw(my_gid))
             .unwrap()
             .unwrap();
-        assert!(in_group(me, my_gid, &primary.name));
-        assert!(!in_group(me, my_gid, "fs-no-such-group-here"));
+        assert!(crate::api::privacy::in_group(me, my_gid, &primary.name));
+        assert!(!crate::api::privacy::in_group(
+            me,
+            my_gid,
+            "fs-no-such-group-here"
+        ));
     }
 
     #[test]

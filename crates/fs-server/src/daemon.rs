@@ -460,7 +460,10 @@ pub async fn run_with_options(
                         return;
                     }
                 };
-                if let Err(e) = axum::serve(listener, router)
+                // The peer's address tells api.os_login whether a password
+                // came from this computer.
+                let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+                if let Err(e) = axum::serve(listener, service)
                     .with_graceful_shutdown(async move { shutdown_c.cancelled().await })
                     .await
                 {

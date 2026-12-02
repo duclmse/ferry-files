@@ -384,6 +384,21 @@ pub struct ApiConfig {
     /// may.
     #[serde(default)]
     pub admin_group: Option<String>,
+
+    /// REST and gRPC also take a user name and password of this computer
+    /// (HTTP Basic, or gRPC's `authorization` metadata), checked by PAM on
+    /// Linux and macOS and by Windows. Only from this computer, as fsd has
+    /// no TLS and would otherwise receive passwords in the clear.
+    #[serde(default)]
+    pub os_login: bool,
+
+    /// The PAM service that checks `os_login` passwords (`/etc/pam.d/…`).
+    #[serde(default = "default_pam_service")]
+    pub pam_service: String,
+}
+
+fn default_pam_service() -> String {
+    "login".into()
 }
 
 fn default_rest_port() -> u16 {
@@ -438,6 +453,8 @@ impl Default for ApiConfig {
             grpc_enabled: true,
             ipc_enabled: true,
             admin_group: None,
+            os_login: false,
+            pam_service: default_pam_service(),
         }
     }
 }
@@ -770,8 +787,14 @@ pub fn validate(cfg: &Config) -> Vec<String> {
             errors.push("api.auth_token_hash must be a 64-character hex digest".into());
         }
     }
-    if cfg.api.auth_mode == AuthMode::All && cfg.api.auth_token_hash.is_none() {
-        errors.push("api.auth_mode = \"all\" requires api.auth_token_hash".into());
+    if cfg.api.auth_mode == AuthMode::All && cfg.api.auth_token_hash.is_none() && !cfg.api.os_login
+    {
+        errors.push(
+            "api.auth_mode = \"all\" requires api.auth_token_hash or api.os_login = true".into(),
+        );
+    }
+    if cfg.api.os_login && cfg.api.pam_service.trim().is_empty() {
+        errors.push("api.pam_service is empty: name a PAM service, such as \"login\"".into());
     }
 
     // A missing watch path is not an error: it may be a drive that is not
@@ -1058,12 +1081,19 @@ log_dir     = "{dir}/logs"
     }
 
     #[test]
-    fn auth_mode_all_requires_a_token_hash() {
+    fn auth_mode_all_requires_a_token_hash_or_os_login() {
         let dir = tempfile::tempdir().unwrap();
         let base = minimal_config_toml(dir.path());
         let f = write_config(&format!("{base}\n[api]\nauth_mode = \"all\""));
         let errs = validate(&load(f.path()).unwrap());
         assert!(errs.iter().any(|e| e.contains("auth_token_hash")));
+
+        let f = write_config(&format!(
+            "{base}\n[api]\nauth_mode = \"all\"\nos_login = true"
+        ));
+        let cfg = load(f.path()).unwrap();
+        assert_eq!(cfg.api.pam_service, "login");
+        assert!(validate(&cfg).is_empty(), "{:?}", validate(&cfg));
     }
 
     #[test]

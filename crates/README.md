@@ -225,8 +225,16 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" --data-binary @f \
 By default reading (`/fs/read`, `/file`) needs no token. To require it on every
 REST route except `/health` and on all gRPC calls (`authorization: Bearer <token>`
 metadata), set `api.auth_mode = "all"`; the daemon then refuses to start without
-`api.auth_token_hash`. Use this whenever you bind to a non-loopback address.
-The local `fs` client talks over the IPC socket and is not affected.
+`api.auth_token_hash` (or `api.os_login`). Use this whenever you bind to a
+non-loopback address. The local `fs` client talks over the IPC socket and is
+not affected.
+
+With `api.os_login = true`, REST (HTTP Basic) and gRPC (`authorization:
+Basic …`) also take a user name and password of the computer, checked by
+PAM (`api.pam_service`, loaded at runtime) or Windows' `LogonUserW`, and
+only from loopback since fsd has no TLS. Administrators may do what the
+token may; other users may only search and read the index's state, without
+other users' home folders (`api/auth.rs`, `api/os_login.rs`).
 
 Browsers may only read responses
 from origins listed in `api.rest_cors_origins`, which is empty by default. gRPC

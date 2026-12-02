@@ -52,9 +52,10 @@ impl FileSearch for FileSearchService {
         &self,
         request: Request<SearchRequest>,
     ) -> Result<Response<SearchResponse>, Status> {
+        let hidden = crate::api::auth::grpc_caller(&request).hidden();
         let req = request.into_inner();
         let (results, total, took_ms) = self
-            .run_query(&req.query, req.limit, req.offset)
+            .run_query(&req.query, req.limit, req.offset, &hidden)
             .await
             .map_err(|e| *e)?;
         Ok(Response::new(SearchResponse {
@@ -72,6 +73,7 @@ impl FileSearch for FileSearchService {
         request: Request<SubscribeRequest>,
     ) -> Result<Response<Self::SubscribeStream>, Status> {
         use fs_protocol::ipc_protocol::{Notice, NoticeKind};
+        let hidden = crate::api::auth::grpc_caller(&request).hidden();
         let mut kinds = Vec::new();
         for k in request.into_inner().kinds {
             kinds.push(
@@ -83,6 +85,9 @@ impl FileSearch for FileSearchService {
         let (tx, out) = tokio::sync::mpsc::channel(16);
         tokio::spawn(async move {
             while let Some(n) = crate::indexer::crawler::next_notice(&mut rx).await {
+                let Some(n) = crate::api::privacy::notice_for(n, &hidden) else {
+                    continue;
+                };
                 if !n.wanted(&kinds) {
                     continue;
                 }
@@ -127,9 +132,10 @@ impl FileSearch for FileSearchService {
         &self,
         request: Request<SearchRequest>,
     ) -> Result<Response<Self::SearchStreamStream>, Status> {
+        let hidden = crate::api::auth::grpc_caller(&request).hidden();
         let req = request.into_inner();
         let (results, _, _) = self
-            .run_query(&req.query, req.limit, req.offset)
+            .run_query(&req.query, req.limit, req.offset, &hidden)
             .await
             .map_err(|e| *e)?;
 
@@ -171,6 +177,10 @@ impl FileSearch for FileSearchService {
         &self,
         request: Request<ReindexRequest>,
     ) -> Result<Response<ReindexResponse>, Status> {
+        crate::api::auth::grpc_not_limited(
+            &self.config.read().await.api,
+            &crate::api::auth::grpc_caller(&request),
+        )?;
         let full = request.into_inner().full;
         let _ = self.reindex_tx.send(full);
         Ok(Response::new(ReindexResponse { accepted: true }))
@@ -282,16 +292,13 @@ where
 // ---------------------------------------------------------------------------
 
 impl FileSearchService {
-    /// The request, once its token is checked.
+    /// The request, once its caller may change things: the token or an
+    /// administrator.
     // tonic's handlers return `Status` itself; boxing it here would only be unboxed by `?`.
     #[allow(clippy::result_large_err)]
     async fn authorized<T>(&self, request: Request<T>) -> Result<T, Status> {
-        let header = request
-            .metadata()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        crate::api::auth::require_grpc_token(&self.config.read().await.api, header.as_deref())?;
+        let caller = crate::api::auth::grpc_caller(&request);
+        crate::api::auth::grpc_may_change(&self.config.read().await.api, &caller)?;
         Ok(request.into_inner())
     }
 
@@ -345,6 +352,7 @@ impl FileSearchService {
         query_str: &str,
         limit: i32,
         offset: i32,
+        hidden: &crate::api::privacy::Hidden,
     ) -> Result<(Vec<SearchResult>, usize, u64), Box<Status>> {
         // Single config lock - reads macros and the default limit then releases.
         let (macros, default_limit) = {
@@ -359,6 +367,7 @@ impl FileSearchService {
         let (limit, offset) = resolve_page(limit, offset, default_limit);
         plan.limit = Some(limit);
         plan.offset = offset;
+        plan.sql_conditions.extend(hidden.conditions());
 
         let result = evaluator::execute_plan(
             plan,

@@ -180,6 +180,20 @@ pub fn home_of_uid(uid: u32) -> Option<PathBuf> {
         .map(|u| u.dir)
 }
 
+/// `uid` (primary group `gid`) belongs to `group`. Blocking.
+#[cfg(unix)]
+pub fn in_group(uid: u32, gid: u32, group: &str) -> bool {
+    use nix::unistd::{Group, Uid, User};
+    let Ok(Some(group)) = Group::from_name(group) else {
+        return false;
+    };
+    gid == group.gid.as_raw()
+        || User::from_uid(Uid::from_raw(uid))
+            .ok()
+            .flatten()
+            .is_some_and(|u| group.mem.contains(&u.name))
+}
+
 /// Whether `uid` is the account the daemon runs as.
 #[cfg(unix)]
 pub fn is_own_uid(uid: u32) -> bool {

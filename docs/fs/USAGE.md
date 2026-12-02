@@ -403,15 +403,54 @@ Send it as `Authorization: Bearer <token>` (gRPC: `authorization` metadata).
 | `"writes"` (default) | REST routes that change files (`/fs/write`, `copy`, `move`, `delete`, `mkdir`), and watch-path changes over REST and gRPC |
 | `"all"`              | Every REST route but `/health`, and every gRPC call                                                                       |
 
-Without `api.auth_token_hash`:
+Without `api.auth_token_hash` (and without `api.os_login`, below):
 
 - the routes that need a token are refused (403 Forbidden, gRPC
   `PERMISSION_DENIED` for watch-path changes);
 - `"all"` refuses to start.
 
+A wrong token is refused (401) even on a route that needs none.
+
 Use `"all"` whenever REST or gRPC is bound to anything but loopback. IPC uses no
 token; the socket or pipe is open only to its user (or to all users for a system
 service).
+
+#### Signing in with the computer's accounts
+
+```toml
+[api]
+auth_mode = "all"
+os_login  = true
+# pam_service = "login"    # Linux and macOS: the PAM service in /etc/pam.d
+# admin_group = "fsadmin"  # Unix: members may do what the token may
+```
+
+Clients then may also send a user name and password of this computer, as
+HTTP Basic (`curl -u ann localhost:7700/search?q=x`; gRPC: `authorization:
+Basic <base64 of user:password>` metadata). PAM checks them on Linux and
+macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
+`user`). The bearer token keeps working alongside.
+
+- **Only from this computer.** fsd has no TLS, so a password from any other
+  address is refused (403) rather than read off the network. To sign in
+  from elsewhere, put a TLS proxy on the same computer in front of fsd.
+- **Who may do what.** An administrator (root or a member of
+  `api.admin_group` on Unix, a member of Administrators on Windows) or the
+  account fsd runs as may do what the token may. Any other user may only
+  search, read `/stats`, `/metrics` and `/watch_paths`, and follow `/events`
+  (gRPC: `Search`, `SearchStream`, `GetStats`, `ListWatchPaths`,
+  `Subscribe`); the rest is refused (403, `PERMISSION_DENIED`). Their
+  searches and notices leave out other users' home folders, as IPC does for
+  a system service (section 8).
+- **Checking takes time.** PAM waits after a wrong password, and fsd checks
+  at most 8 passwords at once (503, `UNAVAILABLE` beyond that). A right one
+  is remembered for 5 minutes, so a changed password or a removed
+  administrator right counts after that.
+- **Linux:** PAM's `pam_unix` reads `/etc/shadow`, so fsd must run as root
+  (a system service) to check other users' passwords. `login` may hold
+  rules that need a terminal; if sign-ins fail, make an `/etc/pam.d/fsd`
+  with only the `auth` and `account` lines you want and set
+  `pam_service = "fsd"`.
 
 ### 9.2 REST
 
@@ -741,5 +780,6 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 | Search finds nothing yet                                 | `fs stats`: the first crawl may still be running (`last_crawl_secs` is 0 until it ends)                      |
 | `NOT_ALLOWED` from `fs open`, `fs ext` or `fs watch add` | fsd runs as a system service (section 8); for `fs watch`, run it as an administrator                         |
 | REST 403 "this route is disabled"                        | No `api.auth_token_hash` (section 9.1)                                                                       |
-| REST 401                                                 | Missing or wrong bearer token                                                                                |
+| REST 401                                                 | Missing or wrong bearer token, or wrong user name or password                                                |
+| REST 403 "taken only from this computer"                 | A password sent from another address with `api.os_login` (section 9.1)                                       |
 | Changes made while stopped are missing                   | On Windows without administrator rights, catch-up is a timestamp scan; `fs reindex` crawls everything again  |
