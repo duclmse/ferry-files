@@ -955,6 +955,20 @@ impl Pane {
         cx.notify();
     }
 
+    /// The paths of the items picked.
+    pub fn chosen_paths(&self) -> Vec<String> {
+        self.chosen().into_iter().map(|e| e.path).collect()
+    }
+
+    /// Edits `path`, a file of the computer's, in the pane, showing its folder.
+    pub fn edit_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        if self.src != "mac" || self.path != dir {
+            self.go("mac", dir, cx);
+        }
+        self.open_editor(path, cx);
+    }
+
     /// Whether hidden files are shown.
     pub fn hidden(&self) -> bool {
         self.hidden
@@ -2443,6 +2457,15 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-script-item",
+                    Icon::FileText,
+                    "Run script…",
+                    "",
+                    true,
+                    Box::new(crate::app::RunScript),
+                    cx,
+                ))
+                .child(item(
                     "m-forever",
                     Icon::Trash,
                     "Delete permanently…",
@@ -2515,6 +2538,15 @@ impl Pane {
                     "",
                     true,
                     Box::new(crate::app::SyncOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-script",
+                    Icon::FileText,
+                    "Run script…",
+                    "",
+                    true,
+                    Box::new(crate::app::RunScript),
                     cx,
                 ))
                 .child(item(

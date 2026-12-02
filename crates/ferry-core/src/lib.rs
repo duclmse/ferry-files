@@ -20,6 +20,7 @@ pub mod platform;
 pub mod preview;
 pub mod runtime;
 pub mod safety;
+pub mod scripts;
 pub mod servers;
 pub mod settings;
 pub mod state;

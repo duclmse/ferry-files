@@ -28,8 +28,8 @@ pub use ferry_core::servers::secrets::askpass;
 use books::epub::Book;
 use device::{DevError, Device, Entry, WriteResult};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 

@@ -202,7 +202,7 @@ fn the_cleanup_script_keeps_only_big_media() {
     put("song.mp3", b"ID3");
     dev.mkdir(&device::join(&dir, "sub")).unwrap();
     put("sub/tiny.png", &png(10, 10));
-    let code = include_str!("../../../docs/scripts/delete non-media and small media.lua");
+    let code = include_str!("../../../../docs/scripts/delete non-media and small media.lua");
     let r = run(dev.clone(), &dir, &[], "t", code, &NEVER);
     assert_eq!(r.error, None, "{:?}", r.output);
     let left: Vec<String> = dev
@@ -300,7 +300,7 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
     put("x/y/z/w/too deep.png", gray);
     dev.write(&device::join(&dir, "notes.txt"), b"hi", None, true)
         .unwrap();
-    let code = include_str!("../../../docs/scripts/move grayscale pictures.lua");
+    let code = include_str!("../../../../docs/scripts/move grayscale pictures.lua");
     // Tried first: it says what it would move, and moves nothing.
     let r = super::run(
         dev.clone(),
@@ -602,7 +602,7 @@ fn the_cbz_script_names_each_from_its_info_yaml() {
     cbz("d.cbz", None);
     cbz("e.cbz", Some(("info.yaml", "title: [broken\n")));
     cbz("f.cbz", Some(("info.yaml", "title: Alone\n")));
-    let code = include_str!("../../../docs/scripts/rename cbz from info.yaml.lua");
+    let code = include_str!("../../../../docs/scripts/rename cbz from info.yaml.lua");
     // Tried first: the names it would give, and nothing renamed.
     let r = super::run(
         dev.clone(),
@@ -706,7 +706,7 @@ fn the_zip_folders_script_packs_then_deletes_each_folder() {
         .unwrap();
     dev.write(&at("loose.txt"), b"not a folder", None, true)
         .unwrap();
-    let code = include_str!("../../../docs/scripts/zip folders.lua");
+    let code = include_str!("../../../../docs/scripts/zip folders.lua");
     let items = [at("a"), at("b"), at("loose.txt")];
 
     // Tried: it asks the same, says what it would do, and changes nothing.
@@ -795,7 +795,7 @@ fn zip_folders_keeps_the_folders_when_told_no() {
     let at = |p: &str| device::join(&dir, p);
     dev.mkdir(&at("a")).unwrap();
     dev.write(&at("a/one.txt"), b"1", None, true).unwrap();
-    let code = include_str!("../../../docs/scripts/zip folders.lua");
+    let code = include_str!("../../../../docs/scripts/zip folders.lua");
     let ask = answering(&[None], Arc::new(Mutex::new(vec![])));
     let r = super::run(
         dev.clone(),

@@ -39,8 +39,6 @@ arboard = { version = "3.7", default-features = false }
 base64 = "0.23"
 # The Databases view's values, and the protocol extension drivers speak (crates/ in this repo).
 ferry-db-protocol = { path = "../crates/ferry-db-protocol" }
-# Run script…: Lua 5.4, built from source with the app (needs a C compiler).
-mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # The keychain's errors (`secret_clear`); the passwords are ferry-core's.
 keyring = "4"
 # The Databases view's SQLite (docs/DB_BROWSER_PLAN.md): the workspace's, so one bundled

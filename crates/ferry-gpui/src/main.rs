@@ -15,6 +15,7 @@ mod pane;
 mod pdf;
 mod places;
 mod preview;
+mod scripts;
 mod servers;
 mod settings;
 mod store;

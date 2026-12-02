@@ -8,6 +8,7 @@ use crate::icons::Icon;
 use crate::import::{ImportEvent, ImportView};
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
+use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, SettingsEvent, SettingsView};
 use crate::store::{self, Saved, SavedPane};
@@ -45,7 +46,8 @@ actions!(
         FindDupes,
         ImportPhotos,
         CompareMarks,
-        SyncOther
+        SyncOther,
+        RunScript
     ]
 );
 
@@ -827,6 +829,55 @@ impl Ferry {
         self.history_on = false;
         self.panel = Some(Panel { view, _sub: sub });
         cx.notify();
+    }
+
+    /// Run script, on what's picked in the active pane.
+    fn open_scripts(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir, items) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone(), p.chosen_paths())
+        };
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                act.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let places = prefs(cx).script_places;
+        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, places, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &ScriptsEvent, cx| match ev {
+            ScriptsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            ScriptsEvent::Edit(path) => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                cx.notify();
+            }
+            ScriptsEvent::Changed { src, dir } => {
+                for p in this.every() {
+                    p.update(cx, |p, cx| {
+                        let root = dir.trim_end_matches('/');
+                        if p.src == *src
+                            && (p.path == *dir || p.path.starts_with(&format!("{root}/")))
+                        {
+                            p.load(cx);
+                        }
+                    });
+                }
+            }
+            ScriptsEvent::Places(places) => {
+                let mut p = prefs(cx);
+                p.script_places = places.clone();
+                cx.set_global(p);
+                this.remember(cx);
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
     }
 
     /// Find duplicates, in the active pane's folder and the other pane's.
@@ -2642,6 +2693,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
             .on_action(cx.listener(|this, _: &CompareMarks, _, cx| this.compare(cx)))
             .on_action(cx.listener(|this, _: &SyncOther, _, cx| this.sync_to_other(cx)))
+            .on_action(cx.listener(|this, _: &RunScript, _, cx| this.open_scripts(cx)))
             .relative()
             .size_full()
             .flex()

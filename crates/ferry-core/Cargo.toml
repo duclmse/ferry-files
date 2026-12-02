@@ -18,6 +18,8 @@ tiny_http = "0.12"
 getrandom = "0.3"
 libloading = "0.9"
 md5 = "0.8"
+# Scripts read TOML (`ferry.parse`); fsd's settings are edited keeping their comments.
+toml_edit = "0.25"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
@@ -52,6 +54,8 @@ hmac = "0.13"
 sha2 = "0.11"
 hex = "0.4"
 base64 = "0.23"
+# Run script…: Lua 5.4, built from source with the app (needs a C compiler).
+mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
 portable-pty = "0.9"
 # PDF pages drawn for the preview.

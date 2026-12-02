@@ -46,6 +46,9 @@ pub struct Prefs {
     /// How Import photos last made folders by date (`import::PATTERNS`).
     #[serde(default = "by_month")]
     pub import_pattern: String,
+    /// Folders (and .lua files) scripts are taken from besides the scripts folder, as app paths.
+    #[serde(default)]
+    pub script_places: Vec<String>,
 }
 
 fn by_month() -> String {
@@ -67,6 +70,7 @@ impl Default for Prefs {
             auto_connect: false,
             phone_thumbs: true,
             import_pattern: by_month(),
+            script_places: vec![],
         }
     }
 }
