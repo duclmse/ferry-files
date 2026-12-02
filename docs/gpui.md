@@ -57,6 +57,8 @@ feature. The root `AGENTS.md` applies here too.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
   saved sync pairs), Run script, Backups (and Restore), Settings (General,
   Files, Search, Keyboard), Connect over Wi-Fi.
+- The system clipboard: Copy puts the computer's files there for Finder (a
+  phone's as names), and Paste pastes files copied in Finder since.
 - The list's columns: right-click the header to show or hide Kind, Modified
   and Size, or go back to the default; kept in settings.
 - Light and dark mode, following the system.
@@ -87,7 +89,7 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Browsing**: the Finder's clipboard; the list as a tree, and Group by;
+- **Browsing**: the list as a tree, and Group by;
   the sidebar's trees and managing its sections; dragging tabs between the
   sides; Upload and Download; dragging the list's columns to reorder or resize
   them (`views.rs`, `sidebar.rs`).

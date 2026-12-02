@@ -154,6 +154,36 @@ impl Panel {
     }
 }
 
+/// The files on the system clipboard (copied in Finder or File Explorer), as app paths.
+fn system_files() -> Vec<String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get().file_list())
+        .map(|v| {
+            v.iter()
+                .map(|p| ferry_core::platform::app_path(p))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Puts files on the system clipboard, for Finder to paste: `paths` (app paths on the computer),
+/// or when there are none (they're on a phone), `names`, so what Finder copied before isn't
+/// pasted in their place.
+fn system_set(paths: &[String], names: String) -> Result<(), String> {
+    let mut c =
+        arboard::Clipboard::new().map_err(|e| format!("Couldn't use the clipboard: {e}"))?;
+    let r = if paths.is_empty() {
+        c.set_text(names)
+    } else {
+        let native: Vec<_> = paths
+            .iter()
+            .map(|p| ferry_core::platform::native(p))
+            .collect();
+        c.set().file_list(&native)
+    };
+    r.map_err(|e| format!("Couldn't copy: {e}"))
+}
+
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
 struct Clip {
     src: String,
@@ -182,6 +212,9 @@ pub struct Ferry {
     jobs: Vec<Job>,
     next_job: u32,
     clip: Option<Clip>,
+    /// The files the last Copy put on the system clipboard: when it holds others, they were
+    /// copied in Finder since, and Paste pastes them instead.
+    wrote: Vec<String>,
     /// The server connections kept (`conns::file()`), and how those not connected are doing.
     servers: Vec<Conn>,
     server_state: HashMap<String, Server>,
@@ -304,6 +337,7 @@ impl Ferry {
             jobs: vec![],
             next_job: 1,
             clip: None,
+            wrote: vec![],
             servers,
             server_state: HashMap::new(),
             mounts: vec![],

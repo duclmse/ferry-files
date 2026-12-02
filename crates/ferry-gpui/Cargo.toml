@@ -32,6 +32,8 @@ vt100 = "0.18.1"
 rodio = { version = "0.20", default-features = false }
 # The shell's output reaches the terminal's view through a channel.
 futures = "0.3"
+# Files on the system clipboard, for Finder and File Explorer (as the Tauri app does).
+arboard = { version = "3.7", default-features = false }
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]

@@ -111,23 +111,45 @@ impl Ferry {
             PaneEvent::Clip { paths, moving } => {
                 let n = paths.len();
                 let src = pane.read(cx).src.clone();
+                // Finder gets the computer's files; for a phone's, their names.
+                let mac = if src == "mac" { paths.clone() } else { vec![] };
+                let names = paths
+                    .iter()
+                    .map(|p| ferry_core::device::basename(p))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let failed = system_set(&mac, names).err();
+                self.wrote = mac;
                 self.clip = Some(Clip {
                     src,
                     paths: paths.clone(),
                     moving: *moving,
                 });
-                let words = format!(
-                    "{} {n} {}: paste them into a folder.",
-                    if *moving { "Cut" } else { "Copied" },
-                    if n == 1 { "item" } else { "items" }
-                );
+                let words = match failed {
+                    // The app's own clipboard still has them.
+                    Some(e) => format!("{e} Paste still works in Ferry."),
+                    None => format!(
+                        "{} {n} {}: paste them into a folder.",
+                        if *moving { "Cut" } else { "Copied" },
+                        if n == 1 { "item" } else { "items" }
+                    ),
+                };
                 pane.update(cx, |p, cx| p.tell(words, false, cx));
             }
             PaneEvent::Paste => {
+                // Files copied in Finder since the app's last Copy come first.
+                let finder = system_files();
+                if !finder.is_empty() && finder != self.wrote {
+                    self.transfer("mac".into(), finder, pane, false, cx);
+                    return;
+                }
                 let Some(clip) = self.clip.as_ref() else {
                     pane.update(cx, |p, cx| {
                         p.tell(
-                            "Nothing is copied: select files and press Ctrl+C first.".into(),
+                            format!(
+                                "Nothing is copied: select files and press {} first.",
+                                crate::pane::keys("⌘C", "Ctrl+C")
+                            ),
                             true,
                             cx,
                         )
