@@ -32,6 +32,10 @@ impl Ferry {
 
     /// Opens workspace `w`: its tabs in place of these. Folders gone since are left out.
     pub(super) fn apply(&mut self, w: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.all_tabs();
+        if self.keeps_unsaved(all, window, cx) {
+            return;
+        }
         let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
         let mut sides = vec![];
         let mut on = vec![];

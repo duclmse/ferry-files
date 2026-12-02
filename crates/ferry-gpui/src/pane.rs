@@ -592,6 +592,25 @@ impl Pane {
         }
     }
 
+    /// What in this pane has changes not saved, if anything: a file being edited or a book.
+    pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|(e, _)| e.read(cx).is_dirty())
+        {
+            Some("The file being edited")
+        } else if self
+            .book
+            .as_ref()
+            .is_some_and(|(b, _)| b.read(cx).dirty(cx))
+        {
+            Some("The book")
+        } else {
+            None
+        }
+    }
+
     /// Says something in the pane's notice line: a transfer's result, an error.
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
@@ -656,7 +675,8 @@ impl Render for Pane {
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
                 )
-                .child(pl)
+                .children(self.notice_line(cx))
+                .child(div().flex_1().min_h_0().child(pl))
                 .into_any_element();
         }
         if let Some((ed, _)) = &self.editor {
@@ -673,7 +693,8 @@ impl Render for Pane {
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
                 )
-                .child(ed)
+                .children(self.notice_line(cx))
+                .child(div().flex_1().min_h_0().child(ed))
                 .into_any_element();
         }
         let left = if self.view == View::Columns {

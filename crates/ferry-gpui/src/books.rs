@@ -14,8 +14,8 @@ use ferry_core::books::epub::{Book, ChapterRef, Issue, Meta, Query};
 use ferry_core::books::library as lib;
 use ferry_core::device::{Device, Entry};
 use gpui::{
-    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, SharedString, Subscription,
-    Window,
+    div, prelude::*, px, uniform_list, App, Context, Entity, EventEmitter, SharedString,
+    Subscription, Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -59,6 +59,10 @@ pub struct BookView {
     hits: Vec<(String, String)>,
     note: Option<(String, bool)>,
     saving: bool,
+    /// Asked to close with changes not saved: Save, Close without saving, or Keep editing.
+    leaving: bool,
+    /// Close once the save asked for has worked.
+    close_after_save: bool,
 }
 
 impl EventEmitter<BookEvent> for BookView {}
@@ -105,11 +109,52 @@ impl BookView {
             hits: vec![],
             note: None,
             saving: false,
+            leaving: false,
+            close_after_save: false,
         }
     }
 
-    fn dirty(&self) -> bool {
+    /// Whether the book, or the chapter being edited, has changes not saved.
+    pub fn dirty(&self, cx: &App) -> bool {
         self.book.as_ref().is_some_and(|b| b.borrow().dirty)
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(|(ed, _)| ed.read(cx).is_dirty())
+    }
+
+    /// Puts the chapter being edited into the book, saves the book, and closes it once saved.
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) {
+            ed.update(cx, |ed, cx| {
+                if ed.is_dirty() {
+                    ed.keep(window, cx)
+                }
+            });
+            if ed.read(cx).is_dirty() {
+                // The chapter didn't go into the book (its note says why).
+                self.leaving = false;
+                cx.notify();
+                return;
+            }
+        }
+        self.leaving = false;
+        if self.book.as_ref().is_some_and(|b| b.borrow().dirty) {
+            self.close_after_save = true;
+            self.save(cx);
+        } else {
+            cx.emit(BookEvent::Close);
+        }
+    }
+
+    /// Closes the book, asking first when there are changes not saved.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.dirty(cx) {
+            self.leaving = true;
+            cx.notify();
+        } else {
+            cx.emit(BookEvent::Close);
+        }
     }
 
     /// Shows chapter `i`, as text and (in Source) as its XHTML.
@@ -377,8 +422,14 @@ impl BookView {
                             false,
                         ));
                         cx.emit(BookEvent::Saved);
+                        if this.close_after_save {
+                            cx.emit(BookEvent::Close);
+                        }
                     }
-                    Err(e) => this.note = Some((e.to_string(), true)),
+                    Err(e) => {
+                        this.close_after_save = false;
+                        this.note = Some((e.to_string(), true));
+                    }
                 }
                 cx.notify();
             });
@@ -532,7 +583,7 @@ impl Render for BookView {
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_mode(m, cx)))
         };
-        let dirty = self.dirty();
+        let dirty = self.dirty(cx);
         let body = match &self.error {
             Some(e) => div()
                 .p_4()
@@ -588,9 +639,60 @@ impl Render for BookView {
                         "Close the book",
                         true,
                         t,
-                        cx.listener(|_, _, _, cx| cx.emit(BookEvent::Close)),
+                        cx.listener(|this, _, _, cx| this.close(cx)),
                     )),
             )
+            .when(self.leaving, |d| {
+                d.child(
+                    div()
+                        .mx_3()
+                        .my_2()
+                        .px_3()
+                        .py_2()
+                        .rounded(crate::theme::size::r8())
+                        .bg(t.hover)
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child("This book has changes that aren't saved."),
+                        )
+                        .child(word_button(
+                            "book-keep",
+                            None,
+                            "Keep editing",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.leaving = false;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(word_button(
+                            "book-discard",
+                            None,
+                            "Close without saving",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.leaving = false;
+                                cx.emit(BookEvent::Close);
+                            }),
+                        ))
+                        .child(word_button(
+                            "book-save-close",
+                            Some(Icon::Save),
+                            "Save and close",
+                            true,
+                            t,
+                            cx.listener(|this, _, window, cx| this.save_and_close(window, cx)),
+                        )),
+                )
+            })
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
                     div()

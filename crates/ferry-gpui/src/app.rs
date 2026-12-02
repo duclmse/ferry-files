@@ -266,6 +266,12 @@ impl Ferry {
             })
             .collect();
         let release = cx.on_release(|this: &mut Ferry, cx| this.remember(cx));
+        // The window stays open while a tab has changes not saved.
+        let me = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            me.update(cx, |this, cx| this.may_close(window, cx))
+                .unwrap_or(true)
+        });
         let (servers, note) = match conns::load(&conns::file()) {
             Ok(list) => (list, None),
             Err(e) => (vec![], Some((e, true))),
@@ -415,6 +421,7 @@ impl Render for Ferry {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
             .on_action(cx.listener(Self::other_pane))

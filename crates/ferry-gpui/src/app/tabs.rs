@@ -83,9 +83,66 @@ impl Ferry {
         self.open_tab(None, window, cx);
     }
 
+    /// Whether any of `tabs` has changes not saved. The first that has is shown and says so,
+    /// so nothing is closed with them.
+    pub(super) fn keeps_unsaved(
+        &mut self,
+        tabs: Vec<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        for (side, i) in tabs {
+            let Some(tab) = self.tabs.get(side).and_then(|t| t.get(i)).cloned() else {
+                continue;
+            };
+            if let Some(what) = tab.read(cx).unsaved(cx) {
+                if self.tab_on[side] != i {
+                    self.show_tab(side, i, window, cx);
+                }
+                self.activate(side, window, cx);
+                tab.update(cx, |p, cx| {
+                    p.tell(
+                        format!(
+                            "{what} has changes that aren't saved: save them, or close it first."
+                        ),
+                        true,
+                        cx,
+                    )
+                });
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Every tab, as (side, index).
+    pub(super) fn all_tabs(&self) -> Vec<(usize, usize)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .flat_map(|(s, t)| (0..t.len()).map(move |i| (s, i)))
+            .collect()
+    }
+
+    /// Whether the window may close: not while a tab has changes not saved.
+    pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let all = self.all_tabs();
+        !self.keeps_unsaved(all, window, cx)
+    }
+
+    /// Quits, unless a tab has changes not saved.
+    pub(super) fn quit(&mut self, _: &crate::Quit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close(window, cx) {
+            cx.quit();
+        }
+    }
+
     /// Closes the shown tab; the last tab of the second side closes that side.
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.active.min(self.panes.len() - 1);
+        if self.keeps_unsaved(vec![(side, self.tab_on[side])], window, cx) {
+            return;
+        }
         if self.tabs[side].len() > 1 {
             let on = self.tab_on[side];
             self.tabs[side].remove(on);
@@ -234,6 +291,10 @@ impl Ferry {
     /// One pane or two side by side.
     pub(super) fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panes.len() > 1 {
+            let second: Vec<_> = self.all_tabs().into_iter().filter(|t| t.0 > 0).collect();
+            if self.keeps_unsaved(second, window, cx) {
+                return;
+            }
             self.panes.truncate(1);
             self.tabs.truncate(1);
             self.tab_on.truncate(1);

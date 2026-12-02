@@ -302,6 +302,16 @@ impl Editor {
     }
 
     /// Save gives the text to `f` instead of writing the file.
+    /// Whether there are changes not saved.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Saves as ⌘S does: into the book, for a chapter (`save_to`).
+    pub fn keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(&Save, window, cx);
+    }
+
     pub fn save_to(&mut self, f: impl Fn(&str) -> Result<(), String> + 'static) {
         self.save_to = Some(Box::new(f));
     }
