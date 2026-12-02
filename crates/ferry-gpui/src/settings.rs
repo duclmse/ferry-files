@@ -77,6 +77,12 @@ pub struct Prefs {
     /// The sidebar opens the folders the active pane is in (Show the current folder).
     #[serde(default)]
     pub follow_folder: bool,
+    /// The list's columns after the name, in the order dragged to ("kind", "date", "size"),
+    /// and the widths dragged on their left edges.
+    #[serde(default)]
+    pub list_cols: Vec<String>,
+    #[serde(default)]
+    pub list_w: std::collections::BTreeMap<String, f32>,
 }
 
 fn sidebar_w() -> f32 {
@@ -126,6 +132,8 @@ impl Default for Prefs {
             side_hidden: Default::default(),
             side_folded: Default::default(),
             follow_folder: false,
+            list_cols: vec![],
+            list_w: Default::default(),
         }
     }
 }
@@ -190,7 +198,7 @@ enum Tab {
 
 pub enum SettingsEvent {
     /// A choice changed: it's applied and kept.
-    Changed(Prefs),
+    Changed(Box<Prefs>),
     Close,
 }
 
@@ -240,7 +248,7 @@ impl SettingsView {
         let mut p = prefs(cx);
         f(&mut p);
         cx.set_global(p.clone());
-        cx.emit(SettingsEvent::Changed(p));
+        cx.emit(SettingsEvent::Changed(Box::new(p)));
         cx.notify();
     }
 

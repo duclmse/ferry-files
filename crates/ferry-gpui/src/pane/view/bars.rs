@@ -172,13 +172,20 @@ impl Pane {
             }))
     }
 
+    /// The list's columns after the name as shown, in order, with their widths. The columns
+    /// view has only the size.
+    pub(in crate::pane) fn shown_cols(&self, cx: &App) -> Vec<(&'static str, f32)> {
+        let p = crate::settings::prefs(cx);
+        list_order(&p.list_cols)
+            .into_iter()
+            .filter(|k| !p.hide_cols.contains(*k))
+            .filter(|k| self.view != View::Columns || *k == "size")
+            .map(|k| (k, col_w(&p, k)))
+            .collect()
+    }
+
     pub(in crate::pane) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (kind, date, size) = (
-            col_shown("kind", cx),
-            col_shown("date", cx),
-            col_shown("size", cx),
-        );
         let column = |key: SortKey, label: &'static str, cx: &mut Context<Self>| {
             let arrow = match (self.sort.key == key, self.sort.down) {
                 (false, _) => "",
@@ -193,7 +200,7 @@ impl Pane {
                 .child(format!("{label}{arrow}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
         };
-        div()
+        let mut head = div()
             .flex()
             .flex_row()
             .h(px(ROW_H - 4.))
@@ -202,35 +209,113 @@ impl Pane {
             .items_center()
             .text_xs()
             .text_color(t.subtle)
-            .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
-            .when(self.view != View::Columns && kind, |d| {
-                d.child(
-                    column(
-                        SortKey::Kind,
-                        if self.found.is_some() {
-                            "Folder"
-                        } else {
-                            "Kind"
-                        },
-                        cx,
+            .child(
+                column(SortKey::Name, "Name", cx)
+                    .flex_1()
+                    .pl(px(32.))
+                    // A column dropped on the name goes first.
+                    .drag_over::<DraggedCol>(move |s, _, _, cx| {
+                        s.border_r_2().border_color(theme(cx).accent)
+                    })
+                    .on_drop(
+                        cx.listener(|this, d: &DraggedCol, _, cx| this.move_col(d.0, None, cx)),
+                    ),
+            );
+        for (key, w) in self.shown_cols(cx) {
+            let (sort, label) = match key {
+                "kind" if self.found.is_some() => (SortKey::Kind, "Folder"),
+                "kind" => (SortKey::Kind, "Kind"),
+                "date" => (SortKey::Date, "Modified"),
+                _ => (SortKey::Size, "Size"),
+            };
+            head = head.child(
+                div()
+                    .relative()
+                    .w(px(w))
+                    .flex_none()
+                    .child(column(sort, label, cx).w_full())
+                    // Its left edge, dragged, makes it wider or narrower.
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("grip-{key}")))
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .h_full()
+                            .w(px(6.))
+                            .cursor(gpui::CursorStyle::ResizeColumn)
+                            .hover(|s| s.bg(t.line_strong))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                // The grip's drag starts before the header's (it's on top).
+                                cx.listener(move |this, ev: &MouseDownEvent, _, _| {
+                                    this.resizing = Some((key, f32::from(ev.position.x), w));
+                                }),
+                            )
+                            .on_drag(ColResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                     )
-                    .w(px(KIND_W)),
-                )
-            })
-            .when(self.view != View::Columns && date, |d| {
-                d.child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
-            })
-            .when(size, |d| {
-                d.child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
-            })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    this.menu = None;
-                    this.col_menu = Some(ev.position);
+                    .id(SharedString::from(format!("col-{key}")))
+                    .on_drag(DraggedCol(key, label), |d: &DraggedCol, _, _, cx| {
+                        cx.new(|_| d.clone())
+                    })
+                    .drag_over::<DraggedCol>(move |s, _, _, cx| {
+                        s.border_l_2().border_color(theme(cx).accent)
+                    })
+                    .on_drop(cx.listener(move |this, d: &DraggedCol, _, cx| {
+                        this.move_col(d.0, Some(key), cx)
+                    })),
+            );
+        }
+        head.on_drag_move(
+            cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
+                if let Some((key, x0, w0)) = this.resizing {
+                    let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(COL_MIN, COL_MAX);
+                    let mut p = crate::settings::prefs(cx);
+                    p.list_w.insert(key.to_string(), w);
+                    cx.set_global(p);
                     cx.notify();
-                }),
-            )
+                }
+            }),
+        )
+        // Kept once let go, wherever that is.
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.resizing.take().is_some() {
+                    cx.emit(PaneEvent::Moved);
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.resizing.take().is_some() {
+                    cx.emit(PaneEvent::Moved);
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                this.menu = None;
+                this.col_menu = Some(ev.position);
+                cx.notify();
+            }),
+        )
+    }
+
+    /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
+    fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
+        let mut p = crate::settings::prefs(cx);
+        let order = list_order(&p.list_cols);
+        let to = to.or(order.first().copied()).unwrap_or(key);
+        p.list_cols = crate::app::moved_section(&order, key, to)
+            .into_iter()
+            .map(String::from)
+            .collect();
+        cx.set_global(p);
+        cx.emit(PaneEvent::Moved);
+        cx.notify();
     }
 
     /// The header's menu: Name always, the other columns ticked when shown, and the default.

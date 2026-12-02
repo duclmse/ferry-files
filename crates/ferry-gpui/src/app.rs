@@ -334,7 +334,7 @@ pub fn section_order(stored: &[String]) -> Vec<&'static str> {
 
 /// `order` with section `from` dropped on section `to`: put where `to` was, so `to` moves aside
 /// (down when `from` came from above it, else up).
-pub fn moved_section(order: &[&'static str], from: &str, to: &str) -> Vec<&'static str> {
+pub fn moved_section<'a>(order: &[&'a str], from: &str, to: &str) -> Vec<&'a str> {
     let mut v = order.to_vec();
     let (Some(a), Some(b)) = (
         v.iter().position(|k| *k == from),

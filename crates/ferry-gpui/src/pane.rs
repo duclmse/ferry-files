@@ -408,6 +408,9 @@ pub struct Pane {
     menu: Option<(Point<Pixels>, bool)>,
     /// The header's menu, for choosing the columns, where it was opened.
     col_menu: Option<Point<Pixels>>,
+    /// A column being made wider or narrower: its key, and where the pointer and its width were
+    /// when it was picked up.
+    resizing: Option<(&'static str, f32, f32)>,
     pub active: bool,
     pub preview_on: bool,
     preview: Entity<Preview>,
@@ -493,6 +496,7 @@ impl Pane {
             edit: None,
             menu: None,
             col_menu: None,
+            resizing: None,
             active: false,
             preview_on: false,
             preview,
@@ -783,11 +787,64 @@ fn head_row(name: String, count: usize, cx: &mut Context<Pane>) -> gpui::AnyElem
         .into_any_element()
 }
 
-/// Whether the list shows a column (`LIST_COLS`).
-fn col_shown(key: &str, cx: &App) -> bool {
-    cx.try_global::<crate::settings::Prefs>()
-        .is_none_or(|p| !p.hide_cols.contains(key))
+/// The list's columns after the name, by key, with their widths before any is dragged; their names are in
+/// `LIST_COLS`.
+const COL_WIDTHS: [(&str, f32); 3] = [("kind", KIND_W), ("date", DATE_W), ("size", SIZE_W)];
+/// The narrowest and widest a column is dragged to.
+const COL_MIN: f32 = 50.0;
+const COL_MAX: f32 = 400.0;
+
+/// The columns in the order dragged to (`stored`), then any it doesn't name.
+fn list_order(stored: &[String]) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = vec![];
+    for k in stored {
+        if let Some(c) = LIST_COLS.iter().find(|c| c.0 == k) {
+            if !v.contains(&c.0) {
+                v.push(c.0);
+            }
+        }
+    }
+    v.extend(
+        LIST_COLS
+            .iter()
+            .map(|c| c.0)
+            .filter(|k| !v.contains(k))
+            .collect::<Vec<_>>(),
+    );
+    v
 }
+
+/// Column `key`'s width: as dragged, or its default.
+fn col_w(p: &crate::settings::Prefs, key: &str) -> f32 {
+    p.list_w
+        .get(key)
+        .copied()
+        .or_else(|| COL_WIDTHS.iter().find(|c| c.0 == key).map(|c| c.1))
+        .unwrap_or(KIND_W)
+        .clamp(COL_MIN, COL_MAX)
+}
+
+/// A column header being dragged to another place: its key and label.
+#[derive(Clone)]
+struct DraggedCol(&'static str, &'static str);
+
+impl Render for DraggedCol {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_2()
+            .py_0p5()
+            .rounded(crate::theme::size::r4())
+            .bg(t.overlay)
+            .shadow(t.floating())
+            .text_xs()
+            .text_color(t.text)
+            .child(self.1)
+    }
+}
+
+/// A column's left edge being dragged (`Pane::resizing` says which).
+struct ColResize;
 
 /// Shows a hidden column or hides a shown one.
 fn toggle_col(hidden: &mut BTreeSet<String>, key: &str) {
@@ -1092,6 +1149,19 @@ fn within(top: &str, dir: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{col_w, list_order, COL_MAX, DATE_W};
+
+    #[test]
+    fn columns_keep_the_order_dragged_to() {
+        let stored = vec!["size".to_string(), "bogus".into(), "size".into()];
+        assert_eq!(list_order(&stored), ["size", "kind", "date"]);
+        assert_eq!(list_order(&[]), ["kind", "date", "size"]);
+        let mut p = crate::settings::Prefs::default();
+        assert_eq!(col_w(&p, "date"), DATE_W);
+        p.list_w.insert("date".into(), 9000.);
+        assert_eq!(col_w(&p, "date"), COL_MAX);
+    }
+
     #[test]
     fn found_files_say_where_they_are_under_the_folder() {
         assert_eq!(super::within("/a", "/a"), ".");

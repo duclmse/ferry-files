@@ -64,7 +64,8 @@ feature. The root `AGENTS.md` applies here too.
 - The system clipboard: Copy puts the computer's files there for Finder (a
   phone's as names), and Paste pastes files copied in Finder since.
 - The list's columns: right-click the header to show or hide Kind, Modified
-  and Size, or go back to the default; kept in settings.
+  and Size, or go back to the default; drag a header onto another to move it,
+  and its left edge to make it wider or narrower. Kept in settings.
 - The list as a tree (Show as a tree, in the header's menu): a folder's arrow
   opens it in place, → and ← open, close and move between levels. Group by (the
   folder's menu) puts headings with counts in the list by name, kind, date or
@@ -104,8 +105,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Browsing**: dropping on the sidebar's folders and renaming them there; dragging the list's columns to reorder or resize
-  them (`views.rs`, `sidebar.rs`).
+- **Browsing**: dropping on the sidebar's folders and renaming them there
+  (`sidebar.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
   reader's text selection, Info tab, turns, night mode and go to page
