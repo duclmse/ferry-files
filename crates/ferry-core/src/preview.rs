@@ -10,4 +10,5 @@ pub mod pdf;
 pub mod pdfium;
 pub mod stream;
 pub mod subs;
+pub mod text;
 pub mod thumbs;

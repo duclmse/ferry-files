@@ -146,28 +146,15 @@ pub(super) struct Peek {
     colours_stopped: bool,
 }
 
-/// Bytes the preview reads at a time: enough to fill it, quick even over MTP.
-const PEEK_MAX: u64 = 64 * 1024;
+/// Bytes the preview reads at a time (`text::PIECE`).
+const PEEK_MAX: u64 = ferry_core::preview::text::PIECE;
 
-/// The text in `data`, read from `start`. When the file goes on (`more`), the piece ends after its
-/// last full line, so the next one starts on a fresh line (and colours carry over cleanly); a piece
-/// that's all one line ends before a character cut in two. Bytes that aren't UTF-8 show as �.
-fn peek_of(mut data: Vec<u8>, start: u64, more: bool) -> Peek {
-    if more {
-        match data.iter().rposition(|&b| b == b'\n') {
-            Some(i) => data.truncate(i + 1),
-            None => {
-                if let Err(e) = std::str::from_utf8(&data) {
-                    if e.error_len().is_none() {
-                        data.truncate(e.valid_up_to());
-                    }
-                }
-            }
-        }
-    }
-    let next = more.then(|| start + data.len() as u64);
+/// The text in `data`, read from `start`, ending on a whole line or character when the file goes
+/// on (`more`): `text::piece`.
+fn peek_of(data: Vec<u8>, start: u64, more: bool) -> Peek {
+    let (text, next) = ferry_core::preview::text::piece(data, start, more);
     Peek {
-        text: String::from_utf8_lossy(&data).into_owned(),
+        text,
         next,
         runs: None,
         colours_stopped: false,

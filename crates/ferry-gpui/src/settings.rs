@@ -37,6 +37,12 @@ pub struct Prefs {
     /// Code in colour in the preview and the editor.
     #[serde(default = "yes")]
     pub colour: bool,
+    /// The text preview wraps long lines.
+    #[serde(default = "yes")]
+    pub wrap_text: bool,
+    /// The text preview numbers its lines.
+    #[serde(default = "yes")]
+    pub line_numbers: bool,
     /// Copies are read back and compared with the original.
     #[serde(default)]
     pub verify: bool,
@@ -118,6 +124,8 @@ impl Default for Prefs {
             restore: true,
             hidden: false,
             colour: true,
+            wrap_text: true,
+            line_numbers: true,
             verify: false,
             auto_connect: false,
             phone_thumbs: true,

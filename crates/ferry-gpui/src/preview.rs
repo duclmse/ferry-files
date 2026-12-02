@@ -8,16 +8,16 @@ use crate::icons::Icon;
 use crate::pdf::{OpenedPdf, PdfView};
 use crate::theme::{theme, Theme, MONO};
 use ferry_core::device::{Device, Entry};
+use ferry_core::preview::text::{piece, PIECE, TEXT_CAP};
 use ferry_core::preview::{archive, highlight, media, thumbs};
 use gpui::{
-    div, img, prelude::*, px, uniform_list, Context, FontStyle, FontWeight, HighlightStyle, Image,
-    ImageFormat, ObjectFit, SharedString, StyledText, Window,
+    div, img, list, prelude::*, px, uniform_list, AnyElement, Context, FontStyle, FontWeight,
+    HighlightStyle, Image, ImageFormat, ListAlignment, ListState, ObjectFit, SharedString,
+    StyledText, Window,
 };
 use std::ops::Range;
 use std::sync::Arc;
 
-/// How much of a file is read for its text.
-const TEXT_MAX: u64 = 256 * 1024;
 const LINE_H: f32 = 18.0;
 
 /// A line of text, with its coloured runs: byte ranges in the line, and their kind
@@ -73,10 +73,18 @@ enum Shown {
             Vec<ferry_core::preview::pdf::Heading>,
         )>,
     ),
+    /// Text, read a piece at a time (`text::piece`) as it's scrolled, up to `TEXT_CAP`.
     Text {
         name: String,
         lines: Vec<Line>,
-        cut: bool,
+        /// Where the next piece starts, while the file goes on.
+        next: Option<u64>,
+        /// The last line goes on in the next piece.
+        open: bool,
+        /// Colours stopped partway: the rest is plain.
+        stopped: bool,
+        loading: bool,
+        error: Option<String>,
     },
     About(Entry),
     Failed(String),
@@ -86,6 +94,8 @@ enum Shown {
 pub enum PreviewEvent {
     /// Show the picture before (-1) or after (1) this one in the folder.
     Step(isize),
+    /// The settings changed here (wrapping, line numbers): to be saved.
+    Prefs,
 }
 
 impl gpui::EventEmitter<PreviewEvent> for Preview {}
@@ -162,6 +172,8 @@ pub struct Preview {
     last: Option<(String, Arc<Device>, Entry)>,
     /// The way it's shown, when the user picked one; forgotten with the next file.
     forced: Option<As>,
+    /// The text's lines when they wrap (their heights differ), and one more under them.
+    wrapped: ListState,
 }
 
 impl Preview {
@@ -173,6 +185,7 @@ impl Preview {
             showing: None,
             last: None,
             forced: None,
+            wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
             zoom: None,
             turns: 0,
             turned: None,
@@ -270,6 +283,17 @@ impl Preview {
                         }
                         other => other,
                     };
+                    if let Shown::Text { lines, .. } = &this.shown {
+                        this.wrapped.reset(lines.len() + 1);
+                        let me = cx.entity().downgrade();
+                        this.wrapped.set_scroll_handler(move |ev, _, cx| {
+                            if ev.visible_range.end + 40 >= ev.count {
+                                if let Some(me) = me.upgrade() {
+                                    me.update(cx, |p, cx| p.more(cx));
+                                }
+                            }
+                        });
+                    }
                     cx.notify();
                 }
             });
@@ -411,38 +435,74 @@ pub(crate) fn zip_rows(items: &[archive::Packed]) -> Vec<ZipRow> {
         .collect()
 }
 
-/// A file as text: the start of it, coloured as code. `anyway`: even when it looks binary.
+/// A file as text: its first piece, coloured as code. `anyway`: even when it looks binary.
 fn text(key: &str, dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown {
-    let bytes = match dev.read_range(&e.path, 0, TEXT_MAX.min(e.size)) {
+    let mut bytes = match dev.read_range(&e.path, 0, PIECE + 1) {
         Ok(b) => b,
         Err(why) => return Shown::Failed(why.to_string()),
     };
     if !anyway && bytes.iter().take(8192).any(|&b| b == 0) {
         return Shown::About(e);
     }
-    let cut = e.size > TEXT_MAX;
-    let text = match String::from_utf8(bytes) {
-        Ok(t) => t,
-        // Cut in the middle of a character: up to the last whole one.
-        Err(err) if cut && err.utf8_error().error_len().is_none() => {
-            let n = err.utf8_error().valid_up_to();
-            let mut b = err.into_bytes();
-            b.truncate(n);
-            String::from_utf8(b).unwrap_or_default()
+    let more = bytes.len() as u64 > PIECE;
+    bytes.truncate(PIECE as usize);
+    // Not text (only a character cut at the end of the piece is let through).
+    if let Err(err) = std::str::from_utf8(&bytes) {
+        if !anyway && (err.error_len().is_some() || !more) {
+            return Shown::About(e);
         }
-        Err(_) if !anyway => return Shown::About(e),
-        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
-    };
-    let colours = if colour {
-        highlight::colour(&format!("{key}\n{}", e.path), &e.name, 0, &text, None)
+    }
+    let (text, next) = piece(bytes, 0, more);
+    let (lines, stopped) = coloured(key, &e, 0, &text, next, colour);
+    Shown::Text {
+        name: e.name,
+        lines,
+        next,
+        open: next.is_some() && !text.ends_with('\n'),
+        stopped,
+        loading: false,
+        error: None,
+    }
+}
+
+/// A piece's lines, coloured as code when `colour` (going on from the piece before).
+fn coloured(
+    key: &str,
+    e: &Entry,
+    start: u64,
+    text: &str,
+    next: Option<u64>,
+    colour: bool,
+) -> (Vec<Line>, bool) {
+    let c = if colour {
+        highlight::colour(&format!("{key}\n{}", e.path), &e.name, start, text, next)
     } else {
         Default::default()
     };
-    Shown::Text {
-        name: e.name,
-        lines: lines(&text, colours.runs.as_deref()),
-        cut,
+    (lines(text, c.runs.as_deref()), c.stopped)
+}
+
+/// `piece`'s lines put after `lines`: its first line goes on the last when that was `open`.
+/// Gives how many lines were there before, less the one joined.
+pub(crate) fn add_piece(lines: &mut Vec<Line>, piece: Vec<Line>, open: bool) -> usize {
+    let mut piece = piece.into_iter();
+    if open {
+        if let (Some(last), Some((text, spans))) = (lines.last_mut(), piece.next()) {
+            let at = last.0.len();
+            last.0 = format!("{}{text}", last.0).into();
+            last.1.extend(
+                spans
+                    .into_iter()
+                    .map(|(r, k)| (r.start + at..r.end + at, k)),
+            );
+            let kept = lines.len() - 1;
+            lines.extend(piece);
+            return kept;
+        }
     }
+    let kept = lines.len();
+    lines.extend(piece);
+    kept
 }
 
 /// The text as lines, each with its coloured runs (byte ranges in the line, and their kind).
@@ -732,55 +792,47 @@ impl Render for Preview {
                 .child(view.clone())
                 .into_any_element(),
             Shown::Opened(..) => note(String::new(), t.muted),
-            Shown::Text { lines, cut, .. } => {
+            Shown::Text { lines, next, .. } => {
+                let prefs = crate::settings::prefs(cx);
+                let (wrap, numbers) = (prefs.wrap_text, prefs.line_numbers);
                 let n = lines.len();
-                let cut = *cut;
-                uniform_list(
-                    "preview-lines",
-                    n + cut as usize,
-                    cx.processor(move |this, range: Range<usize>, _, cx| {
-                        let t = theme(cx);
-                        let Shown::Text { lines, .. } = &this.shown else {
-                            return vec![];
+                if n == 0 && next.is_none() {
+                    note("Empty".into(), t.muted)
+                } else if wrap {
+                    let me = cx.entity().downgrade();
+                    list(self.wrapped.clone(), move |i, _, cx| {
+                        let Some(me) = me.upgrade() else {
+                            return div().into_any_element();
                         };
-                        range
-                            .map(|i| {
-                                let row = div()
-                                    .id(i)
-                                    .h(px(LINE_H))
-                                    .flex()
-                                    .flex_row()
-                                    .whitespace_nowrap();
-                                let Some((text, spans)) = lines.get(i) else {
-                                    return row.child(
-                                        div()
-                                            .pl(px(48.))
-                                            .text_color(t.muted)
-                                            .child("The rest of the file isn't shown here."),
-                                    );
-                                };
-                                let styled = StyledText::new(text.clone()).with_highlights(
-                                    spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t))),
-                                );
-                                row.child(
-                                    div()
-                                        .w(px(40.))
-                                        .flex_none()
-                                        .pr_2()
-                                        .text_right()
-                                        .text_color(t.subtle)
-                                        .child((i + 1).to_string()),
-                                )
-                                .child(styled)
-                            })
-                            .collect()
-                    }),
-                )
-                .flex_1()
-                .font_family(MONO)
-                .text_xs()
-                .py_1()
-                .into_any_element()
+                        me.update(cx, |this, cx| this.text_row(i, numbers, true, cx))
+                    })
+                    .flex_1()
+                    .font_family(MONO)
+                    .text_xs()
+                    .py_1()
+                    .into_any_element()
+                } else {
+                    uniform_list(
+                        "preview-lines",
+                        n + 1,
+                        cx.processor(move |this, range: Range<usize>, _, cx| {
+                            if range.end + 40 >= n {
+                                this.more(cx);
+                            }
+                            range
+                                .map(|i| this.text_row(i, numbers, false, cx))
+                                .collect()
+                        }),
+                    )
+                    .with_horizontal_sizing_behavior(
+                        gpui::ListHorizontalSizingBehavior::Unconstrained,
+                    )
+                    .flex_1()
+                    .font_family(MONO)
+                    .text_xs()
+                    .py_1()
+                    .into_any_element()
+                }
             }
         };
         let title = match &self.shown {
@@ -806,6 +858,7 @@ impl Render for Preview {
         let measures = measures.join(" · ");
         let forced = self.forced.is_some();
         let wide = self.wide;
+        let is_text = matches!(self.shown, Shown::Text { .. });
         base.when_some(title, |d, title| {
             d.child(
                 div()
@@ -838,6 +891,41 @@ impl Render for Preview {
                             cx.listener(|this, _, _, cx| this.show_as(None, cx)),
                         ))
                     })
+                    .when(is_text, |d| {
+                        let p = crate::settings::prefs(cx);
+                        d.child(crate::widgets::icon_button(
+                            "preview-wrap",
+                            Icon::Wrap,
+                            if p.wrap_text {
+                                "Wrap long lines: on"
+                            } else {
+                                "Wrap long lines: off"
+                            },
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                let mut p = crate::settings::prefs(cx);
+                                p.wrap_text = !p.wrap_text;
+                                this.set_prefs(p, cx);
+                            }),
+                        ))
+                        .child(crate::widgets::icon_button(
+                            "preview-numbers",
+                            Icon::LineNumbers,
+                            if p.line_numbers {
+                                "Line numbers: on"
+                            } else {
+                                "Line numbers: off"
+                            },
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                let mut p = crate::settings::prefs(cx);
+                                p.line_numbers = !p.line_numbers;
+                                this.set_prefs(p, cx);
+                            }),
+                        ))
+                    })
                     .child(crate::widgets::icon_button(
                         "preview-wide",
                         Icon::FitWidth,
@@ -860,6 +948,179 @@ impl Render for Preview {
 }
 
 impl Preview {
+    /// Stores changed settings and asks for them to be saved.
+    fn set_prefs(&mut self, p: crate::settings::Prefs, cx: &mut Context<Self>) {
+        cx.set_global(p);
+        cx.emit(PreviewEvent::Prefs);
+        cx.notify();
+    }
+
+    /// Reads the text's next piece, when there's one and it's within `TEXT_CAP`.
+    fn more(&mut self, cx: &mut Context<Self>) {
+        let Shown::Text {
+            next: Some(at),
+            loading,
+            error: None,
+            ..
+        } = &mut self.shown
+        else {
+            return;
+        };
+        if *loading || *at >= TEXT_CAP {
+            return;
+        }
+        *loading = true;
+        let at = *at;
+        let Some((key, dev, e)) = self.last.clone() else {
+            return;
+        };
+        let colour = crate::settings::prefs(cx).colour;
+        let asked = self.asked;
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut b = dev
+                        .read_range(&e.path, at, PIECE + 1)
+                        .map_err(|e| e.to_string())?;
+                    let more = b.len() as u64 > PIECE;
+                    b.truncate(PIECE as usize);
+                    let (text, next) = piece(b, at, more);
+                    let (lines, stopped) = coloured(&key, &e, at, &text, next, colour);
+                    let open = next.is_some() && !text.ends_with('\n');
+                    Ok::<_, String>((lines, next, open, stopped))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                let Shown::Text {
+                    lines,
+                    next,
+                    open,
+                    stopped,
+                    loading,
+                    error,
+                    ..
+                } = &mut this.shown
+                else {
+                    return;
+                };
+                *loading = false;
+                match got {
+                    Ok((new, n, o, s)) => {
+                        let was = lines.len();
+                        let kept = add_piece(lines, new, *open);
+                        // The lines changed (the last one joined) and added, before the row under.
+                        this.wrapped.splice(kept..was, lines.len() - kept);
+                        (*next, *open) = (n, o);
+                        *stopped |= s;
+                    }
+                    Err(e) => *error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The text's line `i`, numbered when `numbers`; past the last, what's going on with the rest.
+    fn text_row(
+        &mut self,
+        i: usize,
+        numbers: bool,
+        wrap: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = theme(cx);
+        let Shown::Text {
+            lines,
+            next,
+            stopped,
+            loading,
+            error,
+            ..
+        } = &self.shown
+        else {
+            return div().into_any_element();
+        };
+        let num_w = (lines.len().max(1).to_string().len() as f32 * 7.5 + 14.).max(40.);
+        let row = div().id(i).flex().flex_row().w_full();
+        let row = if wrap {
+            row.min_h(px(LINE_H))
+        } else {
+            row.h(px(LINE_H)).whitespace_nowrap()
+        };
+        let Some((text, spans)) = lines.get(i) else {
+            let foot = if let Some(e) = error {
+                Some(format!("Couldn't read the rest: {e}"))
+            } else if next.is_some_and(|n| n >= TEXT_CAP) {
+                Some(format!(
+                    "Only the first {} is shown.",
+                    folder::human_size(TEXT_CAP)
+                ))
+            } else if *loading || next.is_some() {
+                Some("Loading more…".into())
+            } else if *stopped {
+                Some(format!(
+                    "Colours stop partway (after {}, or where colouring got slow); the rest is plain.",
+                    folder::human_size(highlight::COLOUR_MAX)
+                ))
+            } else {
+                None
+            };
+            let failed = error.is_some();
+            return row
+                .pl(px(if numbers { num_w + 8. } else { 12. }))
+                .gap_2()
+                .text_color(t.muted)
+                .children(foot)
+                .when(failed, |d| {
+                    d.child(crate::widgets::word_button(
+                        "text-again",
+                        None,
+                        "Try again",
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            if let Shown::Text { error, .. } = &mut this.shown {
+                                *error = None;
+                            }
+                            this.more(cx);
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .into_any_element();
+        };
+        let styled = StyledText::new(text.clone())
+            .with_highlights(spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t))));
+        row.when(numbers, |d| {
+            d.child(
+                div()
+                    .w(px(num_w))
+                    .flex_none()
+                    .pr_2()
+                    .text_right()
+                    .text_color(t.subtle)
+                    .child((i + 1).to_string()),
+            )
+        })
+        .when(!numbers, |d| d.pl_3())
+        .child(if wrap {
+            div()
+                .flex_1()
+                .min_w_0()
+                .pr_3()
+                .child(styled)
+                .into_any_element()
+        } else {
+            styled.into_any_element()
+        })
+        .into_any_element()
+    }
+
     /// The zoom the picture is fitted at, in the room it had when last drawn.
     fn fit_zoom(&self, natural: Option<(f32, f32)>) -> f32 {
         let (sw, sh) = self.stage.get();
@@ -1086,6 +1347,18 @@ mod tests {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn a_line_cut_between_pieces_is_joined() {
+        let mut all = lines("one\ntw", Some(&[(2, 4)]));
+        let kept = add_piece(&mut all, lines("o\nthree\n", Some(&[(4, 1)])), true);
+        assert_eq!(kept, 1);
+        let text: Vec<&str> = all.iter().map(|l| l.0.as_ref()).collect();
+        assert_eq!(text, ["one", "two", "three"]);
+        assert_eq!(all[1].1, vec![(2..3, 4)]);
+        let kept = add_piece(&mut all, lines("four", None), false);
+        assert_eq!((kept, all.len()), (3, 4));
+    }
 
     #[test]
     fn zoom_goes_by_steps() {
