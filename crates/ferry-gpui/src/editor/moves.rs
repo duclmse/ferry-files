@@ -1,0 +1,184 @@
+//! Moving the caret and the selection, with the keys.
+
+use super::*;
+
+impl Editor {
+    pub(super) fn prev_char(&self, (l, b): Pos) -> Pos {
+        if b > 0 {
+            let line = &self.lines[l];
+            let p = line[..b].char_indices().next_back().map_or(0, |(i, _)| i);
+            (l, p)
+        } else if l > 0 {
+            (l - 1, self.lines[l - 1].len())
+        } else {
+            (0, 0)
+        }
+    }
+
+    pub(super) fn next_char(&self, (l, b): Pos) -> Pos {
+        let line = &self.lines[l];
+        if b < line.len() {
+            let n = line[b..].chars().next().map_or(0, char::len_utf8);
+            (l, b + n)
+        } else if l + 1 < self.lines.len() {
+            (l + 1, 0)
+        } else {
+            (l, b)
+        }
+    }
+
+    pub(super) fn word_edge(&self, from: Pos, forward: bool) -> Pos {
+        let mut p = from;
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let char_at = |p: Pos, this: &Self| -> Option<char> {
+            if forward {
+                this.lines[p.0][p.1..].chars().next()
+            } else {
+                this.lines[p.0][..p.1].chars().next_back()
+            }
+        };
+        let step = |p: Pos, this: &Self| {
+            if forward {
+                this.next_char(p)
+            } else {
+                this.prev_char(p)
+            }
+        };
+        while let Some(c) = char_at(p, self) {
+            if is_word(c) {
+                break;
+            }
+            let n = step(p, self);
+            if n == p {
+                return p;
+            }
+            p = n;
+        }
+        while let Some(c) = char_at(p, self) {
+            if !is_word(c) {
+                break;
+            }
+            p = step(p, self);
+        }
+        p
+    }
+
+    /// The cursor moved to `to`; with `extend`, the selection grows to it.
+    pub(super) fn move_to(&mut self, to: Pos, extend: bool, cx: &mut Context<Self>) {
+        if extend {
+            self.anchor.get_or_insert(self.cursor);
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = to;
+        self.reveal();
+        cx.notify();
+    }
+
+    /// The place `rows` lines up or down, as near the same column as the line has.
+    pub(super) fn vertical(&self, rows: isize) -> Pos {
+        let (l, b) = self.cursor;
+        let col = column(&self.lines[l], b);
+        let nl = (l as isize + rows).clamp(0, self.lines.len() as isize - 1) as usize;
+        (nl, byte_at_column(&self.lines[nl], col))
+    }
+
+    pub(super) fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        let to = match self.selection() {
+            Some((a, _)) => a,
+            None => self.prev_char(self.cursor),
+        };
+        self.move_to(to, false, cx);
+    }
+
+    pub(super) fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        let to = match self.selection() {
+            Some((_, b)) => b,
+            None => self.next_char(self.cursor),
+        };
+        self.move_to(to, false, cx);
+    }
+
+    pub(super) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.vertical(-1), false, cx);
+    }
+
+    pub(super) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.vertical(1), false, cx);
+    }
+
+    pub(super) fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.line_start(), false, cx);
+    }
+
+    pub(super) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        let l = self.cursor.0;
+        self.move_to((l, self.lines[l].len()), false, cx);
+    }
+
+    /// Home goes to where the line's text starts, then to its very start.
+    pub(super) fn line_start(&self) -> Pos {
+        let (l, b) = self.cursor;
+        let indent = self.lines[l].len() - self.lines[l].trim_start().len();
+        (l, if b == indent { 0 } else { indent })
+    }
+
+    pub(super) fn doc_start(&mut self, _: &DocStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to((0, 0), false, cx);
+    }
+
+    pub(super) fn doc_end(&mut self, _: &DocEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lines.len() - 1;
+        self.move_to((l, self.lines[l].len()), false, cx);
+    }
+
+    pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        let n = self.rows.get().max(2) as isize - 1;
+        self.move_to(self.vertical(-n), false, cx);
+    }
+
+    pub(super) fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        let n = self.rows.get().max(2) as isize - 1;
+        self.move_to(self.vertical(n), false, cx);
+    }
+
+    pub(super) fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.prev_char(self.cursor), true, cx);
+    }
+
+    pub(super) fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.next_char(self.cursor), true, cx);
+    }
+
+    pub(super) fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.vertical(-1), true, cx);
+    }
+
+    pub(super) fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.vertical(1), true, cx);
+    }
+
+    pub(super) fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.line_start(), true, cx);
+    }
+
+    pub(super) fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let l = self.cursor.0;
+        self.move_to((l, self.lines[l].len()), true, cx);
+    }
+
+    pub(super) fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_edge(self.cursor, false), false, cx);
+    }
+
+    pub(super) fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_edge(self.cursor, true), false, cx);
+    }
+
+    pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lines.len() - 1;
+        self.anchor = Some((0, 0));
+        self.cursor = (l, self.lines[l].len());
+        cx.notify();
+    }
+}

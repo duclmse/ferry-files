@@ -77,11 +77,11 @@ it back to the workspace.
 | File                             | What it does                                                                                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
-| `app.rs`                         | The window (`Ferry`): the sidebar, the panes and their tabs, the panels, the palette, transfers with their progress, undo, devices and servers, workspaces, what's remembered. |
-| `pane.rs`                        | A pane: one folder on one device, its views, selection, file commands, filter, context menu, notices, drag and drop, and what it shows in place of the files.                  |
+| `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). |
+| `pane.rs`, `pane/`               | A pane: its state, going to a folder and listing it, and drawing, in `pane.rs`; by subject in `pane/` (`nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `view` with `view/bars` and `view/thumbs`). |
 | `preview.rs`, `pdf.rs`           | The preview beside a pane's list; the PDF reader.                                                                                                                               |
-| `editor.rs`                      | The text editor (in a pane), also used for a book's chapter (`save_to`).                                                                                                        |
-| `player.rs`, `books.rs`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel), a database (and the connection panel).                                |
+| `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file` and `mouse`. |
+| `player.rs`, `books.rs`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel, `books/library.rs`), a database (and the connection panel).                                |
 | `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
 | `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |
@@ -131,6 +131,12 @@ Everything that touches files goes through ferry-core, as in the Tauri app.
   `device::dirname`, `basename` and `join` for the rest.
 - **`platform`** has what differs between systems. Don't add `cfg`s to the UI
   for that; add a function to ferry-core's `platform.rs`.
+
+A big view is split by subject: the struct, its constructor and `render` stay in
+the module's own file, and each child module (`app/tabs.rs`…) adds an
+`impl Ferry` block with `use super::*;`. Methods there are `pub(super)` (or
+`pub(in crate::pane)` a level deeper) so the rest of the view can call them.
+Add a method to the file of its subject, and a new subject as a new file.
 
 ## Patterns
 

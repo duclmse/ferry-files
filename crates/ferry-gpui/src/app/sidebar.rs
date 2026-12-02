@@ -1,0 +1,610 @@
+//! The sidebar: favourites, the computer's places, disks, devices, servers, workspaces, sync pairs.
+
+use super::*;
+
+impl Ferry {
+    pub(super) fn go(
+        &mut self,
+        src: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.active_pane();
+        pane.update(cx, |p, cx| p.go(&src, path, cx));
+        pane.read(cx).focus(window);
+    }
+
+    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let (here_src, here_path) = {
+            let p = self.active_pane();
+            let p = p.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let heading = |words: &'static str| {
+            div()
+                .px_3()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .text_color(t.muted)
+                .child(words)
+        };
+        let item = |id: SharedString,
+                    i: Icon,
+                    name: String,
+                    src: String,
+                    path: String,
+                    depth: usize,
+                    cx: &mut Context<Self>| {
+            let here = here_src == src && here_path == path;
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .mx_1()
+                .pl(px(8. + depth as f32 * 14.))
+                .pr_2()
+                .h(px(26.))
+                .rounded_md()
+                .when(here, |d| d.bg(t.selected))
+                .when(!here, |d| d.hover(|s| s.bg(t.hover)))
+                .child(icon(i, t.muted))
+                .child(div().flex_1().truncate().child(name))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.go(src.clone(), path.clone(), window, cx)
+                }))
+        };
+        let mut side = div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .w(px(220.))
+            .flex_none()
+            .h_full()
+            .bg(t.side)
+            .border_r_1()
+            .border_color(t.line)
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .h(px(36.))
+                    .child(icon_button(
+                        "split",
+                        Icon::Split,
+                        if self.panes.len() > 1 {
+                            "One pane"
+                        } else {
+                            "Two panes side by side"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
+                    ))
+                    .child(div().flex_1())
+                    .child(icon_button(
+                        "palette",
+                        Icon::Search,
+                        format!(
+                            "Commands and places ({})",
+                            crate::pane::keys("⌘K", "Ctrl+K")
+                        ),
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+                    ))
+                    .child(icon_button(
+                        "look",
+                        Icon::Refresh,
+                        "Look for devices and disks again",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            let st = this.st.clone();
+                            cx.spawn(async move |this, cx| {
+                                let found = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        (connect::look(&st), connect::connections(&st))
+                                    })
+                                    .await;
+                                let _ =
+                                    this.update(cx, |this, cx| this.found(found.0, found.1, cx));
+                            })
+                            .detach();
+                        }),
+                    )),
+            );
+        if !self.favs.is_empty() {
+            side = side.child(heading("Favourites"));
+        }
+        for (i, path) in self.favs.iter().enumerate() {
+            let gone = path.clone();
+            let name = match ferry_core::device::basename(path) {
+                "" => path.clone(),
+                n => n.to_string(),
+            };
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(item(
+                        format!("fav-{i}").into(),
+                        Icon::Star,
+                        name,
+                        "mac".into(),
+                        path.clone(),
+                        0,
+                        cx,
+                    )))
+                    .child(icon_button(
+                        SharedString::from(format!("unfav-{i}")),
+                        Icon::Close,
+                        "Remove from Favourites",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.favs.retain(|f| *f != gone);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Workspaces")))
+                .child(icon_button(
+                    "ws-save",
+                    Icon::Plus,
+                    "Save these tabs as a workspace",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.ask_workspace_name(window, cx)),
+                )),
+        );
+        if let Some((f, _)) = &self.ws_name {
+            side = side.child(div().px_2().py_1().flex().flex_col().child(f.clone()));
+        }
+        for (i, w) in self.workspaces.iter().enumerate() {
+            let tip: SharedString = format!(
+                "Open: {}",
+                w.sides
+                    .iter()
+                    .flatten()
+                    .map(|p| ferry_core::device::basename(&p.path).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .into();
+            let gone = w.name.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(("ws", i))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .mx_1()
+                            .px_2()
+                            .h(px(26.))
+                            .rounded_md()
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon(Icon::Columns, t.muted))
+                            .child(div().flex_1().truncate().child(w.name.clone()))
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(w) = this.workspaces.get(i).cloned() {
+                                    this.apply(w, window, cx);
+                                }
+                            })),
+                    )
+                    .child(icon_button(
+                        ("ws-remove", i),
+                        Icon::Close,
+                        "Remove this workspace",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.workspaces.retain(|x| x.name != gone);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+        if !self.pairs.is_empty() {
+            side = side.child(heading("Sync pairs"));
+        }
+        for (i, pair) in self.pairs.iter().enumerate() {
+            let (p1, p2) = (pair.clone(), pair.clone());
+            let how = crate::sync::MODES
+                .iter()
+                .find(|m| m.0 == pair.mode)
+                .map_or("Copy missing", |m| m.1);
+            let tip: SharedString = format!(
+                "{how}: {} into {}. Click to see what it would do.",
+                pair.from_dir, pair.to_dir
+            )
+            .into();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(("pair", i))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .mx_1()
+                            .px_2()
+                            .h(px(26.))
+                            .rounded_md()
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon(Icon::Copy, t.muted))
+                            .child(div().flex_1().truncate().child(format!(
+                                "{} → {}",
+                                ferry_core::device::basename(&pair.from_dir),
+                                ferry_core::device::basename(&pair.to_dir)
+                            )))
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_pair(p1.clone(), cx)),
+                            ),
+                    )
+                    .child(icon_button(
+                        ("unpair", i),
+                        Icon::Close,
+                        "Remove this sync pair",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.pairs.retain(|x| *x != p2);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+        side = side.child(heading(ferry_core::platform::COMPUTER));
+        for (i, p) in self.places.iter().enumerate() {
+            side = side.child(item(
+                format!("place-{i}").into(),
+                Icon::Folder,
+                p.name.clone(),
+                "mac".into(),
+                p.path.clone(),
+                0,
+                cx,
+            ));
+        }
+        for (i, (name, path)) in self.devices.drives.iter().enumerate() {
+            let ejectable = self.devices.ejectable.contains(path);
+            let gone = path.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(item(
+                        format!("drive-{i}").into(),
+                        Icon::Drive,
+                        name.clone(),
+                        "mac".into(),
+                        path.clone(),
+                        0,
+                        cx,
+                    )))
+                    .when(ejectable, |d| {
+                        d.child(icon_button(
+                            SharedString::from(format!("eject-{i}")),
+                            Icon::Eject,
+                            format!("Eject {name}"),
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.eject(gone.clone(), cx)),
+                        ))
+                    }),
+            );
+        }
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Devices")))
+                .child(icon_button(
+                    "wifi",
+                    Icon::Plus,
+                    "Connect a phone over Wi-Fi",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.open_wifi(cx)),
+                )),
+        );
+        let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
+        for c in self.conns.iter().filter(phones) {
+            let id = c.id.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(item(
+                        format!("dev-{}", c.id).into(),
+                        Icon::Phone,
+                        format!("{} ({})", c.label, c.transport),
+                        c.id.clone(),
+                        c.default_dir.clone(),
+                        0,
+                        cx,
+                    )))
+                    .child(icon_button(
+                        SharedString::from(format!("disconnect-{}", c.id)),
+                        Icon::Eject,
+                        format!("Disconnect {}", c.label),
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
+                    )),
+            );
+            for (j, (name, path)) in c.quick_dirs.iter().enumerate() {
+                side = side.child(item(
+                    format!("dev-{}-{j}", c.id).into(),
+                    Icon::Folder,
+                    name.clone(),
+                    c.id.clone(),
+                    path.clone(),
+                    1,
+                    cx,
+                ));
+            }
+        }
+        for f in &self.devices.found {
+            let busy = self.connecting.contains(&f.usb);
+            let (transport, which, serial) =
+                (f.transport.to_string(), f.which.clone(), f.serial.clone());
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .mx_1()
+                    .px_2()
+                    .h(px(30.))
+                    .child(icon(Icon::Phone, t.line))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(t.muted)
+                            .child(format!("{} ({})", f.name, f.transport)),
+                    )
+                    .child(word_button(
+                        SharedString::from(format!("connect-{}", f.usb)),
+                        Some(Icon::Plug),
+                        if busy { "Connecting…" } else { "Connect" },
+                        !busy,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.connect(transport.clone(), which.clone(), serial.clone(), cx)
+                        }),
+                    )),
+            );
+        }
+        if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
+            side = side.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("Plug in a phone with a USB cable to see it here."),
+            );
+        }
+        if self.devices.adb_waiting {
+            side =
+                side.child(div().px_3().py_1().text_xs().text_color(t.text).child(
+                    "A phone is asking whether to allow this computer: allow it on the phone.",
+                ));
+        }
+        if let Some((words, bad)) = &self.note {
+            side = side.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(if *bad { t.danger } else { t.text })
+                    .child(words.clone()),
+            );
+        }
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Servers")))
+                .child(icon_button(
+                    "add-server",
+                    Icon::Plus,
+                    "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
+                )),
+        );
+        for c in &self.servers {
+            let id = c.id.clone();
+            let (edit_id, remove_id) = (id.clone(), id.clone());
+            let buttons = div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .child(icon_button(
+                    SharedString::from(format!("edit-{id}")),
+                    Icon::Edit,
+                    "Change",
+                    true,
+                    t,
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_form(Some(edit_id.clone()), window, cx)
+                    }),
+                ))
+                .child(icon_button(
+                    SharedString::from(format!("remove-{id}")),
+                    Icon::Close,
+                    "Remove from the connections",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.remove_server(remove_id.clone(), cx)),
+                ));
+            let name = format!("{} ({})", c.name(), c.kind.label());
+            if let Some(info) = self.server_info(c) {
+                side = side.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(item(
+                            format!("srv-{id}").into(),
+                            Icon::Server,
+                            name,
+                            info.id.clone(),
+                            info.default_dir.clone(),
+                            0,
+                            cx,
+                        )))
+                        .child(buttons),
+                );
+                for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
+                    side = side.child(item(
+                        format!("srv-{id}-{j}").into(),
+                        Icon::Folder,
+                        qname.clone(),
+                        info.id.clone(),
+                        path.clone(),
+                        1,
+                        cx,
+                    ));
+                }
+                continue;
+            }
+            if let Some(m) = self.mount_of(c) {
+                let path = m.path.clone();
+                side = side.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(item(
+                            format!("srv-{id}").into(),
+                            Icon::Server,
+                            name,
+                            "mac".into(),
+                            m.path.clone(),
+                            0,
+                            cx,
+                        )))
+                        .child(icon_button(
+                            SharedString::from(format!("unmount-{id}")),
+                            Icon::Eject,
+                            "Disconnect (unmount)",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.unmount(path.clone(), cx)),
+                        ))
+                        .child(buttons),
+                );
+                continue;
+            }
+            let (status, bad) = match self.server_state.get(&id) {
+                Some(Server::Connecting) => ("Connecting…".to_string(), false),
+                Some(Server::Failed(e)) => (e.clone(), true),
+                None => ("Not connected. Click it to connect.".to_string(), false),
+            };
+            let conn = c.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("srv-{id}")))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .mx_1()
+                                    .px_2()
+                                    .h(px(26.))
+                                    .rounded_md()
+                                    .text_color(t.muted)
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(icon(Icon::Server, t.line))
+                                    .child(div().flex_1().truncate().child(name))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.connect_server(conn.clone(), true, cx)
+                                    })),
+                            )
+                            .child(buttons),
+                    )
+                    .child(
+                        div()
+                            .pl(px(36.))
+                            .pr_2()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(if bad { t.danger } else { t.muted })
+                            .child(status),
+                    ),
+            );
+        }
+        if self.servers.is_empty() {
+            side = side.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("No servers yet: add one with +."),
+            );
+        }
+        side
+    }
+}

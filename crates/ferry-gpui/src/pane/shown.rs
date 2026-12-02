@@ -1,0 +1,162 @@
+//! What a pane shows in place of its files (the editor, a book, a database) and beside or under them (the preview, the terminal).
+
+use super::*;
+
+impl Pane {
+    /// Shows a database session opened elsewhere (a server's) in place of the files.
+    pub fn open_db_session(
+        &mut self,
+        session: std::sync::Arc<dyn ferry_core::db::Session>,
+        allow: bool,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mac = self.st.mac.clone();
+        let v = cx.new(|cx| crate::db::DbView::from_session(mac, session, allow, title, cx));
+        let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
+            this.dbv = None;
+            this.focus_next = true;
+            cx.notify();
+        });
+        self.dbv = Some((v, sub));
+        cx.notify();
+    }
+
+    /// Opens the book at `path` (on this pane's device) to read or edit, in place of the files.
+    pub fn open_book(&mut self, path: String, cx: &mut Context<Self>) {
+        let (dev, key) = (self.dev.clone(), self.cache_key());
+        let v = cx.new(|cx| crate::books::BookView::new(dev, key, path, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::books::BookEvent, cx| match ev {
+            crate::books::BookEvent::Close => {
+                this.book = None;
+                this.focus_next = true;
+                cx.notify();
+            }
+            crate::books::BookEvent::Saved => this.load(cx),
+        });
+        self.book = Some((v, sub));
+        cx.notify();
+    }
+
+    /// Edits `path`, a file of the computer's, in the pane, showing its folder.
+    pub fn edit_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        if self.src != "mac" || self.path != dir {
+            self.go("mac", dir, cx);
+        }
+        self.open_editor(path, cx);
+    }
+
+    /// Edits the selected file as text, in the pane.
+    /// ⌃`: shows the terminal (a shell on the pane's device, in its folder) or hides it.
+    pub(super) fn toggle_terminal(
+        &mut self,
+        _: &ToggleTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.term_on {
+            self.term_on = false;
+            self.focus(window);
+            cx.notify();
+            return;
+        }
+        // On another device than the one shown now: a new shell, on this one.
+        if self.term.as_ref().is_some_and(|t| t.1 != self.src) {
+            self.term = None;
+        }
+        if self.term.is_none() {
+            let (dev, path, label) = (self.dev.clone(), self.path.clone(), self.label.clone());
+            let on_computer = self.src == "mac";
+            let v = cx.new(|cx| TermView::new(dev, path, label, on_computer, cx));
+            let sub = cx.subscribe_in(&v, window, |this, _, ev: &TermEvent, window, cx| match ev {
+                TermEvent::Hide => {
+                    this.term_on = false;
+                    this.focus(window);
+                    cx.notify();
+                }
+                TermEvent::CdHere => {
+                    let path = this.path.clone();
+                    if let Some((t, _, _)) = &this.term {
+                        t.update(cx, |t, cx| t.cd(&path, cx));
+                    }
+                }
+            });
+            self.term = Some((v, self.src.clone(), sub));
+        }
+        self.term_on = true;
+        if let Some((t, _, _)) = &self.term {
+            t.read(cx).focus(window);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice() {
+            if !e.dir {
+                let path = e.path.clone();
+                self.open_editor(path, cx);
+            }
+        }
+    }
+
+    /// Reads `path` (in the background) and edits it in the pane.
+    pub(super) fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        let (dev, key) = (self.dev.clone(), self.cache_key());
+        let name = basename(&path).to_string();
+        self.notice = Some(Notice::Working(format!("Opening {name}")));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let d = dev.clone();
+            let p = path.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { Editor::read(&d, &p) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok((text, version)) => {
+                        this.notice = None;
+                        let ed = cx.new(|cx| Editor::new(dev, key, path, text, version, cx));
+                        let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
+                            EditorEvent::Closed => {
+                                this.editor = None;
+                                this.focus_next = true;
+                                cx.notify();
+                            }
+                            EditorEvent::Saved => this.changed(cx),
+                        });
+                        this.editor = Some((ed, sub));
+                        this.focus_next = true;
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.preview_on {
+            return;
+        }
+        let one = (self.selected.len() == 1)
+            .then(|| self.chosen().into_iter().next())
+            .flatten();
+        let (key, dev) = (self.cache_key(), self.dev.clone());
+        self.preview.update(cx, |p, cx| p.show(key, dev, one, cx));
+    }
+
+    pub(super) fn toggle_preview(
+        &mut self,
+        _: &TogglePreview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_on = !self.preview_on;
+        cx.emit(PaneEvent::Moved);
+        self.show_preview(cx);
+        cx.notify();
+    }
+}

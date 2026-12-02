@@ -1,0 +1,272 @@
+//! The command palette's choices, and opening it.
+
+use super::*;
+
+impl Ferry {
+    /// Looks for devices and disks again now.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        let st = self.st.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { (connect::look(&st), connect::connections(&st)) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.found(found.0, found.1, cx));
+        })
+        .detach();
+    }
+
+    /// What the palette offers: the actions, then the places to go.
+    pub(super) fn choices(&self, cx: &mut Context<Self>) -> Vec<Choice> {
+        use crate::pane as p;
+        let k = crate::pane::keys;
+        let act = |group: &'static str,
+                   label: &str,
+                   keys: &'static str,
+                   a: Box<dyn gpui::Action>| Choice {
+            group,
+            label: label.to_string(),
+            keys,
+            cmd: Cmd::Act(a),
+        };
+        let mut out = vec![
+            act("Here", "Open", k("↩", "Enter"), Box::new(p::Open)),
+            act("Here", "Rename…", "F2", Box::new(p::Rename)),
+            act(
+                "Here",
+                "New folder…",
+                k("⇧⌘N", "Ctrl+Shift+N"),
+                Box::new(p::NewFolder),
+            ),
+            act("Here", "Delete…", k("⌘⌫", "Delete"), Box::new(p::Delete)),
+            act(
+                "Here",
+                "Delete permanently…",
+                k("⇧⌫", "Shift+Delete"),
+                Box::new(p::DeleteForever),
+            ),
+            act("Here", "Copy", k("⌘C", "Ctrl+C"), Box::new(p::Copy)),
+            act("Here", "Cut", k("⌘X", "Ctrl+X"), Box::new(p::Cut)),
+            act("Here", "Paste", k("⌘V", "Ctrl+V"), Box::new(p::Paste)),
+            act(
+                "Here",
+                "Copy to the other pane",
+                "F5",
+                Box::new(p::CopyToOther),
+            ),
+            act(
+                "Here",
+                "Move to the other pane",
+                "F6",
+                Box::new(p::MoveToOther),
+            ),
+            act(
+                "Here",
+                "Select all",
+                k("⌘A", "Ctrl+A"),
+                Box::new(p::SelectAll),
+            ),
+            act("Here", "Edit as text", "", Box::new(p::EditText)),
+            act("Here", "Open in a new tab", "", Box::new(p::OpenInTab)),
+            act("Here", "Add to Favourites", "", Box::new(p::AddFav)),
+            act("Here", "List again", "", Box::new(p::Refresh)),
+            act(
+                "Here",
+                "Filter or search",
+                k("⌘F", "Ctrl+F"),
+                Box::new(p::Find),
+            ),
+            act(
+                "Here",
+                "Type a path",
+                k("⌘L", "Ctrl+L"),
+                Box::new(p::TypePath),
+            ),
+            act(
+                "Here",
+                "Show or hide hidden files",
+                k("⌘.", "Ctrl+."),
+                Box::new(p::ToggleHidden),
+            ),
+            act(
+                "Here",
+                "Show or hide the preview",
+                "Space",
+                Box::new(p::TogglePreview),
+            ),
+            act(
+                "Here",
+                "Next view (list, thumbnails, columns)",
+                k("⌘2", "Ctrl+2"),
+                Box::new(p::ToggleView),
+            ),
+            act("Here", "Terminal", "Ctrl+`", Box::new(p::ToggleTerminal)),
+            act("Here", "Go up a folder", k("⌘↑", "Alt+Up"), Box::new(p::Up)),
+            act("Here", "Back", k("⌘[", "Alt+Left"), Box::new(p::Back)),
+            act(
+                "Here",
+                "Forward",
+                k("⌘]", "Alt+Right"),
+                Box::new(p::Forward),
+            ),
+            act("Here", "Find duplicates…", "", Box::new(FindDupes)),
+            act(
+                "Here",
+                "Compare with the other pane",
+                "",
+                Box::new(CompareMarks),
+            ),
+            act("Here", "Sync to the other pane…", "", Box::new(SyncOther)),
+            act("Here", "Run script…", "", Box::new(RunScript)),
+            act(
+                "Here",
+                "Import photos from here…",
+                "",
+                Box::new(ImportPhotos),
+            ),
+            act("App", "Undo", k("⌘Z", "Ctrl+Z"), Box::new(UndoLast)),
+            act("App", "History", "", Box::new(OpenHistory)),
+            act("App", "Backups", "", Box::new(OpenBackups)),
+            act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
+            act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
+            act("App", "Look for devices again", "", Box::new(LookAgain)),
+            act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
+            act(
+                "App",
+                "Search this computer (fsd)",
+                k("⇧⌘F", "Ctrl+Shift+F"),
+                Box::new(OpenSearch),
+            ),
+            act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),
+            act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
+            act(
+                "App",
+                "One pane or two",
+                k("⌘\\", "Ctrl+\\"),
+                Box::new(Split),
+            ),
+            act("App", "The other pane", "Tab", Box::new(OtherPane)),
+            act(
+                "App",
+                "Show or hide the sidebar",
+                k("⌥⌘S", "Ctrl+Alt+S"),
+                Box::new(ToggleSidebar),
+            ),
+        ];
+        let here = {
+            let p = self.active_pane();
+            let p = p.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let mut seen: HashSet<(String, String)> = HashSet::from([here]);
+        let mut go =
+            |out: &mut Vec<Choice>, group: &'static str, src: &str, path: &str, label: String| {
+                if seen.insert((src.to_string(), path.to_string())) {
+                    out.push(Choice {
+                        group,
+                        label,
+                        keys: "",
+                        cmd: Cmd::Go(src.to_string(), path.to_string()),
+                    });
+                }
+            };
+        let name = |path: &str| match basename(path) {
+            "" => path.to_string(),
+            n => n.to_string(),
+        };
+        let pc = ferry_core::platform::COMPUTER;
+        for f in &self.favs {
+            go(
+                &mut out,
+                "Favourite",
+                "mac",
+                f,
+                format!("{} on {pc}", name(f)),
+            );
+        }
+        for pl in &self.places {
+            go(
+                &mut out,
+                "Place",
+                "mac",
+                &pl.path,
+                format!("{} on {pc}", pl.name),
+            );
+        }
+        for (n, path) in &self.devices.drives {
+            go(&mut out, "Disk", "mac", path, n.clone());
+        }
+        for c in &self.conns {
+            go(
+                &mut out,
+                "Device",
+                &c.id,
+                "/",
+                format!("All of {}", c.label),
+            );
+            for (q, path) in &c.quick_dirs {
+                go(
+                    &mut out,
+                    "Device",
+                    &c.id,
+                    path,
+                    format!("{q} on {}", c.label),
+                );
+            }
+        }
+        for r in &self.recent {
+            go(&mut out, "Recent", "mac", r, format!("{} ({r})", name(r)));
+        }
+        for (i, w) in self.workspaces.iter().enumerate() {
+            out.push(Choice {
+                group: "Workspace",
+                label: w.name.clone(),
+                keys: "",
+                cmd: Cmd::Act(Box::new(OpenWorkspace(i))),
+            });
+        }
+        out.push(Choice {
+            group: "App",
+            label: "Save these tabs as a workspace…".into(),
+            keys: "",
+            cmd: Cmd::Act(Box::new(SaveWorkspace)),
+        });
+        for (i, pair) in self.pairs.iter().enumerate() {
+            out.push(Choice {
+                group: "Sync pair",
+                label: format!("{} → {}", name(&pair.from_dir), name(&pair.to_dir)),
+                keys: "",
+                cmd: Cmd::Act(Box::new(RunPair(i))),
+            });
+        }
+        out
+    }
+
+    /// ⌘K: the command palette, over the window.
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.choices(cx);
+        let v = cx.new(|cx| PaletteView::new(all, window, cx));
+        let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
+            this.palette = None;
+            let pane = this.active_pane();
+            pane.read(cx).focus(window);
+            match ev {
+                PaletteEvent::Close => {}
+                PaletteEvent::Run(Cmd::Act(a)) => {
+                    let a = a.boxed_clone();
+                    // Once the pane has the keyboard, so the action goes to it.
+                    window.defer(cx, move |window, cx| window.dispatch_action(a, cx));
+                }
+                PaletteEvent::Run(Cmd::Go(src, path)) => {
+                    pane.update(cx, |p, cx| p.go(src, path.clone(), cx))
+                }
+                PaletteEvent::Run(Cmd::Show(path)) => {
+                    pane.update(cx, |p, cx| p.show_file("mac", path.clone(), cx))
+                }
+            }
+            cx.notify();
+        });
+        self.palette = Some((v, sub));
+        cx.notify();
+    }
+}

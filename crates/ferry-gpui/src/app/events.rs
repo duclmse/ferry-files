@@ -1,0 +1,163 @@
+//! What a pane tells the window (`PaneEvent`), and what the window does about it.
+
+use super::*;
+
+impl Ferry {
+    pub(super) fn pane_event(
+        &mut self,
+        pane: Entity<Pane>,
+        ev: &PaneEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(i) = self.side_of(&pane) else {
+            return;
+        };
+        match ev {
+            PaneEvent::Activated => {
+                if self.active != i {
+                    self.active = i;
+                    for (j, p) in self.panes.iter().enumerate() {
+                        p.update(cx, |p, cx| {
+                            p.active = i == j;
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+            PaneEvent::AddFav(path) => {
+                if !self.favs.contains(path) {
+                    self.favs.push(path.clone());
+                    self.remember(cx);
+                    cx.notify();
+                }
+            }
+            PaneEvent::Moved => {
+                let (src, path) = {
+                    let p = pane.read(cx);
+                    (p.src.clone(), p.path.clone())
+                };
+                if src == "mac" && self.recent.first() != Some(&path) {
+                    self.recent.retain(|r| *r != path);
+                    self.recent.insert(0, path);
+                    self.recent.truncate(RECENT_MAX);
+                }
+                self.remember(cx)
+            }
+            PaneEvent::Did(what, u) => self.undos.push((what.clone(), u.clone())),
+            PaneEvent::Compare(content) => {
+                if let Some(c) = content {
+                    self.cmp_content = *c;
+                }
+                self.compare(cx);
+            }
+            PaneEvent::CompareStop => self.stop_compare(cx),
+            PaneEvent::Drop {
+                src,
+                paths,
+                to_dir,
+                moving,
+            } => {
+                self.transfer_with(
+                    src.clone(),
+                    paths.clone(),
+                    pane.clone(),
+                    Some(to_dir.clone()),
+                    *moving,
+                    false,
+                    cx,
+                );
+            }
+            PaneEvent::RenameMany(items, names) => {
+                let src = pane.read(cx).src.clone();
+                self.open_batch(src, items.clone(), names.clone(), cx);
+            }
+            PaneEvent::ReplaceOlder(paths) => {
+                if let Some(other) = self
+                    .panes
+                    .iter()
+                    .enumerate()
+                    .find(|(j, _)| *j != i)
+                    .map(|(_, p)| p.clone())
+                {
+                    let src = pane.read(cx).src.clone();
+                    self.transfer_with(src, paths.clone(), other, None, false, true, cx);
+                }
+            }
+            PaneEvent::OpenTab(path) => {
+                let src = pane.read(cx).src.clone();
+                let to = Some((src, path.clone()));
+                // Opening focuses the new tab, which needs the window.
+                let (handle, me) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| this.open_tab(to, window, cx))
+                    });
+                });
+            }
+            PaneEvent::Changed { src, dir } => {
+                for p in self.every() {
+                    if p != pane {
+                        let (src, dir) = (src.clone(), dir.clone());
+                        p.update(cx, |p, cx| {
+                            if p.src == src && p.path == dir {
+                                p.load(cx);
+                            }
+                        });
+                    }
+                }
+            }
+            PaneEvent::Clip { paths, moving } => {
+                let n = paths.len();
+                let src = pane.read(cx).src.clone();
+                self.clip = Some(Clip {
+                    src,
+                    paths: paths.clone(),
+                    moving: *moving,
+                });
+                let words = format!(
+                    "{} {n} {}: paste them into a folder.",
+                    if *moving { "Cut" } else { "Copied" },
+                    if n == 1 { "item" } else { "items" }
+                );
+                pane.update(cx, |p, cx| p.tell(words, false, cx));
+            }
+            PaneEvent::Paste => {
+                let Some(clip) = self.clip.as_ref() else {
+                    pane.update(cx, |p, cx| {
+                        p.tell(
+                            "Nothing is copied: select files and press Ctrl+C first.".into(),
+                            true,
+                            cx,
+                        )
+                    });
+                    return;
+                };
+                let (src, paths, moving) = (clip.src.clone(), clip.paths.clone(), clip.moving);
+                if moving {
+                    self.clip = None;
+                }
+                self.transfer(src, paths, pane, moving, cx);
+            }
+            PaneEvent::ToOther { paths, moving } => {
+                let Some(other) = self
+                    .panes
+                    .iter()
+                    .enumerate()
+                    .find(|(j, _)| *j != i)
+                    .map(|(_, p)| p.clone())
+                else {
+                    pane.update(cx, |p, cx| {
+                        p.tell(
+                            "Open a second pane first (the split button, top left), to copy into it.".into(),
+                            true,
+                            cx,
+                        )
+                    });
+                    return;
+                };
+                let src = pane.read(cx).src.clone();
+                self.transfer(src, paths.clone(), other, *moving, cx);
+            }
+        }
+    }
+}

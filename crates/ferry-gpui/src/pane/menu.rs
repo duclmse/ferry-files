@@ -1,0 +1,276 @@
+//! The context menu.
+
+use super::*;
+
+impl Pane {
+    pub(super) fn right_click(
+        &mut self,
+        i: Option<usize>,
+        ev: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(PaneEvent::Activated);
+        if let Some(i) = i {
+            if !self.selected.contains(&i) {
+                self.selected = BTreeSet::from([i]);
+                self.cursor = Some(i);
+                self.show_preview(cx);
+            }
+        } else {
+            self.selected.clear();
+            self.show_preview(cx);
+        }
+        self.menu = Some((ev.position, i.is_some()));
+        cx.notify();
+    }
+
+    pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, on_item) = self.menu?;
+        let t = theme(cx);
+        let one = self.selected.len() == 1;
+        let item = |id: &'static str,
+                    i: Icon,
+                    label: &'static str,
+                    keys: &'static str,
+                    enabled: bool,
+                    act: Box<dyn gpui::Action>,
+                    cx: &mut Context<Self>|
+         -> gpui::AnyElement {
+            menu_item(
+                id,
+                i,
+                label,
+                keys,
+                enabled,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.menu = None;
+                    this.focus(window);
+                    window.dispatch_action(act.boxed_clone(), cx);
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+        };
+        let mut m = menu_box(t);
+        if on_item {
+            m = m
+                .child(item(
+                    "m-open",
+                    Icon::File,
+                    "Open",
+                    keys("↩", "Enter"),
+                    one,
+                    Box::new(Open),
+                    cx,
+                ))
+                .child(item(
+                    "m-rename",
+                    Icon::Rename,
+                    "Rename…",
+                    "F2",
+                    one,
+                    Box::new(Rename),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-copy",
+                    Icon::Copy,
+                    "Copy",
+                    keys("⌘C", "Ctrl+C"),
+                    true,
+                    Box::new(Copy),
+                    cx,
+                ))
+                .child(item(
+                    "m-cut",
+                    Icon::Move,
+                    "Cut",
+                    keys("⌘X", "Ctrl+X"),
+                    true,
+                    Box::new(Cut),
+                    cx,
+                ))
+                .child(item(
+                    "m-to-other",
+                    Icon::Copy,
+                    "Copy to the other pane",
+                    "F5",
+                    true,
+                    Box::new(CopyToOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-move-other",
+                    Icon::Move,
+                    "Move to the other pane",
+                    "F6",
+                    true,
+                    Box::new(MoveToOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-edit",
+                    Icon::Edit,
+                    "Edit as text",
+                    "",
+                    one && self.chosen().first().is_some_and(|e| !e.dir),
+                    Box::new(EditText),
+                    cx,
+                ))
+                .child(item(
+                    "m-tab",
+                    Icon::Plus,
+                    "Open in a new tab",
+                    "",
+                    one && self.chosen().first().is_some_and(|e| e.dir),
+                    Box::new(OpenInTab),
+                    cx,
+                ))
+                .child(item(
+                    "m-fav-item",
+                    Icon::Star,
+                    "Add to Favourites",
+                    "",
+                    self.src == "mac" && one && self.chosen().first().is_some_and(|e| e.dir),
+                    Box::new(AddFav),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-delete",
+                    Icon::Trash,
+                    "Delete…",
+                    keys("⌘⌫", "Delete"),
+                    true,
+                    Box::new(Delete),
+                    cx,
+                ))
+                .child(item(
+                    "m-script-item",
+                    Icon::FileText,
+                    "Run script…",
+                    "",
+                    true,
+                    Box::new(crate::app::RunScript),
+                    cx,
+                ))
+                .child(item(
+                    "m-forever",
+                    Icon::Trash,
+                    "Delete permanently…",
+                    keys("⇧⌫", "Shift+Delete"),
+                    self.src == "mac",
+                    Box::new(DeleteForever),
+                    cx,
+                ));
+        } else {
+            m = m
+                .child(item(
+                    "m-new",
+                    Icon::FolderPlus,
+                    "New folder…",
+                    keys("⇧⌘N", "Ctrl+Shift+N"),
+                    true,
+                    Box::new(NewFolder),
+                    cx,
+                ))
+                .child(item(
+                    "m-paste",
+                    Icon::Copy,
+                    "Paste",
+                    keys("⌘V", "Ctrl+V"),
+                    true,
+                    Box::new(Paste),
+                    cx,
+                ))
+                .child(item(
+                    "m-refresh",
+                    Icon::Refresh,
+                    "List again",
+                    "",
+                    true,
+                    Box::new(Refresh),
+                    cx,
+                ))
+                .child(item(
+                    "m-fav",
+                    Icon::Star,
+                    "Add this folder to Favourites",
+                    "",
+                    self.src == "mac",
+                    Box::new(AddFav),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-dupes",
+                    Icon::Copy,
+                    "Find duplicates…",
+                    "",
+                    true,
+                    Box::new(crate::app::FindDupes),
+                    cx,
+                ))
+                .child(item(
+                    "m-compare",
+                    Icon::Columns,
+                    "Compare with the other pane",
+                    "",
+                    true,
+                    Box::new(crate::app::CompareMarks),
+                    cx,
+                ))
+                .child(item(
+                    "m-sync",
+                    Icon::Copy,
+                    "Sync to the other pane…",
+                    "",
+                    true,
+                    Box::new(crate::app::SyncOther),
+                    cx,
+                ))
+                .child(item(
+                    "m-library",
+                    Icon::FileText,
+                    "Books here (library)…",
+                    "",
+                    true,
+                    Box::new(crate::app::OpenLibrary),
+                    cx,
+                ))
+                .child(item(
+                    "m-script",
+                    Icon::FileText,
+                    "Run script…",
+                    "",
+                    true,
+                    Box::new(crate::app::RunScript),
+                    cx,
+                ))
+                .child(item(
+                    "m-import",
+                    Icon::Down,
+                    "Import photos from here…",
+                    "",
+                    true,
+                    Box::new(crate::app::ImportPhotos),
+                    cx,
+                ));
+        }
+        Some(
+            deferred(
+                anchored().position(at).snap_to_window().child(
+                    m.id("menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
+    }
+}

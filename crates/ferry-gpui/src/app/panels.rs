@@ -1,0 +1,326 @@
+//! The panels shown in place of the panes: Backups, Settings, Databases, the Library, Run script, Find duplicates, Import photos, Rename several.
+
+use super::*;
+
+impl Ferry {
+    pub(super) fn show_panel(
+        &mut self,
+        view: gpui::AnyView,
+        sub: Subscription,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_on = false;
+        self.panel = Some(Panel {
+            view,
+            tool: "",
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    /// Renaming several items at once.
+    pub(super) fn open_batch(
+        &mut self,
+        src: String,
+        items: Vec<ferry_core::device::Entry>,
+        names: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.active_pane().update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let v = cx.new(|cx| BatchView::new(src, dev, items, names, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &BatchEvent, cx| match ev {
+            BatchEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            BatchEvent::Done {
+                src,
+                dir,
+                what,
+                undo,
+                error,
+            } => {
+                this.panel = None;
+                if let Some(u) = undo {
+                    this.undos.push((what.clone(), u.clone()));
+                }
+                this.reload(src, dir, cx);
+                let (words, bad) = match error {
+                    None => (format!("{what}."), false),
+                    Some(e) => (format!("{what}, then: {e}"), true),
+                };
+                this.active_pane()
+                    .update(cx, |p, cx| p.tell(words, bad, cx));
+                cx.notify();
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Connect to a database server; what's opened shows in the active pane.
+    pub(super) fn open_databases(&mut self, cx: &mut Context<Self>) {
+        let saved = prefs(cx).db_conns;
+        let mac = self.st.mac.clone();
+        let v = cx.new(|cx| crate::db::connect::ConnectView::new(mac, saved, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::db::connect::ConnectEvent, cx| {
+            use crate::db::connect::ConnectEvent as E;
+            match ev {
+                E::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                E::Kept(list) => {
+                    let mut p = prefs(cx);
+                    p.db_conns = list.clone();
+                    cx.set_global(p);
+                    this.remember(cx);
+                }
+                E::Opened {
+                    session,
+                    allow,
+                    title,
+                } => {
+                    this.panel = None;
+                    let pane = this.active_pane();
+                    let (s, a, t) = (session.clone(), *allow, title.clone());
+                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, cx));
+                    cx.notify();
+                }
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+        self.tool("databases");
+    }
+
+    /// The Library: the books under the active pane's folder.
+    pub(super) fn open_library(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir, hidden) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone(), p.hidden())
+        };
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                act.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let s2 = src.clone();
+        let v = cx.new(|cx| crate::books::LibraryView::new(src, dev, dir, hidden, cx));
+        let sub = cx.subscribe(
+            &v,
+            move |this, _, ev: &crate::books::LibraryEvent, cx| match ev {
+                crate::books::LibraryEvent::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                crate::books::LibraryEvent::Open(e) => {
+                    this.panel = None;
+                    let pane = this.active_pane();
+                    let (src, path) = (s2.clone(), e.path.clone());
+                    pane.update(cx, |p, cx| {
+                        p.go(&src, ferry_core::device::dirname(&path), cx);
+                        p.open_book(path, cx);
+                    });
+                    cx.notify();
+                }
+                crate::books::LibraryEvent::Changed(dir) => this.reload(&s2, dir, cx),
+            },
+        );
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Run script, on what's picked in the active pane.
+    pub(super) fn open_scripts(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir, items) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone(), p.chosen_paths())
+        };
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                act.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let places = prefs(cx).script_places;
+        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, places, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &ScriptsEvent, cx| match ev {
+            ScriptsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            ScriptsEvent::Edit(path) => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                cx.notify();
+            }
+            ScriptsEvent::Changed { src, dir } => {
+                for p in this.every() {
+                    p.update(cx, |p, cx| {
+                        let root = dir.trim_end_matches('/');
+                        if p.src == *src
+                            && (p.path == *dir || p.path.starts_with(&format!("{root}/")))
+                        {
+                            p.load(cx);
+                        }
+                    });
+                }
+            }
+            ScriptsEvent::Places(places) => {
+                let mut p = prefs(cx);
+                p.script_places = places.clone();
+                cx.set_global(p);
+                this.remember(cx);
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Find duplicates, in the active pane's folder and the other pane's.
+    pub(super) fn open_dupes(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let mut folders = vec![Self::place_of(&act, cx)];
+        for p in &self.panes {
+            let pl = Self::place_of(p, cx);
+            if !folders.iter().any(|f| f.0 == pl.0 && f.1 == pl.1) {
+                folders.push(pl);
+            }
+        }
+        let hidden = act.read(cx).hidden();
+        let st = self.st.clone();
+        let v = cx.new(|_| DupesView::new(st, folders, hidden));
+        let sub = cx.subscribe(&v, |this, _, ev: &DupesEvent, cx| match ev {
+            DupesEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            DupesEvent::Show { src, path } => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.show_file(src, path.clone(), cx));
+                cx.notify();
+            }
+            DupesEvent::Changed { src, dir } => this.reload(src, dir, cx),
+            DupesEvent::Did(what, u) => this.undos.push((what.clone(), u.clone())),
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Import photos from the active pane's folder into the other pane's, or Pictures.
+    pub(super) fn open_import(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let from = Self::place_of(&act, cx);
+        let mut targets = vec![];
+        for p in &self.panes {
+            let pl = Self::place_of(p, cx);
+            if !(pl.0 == from.0 && pl.1 == from.1) && !targets.contains(&pl) {
+                targets.push(pl);
+            }
+        }
+        let pics = (
+            "mac".to_string(),
+            ferry_core::device::join(&places::home(), "Pictures"),
+            self.st.mac.label(),
+        );
+        if !targets
+            .iter()
+            .any(|t: &(String, String, String)| t.0 == pics.0 && t.1 == pics.1)
+            && !(pics.0 == from.0 && pics.1 == from.1)
+        {
+            targets.push(pics);
+        }
+        let pattern = prefs(cx).import_pattern;
+        let v = cx.new(|_| ImportView::new(from, targets, &pattern));
+        let sub = cx.subscribe(&v, |this, _, ev: &ImportEvent, cx| match ev {
+            ImportEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            ImportEvent::Start {
+                from,
+                to,
+                pattern,
+                moving,
+            } => {
+                this.panel = None;
+                let mut p = prefs(cx);
+                p.import_pattern = pattern.to_string();
+                cx.set_global(p);
+                this.remember(cx);
+                this.import(from.clone(), to.clone(), pattern, *moving, cx);
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    pub(super) fn open_backups(&mut self, cx: &mut Context<Self>) {
+        let v = cx.new(|cx| BackupsView::new(self.st.clone(), cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &BackupsEvent, cx| match ev {
+            BackupsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            BackupsEvent::Show(dir) => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.go("mac", dir.clone(), cx));
+                cx.notify();
+            }
+            BackupsEvent::Restored { src, dir } => {
+                for p in this.every() {
+                    let (src, dir) = (src.clone(), dir.clone());
+                    p.update(cx, |p, cx| {
+                        if p.src == src && p.path == dir {
+                            p.load(cx);
+                        }
+                    });
+                }
+            }
+        });
+        self.panel = Some(Panel {
+            view: v.into(),
+            tool: "",
+            _sub: sub,
+        });
+        cx.notify();
+        self.tool("backups");
+    }
+
+    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        let v = cx.new(SettingsView::new);
+        let sub = cx.subscribe(&v, |this, _, ev: &SettingsEvent, cx| match ev {
+            SettingsEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            SettingsEvent::Changed(p) => {
+                let handle = this.window;
+                let p = p.clone();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        cx.set_global(look(&p, window.appearance()));
+                        cx.refresh_windows();
+                    });
+                });
+                this.remember(cx);
+            }
+        });
+        self.panel = Some(Panel {
+            view: v.into(),
+            tool: "",
+            _sub: sub,
+        });
+        cx.notify();
+        self.tool("settings");
+    }
+}

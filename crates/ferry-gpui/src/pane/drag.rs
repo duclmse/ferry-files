@@ -1,0 +1,72 @@
+//! Drag and drop: items dragged from a pane, and files from the system's file manager.
+
+use super::*;
+
+impl Pane {
+    /// What dragging item `i` takes: the items picked, when it's one of them, else it alone.
+    pub(super) fn dragged(&self, i: usize) -> Dragged {
+        let paths = if self.selected.contains(&i) {
+            self.chosen_paths()
+        } else {
+            self.entries
+                .get(i)
+                .map(|e| vec![e.path.clone()])
+                .unwrap_or_default()
+        };
+        Dragged {
+            src: self.src.clone(),
+            paths,
+        }
+    }
+
+    /// Items dropped into `dir` (here, or a folder in it): moved on the same device, else copied.
+    /// On the Mac ⌥ copies and ⌘ moves; elsewhere Ctrl copies and Shift moves, as in File
+    /// Explorer.
+    pub(super) fn dropped(
+        &mut self,
+        d: &Dragged,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Not into one of the dragged folders, nor into the folder they're already in.
+        if d.src == self.src
+            && d.paths
+                .iter()
+                .any(|p| dir == *p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
+        {
+            return;
+        }
+        let m = window.modifiers();
+        let (copy, mv) = if cfg!(target_os = "macos") {
+            (m.alt, m.platform)
+        } else {
+            (m.control, m.shift)
+        };
+        let moving = !copy && (mv || d.src == self.src);
+        cx.emit(PaneEvent::Drop {
+            src: d.src.clone(),
+            paths: d.paths.clone(),
+            to_dir: dir,
+            moving,
+        });
+    }
+
+    /// Files dropped from the system's file manager: copied here.
+    pub(super) fn dropped_outside(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        let paths: Vec<String> = paths
+            .paths()
+            .iter()
+            .map(|p| ferry_core::platform::app_path(p))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        cx.emit(PaneEvent::Drop {
+            src: "mac".into(),
+            paths,
+            to_dir: self.path.clone(),
+            moving: false,
+        });
+    }
+}
