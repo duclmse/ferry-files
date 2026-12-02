@@ -85,6 +85,56 @@ search returns the expected count; "stale" is what was still indexed after
   took 0.4 s, and the index was right 0.6 s after resume. `usn` needed no
   recovery: the journal still held every delete, read 0.6 s after resume.
 
+## All of C:, in CI
+
+The `windows-everything` and `windows-whole-volume` jobs of `.github/workflows/fs.yml`
+on three pushes to main: `15317df` (run 46618135176), `23df8bf` (46667340181) and
+`af14ee8` (46789667077), 2026-12-01 to 02. GitHub's `windows-latest`: Windows
+Server 2025, 4 vCPUs (AMD EPYC 7763 or 9V74, whichever the runner had), 16 GB,
+elevated, content off. C: holds about 1.44M entries (1.23M files, 214k folders).
+Ranges are over the three runs; one value means they agreed within a few percent.
+
+| | Everything 1.4.1 | fsd, memory store | fsd, SQLite store |
+| --- | ---: | ---: | ---: |
+| Index all of C: from the file table | 14.0 s / 85.6 s / 80.4 s | **5.7–6.7 s** | 22.4–27.9 s |
+| File table read alone | – | 3.5–3.8 s | 3.5–3.7 s |
+| Working set once built, `af14ee8` | 139 MB | 136 MB | 104 MB |
+| Peak working set, whole run | 233 MB | 263 MB | 245 MB |
+| Index on disk | 53.4 MB (37 B/entry) | **15.5 MB** (11.2 B/entry) | 951 MB (691 B/entry) |
+| Restart, all 9 changes visible, `af14ee8` | 0.90 s | **0.69 s** | 1.40 s |
+
+- Everything runs first in its job, so its file table read is the cold one,
+  and fsd's two follow it. That may explain part of the gap; it does not
+  explain the 14 s / 80 s spread between Everything's own runs, which we
+  have not looked into.
+- fsd's memory store peaks during the crawl (260 MB) and settles at 136 MB;
+  its own count of the store is 114 MB (records 66, names 36, path index 10).
+- In the `windows-whole-volume` job, which runs on a separate runner, the
+  SQLite store's file table read took 4.8–13.1 s instead of 3.5–3.7 s, and the
+  whole crawl 28.3–32.7 s. Walking the folders instead of reading the file
+  table took 474–566 s for the same tree (2.6k–3.0k entries/s), with a peak of
+  162–171 MB.
+
+Queries that match nothing make each tool look at every entry, so they compare
+fairly; queries with hits do not, as `es.exe` returns every hit and fsd 100.
+Median ms on `af14ee8`, first start. Everything's figures have `es.exe`'s own
+43.6 ms (its time for an empty query) taken off.
+
+| Query (no match unless noted) | Everything | fsd memory | fsd SQLite |
+| --- | ---: | ---: | ---: |
+| `zzqx` | 95 | **1.3** | 443 |
+| `depth:99` | 51 | **36** | 1,295 |
+| `path:C:\zzqx` | 189 | **32** | 364 |
+| `dupe: count:10` (10 hits) | 392 | **168** | 3,372 |
+
+8 clients for 5 s: the memory store 97–112 req/s (p50 21–44 ms), SQLite
+42–76 req/s, on 4 vCPUs against 16 threads in the C:\Windows run above.
+
+Arke (Windows only) publishes about 10 s and 130 MB for a whole-disk index of about 4M files on an
+i9-13900 with a 990 PRO, from its own file table service. That is about 400k
+entries/s, against fsd's 215k on four cloud vCPUs. The machines differ too much
+to call either faster; a run of both on one machine would settle it.
+
 ## Release binaries
 
 `cargo build --release`, stripped (`strip = true`), x86_64-pc-windows-msvc.
