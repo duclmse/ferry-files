@@ -10,7 +10,7 @@ impl Editor {
             return;
         }
         if let Some(f) = &self.save_to {
-            match f(&self.text()) {
+            match f(&self.saved_text()) {
                 Ok(()) => {
                     self.dirty = false;
                     self.note =
@@ -28,7 +28,7 @@ impl Editor {
         let (dev, path, text, version) = (
             self.dev.clone(),
             self.path.clone(),
-            self.text(),
+            self.saved_text(),
             self.version.clone(),
         );
         let edits = self.edits;

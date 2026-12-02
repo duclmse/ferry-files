@@ -137,6 +137,9 @@ pub struct Editor {
     pub name: String,
     /// What the file was when opened (or last saved), so a change made elsewhere is noticed.
     version: String,
+    /// Lines end in CRLF in the file (they're LF here); it had both endings.
+    crlf: bool,
+    mixed: bool,
     lines: Vec<String>,
     cursor: Pos,
     /// Where the selection started; the cursor is its other end.
@@ -177,6 +180,118 @@ impl Focusable for Editor {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// Source files' languages, by name, then by extension (the Tauri app's `util.rs`), for the
+/// status bar.
+const CODE_NAMES: &[(&str, &str)] = &[
+    ("makefile", "Makefile"),
+    ("gnumakefile", "Makefile"),
+    ("dockerfile", "Dockerfile"),
+    ("containerfile", "Dockerfile"),
+    ("cmakelists.txt", "CMake"),
+    ("gemfile", "Ruby"),
+    ("rakefile", "Ruby"),
+    ("podfile", "Ruby"),
+    ("vagrantfile", "Ruby"),
+    ("justfile", "Makefile"),
+];
+const CODE_EXTS: &[(&[&str], &str)] = &[
+    (&["rs"], "Rust"),
+    (&["c", "h"], "C"),
+    (&["cpp", "cc", "cxx", "hpp", "hh", "hxx", "ino"], "C++"),
+    (&["m", "mm"], "Objective-C"),
+    (&["cs"], "C#"),
+    (&["go"], "Go"),
+    (&["swift"], "Swift"),
+    (&["java"], "Java"),
+    (&["kt", "kts"], "Kotlin"),
+    (&["scala", "sc"], "Scala"),
+    (&["groovy", "gradle"], "Groovy"),
+    (&["dart"], "Dart"),
+    (&["js", "mjs", "cjs", "jsx"], "JavaScript"),
+    (&["ts", "mts", "cts", "tsx"], "TypeScript"),
+    (&["vue", "svelte"], "Component"),
+    (&["py", "pyw", "pyi"], "Python"),
+    (&["rb", "rake", "gemspec"], "Ruby"),
+    (&["php"], "PHP"),
+    (&["pl", "pm"], "Perl"),
+    (&["lua"], "Lua"),
+    (&["r"], "R"),
+    (&["jl"], "Julia"),
+    (&["hs"], "Haskell"),
+    (&["ml", "mli"], "OCaml"),
+    (&["fs", "fsx"], "F#"),
+    (&["ex", "exs"], "Elixir"),
+    (&["erl", "hrl"], "Erlang"),
+    (&["clj", "cljs", "edn"], "Clojure"),
+    (&["lisp", "el", "scm"], "Lisp"),
+    (&["zig"], "Zig"),
+    (&["nim"], "Nim"),
+    (&["d"], "D"),
+    (&["pas"], "Pascal"),
+    (&["sh", "bash", "zsh", "fish", "command"], "Shell"),
+    (&["ps1", "psm1"], "PowerShell"),
+    (&["bat", "cmd"], "Batch"),
+    (&["sql"], "SQL"),
+    (&["html", "htm", "xhtml"], "HTML"),
+    (&["css", "scss", "sass", "less"], "CSS"),
+    (&["json", "jsonc", "json5"], "JSON"),
+    (&["xml", "plist", "xsd", "xsl"], "XML"),
+    (&["yaml", "yml"], "YAML"),
+    (&["toml"], "TOML"),
+    (&["tex", "sty", "bib"], "LaTeX"),
+    (&["diff", "patch"], "Diff"),
+    (&["proto"], "Protobuf"),
+    (&["graphql", "gql"], "GraphQL"),
+    (&["tf"], "Terraform"),
+    (&["cmake"], "CMake"),
+    (&["mk"], "Makefile"),
+];
+
+/// The language of a source file, by its name or extension.
+pub fn language(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    if let Some((_, l)) = CODE_NAMES.iter().find(|(n, _)| *n == lower) {
+        return Some(l);
+    }
+    // "Dockerfile.dev", "app.Dockerfile"
+    if lower.starts_with("dockerfile.") || lower.ends_with(".dockerfile") {
+        return Some("Dockerfile");
+    }
+    let x = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
+    CODE_EXTS
+        .iter()
+        .find(|(xs, _)| xs.contains(&x))
+        .map(|(_, l)| *l)
+}
+
+/// The text with every line ending as LF, whether CRLF was the more common ending, and whether
+/// the text had both. Saving puts the more common one back on every line.
+pub fn to_lf(t: String) -> (String, bool, bool) {
+    if !t.contains('\r') {
+        return (t, false, false);
+    }
+    let crlf = t.matches("\r\n").count();
+    let lf = t.matches('\n').count() - crlf;
+    (
+        t.replace("\r\n", "\n").replace('\r', "\n"),
+        crlf > lf,
+        crlf > 0 && lf > 0,
+    )
+}
+
+/// (lines, characters) in a selection; (0, 0) when it's empty. A last line break doesn't start a
+/// line of its own.
+pub fn selected(s: &str) -> (usize, usize) {
+    if s.is_empty() {
+        return (0, 0);
+    }
+    let breaks = s.matches('\n').count();
+    (
+        breaks + 1 - usize::from(s.ends_with('\n')),
+        s.chars().count(),
+    )
 }
 
 /// `line` as shown, tabs as spaces, and where each byte of it is in what's shown.
@@ -263,6 +378,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = ferry_core::device::basename(&path).to_string();
+        let (text, crlf, mixed) = to_lf(text);
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
         let mut this = Editor {
             focus: cx.focus_handle(),
@@ -271,6 +387,8 @@ impl Editor {
             path,
             name,
             version,
+            crlf,
+            mixed,
             lines,
             cursor: (0, 0),
             anchor: None,
@@ -318,6 +436,11 @@ impl Editor {
 
     fn text(&self) -> String {
         self.lines.join("\n")
+    }
+
+    /// The text as it's saved: with the file's line endings.
+    fn saved_text(&self) -> String {
+        self.lines.join(if self.crlf { "\r\n" } else { "\n" })
     }
 
     /// Colours the text again, in the background, a moment after the last edit.
@@ -645,14 +768,6 @@ impl Render for Editor {
                 self.name,
                 if self.dirty { " •" } else { "" }
             )))
-            .when_some(self.note.clone(), |d, (words, bad)| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(if bad { t.danger } else { t.muted })
-                        .child(words),
-                )
-            })
             .child(icon_button(
                 "editor-find",
                 Icon::Search,
@@ -791,12 +906,126 @@ impl Render for Editor {
             .child(bar)
             .children(find_bar)
             .child(body)
+            .child(self.status_bar(cx))
+    }
+}
+
+impl Editor {
+    /// Under the text: what happened last (or whether it's saved), what's selected, where the
+    /// caret is, the line endings, the encoding and the language.
+    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let (words, bad) = match &self.note {
+            Some((w, bad)) => (w.clone(), *bad),
+            None if self.dirty => ("Unsaved changes".to_string(), false),
+            None => ("Saved".to_string(), false),
+        };
+        let (l, b) = self.cursor;
+        let col = self
+            .lines
+            .get(l)
+            .map_or(0, |s| s[..b.min(s.len())].chars().count());
+        let picked = self.selected_text().map_or((0, 0), |s| selected(&s));
+        let bom = self
+            .lines
+            .first()
+            .is_some_and(|s| s.starts_with('\u{feff}'));
+        let seg = |text: String, tip: Option<&'static str>, id: &'static str| {
+            div()
+                .id(id)
+                .text_color(t.muted)
+                .child(text)
+                .when_some(tip, |d, tip| {
+                    d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                })
+        };
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .h(px(24.))
+            .border_t_1()
+            .border_color(t.line)
+            .text_xs()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if bad { t.danger } else { t.muted })
+                    .child(words),
+            )
+            .when(
+                self.lines.iter().map(|l| l.len() + 1).sum::<usize>() > COLOUR_MAX,
+                |d| {
+                    d.child(seg(
+                        "Plain: big file".into(),
+                        Some("Colours are off for text over 1 MB"),
+                        "ed-plain",
+                    ))
+                },
+            )
+            .when(picked.0 > 0, |d| {
+                let (pl, pc) = picked;
+                d.child(seg(
+                    format!(
+                        "{pl} {}, {pc} {} selected",
+                        if pl == 1 { "line" } else { "lines" },
+                        if pc == 1 { "character" } else { "characters" },
+                    ),
+                    None,
+                    "ed-picked",
+                ))
+            })
+            .child(seg(
+                format!("{}:{}", l + 1, col + 1),
+                Some("Line:column"),
+                "ed-caret",
+            ))
+            .child(seg(
+                if self.crlf { "CRLF" } else { "LF" }.into(),
+                Some(if self.mixed {
+                    "Line endings. The file had both LF and CRLF: it's saved with one."
+                } else {
+                    "Line endings"
+                }),
+                "ed-endings",
+            ))
+            .child(seg(
+                if bom { "UTF-8 with BOM" } else { "UTF-8" }.into(),
+                None,
+                "ed-encoding",
+            ))
+            .child(seg(
+                language(&self.name).unwrap_or("Text").into(),
+                None,
+                "ed-language",
+            ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_endings_selections_and_languages() {
+        assert_eq!(to_lf("a\nb".into()), ("a\nb".into(), false, false));
+        assert_eq!(to_lf("a\r\nb\r\n".into()), ("a\nb\n".into(), true, false));
+        assert_eq!(
+            to_lf("a\r\nb\nc\r\n".into()),
+            ("a\nb\nc\n".into(), true, true)
+        );
+        assert_eq!(selected(""), (0, 0));
+        assert_eq!(selected("ab\ncd\n"), (2, 6));
+        assert_eq!(selected("é"), (1, 1));
+        assert_eq!(language("main.RS"), Some("Rust"));
+        assert_eq!(language("Dockerfile.dev"), Some("Dockerfile"));
+        assert_eq!(language("notes.txt"), None);
+    }
 
     #[test]
     fn tabs_are_shown_as_spaces_to_the_next_stop() {

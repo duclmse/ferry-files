@@ -51,7 +51,8 @@ feature. The root `AGENTS.md` applies here too.
   tab, selecting text to copy) when PDFium is there;
   an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the text editor (find and replace, undo, Save through
-  `Device::write`), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
+  `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
+  line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
   pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
   beside the video; it goes on from where a file was stopped, and plays in a window of its
   own), books (the
@@ -121,8 +122,7 @@ In about the order they matter, with where the Tauri app has them:
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
   chapters as text); WOFF fonts' samples; the player's subtitle languages
   (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
-- **The editor**: its file tree and tabs, find options, status bar and CRLF
-  line endings (`editor.rs`).
+- **The editor**: its file tree and tabs, and find options (`editor.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show), the table of contents, cover, stats, find options, previous and
   next chapter, Save a copy, the reading view, and the Library's batch actions
