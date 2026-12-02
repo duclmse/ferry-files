@@ -70,6 +70,16 @@ impl Ferry {
             act("Here", "Open in a new tab", "", Box::new(p::OpenInTab)),
             act("Here", "Add to Favourites", "", Box::new(p::AddFav)),
             act("Here", "List again", "", Box::new(p::Refresh)),
+            act("Here", crate::pane::QUICK_LOOK, "", Box::new(p::QuickLook)),
+            act("Here", "Open in default app", "", Box::new(p::OpenInApp)),
+            act("Here", "Copy name", "", Box::new(p::CopyName)),
+            act("Here", "Copy path", "", Box::new(p::CopyPath)),
+            act(
+                "Here",
+                crate::pane::PROPERTIES,
+                k("⌘I", "Ctrl+I"),
+                Box::new(p::GetInfo),
+            ),
             act(
                 "Here",
                 "Filter or search",

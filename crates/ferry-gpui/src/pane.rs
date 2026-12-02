@@ -65,6 +65,12 @@ actions!(
         DeleteForever,
         TypePath,
         ToggleTerminal,
+        QuickLook,
+        OpenInApp,
+        CopyName,
+        CopyPath,
+        GetInfo,
+        ClearSelection,
     ]
 );
 
@@ -190,6 +196,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("/", Find, c),
         KeyBinding::new("secondary-2", ToggleView, c),
         KeyBinding::new("ctrl-`", ToggleTerminal, c),
+        KeyBinding::new("secondary-i", GetInfo, c),
+        KeyBinding::new("escape", ClearSelection, c),
     ]);
 }
 
@@ -324,6 +332,9 @@ pub struct Pane {
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
+    /// What's been typed to go to a name, and when the last key was: a pause starts again.
+    typed: String,
+    typed_at: Option<std::time::Instant>,
     /// Where the keyboard's selection is, and where a shift-click extends from.
     cursor: Option<usize>,
     loading: bool,
@@ -398,6 +409,8 @@ impl Pane {
             columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
+            typed: String::new(),
+            typed_at: None,
             cursor: None,
             loading: false,
             asked: 0,
@@ -740,6 +753,13 @@ impl Render for Pane {
             .on_action(cx.listener(Self::delete_forever))
             .on_action(cx.listener(Self::type_path))
             .on_action(cx.listener(Self::toggle_terminal))
+            .on_action(cx.listener(Self::quick_look))
+            .on_action(cx.listener(Self::open_in_app))
+            .on_action(cx.listener(Self::copy_name))
+            .on_action(cx.listener(Self::copy_path))
+            .on_action(cx.listener(Self::get_info))
+            .on_action(cx.listener(Self::clear_selection))
+            .on_key_down(cx.listener(Self::type_to_select))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -832,5 +852,62 @@ mod tests {
         assert_eq!(super::within("/a", "/a"), ".");
         assert_eq!(super::within("/a", "/a/b/c"), "b/c");
         assert_eq!(super::within("/", "/b"), "b");
+    }
+}
+
+/// What Quick Look is called: elsewhere than the Mac the file opens in its default app.
+pub const QUICK_LOOK: &str = if cfg!(target_os = "macos") {
+    "Quick Look"
+} else {
+    "Open in default app"
+};
+
+/// The system's window about a file: Finder's, Explorer's, the file manager's.
+pub const PROPERTIES: &str = if cfg!(target_os = "macos") {
+    "Get Info"
+} else {
+    "Properties"
+};
+
+/// The item to go to for what's typed: the next name after `at` starting with it, the one at
+/// `at` while more letters still fit it, or, for the same letter typed again, the next with it.
+pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
+    let typed = typed.to_lowercase();
+    let first = typed.chars().next()?;
+    let n = names.len();
+    let find = |prefix: &str, from: usize| {
+        (0..n)
+            .map(|k| (from + k) % n)
+            .find(|&i| names[i].to_lowercase().starts_with(prefix))
+    };
+    let next = at.map_or(0, |i| i + 1);
+    if typed.chars().count() == 1 {
+        return find(&typed, next);
+    }
+    find(&typed, at.unwrap_or(0)).or_else(|| {
+        typed
+            .chars()
+            .all(|c| c == first)
+            .then(|| find(&first.to_string(), next))
+            .flatten()
+    })
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::typed_match;
+
+    #[test]
+    fn finds_by_start() {
+        let names = ["Apple", "banana", "Berry", "bread", "cherry"];
+        assert_eq!(typed_match(&names, None, "b"), Some(1));
+        assert_eq!(typed_match(&names, Some(1), "b"), Some(2));
+        assert_eq!(typed_match(&names, Some(3), "b"), Some(1));
+        assert_eq!(typed_match(&names, Some(1), "br"), Some(3));
+        assert_eq!(typed_match(&names, Some(2), "be"), Some(2));
+        assert_eq!(typed_match(&names, Some(1), "bb"), Some(2));
+        assert_eq!(typed_match(&names, Some(0), "CH"), Some(4));
+        assert_eq!(typed_match(&names, Some(0), "x"), None);
+        assert_eq!(typed_match(&[], None, "a"), None);
     }
 }

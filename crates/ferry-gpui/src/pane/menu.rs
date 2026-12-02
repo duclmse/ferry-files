@@ -28,6 +28,8 @@ impl Pane {
         let (at, on_item) = self.menu?;
         let t = theme(cx);
         let one = self.selected.len() == 1;
+        let one_file = one && self.chosen().first().is_some_and(|e| !e.dir);
+        let mac = cfg!(target_os = "macos");
         let item = |id: &'static str,
                     i: Icon,
                     label: &'static str,
@@ -120,6 +122,27 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-look",
+                    Icon::Eye,
+                    QUICK_LOOK,
+                    "",
+                    one_file,
+                    Box::new(QuickLook),
+                    cx,
+                ))
+                // Elsewhere, Quick Look already opens the file in its default app.
+                .when(mac, |m| {
+                    m.child(item(
+                        "m-in-app",
+                        Icon::OpenOut,
+                        "Open in default app",
+                        "",
+                        one_file,
+                        Box::new(OpenInApp),
+                        cx,
+                    ))
+                })
+                .child(item(
                     "m-tab",
                     Icon::Plus,
                     "Open in a new tab",
@@ -135,6 +158,34 @@ impl Pane {
                     "",
                     self.src == "mac" && one && self.chosen().first().is_some_and(|e| e.dir),
                     Box::new(AddFav),
+                    cx,
+                ))
+                .child(separator(t))
+                .child(item(
+                    "m-copy-name",
+                    Icon::Copy,
+                    "Copy name",
+                    "",
+                    true,
+                    Box::new(CopyName),
+                    cx,
+                ))
+                .child(item(
+                    "m-copy-path",
+                    Icon::Path,
+                    "Copy path",
+                    "",
+                    true,
+                    Box::new(CopyPath),
+                    cx,
+                ))
+                .child(item(
+                    "m-info",
+                    Icon::Info,
+                    PROPERTIES,
+                    keys("⌘I", "Ctrl+I"),
+                    self.src == "mac" && one,
+                    Box::new(GetInfo),
                     cx,
                 ))
                 .child(separator(t))
@@ -192,6 +243,24 @@ impl Pane {
                     "",
                     true,
                     Box::new(Refresh),
+                    cx,
+                ))
+                .child(item(
+                    "m-copy-here",
+                    Icon::Path,
+                    "Copy path",
+                    "",
+                    true,
+                    Box::new(CopyPath),
+                    cx,
+                ))
+                .child(item(
+                    "m-info-here",
+                    Icon::Info,
+                    PROPERTIES,
+                    keys("⌘I", "Ctrl+I"),
+                    self.src == "mac",
+                    Box::new(GetInfo),
                     cx,
                 ))
                 .child(item(

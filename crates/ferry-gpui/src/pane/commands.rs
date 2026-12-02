@@ -328,6 +328,178 @@ impl Pane {
         );
     }
 
+    /// The one file picked, on the computer or copied to it from a device, for the system's
+    /// apps to open; the work runs off the UI thread and says so when it fails.
+    fn with_local_file(
+        &mut self,
+        what: &'static str,
+        run: fn(&std::path::Path) -> Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = self.chosen();
+        let [e] = picked.as_slice() else {
+            return;
+        };
+        if e.dir {
+            return;
+        }
+        let e = e.clone();
+        let (dev, mac) = (self.dev.clone(), self.src == "mac");
+        if !mac {
+            self.notice = Some(Notice::Working(format!("Copying {} to open it", e.name)));
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let local = ferry_core::files::local_copy(&dev, mac, &e.path)?;
+                    run(&local)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if matches!(this.notice, Some(Notice::Working(_))) {
+                    this.notice = None;
+                }
+                if let Err(err) = done {
+                    this.tell(format!("Couldn't {what}: {err}"), true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Quick Look on the Mac; elsewhere the file opens in its default app.
+    pub(super) fn quick_look(&mut self, _: &QuickLook, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_local_file("show it", platform::quick_look, cx);
+    }
+
+    pub(super) fn open_in_app(&mut self, _: &OpenInApp, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_local_file("open it", platform::open, cx);
+    }
+
+    /// The names of the items picked, one to a line, on the system's clipboard.
+    pub(super) fn copy_name(&mut self, _: &CopyName, _: &mut Window, cx: &mut Context<Self>) {
+        let names: Vec<String> = self.chosen().into_iter().map(|e| e.name).collect();
+        if !names.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(names.join("\n")));
+        }
+    }
+
+    /// The paths of the items picked (or of the folder shown), one to a line: the computer's
+    /// own way of writing them ("C:\Users"), or a device's path on it.
+    pub(super) fn copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
+        let mut paths = self.chosen_paths();
+        if paths.is_empty() {
+            paths.push(self.path.clone());
+        }
+        let mac = self.src == "mac";
+        let shown: Vec<String> = paths
+            .iter()
+            .map(|p| {
+                if mac {
+                    platform::native(p).display().to_string()
+                } else {
+                    p.clone()
+                }
+            })
+            .collect();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.join("\n")));
+    }
+
+    /// The system's window about the item picked (or the folder shown): Get Info, Properties.
+    /// Only for the computer's files.
+    pub(super) fn get_info(&mut self, _: &GetInfo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.src != "mac" {
+            return;
+        }
+        let path = match self.chosen().as_slice() {
+            [e] => e.path.clone(),
+            [] => self.path.clone(),
+            _ => return,
+        };
+        // Windows' Properties sheet must open on the UI thread: it's handed back here to run
+        // while the work waits for it. Elsewhere nothing is handed back.
+        let (tx, rx) = futures::channel::oneshot::channel::<Box<dyn FnOnce() + Send>>();
+        let work = cx.background_executor().spawn(async move {
+            platform::show_properties(
+                move |f| {
+                    tx.send(f)
+                        .map_err(|_| "The window closed before it could open.".to_string())
+                },
+                &platform::native(&path),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(f) = rx.await {
+                f();
+            }
+            if let Err(err) = work.await {
+                let _ = this.update(cx, |this, cx| this.tell(err, true, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Escape: nothing picked any more.
+    pub(super) fn clear_selection(
+        &mut self,
+        _: &ClearSelection,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            self.show_preview(cx);
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// Typing a name's first letters picks the next item whose name starts with them.
+    pub(super) fn type_to_select(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &ev.keystroke;
+        let m = k.modifiers;
+        if m.control || m.alt || m.platform || m.function || !self.focus.is_focused(window) {
+            return;
+        }
+        let Some(ch) = k.key_char.as_deref().filter(|c| {
+            let mut it = c.chars();
+            it.next().is_some_and(|c| !c.is_control()) && it.next().is_none()
+        }) else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        if self
+            .typed_at
+            .is_none_or(|at| now.duration_since(at).as_millis() > 1000)
+        {
+            self.typed.clear();
+        }
+        self.typed_at = Some(now);
+        if ch == " " && self.typed.is_empty() {
+            return;
+        }
+        self.typed.push_str(ch);
+        let names: Vec<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
+        if let Some(i) = typed_match(&names, self.cursor, &self.typed) {
+            self.select_only(i, cx);
+            self.scroll.scroll_to_item(i, ScrollStrategy::Center);
+        }
+        cx.stop_propagation();
+    }
+
     /// Adds the selected folder (or, with none, the folder shown) to the Favourites.
     pub(super) fn add_fav(&mut self, _: &AddFav, _: &mut Window, cx: &mut Context<Self>) {
         if self.src != "mac" {
