@@ -188,8 +188,13 @@ impl Pane {
     }
 
     pub(super) fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.set_sort(self.sort.clicked(key), cx);
+    }
+
+    /// Sorts the list by `sort`, keeping the same files picked.
+    pub(super) fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
         let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
-        self.sort = self.sort.clicked(key);
+        self.sort = sort;
         folder::sort(&mut self.all, self.sort);
         folder::sort(&mut self.entries, self.sort);
         self.selected = self

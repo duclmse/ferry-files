@@ -32,6 +32,19 @@ impl Default for Sort {
 impl Sort {
     /// The sort after the column `key` is clicked: the other way round if it was already sorted
     /// by it, else by it, newest and largest first for dates and sizes.
+    /// The sort by `key` picked from a menu: the same way round if it's sorted by it already,
+    /// else as a first click on its column would.
+    pub fn by(self, key: SortKey) -> Sort {
+        if self.key == key {
+            self
+        } else {
+            Sort {
+                key,
+                down: matches!(key, SortKey::Date | SortKey::Size),
+            }
+        }
+    }
+
     pub fn clicked(self, key: SortKey) -> Sort {
         if self.key == key {
             Sort {
@@ -39,10 +52,7 @@ impl Sort {
                 down: !self.down,
             }
         } else {
-            Sort {
-                key,
-                down: matches!(key, SortKey::Date | SortKey::Size),
-            }
+            self.by(key)
         }
     }
 }
@@ -217,6 +227,23 @@ mod tests {
         assert_eq!(names(&es), ["b", "c", "a"]);
         sort(&mut es, s.clicked(SortKey::Size));
         assert_eq!(names(&es), ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn picking_a_sort_from_the_menu_keeps_its_way_round() {
+        let by_size_up = Sort {
+            key: SortKey::Size,
+            down: false,
+        };
+        assert_eq!(by_size_up.by(SortKey::Size), by_size_up);
+        assert_eq!(
+            by_size_up.by(SortKey::Date),
+            Sort {
+                key: SortKey::Date,
+                down: true
+            }
+        );
+        assert_eq!(by_size_up.by(SortKey::Name), Sort::default());
     }
 
     #[test]

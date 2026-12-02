@@ -273,6 +273,15 @@ impl Pane {
                     cx,
                 ))
                 .child(separator(t))
+                .child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .pb_0p5()
+                        .child(panel_label("Sort by", t)),
+                )
+                .children(sort_items(self.sort, &item, cx))
+                .child(separator(t))
                 .child(item(
                     "m-dupes",
                     Icon::Copy,

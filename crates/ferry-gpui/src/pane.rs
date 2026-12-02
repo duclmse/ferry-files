@@ -10,7 +10,7 @@ use crate::preview::Preview;
 use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
-use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
+use crate::widgets::{icon, icon_button, menu_box, menu_item, panel_label, separator, word_button};
 use ferry_core::device::{basename, dirname, join, Device};
 use ferry_core::platform;
 use ferry_core::state::AppState;
@@ -71,6 +71,12 @@ actions!(
         CopyPath,
         GetInfo,
         ClearSelection,
+        SortByName,
+        SortByKind,
+        SortByDate,
+        SortBySize,
+        SortAscending,
+        SortDescending,
     ]
 );
 
@@ -758,6 +764,26 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_name))
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::get_info))
+            .on_action(cx.listener(|this, _: &SortByName, _, cx| {
+                this.set_sort(this.sort.by(SortKey::Name), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortByKind, _, cx| {
+                this.set_sort(this.sort.by(SortKey::Kind), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortByDate, _, cx| {
+                this.set_sort(this.sort.by(SortKey::Date), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortBySize, _, cx| {
+                this.set_sort(this.sort.by(SortKey::Size), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortAscending, _, cx| {
+                let key = this.sort.key;
+                this.set_sort(Sort { key, down: false }, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SortDescending, _, cx| {
+                let key = this.sort.key;
+                this.set_sort(Sort { key, down: true }, cx)
+            }))
             .on_action(cx.listener(Self::clear_selection))
             .on_key_down(cx.listener(Self::type_to_select))
             .on_mouse_down(
@@ -871,6 +897,57 @@ pub const PROPERTIES: &str = if cfg!(target_os = "macos") {
 
 /// The item to go to for what's typed: the next name after `at` starting with it, the one at
 /// `at` while more letters still fit it, or, for the same letter typed again, the next with it.
+/// The background menu's Sort by part: what by, then which way, with a tick by the ones now.
+fn sort_items(
+    now: Sort,
+    item: &impl Fn(
+        &'static str,
+        Icon,
+        &'static str,
+        &'static str,
+        bool,
+        Box<dyn gpui::Action>,
+        &mut Context<Pane>,
+    ) -> gpui::AnyElement,
+    cx: &mut Context<Pane>,
+) -> Vec<gpui::AnyElement> {
+    let tick = |on: bool| if on { Icon::Check } else { Icon::Blank };
+    let keys: [(&'static str, SortKey, &'static str, Box<dyn gpui::Action>); 4] = [
+        ("m-sort-name", SortKey::Name, "Name", Box::new(SortByName)),
+        ("m-sort-kind", SortKey::Kind, "Kind", Box::new(SortByKind)),
+        (
+            "m-sort-date",
+            SortKey::Date,
+            "Date modified",
+            Box::new(SortByDate),
+        ),
+        ("m-sort-size", SortKey::Size, "Size", Box::new(SortBySize)),
+    ];
+    let mut v: Vec<gpui::AnyElement> = keys
+        .into_iter()
+        .map(|(id, k, label, act)| item(id, tick(now.key == k), label, "", true, act, cx))
+        .collect();
+    v.push(item(
+        "m-sort-up",
+        tick(!now.down),
+        "Ascending",
+        "",
+        true,
+        Box::new(SortAscending),
+        cx,
+    ));
+    v.push(item(
+        "m-sort-down",
+        tick(now.down),
+        "Descending",
+        "",
+        true,
+        Box::new(SortDescending),
+        cx,
+    ));
+    v
+}
+
 pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
     let typed = typed.to_lowercase();
     let first = typed.chars().next()?;
