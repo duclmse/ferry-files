@@ -2126,6 +2126,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "ttf-parser 0.25.1",
  "vt100",
 ]
 

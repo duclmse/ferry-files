@@ -86,8 +86,36 @@ enum Shown {
         loading: bool,
         error: Option<String>,
     },
+    /// A font file, its letters drawn in it: the family it's loaded as.
+    Font(String, SharedString),
+    /// A font file's bytes, to load on the UI thread.
+    FontBytes(Entry, Vec<u8>),
     About(Entry),
     Failed(String),
+}
+
+/// Font files the preview draws samples of, and the biggest it reads.
+const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc"];
+const FONT_MAX: u64 = 32 * 1024 * 1024;
+
+/// A font file's family names, the typographic one first: the one the system lists it under is
+/// one of these.
+pub fn font_families(data: &[u8]) -> Vec<String> {
+    let Ok(face) = ttf_parser::Face::parse(data, 0) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for id in [
+        ttf_parser::name_id::TYPOGRAPHIC_FAMILY,
+        ttf_parser::name_id::FAMILY,
+    ] {
+        for n in face.names().into_iter().filter(|n| n.name_id == id) {
+            if let Some(s) = n.to_string().filter(|s| !s.is_empty() && !out.contains(s)) {
+                out.push(s);
+            }
+        }
+    }
+    out
 }
 
 /// What the preview asks of the pane.
@@ -174,6 +202,8 @@ pub struct Preview {
     forced: Option<As>,
     /// The text's lines when they wrap (their heights differ), and one more under them.
     wrapped: ListState,
+    /// Font files loaded for their samples (path and time changed), and their family.
+    fonts: std::collections::HashMap<(String, i64), SharedString>,
 }
 
 impl Preview {
@@ -186,6 +216,7 @@ impl Preview {
             last: None,
             forced: None,
             wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
+            fonts: Default::default(),
             zoom: None,
             turns: 0,
             turned: None,
@@ -281,6 +312,7 @@ impl Preview {
                                 None => Shown::Nothing,
                             }
                         }
+                        Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
                         other => other,
                     };
                     if let Shown::Text { lines, .. } = &this.shown {
@@ -331,6 +363,12 @@ fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool, forced: Option<As>)
     }
     if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
         return zip(&dev, e);
+    }
+    if FONT_EXTS.contains(&ext(&e.name).as_str()) && e.size <= FONT_MAX {
+        return match dev.read_range(&e.path, 0, e.size) {
+            Ok(b) => Shown::FontBytes(e, b),
+            Err(why) => Shown::Failed(why.to_string()),
+        };
     }
     if ext(&e.name) == "pdf" {
         // Without PDFium, it's shown as any other file.
@@ -764,6 +802,51 @@ impl Render for Preview {
                     .child(self.picture_bar(natural, t, cx))
                     .into_any_element()
             }
+            Shown::Font(_, family) => {
+                let sample = |size: f32| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(24.))
+                                .flex_none()
+                                .text_xs()
+                                .text_color(t.subtle)
+                                .child(format!("{size}")),
+                        )
+                        .child(
+                            div()
+                                .font_family(family.clone())
+                                .text_size(px(size))
+                                .child("The quick brown fox jumps over the lazy dog"),
+                        )
+                };
+                div()
+                    .id("font-sample")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_family(family.clone())
+                            .text_size(px(20.))
+                            .pb_2()
+                            .child("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+                            .child("abcdefghijklmnopqrstuvwxyz")
+                            .child("0123456789 !?&@#%(){}"),
+                    )
+                    .children([12., 16., 24., 36., 56.].map(sample))
+                    .into_any_element()
+            }
+            Shown::FontBytes(..) => note(String::new(), t.muted),
             Shown::About(e) => {
                 let mut ways = vec![(As::Text, "Show as text"), (As::Bytes, "Show the bytes")];
                 if !ZIP_EXTS.contains(&ext(&e.name).as_str()) {
@@ -841,6 +924,7 @@ impl Render for Preview {
             | Shown::Bytes(name, _)
             | Shown::Zip { name, .. }
             | Shown::Text { name, .. }
+            | Shown::Font(name, _)
             | Shown::Loading(name) => Some(name.clone()),
             Shown::About(e) => Some(e.name.clone()),
             _ => None,
@@ -948,6 +1032,34 @@ impl Render for Preview {
 }
 
 impl Preview {
+    /// Loads a font file into the text system (once for each file), to draw its samples.
+    fn load_font(&mut self, e: Entry, bytes: Vec<u8>, cx: &mut Context<Self>) -> Shown {
+        let id = (e.path.clone(), e.mtime);
+        if let Some(family) = self.fonts.get(&id) {
+            return Shown::Font(e.name, family.clone());
+        }
+        let names = font_families(&bytes);
+        if names.is_empty() {
+            return Shown::About(e);
+        }
+        if let Err(why) = cx
+            .text_system()
+            .add_fonts(vec![std::borrow::Cow::Owned(bytes)])
+        {
+            return Shown::Failed(format!("Couldn't load the font: {why}"));
+        }
+        // The name the system knows it by, of the ones the file gives.
+        let all = cx.text_system().all_font_names();
+        let family: SharedString = names
+            .iter()
+            .find(|n| all.contains(n))
+            .unwrap_or(&names[0])
+            .clone()
+            .into();
+        self.fonts.insert(id, family.clone());
+        Shown::Font(e.name, family)
+    }
+
     /// Stores changed settings and asks for them to be saved.
     fn set_prefs(&mut self, p: crate::settings::Prefs, cx: &mut Context<Self>) {
         cx.set_global(p);
@@ -1347,6 +1459,11 @@ mod tests {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_isnt_a_font_has_no_family() {
+        assert!(font_families(b"not a font").is_empty());
+    }
 
     #[test]
     fn a_line_cut_between_pieces_is_joined() {
