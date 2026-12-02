@@ -36,7 +36,7 @@ pub struct EpubPeek {
     scroll: ScrollHandle,
 }
 
-fn picture_format(mime: &str) -> Option<ImageFormat> {
+pub fn picture_format(mime: &str) -> Option<ImageFormat> {
     Some(match mime {
         "image/png" => ImageFormat::Png,
         "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,

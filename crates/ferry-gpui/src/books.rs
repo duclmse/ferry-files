@@ -10,7 +10,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, toggle_button, word_button};
 use ferry_core::books::batch::Info;
-use ferry_core::books::epub::{Book, ChapterRef, Issue, Meta, Query};
+use ferry_core::books::epub::{media_guess, Book, ChapterRef, Issue, Meta, Query, Stats};
 use ferry_core::books::library as lib;
 use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
@@ -55,6 +55,9 @@ pub struct BookView {
     text: Vec<(u8, String)>,
     editor: Option<(Entity<Editor>, Subscription)>,
     meta: Vec<(&'static str, Entity<TextField>)>,
+    /// Info's cover picture and the package's counts.
+    cover: Option<Arc<gpui::Image>>,
+    stats: Option<Stats>,
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
     hits: Vec<(String, String)>,
@@ -108,6 +111,8 @@ impl BookView {
             text: vec![],
             editor: None,
             meta: vec![],
+            cover: None,
+            stats: None,
             issues: None,
             find: None,
             hits: vec![],
@@ -298,6 +303,71 @@ impl BookView {
             ),
             ("Description", field(&m.description, cx)),
         ];
+        self.read_cover();
+    }
+
+    /// The cover picture and the counts, read from the book again.
+    fn read_cover(&mut self) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        let b = book.borrow();
+        self.cover = b.cover_path().and_then(|p| {
+            let f = crate::epub_peek::picture_format(media_guess(&p))?;
+            Some(Arc::new(gpui::Image::from_bytes(f, b.file(&p)?.to_vec())))
+        });
+        self.stats = b.stats().ok();
+    }
+
+    /// Replace cover…: an image picked on the computer becomes the cover.
+    fn pick_cover(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use as the cover".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(files))) = picked.await else {
+                return;
+            };
+            let Some(file) = files.into_iter().next() else {
+                return;
+            };
+            let read = cx
+                .background_executor()
+                .spawn({
+                    let file = file.clone();
+                    async move { std::fs::read(&file) }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(book) = this.book.clone() else {
+                    return;
+                };
+                let ext = file
+                    .extension()
+                    .map(|x| x.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let done = match read {
+                    Ok(data) => book
+                        .borrow_mut()
+                        .set_cover(data, &ext)
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(format!("Couldn't read {}: {e}", file.display())),
+                };
+                this.note = Some(match done {
+                    Ok(()) => (
+                        "Cover changed in the book. Save the book to write it.".into(),
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                });
+                this.read_cover();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn apply_meta(&mut self, cx: &mut Context<Self>) {
@@ -488,6 +558,12 @@ impl BookView {
 
     fn body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
+        let heading = |words: &'static str| {
+            div()
+                .pt_4()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(words)
+        };
         match self.mode {
             Mode::Source => match &self.editor {
                 Some((ed, _)) => div().size_full().child(ed.clone()).into_any_element(),
@@ -540,6 +616,89 @@ impl BookView {
                     t,
                     cx.listener(|this, _, _, cx| this.apply_meta(cx)),
                 )))
+                .child(heading("Cover"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_3()
+                        .items_start()
+                        .child(match self.cover.clone() {
+                            Some(c) => gpui::img(c)
+                                .w(px(120.))
+                                .max_h(px(180.))
+                                .object_fit(gpui::ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div()
+                                .w(px(120.))
+                                .h(px(160.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(t.line_strong)
+                                .text_xs()
+                                .text_color(t.muted)
+                                .child("No cover image")
+                                .into_any_element(),
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(div().text_xs().text_color(t.muted).child(format!(
+                                    "Pick an image on {} (JPEG, PNG, GIF, WebP or SVG).",
+                                    ferry_core::platform::COMPUTER
+                                )))
+                                .child(div().child(word_button(
+                                    "book-cover",
+                                    None,
+                                    if self.cover.is_some() {
+                                        "Replace cover…"
+                                    } else {
+                                        "Add a cover…"
+                                    },
+                                    false,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.pick_cover(cx)),
+                                ))),
+                        ),
+                )
+                .child(heading("Package"))
+                .children(self.stats.clone().map(|s| {
+                    let row = |k: &'static str, v: String| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_3()
+                            .child(div().w(px(120.)).text_color(t.muted).child(k))
+                            .child(div().flex_1().min_w_0().child(v))
+                    };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_sm()
+                        .child(row(
+                            "EPUB version",
+                            if s.version.is_empty() {
+                                "unknown".into()
+                            } else {
+                                s.version
+                            },
+                        ))
+                        .child(row("Chapters", s.chapters.to_string()))
+                        .child(row(
+                            "Files",
+                            format!("{} ({})", s.files, crate::folder::human_size(s.bytes)),
+                        ))
+                        .child(row("Images", s.images.to_string()))
+                        .child(row("Stylesheets", s.styles.to_string()))
+                        .child(row("Fonts", s.fonts.to_string()))
+                        .child(row("Where", self.path.clone()))
+                }))
                 .into_any_element(),
             Mode::Check => div()
                 .id("book-check")
