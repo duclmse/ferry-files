@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod code;
 mod commands;
 mod compare;
 mod drag;
@@ -369,8 +370,12 @@ pub struct Pane {
     space_of: String,
     /// The path typed in place of the folder's buttons (⌘L).
     typing: Option<(Entity<TextField>, Subscription)>,
-    /// A text file being edited, shown in place of the files.
-    editor: Option<(Entity<Editor>, Subscription)>,
+    /// The Editor view, shown in place of the files while a text file is open: the files open in
+    /// its tabs, the one shown, and the folders open in its tree, by path, with their items
+    /// (`None` while being read).
+    docs: Vec<(Entity<Editor>, Subscription)>,
+    doc_at: usize,
+    code_open: HashMap<String, Option<Vec<Entry>>>,
     /// A database file open, shown in place of the files.
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
@@ -478,7 +483,9 @@ impl Pane {
             kids_of: String::new(),
             depth: vec![],
             rows: vec![],
-            editor: None,
+            docs: vec![],
+            doc_at: 0,
+            code_open: HashMap::new(),
             term: None,
             term_on: false,
             player: None,
@@ -778,11 +785,7 @@ impl Pane {
 
     /// What in this pane has changes not saved, if anything: a file being edited or a book.
     pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|(e, _)| e.read(cx).is_dirty())
-        {
+        if self.docs.iter().any(|(e, _)| e.read(cx).is_dirty()) {
             Some("The file being edited")
         } else if self
             .book
@@ -947,8 +950,8 @@ impl Render for Pane {
             }
         }
         if std::mem::take(&mut self.focus_next) {
-            match (&self.editor, &self.player) {
-                (Some((ed, _)), _) => ed.read(cx).focus(window),
+            match (self.doc(), &self.player) {
+                (Some(ed), _) => ed.read(cx).focus(window),
                 (None, Some((p, _))) if self.book.is_none() => window.focus(&p.read(cx).focus),
                 _ => window.focus(&self.focus),
             }
@@ -975,8 +978,7 @@ impl Render for Pane {
                 .child(div().flex_1().min_h_0().child(pl))
                 .into_any_element();
         }
-        if let Some((ed, _)) = &self.editor {
-            let ed = ed.clone();
+        if !self.docs.is_empty() {
             return div()
                 .track_focus(&self.focus)
                 .size_full()
@@ -990,7 +992,7 @@ impl Render for Pane {
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
                 )
                 .children(self.notice_line(cx))
-                .child(div().flex_1().min_h_0().child(ed))
+                .child(self.code_view(cx))
                 .into_any_element();
         }
         let left = if self.view == View::Columns {

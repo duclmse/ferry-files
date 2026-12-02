@@ -50,7 +50,8 @@ feature. The root `AGENTS.md` applies here too.
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
   an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
-- **In a pane**: the text editor (find and replace with match case, whole word, regular expressions
+- **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
+  tabs; • marks unsaved changes, a middle click closes a tab) and the text editor (find and replace with match case, whole word, regular expressions
   with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
@@ -123,7 +124,8 @@ In about the order they matter, with where the Tauri app has them:
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
   chapters as text); WOFF fonts' samples; the player's subtitle languages
   (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
-- **The editor**: its file tree and tabs (`editor.rs`).
+- **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
+  preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show), the table of contents, cover, stats, find options, previous and
   next chapter, Save a copy, the reading view, and the Library's batch actions
@@ -184,7 +186,7 @@ it back to the workspace.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
 | `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). |
-| `pane.rs`, `pane/`               | A pane: its state, going to a folder and listing it, and drawing, in `pane.rs`; by subject in `pane/` (`nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `view` with `view/bars` and `view/thumbs`). |
+| `pane.rs`, `pane/`               | A pane: its state, going to a folder and listing it, and drawing, in `pane.rs`; by subject in `pane/` (`nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`). |
 | `preview.rs`, `pdf.rs`           | The preview beside a pane's list; the PDF reader.                                                                                                                               |
 | `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file` and `mouse`. |
 | `player.rs`, `books.rs`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel, `books/library.rs`), a database (and the connection panel).                                |

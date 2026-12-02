@@ -81,7 +81,7 @@ impl Editor {
     }
 
     /// Back to the folder; with changes not saved, only when asked a second time.
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         if self.dirty && !self.leaving {
             self.leaving = true;
             self.note = Some((

@@ -100,8 +100,13 @@ impl Pane {
         }
     }
 
-    /// Reads `path` (in the background) and edits it in the pane.
+    /// Reads `path` (in the background) and edits it in the pane, in a tab of the Editor view;
+    /// shows its tab when it's open already.
     pub(super) fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(i) = self.docs.iter().position(|(e, _)| e.read(cx).path == path) {
+            self.show_doc(i, cx);
+            return;
+        }
         let (dev, key) = (self.dev.clone(), self.cache_key());
         let name = basename(&path).to_string();
         self.notice = Some(Notice::Working(format!("Opening {name}")));
@@ -118,15 +123,16 @@ impl Pane {
                     Ok((text, version)) => {
                         this.notice = None;
                         let ed = cx.new(|cx| Editor::new(dev, key, path, text, version, cx));
-                        let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
-                            EditorEvent::Closed => {
-                                this.editor = None;
-                                this.focus_next = true;
-                                cx.notify();
-                            }
+                        let sub = cx.subscribe(&ed, |this, ed, ev: &EditorEvent, cx| match ev {
+                            EditorEvent::Closed => this.drop_doc(&ed, cx),
                             EditorEvent::Saved => this.changed(cx),
                         });
-                        this.editor = Some((ed, sub));
+                        // A file opened from the list starts the tree at its folder again.
+                        if this.docs.is_empty() {
+                            this.code_open.clear();
+                        }
+                        this.docs.push((ed, sub));
+                        this.doc_at = this.docs.len() - 1;
                         this.focus_next = true;
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),
