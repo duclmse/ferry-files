@@ -82,9 +82,77 @@ enum Shown {
     Failed(String),
 }
 
+/// What the preview asks of the pane.
+pub enum PreviewEvent {
+    /// Show the picture before (-1) or after (1) this one in the folder.
+    Step(isize),
+}
+
+impl gpui::EventEmitter<PreviewEvent> for Preview {}
+
+/// The zooms a picture goes through with − and +, as a share of its own size.
+const ZOOMS: [f32; 13] = [
+    0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0,
+];
+
+/// The next zoom in (`up`) or out from `z`, past the ends staying there.
+pub fn zoom_step(z: f32, up: bool) -> f32 {
+    if up {
+        ZOOMS
+            .iter()
+            .copied()
+            .find(|&s| s > z + 0.001)
+            .unwrap_or(8.0)
+    } else {
+        ZOOMS
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| s < z - 0.001)
+            .unwrap_or(0.1)
+    }
+}
+
+/// A picture's width and height after `turns` quarter turns.
+pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
+    if turns % 2 == 1 {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
+
+/// Whether the preview shows `name` as a picture.
+pub fn is_picture(name: &str) -> bool {
+    picture_format(name).is_some()
+}
+
+/// The picture's first frame, turned `turns` quarter turns to the right.
+fn turn(r: &gpui::RenderImage, turns: u8) -> Option<gpui::RenderImage> {
+    let s = r.size(0);
+    let (w, h) = (
+        u32::try_from(s.width.0).ok()?,
+        u32::try_from(s.height.0).ok()?,
+    );
+    let buf = image::RgbaImage::from_raw(w, h, r.as_bytes(0)?.to_vec())?;
+    let out = match turns % 4 {
+        1 => image::imageops::rotate90(&buf),
+        2 => image::imageops::rotate180(&buf),
+        3 => image::imageops::rotate270(&buf),
+        _ => buf,
+    };
+    Some(gpui::RenderImage::new(vec![image::Frame::new(out)]))
+}
+
 pub struct Preview {
     /// Shown as wide as the list (the pane watches this), rather than narrow beside it.
     pub wide: bool,
+    /// The picture's zoom (None: fitted to the preview) and quarter turns to the right; the
+    /// turned copy, made when it's first drawn; and the room it's fitted in, as last drawn.
+    zoom: Option<f32>,
+    turns: u8,
+    turned: Option<(u8, Arc<gpui::RenderImage>)>,
+    stage: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     shown: Shown,
     /// Counts the files asked for, so a slow one doesn't replace a later one.
     asked: u64,
@@ -105,6 +173,10 @@ impl Preview {
             showing: None,
             last: None,
             forced: None,
+            zoom: None,
+            turns: 0,
+            turned: None,
+            stage: Default::default(),
         }
     }
 
@@ -145,6 +217,9 @@ impl Preview {
         }
         if self.last.as_ref().map(|l| &l.2.path) != Some(&e.path) {
             self.forced = None;
+            self.zoom = None;
+            self.turns = 0;
+            self.turned = None;
         }
         self.last = Some((key, dev, e));
         self.load(cx);
@@ -447,8 +522,29 @@ pub(crate) fn style_of(kind: u8, t: &Theme) -> HighlightStyle {
 }
 
 impl Render for Preview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        // A picture's size, its own (from its header, else as decoded) and turned, and the
+        // turned copy when it's turned.
+        let mut natural = None;
+        if let Shown::Picture(_, image, dims) = &self.shown {
+            let (image, dims) = (image.clone(), *dims);
+            let decoded = image.use_render_image(window, cx);
+            let own = dims.map(|(w, h)| (w as f32, h as f32)).or_else(|| {
+                decoded.as_ref().map(|r| {
+                    let s = r.size(0);
+                    (s.width.0 as f32, s.height.0 as f32)
+                })
+            });
+            natural = own.map(|s| turned_size(s, self.turns));
+            if self.turns == 0 {
+                self.turned = None;
+            } else if self.turned.as_ref().map(|x| x.0) != Some(self.turns) {
+                self.turned = decoded
+                    .and_then(|r| turn(&r, self.turns))
+                    .map(|r| (self.turns, Arc::new(r)));
+            }
+        }
         let base = div()
             .size_full()
             .flex()
@@ -549,24 +645,65 @@ impl Render for Preview {
                     .into_any_element()
             }
             Shown::Failed(why) => note(why.clone(), t.danger),
-            Shown::Picture(_, image, _) => div()
-                .flex_1()
-                .min_h_0()
-                .p_3()
-                .child(
-                    // The picture on a card, so its edges show on any background.
-                    div()
+            Shown::Picture(_, image, _) => {
+                let source: gpui::ImageSource = match &self.turned {
+                    Some((_, r)) => r.clone().into(),
+                    None => image.clone().into(),
+                };
+                let stage = self.stage.clone();
+                let picture = match (self.zoom, natural) {
+                    (Some(z), Some((w, h))) => div()
+                        .id("picture-stage")
                         .size_full()
-                        .p_2()
-                        .rounded(crate::theme::size::r8())
-                        .bg(t.hover)
+                        .overflow_scroll()
                         .child(
-                            img(image.clone())
+                            img(source)
+                                .flex_none()
+                                .w(px(w * z))
+                                .h(px(h * z))
+                                .object_fit(ObjectFit::Fill),
+                        )
+                        .into_any_element(),
+                    _ => img(source)
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element(),
+                };
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().flex_1().min_h_0().p_3().child(
+                            // The picture on a card, so its edges show on any background.
+                            div()
+                                .relative()
                                 .size_full()
-                                .object_fit(ObjectFit::Contain),
+                                .p_2()
+                                .rounded(crate::theme::size::r8())
+                                .bg(t.hover)
+                                .child(
+                                    gpui::canvas(
+                                        move |b, _, _| {
+                                            stage.set((
+                                                f32::from(b.size.width),
+                                                f32::from(b.size.height),
+                                            ))
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                                )
+                                .child(picture),
                         ),
-                )
-                .into_any_element(),
+                    )
+                    .child(self.picture_bar(natural, t, cx))
+                    .into_any_element()
+            }
             Shown::About(e) => {
                 let mut ways = vec![(As::Text, "Show as text"), (As::Bytes, "Show the bytes")];
                 if !ZIP_EXTS.contains(&ext(&e.name).as_str()) {
@@ -722,6 +859,136 @@ impl Render for Preview {
     }
 }
 
+impl Preview {
+    /// The zoom the picture is fitted at, in the room it had when last drawn.
+    fn fit_zoom(&self, natural: Option<(f32, f32)>) -> f32 {
+        let (sw, sh) = self.stage.get();
+        match natural {
+            Some((w, h)) if w > 0. && h > 0. && sw > 0. && sh > 0. => (sw / w).min(sh / h),
+            _ => 1.0,
+        }
+    }
+
+    /// Under a picture: ‹ ›, zoom out, the zoom (click for 100% or to fit), zoom in, and turns.
+    fn picture_bar(
+        &self,
+        natural: Option<(f32, f32)>,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use crate::widgets::icon_button;
+        let can_zoom = natural.is_some();
+        let fit = self.fit_zoom(natural);
+        let now = self.zoom.unwrap_or(fit);
+        let label = match self.zoom {
+            None => "Fit".to_string(),
+            Some(z) => format!("{:.0}%", z * 100.),
+        };
+        div()
+            .flex_none()
+            .h(px(40.))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(icon_button(
+                "pic-prev",
+                Icon::Back,
+                "Previous picture (←)",
+                true,
+                t,
+                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
+            ))
+            .child(icon_button(
+                "pic-next",
+                Icon::Forward,
+                "Next picture (→)",
+                true,
+                t,
+                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
+            ))
+            .child(div().w(px(8.)))
+            .child(icon_button(
+                "pic-zoom-out",
+                Icon::ZoomOut,
+                "Zoom out",
+                can_zoom,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.zoom = Some(zoom_step(now, false));
+                    cx.notify();
+                }),
+            ))
+            .child(
+                div()
+                    .id("pic-zoom")
+                    .w(px(52.))
+                    .h(px(crate::theme::size::CTL_SM))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(crate::theme::size::r8())
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(label)
+                    .tooltip(|_, cx| {
+                        crate::widgets::Tip::view("Click for 100% or to fit".into(), cx)
+                    })
+                    .when(can_zoom, |d| {
+                        d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom = match this.zoom {
+                                    None => Some(1.0),
+                                    Some(_) => None,
+                                };
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .child(icon_button(
+                "pic-zoom-in",
+                Icon::ZoomIn,
+                "Zoom in",
+                can_zoom,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.zoom = Some(zoom_step(now, true));
+                    cx.notify();
+                }),
+            ))
+            .child(div().w(px(8.)))
+            .child(icon_button(
+                "pic-turn-left",
+                Icon::TurnLeft,
+                "Turn left",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.turns = (this.turns + 3) % 4;
+                    cx.notify();
+                }),
+            ))
+            .child(icon_button(
+                "pic-turn-right",
+                Icon::TurnRight,
+                "Turn right",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.turns = (this.turns + 1) % 4;
+                    cx.notify();
+                }),
+            ))
+    }
+
+    /// Whether a picture is shown.
+    pub fn showing_picture(&self) -> bool {
+        matches!(self.shown, Shown::Picture(..))
+    }
+}
+
 /// What's known about a file the preview doesn't show, or a folder.
 fn about(e: &Entry, t: Theme) -> gpui::Div {
     // The Info table: a label in the quiet colour, the value beside it, a hairline between.
@@ -813,5 +1080,40 @@ mod tests {
         assert_eq!(l[0].1, vec![(0..3, 4)]);
         assert_eq!(l[1].0.as_ref(), "// hi");
         assert_eq!(l[1].1, vec![(0..5, 1)]);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn zoom_goes_by_steps() {
+        assert_eq!(zoom_step(1.0, true), 1.5);
+        assert_eq!(zoom_step(1.0, false), 0.75);
+        // From a fitted zoom between steps, to the next step.
+        assert_eq!(zoom_step(0.4, true), 0.5);
+        assert_eq!(zoom_step(0.4, false), 0.33);
+        assert_eq!(zoom_step(8.0, true), 8.0);
+        assert_eq!(zoom_step(0.1, false), 0.1);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_width_and_height() {
+        assert_eq!(turned_size((40., 30.), 1), (30., 40.));
+        assert_eq!(turned_size((40., 30.), 2), (40., 30.));
+    }
+
+    #[test]
+    fn turning_right_moves_the_top_left_to_the_top_right() {
+        // 2×1: red, then blue.
+        let mut px = vec![255, 0, 0, 255, 0, 0, 255, 255];
+        let r = gpui::RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::from_raw(2, 1, std::mem::take(&mut px)).unwrap(),
+        )]);
+        let t = turn(&r, 1).unwrap();
+        assert_eq!(t.size(0).width.0, 1);
+        assert_eq!(t.size(0).height.0, 2);
+        assert_eq!(&t.as_bytes(0).unwrap()[..4], &[255, 0, 0, 255]);
     }
 }

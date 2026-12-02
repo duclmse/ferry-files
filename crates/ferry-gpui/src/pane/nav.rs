@@ -104,6 +104,29 @@ impl Pane {
         );
     }
 
+    /// Picks the picture `by` pictures on from the one picked (-1: the one before), skipping
+    /// other files.
+    pub(super) fn step_picture(&mut self, by: isize, cx: &mut Context<Self>) {
+        let pics: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|e| !e.dir && crate::preview::is_picture(&e.name))
+            .collect();
+        if let Some(i) = next_picture(&pics, self.cursor, by) {
+            self.select_only(i, cx);
+            self.scroll.scroll_to_item(i, ScrollStrategy::Center);
+        }
+    }
+
+    /// ← and → in the list, with a picture in the preview: the picture before or after it.
+    pub(super) fn arrow_picture(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.preview_on && self.view == View::List && self.preview.read(cx).showing_picture() {
+            self.step_picture(by, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     pub(super) fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = BTreeSet::from([i]);
         self.cursor = Some(i);

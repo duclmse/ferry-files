@@ -78,6 +78,8 @@ actions!(
         SortAscending,
         SortDescending,
         ReplaceNames,
+        PrevPicture,
+        NextPicture,
     ]
 );
 
@@ -206,6 +208,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-i", GetInfo, c),
         KeyBinding::new("escape", ClearSelection, c),
         KeyBinding::new("secondary-r", ReplaceNames, c),
+        KeyBinding::new("left", PrevPicture, c),
+        KeyBinding::new("right", NextPicture, c),
         KeyBinding::new("alt-secondary-f", ReplaceNames, c),
     ]);
 }
@@ -390,6 +394,13 @@ impl Pane {
         let preview = cx.new(|_| Preview::new());
         // The preview widened or narrowed is drawn again with the pane.
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(
+            &preview,
+            |this, _, ev: &crate::preview::PreviewEvent, cx| match ev {
+                crate::preview::PreviewEvent::Step(by) => this.step_picture(*by, cx),
+            },
+        )
+        .detach();
         let mut this = Pane {
             label: dev.label(),
             dev,
@@ -771,6 +782,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::get_info))
             .on_action(cx.listener(Self::replace_names))
+            .on_action(cx.listener(|this, _: &PrevPicture, _, cx| this.arrow_picture(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextPicture, _, cx| this.arrow_picture(1, cx)))
             .on_action(cx.listener(|this, _: &SortByName, _, cx| {
                 this.set_sort(this.sort.by(SortKey::Name), cx)
             }))
@@ -984,6 +997,22 @@ fn sort_items(
     v
 }
 
+/// The index of the picture `by` pictures on from `from` in a folder (`pics`: whether each item
+/// is a picture), or None past either end.
+pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usize> {
+    let pics: Vec<usize> = (0..pics.len()).filter(|&i| pics[i]).collect();
+    let at = match from {
+        Some(f) => match pics.binary_search(&f) {
+            Ok(k) => k as isize + by,
+            // Not on a picture: the next one that way.
+            Err(k) => k as isize + if by > 0 { by - 1 } else { by },
+        },
+        None if by > 0 => by - 1,
+        None => return None,
+    };
+    usize::try_from(at).ok().and_then(|k| pics.get(k).copied())
+}
+
 pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
     let typed = typed.to_lowercase();
     let first = typed.chars().next()?;
@@ -1008,6 +1037,19 @@ pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usi
 
 #[cfg(test)]
 mod typed_tests {
+    #[test]
+    fn arrows_step_over_what_isnt_a_picture() {
+        // folder, a.jpg, notes.txt, b.png, c.gif
+        let pics = [false, true, false, true, true];
+        assert_eq!(super::next_picture(&pics, Some(1), 1), Some(3));
+        assert_eq!(super::next_picture(&pics, Some(3), -1), Some(1));
+        assert_eq!(super::next_picture(&pics, Some(4), 1), None);
+        assert_eq!(super::next_picture(&pics, Some(1), -1), None);
+        assert_eq!(super::next_picture(&pics, Some(2), 1), Some(3));
+        assert_eq!(super::next_picture(&pics, Some(2), -1), Some(1));
+        assert_eq!(super::next_picture(&pics, None, 1), Some(1));
+    }
+
     use super::typed_match;
 
     #[test]
