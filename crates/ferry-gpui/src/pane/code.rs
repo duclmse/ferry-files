@@ -4,8 +4,8 @@
 
 use super::*;
 
-/// How wide the tree is.
-const TREE_W: f32 = 220.0;
+/// The tree's right edge, dragged to make it wider or narrower.
+struct TreeEdge;
 
 /// Folders first, then by name.
 fn tree_order(es: &[Entry]) -> Vec<Entry> {
@@ -557,8 +557,10 @@ impl Pane {
                         }))
                     })
             });
+        let tree_w = crate::settings::prefs(cx).tree_w;
         let tree = div()
-            .w(px(TREE_W))
+            .relative()
+            .w(px(tree_w))
             .flex_none()
             .flex()
             .flex_col()
@@ -593,6 +595,17 @@ impl Pane {
                             cx.notify();
                         }),
                     ),
+            )
+            .child(
+                div()
+                    .id("tree-edge")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(6.))
+                    .cursor_col_resize()
+                    .on_drag(TreeEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
             );
         let names: Vec<String> = self
             .docs
@@ -665,6 +678,16 @@ impl Pane {
             .min_h_0()
             .flex()
             .flex_row()
+            .on_drag_move(cx.listener(|_, e: &gpui::DragMoveEvent<TreeEdge>, _, cx| {
+                let room = f32::from(e.bounds.size.width);
+                let w = f32::from(e.event.position.x - e.bounds.left());
+                let mut p = crate::settings::prefs(cx);
+                p.tree_w = crate::settings::tree_width(w, room);
+                cx.set_global(p);
+                cx.notify();
+            }))
+            // Kept with the other settings.
+            .on_drop(cx.listener(|_, _: &TreeEdge, _, cx| cx.emit(PaneEvent::Moved)))
             .child(tree)
             .child(
                 div()

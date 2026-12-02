@@ -77,6 +77,9 @@ pub struct Prefs {
     pub sidebar_w: f32,
     #[serde(default = "preview_w")]
     pub preview_w: f32,
+    /// The Editor view's tree's width, as last dragged (px).
+    #[serde(default = "tree_w")]
+    pub tree_w: f32,
     /// The list's columns hidden from the header's menu: "kind", "date", "size".
     #[serde(default)]
     pub hide_cols: std::collections::BTreeSet<String>,
@@ -119,6 +122,10 @@ fn preview_w() -> f32 {
     crate::theme::size::PREVIEW
 }
 
+fn tree_w() -> f32 {
+    220.
+}
+
 /// A width dragged to, kept where the part stays usable: the sidebar from 160 to 480 px, the
 /// preview from 220 px to all but 240 px of the space it shares with the files.
 pub fn sidebar_width(w: f32) -> f32 {
@@ -127,6 +134,11 @@ pub fn sidebar_width(w: f32) -> f32 {
 
 pub fn preview_width(w: f32, room: f32) -> f32 {
     w.min(room - 240.).max(220.)
+}
+
+/// The Editor view's tree: from 140 px to all but 300 px of the pane, as in the Tauri app.
+pub fn tree_width(w: f32, room: f32) -> f32 {
+    w.min(room - 300.).max(140.)
 }
 
 fn by_month() -> String {
@@ -160,6 +172,7 @@ impl Default for Prefs {
             db_conns: vec![],
             sidebar_w: sidebar_w(),
             preview_w: preview_w(),
+            tree_w: tree_w(),
             hide_cols: Default::default(),
             side_order: vec![],
             side_hidden: Default::default(),
@@ -675,6 +688,9 @@ mod tests {
         assert_eq!(preview_width(50., 1200.), 220.);
         // A pane narrower than both: the preview keeps its least.
         assert_eq!(preview_width(300., 400.), 220.);
+        assert_eq!(tree_width(90., 1000.), 140.);
+        assert_eq!(tree_width(400., 1000.), 400.);
+        assert_eq!(tree_width(900., 1000.), 700.);
     }
 
     #[test]
@@ -682,5 +698,6 @@ mod tests {
         let p: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p.sidebar_w, crate::theme::size::SIDEBAR);
         assert_eq!(p.preview_w, crate::theme::size::PREVIEW);
+        assert_eq!(p.tree_w, 220.);
     }
 }
