@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 mod keyboard;
 mod search;
 mod sidebar;
+mod video;
 
 /// The light or dark look: as the system, or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +94,9 @@ pub struct Prefs {
     pub list_cols: Vec<String>,
     #[serde(default)]
     pub list_w: std::collections::BTreeMap<String, f32>,
+    /// The languages of the subtitles the player shows first ("en, vi"; `subs::pref_langs`).
+    #[serde(default)]
+    pub sub_langs: String,
 }
 
 fn sidebar_w() -> f32 {
@@ -147,6 +151,7 @@ impl Default for Prefs {
             follow_folder: false,
             list_cols: vec![],
             list_w: Default::default(),
+            sub_langs: String::new(),
         }
     }
 }
@@ -207,6 +212,7 @@ enum Tab {
     Sidebar,
     Files,
     Search,
+    Video,
     Keys,
 }
 
@@ -222,6 +228,11 @@ pub struct SettingsView {
     note: Option<(String, bool)>,
     search: search::Search,
     keyboard: keyboard::Keyboard,
+    /// The Video tab's field for the subtitle languages.
+    langs: Option<(
+        gpui::Entity<crate::text_field::TextField>,
+        gpui::Subscription,
+    )>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -234,6 +245,7 @@ impl SettingsView {
             note: None,
             search: Default::default(),
             keyboard: Default::default(),
+            langs: None,
         };
         this.load_folders(cx);
         this
@@ -502,6 +514,9 @@ impl Render for SettingsView {
                     if id == Tab::Search {
                         this.load_search(cx);
                     }
+                    if id == Tab::Video {
+                        this.load_video(cx);
+                    }
                     cx.notify();
                 }))
         };
@@ -510,6 +525,7 @@ impl Render for SettingsView {
             Tab::Sidebar => self.sidebar_tab(cx),
             Tab::Files => self.files(cx),
             Tab::Search => self.search_tab(cx),
+            Tab::Video => self.video_tab(cx),
             Tab::Keys => self.keys(cx),
         };
         div()
@@ -547,6 +563,7 @@ impl Render for SettingsView {
                     .child(tab(Tab::Sidebar, "Sidebar", cx))
                     .child(tab(Tab::Files, "Files", cx))
                     .child(tab(Tab::Search, "Search", cx))
+                    .child(tab(Tab::Video, "Video", cx))
                     .child(tab(Tab::Keys, "Keyboard", cx)),
             )
             .when_some(self.note.clone(), |d, (w, bad)| {

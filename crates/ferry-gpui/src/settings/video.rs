@@ -1,0 +1,61 @@
+//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): the languages of
+//! the subtitles the player shows first. The Tauri app's hold-to-play-faster speed and turning
+//! the controls with the video wait on the player having those.
+
+use super::*;
+use crate::text_field::{FieldEvent, TextField};
+
+impl SettingsView {
+    /// Makes the languages field, once.
+    pub(super) fn load_video(&mut self, cx: &mut Context<Self>) {
+        if self.langs.is_some() {
+            return;
+        }
+        let now = prefs(cx).sub_langs;
+        let f = cx.new(|cx| {
+            let mut f = TextField::new(&now, now.len()..now.len(), cx);
+            f.set_hint("en, vi");
+            f
+        });
+        let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| {
+            if let FieldEvent::Changed(t) | FieldEvent::Submit(t) = ev {
+                let t = t.trim().to_string();
+                if prefs(cx).sub_langs != t {
+                    this.set(move |p| p.sub_langs = t, cx);
+                }
+            }
+        });
+        self.langs = Some((f, sub));
+    }
+
+    pub(super) fn video_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
+        div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child("Subtitle languages")
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("The subtitles in the first of these that a video has show first."),
+            )
+            .children(
+                self.langs
+                    .as_ref()
+                    .map(|(f, _)| div().max_w(px(320.)).child(f.clone())),
+            )
+            .when(!langs.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(format!("Read as: {}", langs.join(", "))),
+                )
+            })
+            .into_any_element()
+    }
+}

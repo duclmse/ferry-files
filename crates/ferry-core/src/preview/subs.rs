@@ -400,6 +400,87 @@ fn clean(line: &str) -> String {
     out
 }
 
+/// How many subtitle files are picked to show at first.
+pub const SHOWN_MAX: usize = 2;
+
+/// Languages by their two-letter code, with the other ways file names (and Settings) give them.
+pub const LANGS: &[(&str, &[&str])] = &[
+    ("en", &["eng", "english"]),
+    ("vi", &["vie", "vietnamese"]),
+    ("fr", &["fre", "fra", "french", "francais"]),
+    ("de", &["ger", "deu", "german", "deutsch"]),
+    ("es", &["spa", "spanish", "espanol"]),
+    ("it", &["ita", "italian"]),
+    ("pt", &["por", "portuguese"]),
+    ("ru", &["rus", "russian"]),
+    ("ja", &["jpn", "japanese", "jp"]),
+    ("zh", &["chi", "zho", "chinese", "chs", "cht"]),
+    ("ko", &["kor", "korean"]),
+    ("ar", &["ara", "arabic"]),
+    ("hi", &["hin", "hindi"]),
+    ("th", &["tha", "thai"]),
+    ("id", &["ind", "indonesian"]),
+    ("nl", &["dut", "nld", "dutch"]),
+    ("pl", &["pol", "polish"]),
+    ("tr", &["tur", "turkish"]),
+    ("sv", &["swe", "swedish"]),
+    ("uk", &["ukr", "ukrainian"]),
+];
+
+/// A language as its two-letter code where it's known ("English", "eng", "en-US": "en"), else
+/// as it's written, in lower case. None when it's not a language's (a year, a word).
+pub fn lang_code(s: &str) -> Option<String> {
+    let s = s.trim().to_lowercase();
+    let base = s.split('-').next().unwrap_or("");
+    if let Some((code, _)) = LANGS
+        .iter()
+        .find(|(c, other)| *c == base || other.contains(&base))
+    {
+        return Some(code.to_string());
+    }
+    (matches!(base.len(), 2 | 3) && base.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| base.to_string())
+}
+
+/// The language a subtitle file's name gives after the video's name: "Movie.en.srt",
+/// "Movie_English.srt", "Movie.en.forced.srt".
+pub fn track_lang(name: &str) -> Option<String> {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    let parts: Vec<&str> = stem.split(['.', '_', ' ']).collect();
+    // The first part is the video's name.
+    parts.iter().skip(1).rev().take(2).find_map(|p| {
+        let code = lang_code(p)?;
+        // A short word that isn't a known language counts only as the last part.
+        (LANGS.iter().any(|(c, _)| *c == code) || Some(p) == parts.last()).then_some(code)
+    })
+}
+
+/// The languages typed in Settings ("en, vi"), up to `SHOWN_MAX`.
+pub fn pref_langs(s: &str) -> Vec<String> {
+    s.split([',', ' ', ';'])
+        .filter_map(lang_code)
+        .take(SHOWN_MAX)
+        .collect()
+}
+
+/// Which of the subtitle files `names` show at first: one in each of the languages `prefs`, in
+/// that order; none of them there, the first file.
+pub fn default_shown(names: &[String], prefs: &[String]) -> Vec<usize> {
+    let langs: Vec<Option<String>> = names.iter().map(|n| track_lang(n)).collect();
+    let mut out = vec![];
+    for p in prefs {
+        if let Some(i) =
+            (0..names.len()).find(|i| langs[*i].as_ref() == Some(p) && !out.contains(i))
+        {
+            out.push(i);
+        }
+    }
+    if out.is_empty() && !names.is_empty() {
+        out.push(0);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -465,5 +546,28 @@ mod tests {
             to_vtt(b"WEBVTT\n\n00:01.000 --> 00:02.000\nx\n", "a.vtt").unwrap(),
             "WEBVTT\n\n00:01.000 --> 00:02.000\nx\n"
         );
+    }
+
+    #[test]
+    fn finds_languages_in_names() {
+        assert_eq!(track_lang("Movie.en.srt").as_deref(), Some("en"));
+        assert_eq!(track_lang("Movie_English.srt").as_deref(), Some("en"));
+        assert_eq!(track_lang("Movie.vie.forced.srt").as_deref(), Some("vi"));
+        assert_eq!(track_lang("Movie.pt-BR.srt").as_deref(), Some("pt"));
+        assert_eq!(track_lang("Movie.srt"), None);
+        assert_eq!(track_lang("Movie.2020.srt"), None);
+        assert_eq!(pref_langs("English, vi, fr"), ["en", "vi"]);
+    }
+
+    #[test]
+    fn shows_the_languages_picked_first() {
+        let names: Vec<String> = ["Movie.en.srt", "Movie.fr.srt", "Movie.vi.srt"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(default_shown(&names, &["vi".into(), "en".into()]), [2, 0]);
+        assert_eq!(default_shown(&names, &["de".into(), "fr".into()]), [1]);
+        assert_eq!(default_shown(&names, &["de".into()]), [0]);
+        assert_eq!(default_shown(&names, &[]), [0]);
+        assert!(default_shown(&[], &["en".into()]).is_empty());
     }
 }

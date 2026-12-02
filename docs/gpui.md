@@ -125,8 +125,10 @@ Where it differs from the Tauri app:
 In about the order they matter, with where the Tauri app has them:
 
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
-  chapters as text); WOFF fonts' samples; the player's subtitle languages
-  (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
+  chapters as text); WOFF fonts' samples; the player's second subtitles at once
+  (`video/subtitles.rs`: it shows one file at a time, in the first language
+  picked in Settings > Video that the video has), playing faster while held and
+  turning the controls with the video.
 - **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
   preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
@@ -134,7 +136,8 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Settings**: the Connections, Video, Scripts and Databases tabs;
+- **Settings**: the Connections, Scripts and Databases tabs; Video's
+  hold-to-play speed and turned controls;
   shortcuts for scripts; the terminal's New and End shell.
 
 ## Build, run, test

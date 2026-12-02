@@ -239,8 +239,8 @@ impl PlayerView {
                     .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| {
                     this.tracks = found;
-                    if !this.tracks.is_empty() {
-                        this.show_track(Some(0), cx);
+                    if let Some(i) = this.first_track(cx) {
+                        this.show_track(Some(i), cx);
                     }
                 });
             })
@@ -474,16 +474,24 @@ impl PlayerView {
         .detach();
     }
 
-    /// C: the subtitles off, or back on (the first file, if none was picked).
+    /// C: the subtitles off, or back on (`first_track`).
     fn toggle_subs(&mut self, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
             return;
         }
         let next = match self.sub_on {
             Some(_) => None,
-            None => Some(0),
+            None => self.first_track(cx),
         };
         self.show_track(next, cx);
+    }
+
+    /// The subtitle file shown first: one in the first of the languages in Settings > Video
+    /// that has one, else the first file.
+    fn first_track(&self, cx: &App) -> Option<usize> {
+        let names: Vec<String> = self.tracks.iter().map(|(n, _)| n.clone()).collect();
+        let langs = subs::pref_langs(&crate::settings::prefs(cx).sub_langs);
+        subs::default_shown(&names, &langs).first().copied()
     }
 
     /// The subtitles button: the next file, then none.
