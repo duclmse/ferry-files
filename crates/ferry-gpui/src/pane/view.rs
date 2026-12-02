@@ -105,6 +105,11 @@ impl Pane {
             None => div().truncate().child(e.name.clone()).into_any_element(),
         };
         let mark = self.mark_of(e);
+        let (kind, date, size) = (
+            col_shown("kind", cx),
+            col_shown("date", cx),
+            col_shown("size", cx),
+        );
         let stripe = match mark {
             Some("only") => Some(t.accent),
             Some("newer") => Some(t.ok),
@@ -152,7 +157,7 @@ impl Pane {
                     ))
                     .child(name),
             )
-            .when(self.view != View::Columns, |d| {
+            .when(self.view != View::Columns && kind, |d| {
                 d.child(cell(
                     if self.found.is_some() {
                         within(&self.path, &dirname(&e.path))
@@ -162,17 +167,21 @@ impl Pane {
                     KIND_W,
                     t,
                 ))
-                .child(cell(folder::date(e.mtime), DATE_W, t))
             })
-            .child(cell(
-                if e.dir {
-                    String::new()
-                } else {
-                    folder::human_size(e.size)
-                },
-                SIZE_W,
-                t,
-            ))
+            .when(self.view != View::Columns && date, |d| {
+                d.child(cell(folder::date(e.mtime), DATE_W, t))
+            })
+            .when(size, |d| {
+                d.child(cell(
+                    if e.dir {
+                        String::new()
+                    } else {
+                        folder::human_size(e.size)
+                    },
+                    SIZE_W,
+                    t,
+                ))
+            })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                 cx.new(|_| d.clone())

@@ -174,6 +174,11 @@ impl Pane {
 
     pub(in crate::pane) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let (kind, date, size) = (
+            col_shown("kind", cx),
+            col_shown("date", cx),
+            col_shown("size", cx),
+        );
         let column = |key: SortKey, label: &'static str, cx: &mut Context<Self>| {
             let arrow = match (self.sort.key == key, self.sort.down) {
                 (false, _) => "",
@@ -198,10 +203,7 @@ impl Pane {
             .text_xs()
             .text_color(t.subtle)
             .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
-            .when(self.view == View::Columns, |d| {
-                d.child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
-            })
-            .when(self.view != View::Columns, |d| {
+            .when(self.view != View::Columns && kind, |d| {
                 d.child(
                     column(
                         SortKey::Kind,
@@ -215,10 +217,84 @@ impl Pane {
                     .w(px(KIND_W)),
                 )
             })
-            .when(self.view != View::Columns, |d| {
+            .when(self.view != View::Columns && date, |d| {
                 d.child(column(SortKey::Date, "Modified", cx).w(px(DATE_W)))
-                    .child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
             })
+            .when(size, |d| {
+                d.child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    this.menu = None;
+                    this.col_menu = Some(ev.position);
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// The header's menu: Name always, the other columns ticked when shown, and the default.
+    pub(in crate::pane) fn col_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.col_menu?;
+        let t = theme(cx);
+        let hidden = crate::settings::prefs(cx).hide_cols;
+        let mut m = menu_box(t).child(menu_item(
+            "c-name",
+            Icon::Check,
+            "Name",
+            "",
+            false,
+            t,
+            |_, _, _| {},
+        ));
+        for (key, label) in LIST_COLS {
+            let on = !hidden.contains(key);
+            m = m.child(menu_item(
+                key,
+                if on { Icon::Check } else { Icon::Blank },
+                label,
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    let mut p = crate::settings::prefs(cx);
+                    toggle_col(&mut p.hide_cols, key);
+                    cx.set_global(p);
+                    this.col_menu = None;
+                    cx.emit(PaneEvent::Moved);
+                    cx.notify();
+                }),
+            ));
+        }
+        m = m.child(separator(t)).child(menu_item(
+            "c-default",
+            Icon::Blank,
+            "Default columns",
+            "",
+            !hidden.is_empty(),
+            t,
+            cx.listener(|this, _, _, cx| {
+                let mut p = crate::settings::prefs(cx);
+                p.hide_cols.clear();
+                cx.set_global(p);
+                this.col_menu = None;
+                cx.emit(PaneEvent::Moved);
+                cx.notify();
+            }),
+        ));
+        Some(
+            deferred(
+                anchored().position(at).snap_to_window().child(
+                    m.id("col-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.col_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     pub(in crate::pane) fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {

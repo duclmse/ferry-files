@@ -34,6 +34,8 @@ feature. The root `AGENTS.md` applies here too.
   kind, size and date; Enter searches the subfolders too (an Everything
   server's own index when it has one), each found file showing the folder it's
   in.
+- **Search** (the activity bar) in the sidebar's place, anywhere on the
+  computer with fsd, its results opened in a new tab.
 - **File commands**: open (a folder in place; a file in its own app, a phone's
   as a copy), new folder, rename, rename several at once and Find and replace
   in names (⌥⌘F; ⌘R with the filter's words), delete (to the Trash on the
@@ -54,8 +56,8 @@ feature. The root `AGENTS.md` applies here too.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
   saved sync pairs), Run script, Backups (and Restore), Settings (General,
   Files, Search, Keyboard), Connect over Wi-Fi.
-- **Search** (the activity bar) in the sidebar's place, anywhere on the
-  computer with fsd, its results opened in a new tab.
+- The list's columns: right-click the header to show or hide Kind, Modified
+  and Size, or go back to the default; kept in settings.
 - Light and dark mode, following the system.
 
 Where it differs from the Tauri app:
@@ -86,7 +88,8 @@ In about the order they matter, with where the Tauri app has them:
 
 - **Browsing**: the Finder's clipboard; the list as a tree, and Group by;
   the sidebar's trees and managing its sections; dragging tabs between the
-  sides; Upload and Download; choosing the list's columns; media keys (`views.rs`, `sidebar.rs`, `keymap.rs`).
+  sides; Upload and Download; dragging the list's columns to reorder or resize
+  them; media keys (`views.rs`, `sidebar.rs`, `keymap.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
   reader's text selection, Info tab, turns, night mode and go to page

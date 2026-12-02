@@ -63,6 +63,9 @@ pub struct Prefs {
     pub sidebar_w: f32,
     #[serde(default = "preview_w")]
     pub preview_w: f32,
+    /// The list's columns hidden from the header's menu: "kind", "date", "size".
+    #[serde(default)]
+    pub hide_cols: std::collections::BTreeSet<String>,
 }
 
 fn sidebar_w() -> f32 {
@@ -107,6 +110,7 @@ impl Default for Prefs {
             db_conns: vec![],
             sidebar_w: sidebar_w(),
             preview_w: preview_w(),
+            hide_cols: Default::default(),
         }
     }
 }

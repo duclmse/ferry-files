@@ -529,7 +529,7 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.menu.take().is_some() {
+        if self.menu.take().is_some() | self.col_menu.take().is_some() {
             cx.notify();
             return;
         }

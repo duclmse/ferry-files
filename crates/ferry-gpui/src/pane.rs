@@ -392,6 +392,8 @@ pub struct Pane {
     diff_only: bool,
     edit: Option<(Edit, Subscription)>,
     menu: Option<(Point<Pixels>, bool)>,
+    /// The header's menu, for choosing the columns, where it was opened.
+    col_menu: Option<Point<Pixels>>,
     pub active: bool,
     pub preview_on: bool,
     preview: Entity<Preview>,
@@ -470,6 +472,7 @@ impl Pane {
             diff_only: false,
             edit: None,
             menu: None,
+            col_menu: None,
             active: false,
             preview_on: false,
             preview,
@@ -564,6 +567,7 @@ impl Pane {
         self.loading = true;
         self.loading_more = false;
         self.menu = None;
+        self.col_menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (read, left) = cx
@@ -699,6 +703,22 @@ impl Pane {
             Notice::Done(words)
         });
         cx.notify();
+    }
+}
+
+/// The list's columns besides Name, as the header's menu lists them.
+const LIST_COLS: [(&str, &str); 3] = [("kind", "Kind"), ("date", "Modified"), ("size", "Size")];
+
+/// Whether the list shows a column (`LIST_COLS`).
+fn col_shown(key: &str, cx: &App) -> bool {
+    cx.try_global::<crate::settings::Prefs>()
+        .is_none_or(|p| !p.hide_cols.contains(key))
+}
+
+/// Shows a hidden column or hides a shown one.
+fn toggle_col(hidden: &mut BTreeSet<String>, key: &str) {
+    if !hidden.remove(key) {
+        hidden.insert(key.to_string());
     }
 }
 
@@ -930,6 +950,7 @@ impl Render for Pane {
             )
             .child(self.status(cx))
             .children(self.context_menu(cx))
+            .children(self.col_menu(cx))
             .into_any_element()
     }
 }
@@ -1106,6 +1127,17 @@ pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usi
 
 #[cfg(test)]
 mod typed_tests {
+    #[test]
+    fn columns_toggle() {
+        use super::toggle_col;
+        use std::collections::BTreeSet;
+        let mut hidden = BTreeSet::new();
+        toggle_col(&mut hidden, "date");
+        assert!(hidden.contains("date"));
+        toggle_col(&mut hidden, "date");
+        assert!(hidden.is_empty());
+    }
+
     #[test]
     fn counts_are_grouped() {
         use super::grouped;
