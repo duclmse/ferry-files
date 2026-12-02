@@ -5,4 +5,4 @@ pub use ferry_core::devices::*;
 
 pub mod connect;
 pub(crate) mod watch;
-pub(crate) mod wifi;
+pub mod wifi;

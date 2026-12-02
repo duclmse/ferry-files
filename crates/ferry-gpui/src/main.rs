@@ -22,6 +22,7 @@ mod sync;
 mod text_field;
 mod theme;
 mod widgets;
+mod wifi;
 
 use gpui::{
     actions, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,

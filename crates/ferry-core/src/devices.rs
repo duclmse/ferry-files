@@ -13,3 +13,4 @@ pub mod mtp;
 #[path = "devices/wpd.rs"]
 pub mod mtp;
 pub mod usb;
+pub mod wifi;

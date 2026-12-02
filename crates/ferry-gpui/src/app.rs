@@ -14,6 +14,7 @@ use crate::store::{self, Saved, SavedPane};
 use crate::sync::{Pair, SyncEvent, SyncView};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
+use crate::wifi::{WifiEvent, WifiView};
 use ferry_core::device::{basename, dirname};
 use ferry_core::devices::connect::{self, Devices, Info};
 use ferry_core::servers::conns::{self, Conn, Connected};
@@ -143,6 +144,10 @@ pub struct Ferry {
     cmp_content: bool,
     /// Syncs kept in the sidebar, to run again.
     pairs: Vec<Pair>,
+    /// Phones connected over Wi-Fi before, as (name, address), newest first.
+    wifi: Vec<(String, String)>,
+    /// The Connect over Wi-Fi panel, while it's open.
+    wifi_view: Option<gpui::WeakEntity<WifiView>>,
     _subs: Vec<Subscription>,
 }
 
@@ -230,6 +235,8 @@ impl Ferry {
             history_on: false,
             cmp_content: false,
             pairs: saved.pairs.clone(),
+            wifi: saved.wifi.clone(),
+            wifi_view: None,
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -237,6 +244,7 @@ impl Ferry {
         }
         this.activate(0, window, cx);
         this.keep_looking(cx);
+        this.reconnect_wifi(cx);
         // The servers are connected again at launch, as the Tauri app does; shares stay as the
         // system has them.
         for c in this.servers.clone() {
@@ -1462,13 +1470,80 @@ impl Ferry {
                     Ok(info) => {
                         this.conns = connect::connections(&st);
                         this.devices.found.retain(|f| f.usb != usb);
+                        // Over Wi-Fi (adb's serial is the address): remembered, to connect again.
+                        if let Some(a) = usb.strip_prefix("adb:").filter(|a| a.contains(':')) {
+                            this.wifi.retain(|(_, x)| x != a);
+                            this.wifi.insert(0, (info.label.clone(), a.to_string()));
+                            this.wifi.truncate(8);
+                            this.remember(cx);
+                            if this.wifi_view.take().is_some() {
+                                this.panel = None;
+                            }
+                        }
                         let pane = this.active_pane();
                         pane.update(cx, |p, cx| p.go(&info.id, info.default_dir.clone(), cx));
                     }
-                    Err(e) => this.note = Some((e, true)),
+                    Err(e) => {
+                        if let Some(v) = this.wifi_view.as_ref().and_then(|v| v.upgrade()) {
+                            let e = e.clone();
+                            v.update(cx, |v, cx| v.failed(e, cx));
+                        }
+                        this.note = Some((e, true))
+                    }
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// The Connect over Wi-Fi panel.
+    fn open_wifi(&mut self, cx: &mut Context<Self>) {
+        let saved = self.wifi.clone();
+        let v = cx.new(|cx| WifiView::new(saved, cx));
+        let sub = cx.subscribe(&v, |this, v, ev: &WifiEvent, cx| match ev {
+            WifiEvent::Close => {
+                this.panel = None;
+                this.wifi_view = None;
+                cx.notify();
+            }
+            WifiEvent::Connected(serial) => {
+                // Not again by the automatic connect, which would find it on its next look.
+                this.tried.insert(format!("adb:{serial}"));
+                this.connect("adb".into(), serial.clone(), Some(serial.clone()), cx);
+            }
+            WifiEvent::Forget(a) => {
+                this.wifi.retain(|(_, x)| x != a);
+                this.remember(cx);
+                let saved = this.wifi.clone();
+                v.update(cx, |v, cx| v.set_saved(saved, cx));
+            }
+        });
+        self.wifi_view = Some(v.downgrade());
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// At launch, with automatic connecting on: tries each address connected over Wi-Fi before
+    /// once, quietly. (Android gives Wireless debugging a new port each time it's turned on, so
+    /// an old address often won't answer; the Wi-Fi panel finds the new one.)
+    fn reconnect_wifi(&mut self, cx: &mut Context<Self>) {
+        if !prefs(cx).auto_connect || self.wifi.is_empty() {
+            return;
+        }
+        let list: Vec<String> = self.wifi.iter().map(|w| w.1.clone()).collect();
+        cx.spawn(async move |this, cx| {
+            for a in list {
+                let got = cx
+                    .background_executor()
+                    .spawn(async move { ferry_core::devices::wifi::connect(&a) })
+                    .await;
+                if let Ok(serial) = got {
+                    let _ = this.update(cx, |this, cx| {
+                        this.tried.insert(format!("adb:{serial}"));
+                        this.connect("adb".into(), serial.clone(), Some(serial), cx);
+                    });
+                }
+            }
         })
         .detach();
     }
@@ -1519,6 +1594,7 @@ impl Ferry {
             panes,
             prefs: prefs(cx),
             pairs: self.pairs.clone(),
+            wifi: self.wifi.clone(),
         };
         if let Err(e) = store::save(&store::file(), &saved) {
             eprintln!("{e}");
@@ -2183,7 +2259,22 @@ impl Ferry {
                     }),
             );
         }
-        side = side.child(heading("Devices"));
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Devices")))
+                .child(icon_button(
+                    "wifi",
+                    Icon::Plus,
+                    "Connect a phone over Wi-Fi",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.open_wifi(cx)),
+                )),
+        );
         let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
         for c in self.conns.iter().filter(phones) {
             let id = c.id.clone();

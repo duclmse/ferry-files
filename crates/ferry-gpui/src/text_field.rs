@@ -118,6 +118,14 @@ impl TextField {
         &self.content
     }
 
+    /// Puts `text` in it, with the caret at its end.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.content = text.to_string();
+        self.selected = text.len()..text.len();
+        self.marked = None;
+        cx.notify();
+    }
+
     /// The text as drawn: dots for a password.
     fn shown(&self) -> String {
         if self.masked {
