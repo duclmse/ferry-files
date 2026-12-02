@@ -145,6 +145,69 @@ pub fn info(doc: &PdfDocument) -> Info {
     }
 }
 
+impl Info {
+    /// The Info tab's rows, as label and value, the ones the PDF leaves out left out.
+    pub fn rows(&self) -> Vec<(&'static str, String)> {
+        let mut rows = vec![];
+        for (k, v) in [
+            ("Title", &self.title),
+            ("Author", &self.author),
+            ("Subject", &self.subject),
+            ("Keywords", &self.keywords),
+        ] {
+            if let Some(v) = v {
+                rows.push((k, v.clone()));
+            }
+        }
+        rows.push(("Pages", self.pages.to_string()));
+        if let Some([w, h]) = self.page_size {
+            rows.push(("Page size", page_size(w, h)));
+        }
+        for (k, v) in [
+            ("Created", &self.created),
+            ("Modified", &self.modified),
+            ("Made with", &self.creator),
+            ("PDF made by", &self.producer),
+        ] {
+            if let Some(v) = v {
+                rows.push((k, v.clone()));
+            }
+        }
+        if let Some(v) = &self.version {
+            rows.push(("PDF version", v.clone()));
+        }
+        rows.push((
+            "Encrypted",
+            if self.encrypted { "Yes" } else { "No" }.into(),
+        ));
+        rows
+    }
+}
+
+/// A page size in points as millimetres, named when it's a usual paper size (either way up).
+pub fn page_size(w: f32, h: f32) -> String {
+    const PAPER: [(&str, f32, f32); 7] = [
+        ("A3", 297.0, 420.0),
+        ("A4", 210.0, 297.0),
+        ("A5", 148.0, 210.0),
+        ("Letter", 215.9, 279.4),
+        ("Legal", 215.9, 355.6),
+        ("Tabloid", 279.4, 431.8),
+        ("B5", 176.0, 250.0),
+    ];
+    let mm = |pt: f32| pt * 25.4 / 72.0;
+    let (wm, hm) = (mm(w), mm(h));
+    let near = |a: f32, b: f32| (a - b).abs() < 2.0;
+    let name = PAPER
+        .iter()
+        .find(|(_, pw, ph)| (near(wm, *pw) && near(hm, *ph)) || (near(wm, *ph) && near(hm, *pw)));
+    let size = format!("{wm:.0} × {hm:.0} mm");
+    match name {
+        Some((n, ..)) => format!("{n}, {size}"),
+        None => size,
+    }
+}
+
 /// A PDF date ("D:20240301140500+01'00'") as "2024-03-01 14:05 +01:00"; None when it isn't one.
 /// Everything after the year may be left out, and is then the first month, day and so on.
 fn pdf_date(d: &str) -> Option<String> {
@@ -256,6 +319,27 @@ pub fn layer(doc: &PdfDocument, n: usize) -> Result<super::pdfium::Layer, String
 #[cfg(test)]
 mod tests {
     use lopdf::{dictionary, Bookmark, Document, Object, ObjectId};
+
+    #[test]
+    fn page_sizes_are_named() {
+        assert_eq!(super::page_size(595.0, 842.0), "A4, 210 × 297 mm");
+        assert_eq!(super::page_size(792.0, 612.0), "Letter, 279 × 216 mm");
+        assert_eq!(super::page_size(100.0, 100.0), "35 × 35 mm");
+    }
+
+    #[test]
+    fn info_rows_leave_out_what_is_missing() {
+        let i = super::Info {
+            title: Some("T".into()),
+            pages: 3,
+            ..Default::default()
+        };
+        let rows = i.rows();
+        assert_eq!(rows[0], ("Title", "T".to_string()));
+        assert_eq!(rows[1], ("Pages", "3".to_string()));
+        assert_eq!(rows.last().unwrap(), &("Encrypted", "No".to_string()));
+        assert_eq!(rows.len(), 3);
+    }
 
     /// These need PDFium (scripts/fetch-pdfium.sh); without it there's nothing to test.
     fn no_pdfium() -> bool {

@@ -43,6 +43,9 @@ pub struct Prefs {
     /// The text preview numbers its lines.
     #[serde(default = "yes")]
     pub line_numbers: bool,
+    /// PDFs drawn light on dark.
+    #[serde(default)]
+    pub pdf_night: bool,
     /// Copies are read back and compared with the original.
     #[serde(default)]
     pub verify: bool,
@@ -126,6 +129,7 @@ impl Default for Prefs {
             colour: true,
             wrap_text: true,
             line_numbers: true,
+            pdf_night: false,
             verify: false,
             auto_connect: false,
             phone_thumbs: true,

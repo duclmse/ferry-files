@@ -5,7 +5,7 @@
 use crate::folder;
 use crate::hex::HexView;
 use crate::icons::Icon;
-use crate::pdf::{OpenedPdf, PdfView};
+use crate::pdf::{OpenedPdf, PdfPrefs, PdfView};
 use crate::theme::{theme, Theme, MONO};
 use ferry_core::device::{Device, Entry};
 use ferry_core::preview::text::{piece, PIECE, TEXT_CAP};
@@ -211,6 +211,8 @@ pub struct Preview {
     back_focus: Option<gpui::FocusHandle>,
     /// The keys, while the picture is full screen.
     focus: gpui::FocusHandle,
+    /// The PDF reader's night turned on or off, passed on to be saved.
+    pdf_sub: Option<gpui::Subscription>,
 }
 
 impl Preview {
@@ -220,6 +222,7 @@ impl Preview {
             full_os: false,
             back_focus: None,
             focus: cx.focus_handle(),
+            pdf_sub: None,
             wide: false,
             shown: Shown::Nothing,
             asked: 0,
@@ -311,7 +314,11 @@ impl Preview {
                     this.shown = match shown {
                         Shown::Opened(name, opened) => {
                             let (o, sizes, outline) = *opened;
-                            Shown::Pdf(name, cx.new(|cx| PdfView::with(o, sizes, outline, cx)))
+                            let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
+                            this.pdf_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
+                                cx.emit(PreviewEvent::Prefs)
+                            }));
+                            Shown::Pdf(name, view)
                         }
                         Shown::ToBytes(e) => {
                             let dev = this.last.as_ref().map(|l| l.1.clone());

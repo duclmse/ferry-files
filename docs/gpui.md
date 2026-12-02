@@ -47,7 +47,8 @@ feature. The root `AGENTS.md` applies here too.
 - **Preview** beside the list, its width dragged at its left edge and
   remembered: pictures (big photos shrunk, as in the Tauri app) with zoom, turns
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
-  PDF reader (every page, zoom, the outline, find, links) when PDFium is there;
+  PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
+  tab) when PDFium is there;
   a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the text editor (find and replace, undo, Save through
   `Device::write`), the player (video and sound through ffmpeg; K, J, L and M play or pause, go back
@@ -117,8 +118,7 @@ In about the order they matter, with where the Tauri app has them:
 
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); the EPUB preview; the PDF
-  reader's text selection, Info tab, turns, night mode and go to page
-  (`pdf_view.rs`); WOFF fonts' samples.
+  reader's text selection (`pdf_view.rs`); WOFF fonts' samples.
 - **The editor**: its file tree and tabs, find options, status bar and CRLF
   line endings (`editor.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI

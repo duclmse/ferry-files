@@ -2,7 +2,8 @@
 //! `preview::pdf`), as the Tauri app's (`src/app/preview/pdf_view.rs`) is: every page, drawn as
 //! many pixels across as it takes on the screen when it comes into view; zoom (as wide as the
 //! preview, a whole page, actual size, in and out); the outline; finding text, with the matches
-//! marked on the pages; and links, to their page or (web and mail addresses only) the browser.
+//! marked on the pages; links, to their page or (web and mail addresses only) the browser; going
+//! to a page; turning the pages; night (light pages on dark, for every PDF); and the Info tab.
 //!
 //! Selecting a page's text isn't here yet.
 
@@ -13,6 +14,7 @@ use crate::widgets::{icon, icon_button};
 use ferry_core::books::epub::Query;
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
+use gpui::EventEmitter;
 use gpui::{
     canvas, div, img, list, prelude::*, px, Bounds, Context, Entity, ListAlignment, ListOffset,
     ListState, ObjectFit, Pixels, RenderImage, Subscription, Window,
@@ -54,8 +56,27 @@ impl Source {
     }
 }
 
+/// The side panel's tabs.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Contents,
+    Info,
+}
+
+/// Night was turned on or off: the preferences changed, to be saved.
+pub struct PdfPrefs;
+
 pub struct PdfView {
     src: Source,
+    /// Quarter turns to the right (0 to 3).
+    turns: u8,
+    /// Whether the pages drawn were drawn for night.
+    night: bool,
+    /// Counts the redraws asked for (turned, night): pages drawn for an older one are dropped.
+    redraws: u64,
+    page_field: Entity<TextField>,
+    side: Side,
+    info: Option<Result<pdf::Info, String>>,
     /// Each page's width and height in points.
     sizes: Vec<[f32; 2]>,
     zoom: Zoom,
@@ -115,8 +136,37 @@ impl PdfView {
             }
             FieldEvent::Changed(_) => {}
         });
+        let page_field = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("Page");
+            f
+        });
+        let page_sub = cx.subscribe(&page_field, |this, _, ev: &FieldEvent, cx| {
+            if let FieldEvent::Submit(text) = ev {
+                match text.trim().parse::<usize>() {
+                    Ok(p) if (1..=this.sizes.len()).contains(&p) => {
+                        this.error = None;
+                        this.go_page(p, cx);
+                    }
+                    _ => {
+                        this.error = Some(format!(
+                            "Type a page number from 1 to {}.",
+                            this.sizes.len()
+                        ));
+                        cx.notify();
+                    }
+                }
+            }
+        });
+        let night = crate::settings::prefs(cx).pdf_night;
         PdfView {
             src,
+            turns: 0,
+            night,
+            redraws: 0,
+            page_field,
+            side: Side::Contents,
+            info: None,
             sizes,
             zoom: Zoom::Width,
             list: ListState::new(n, ListAlignment::Top, px(600.)),
@@ -134,7 +184,7 @@ impl PdfView {
             marks: HashMap::new(),
             error: None,
             page_bounds: Rc::new(RefCell::new(HashMap::new())),
-            _subs: vec![sub],
+            _subs: vec![sub, page_sub],
         }
     }
 
@@ -175,11 +225,22 @@ impl PdfView {
         Self::new(opened.0, sizes, outline, cx)
     }
 
+    /// Page `i`'s width and height in points as shown: swapped when turned on its side.
+    fn shown(&self, i: usize) -> [f32; 2] {
+        let [w, h] = self.sizes[i];
+        if self.turns % 2 == 1 {
+            [h, w]
+        } else {
+            [w, h]
+        }
+    }
+
     /// Pixels a point, for the zoom and the reader's size.
     fn scale(&self) -> f32 {
         let (w, h) = self.area.get();
-        let widest = self.sizes.iter().map(|s| s[0]).fold(1.0, f32::max);
-        let tallest = self.sizes.iter().map(|s| s[1]).fold(1.0, f32::max);
+        let shown: Vec<[f32; 2]> = (0..self.sizes.len()).map(|i| self.shown(i)).collect();
+        let widest = shown.iter().map(|s| s[0]).fold(1.0, f32::max);
+        let tallest = shown.iter().map(|s| s[1]).fold(1.0, f32::max);
         match self.zoom {
             Zoom::Width => ((w - 2.0 * GAP) / widest).max(0.05),
             Zoom::Page => ((w - 2.0 * GAP) / widest)
@@ -216,6 +277,51 @@ impl PdfView {
         cx.notify();
     }
 
+    /// Lets go of every page drawn, to be drawn again (turned, or night turned on or off), on
+    /// the page the reader was on.
+    fn redraw(&mut self) {
+        let top = self.list.logical_scroll_top();
+        self.redraws += 1;
+        self.pages.clear();
+        self.wanted.clear();
+        self.list.reset(self.sizes.len());
+        self.list.scroll_to(top);
+    }
+
+    fn turn(&mut self, by: u8, cx: &mut Context<Self>) {
+        self.turns = (self.turns + by) % 4;
+        self.redraw();
+        cx.notify();
+    }
+
+    fn flip_night(&mut self, cx: &mut Context<Self>) {
+        let mut p = crate::settings::prefs(cx);
+        p.pdf_night = !p.pdf_night;
+        cx.set_global(p);
+        cx.emit(PdfPrefs);
+        cx.notify();
+    }
+
+    /// The Info tab's rows, read when it's first shown.
+    fn want_info(&mut self, cx: &mut Context<Self>) {
+        if self.info.is_some() {
+            return;
+        }
+        self.info = Some(Err(String::new()));
+        let src = self.src.clone();
+        cx.spawn(async move |this, cx| {
+            let info = cx
+                .background_executor()
+                .spawn(async move { src.doc().map(|d| pdf::info(&d)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.info = Some(info);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Asks for page `i` drawn `w` pixels across, unless it is (or is being).
     fn want(&mut self, i: usize, w: u32, cx: &mut Context<Self>) {
         if let Some((have, _)) = self.pages.get(&i) {
@@ -238,17 +344,23 @@ impl PdfView {
                 continue;
             }
             let src = self.src.clone();
+            let (turns, night, redraws) = (self.turns, self.night, self.redraws);
             cx.spawn(async move |this, cx| {
                 let drawn = cx
                     .background_executor()
                     .spawn(async move {
                         let doc = src.doc()?;
                         let px = pdfium::render(&doc, i, w, None)?;
-                        to_image(&px)
+                        to_image(&px, turns, night)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     this.drawing.remove(&i);
+                    if this.redraws != redraws {
+                        // Drawn turned or coloured as it no longer is.
+                        this.draw_next(cx);
+                        return;
+                    }
                     match drawn {
                         Ok(img) => {
                             this.pages.insert(i, (w, img));
@@ -353,6 +465,7 @@ impl PdfView {
     /// A click on page `i` at (`fx`, `fy`), fractions of the page: a link there goes to its page,
     /// or opens its web or mail address.
     fn click_page(&mut self, i: usize, fx: f32, fy: f32, cx: &mut Context<Self>) {
+        let (fx, fy) = unturn_point(fx, fy, self.turns);
         let src = self.src.clone();
         cx.spawn(async move |this, cx| {
             let layer = cx
@@ -379,13 +492,25 @@ impl PdfView {
     }
 
     fn page(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let [pw, ph] = self.sizes[i];
+        let [pw, ph] = self.shown(i);
         let s = self.scale();
         let (w, h) = (pw * s, ph * s);
-        let device = (w * window.scale_factor()).round().max(16.0) as u32;
+        // Pixels across the unturned page.
+        let across = if self.turns % 2 == 1 { h } else { w };
+        let device = (across * window.scale_factor()).round().max(16.0) as u32;
         self.want(i, device, cx);
         self.want_marks(i, cx);
-        let marks: Vec<[f32; 4]> = self.marks.get(&i).cloned().unwrap_or_default();
+        let turns = self.turns;
+        let marks: Vec<[f32; 4]> = self
+            .marks
+            .get(&i)
+            .map(|m| m.iter().map(|b| turn_box(*b, turns)).collect())
+            .unwrap_or_default();
+        let paper = if self.night {
+            gpui::black()
+        } else {
+            gpui::white()
+        };
         let picture = self.pages.get(&i).map(|(_, img)| img.clone());
         div()
             .w_full()
@@ -398,7 +523,7 @@ impl PdfView {
                     .relative()
                     .w(px(w))
                     .h(px(h))
-                    .bg(gpui::white())
+                    .bg(paper)
                     .shadow_sm()
                     .when_some(picture, |d, p| {
                         d.child(img(p).absolute().size_full().object_fit(ObjectFit::Fill))
@@ -440,11 +565,95 @@ impl PdfView {
     }
 }
 
+impl PdfView {
+    /// The Info tab: what the PDF says about itself.
+    fn info_list(&self, t: crate::theme::Theme) -> gpui::AnyElement {
+        let note = |s: String| {
+            div()
+                .px_2()
+                .text_xs()
+                .text_color(t.subtle)
+                .child(s)
+                .into_any_element()
+        };
+        match &self.info {
+            None => note(String::new()),
+            Some(Err(e)) if e.is_empty() => note("Reading…".into()),
+            Some(Err(e)) => note(format!("Couldn't read its info: {e}")),
+            Some(Ok(i)) => {
+                let mut col = div().px_2().flex().flex_col().gap_1().text_xs();
+                for (k, v) in i.rows() {
+                    col = col.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_color(t.muted).child(k))
+                            .child(div().text_color(t.text).child(v)),
+                    );
+                }
+                if !i.attachments.is_empty() {
+                    col = col.child(div().pt_2().text_color(t.muted).child("Attached files"));
+                    for (name, size) in &i.attachments {
+                        col = col.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap_2()
+                                .child(div().flex_1().child(name.clone()))
+                                .child(
+                                    div()
+                                        .text_color(t.subtle)
+                                        .child(crate::folder::human_size(*size)),
+                                ),
+                        );
+                    }
+                }
+                col.into_any_element()
+            }
+        }
+    }
+}
+
 /// What `PdfView::open` gives, to make the view with on the UI thread.
 pub struct OpenedPdf(Source);
 
-/// PDFium's drawing (`pdfium::render`: width and height, then RGBA) as GPUI's picture, BGRA.
-fn to_image(px: &[u8]) -> Result<Arc<RenderImage>, String> {
+/// A box on an unturned page (left, top, width, height, as fractions of it) where it is on the
+/// page turned `turns` quarter turns to the right.
+pub(crate) fn turn_box([x, y, w, h]: [f32; 4], turns: u8) -> [f32; 4] {
+    match turns % 4 {
+        1 => [1.0 - y - h, x, h, w],
+        2 => [1.0 - x - w, 1.0 - y - h, w, h],
+        3 => [y, 1.0 - x - w, h, w],
+        _ => [x, y, w, h],
+    }
+}
+
+/// A point on the turned page (fractions of it) where it is on the unturned page.
+pub(crate) fn unturn_point(fx: f32, fy: f32, turns: u8) -> (f32, f32) {
+    match turns % 4 {
+        1 => (fy, 1.0 - fx),
+        2 => (1.0 - fx, 1.0 - fy),
+        3 => (1.0 - fy, fx),
+        _ => (fx, fy),
+    }
+}
+
+/// A pixel's colours turned round and its hue turned back, as the Tauri app's CSS
+/// `invert(1) hue-rotate(180deg)`: white paper goes black, and pictures keep their colours
+/// roughly.
+pub(crate) fn night_pixel([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let (r, g, b) = (255.0 - r as f32, 255.0 - g as f32, 255.0 - b as f32);
+    let c = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    [
+        c(-0.574 * r + 1.430 * g + 0.144 * b),
+        c(0.426 * r + 0.430 * g + 0.144 * b),
+        c(0.426 * r + 1.430 * g - 0.856 * b),
+    ]
+}
+
+/// PDFium's drawing (`pdfium::render`: width and height, then RGBA) as GPUI's picture, BGRA,
+/// turned `turns` quarter turns to the right, and in night's colours when `night`.
+fn to_image(px: &[u8], turns: u8, night: bool) -> Result<Arc<RenderImage>, String> {
     let n = |at: usize| {
         px.get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -453,17 +662,36 @@ fn to_image(px: &[u8]) -> Result<Arc<RenderImage>, String> {
     let (w, h) = (n(0), n(4));
     let mut rgba = px.get(8..).unwrap_or_default().to_vec();
     for p in rgba.as_chunks_mut::<4>().0 {
+        if night {
+            let [r, g, b] = night_pixel([p[0], p[1], p[2]]);
+            (p[0], p[1], p[2]) = (r, g, b);
+        }
         p.swap(0, 2);
     }
     let frame = image::RgbaImage::from_raw(w, h, rgba)
         .ok_or_else(|| "PDFium gave a page of the wrong size.".to_string())?;
+    let frame = match turns % 4 {
+        1 => image::imageops::rotate90(&frame),
+        2 => image::imageops::rotate180(&frame),
+        3 => image::imageops::rotate270(&frame),
+        _ => frame,
+    };
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
 }
+
+impl EventEmitter<PdfPrefs> for PdfView {}
 
 impl Render for PdfView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.sizes.len();
+        // Night turned on or off, here or in another PDF.
+        let night = crate::settings::prefs(cx).pdf_night;
+        if night != self.night {
+            self.night = night;
+            self.redraw();
+        }
+        let now = self.page_now().min(n);
         let area = self.area.clone();
         let bar = div()
             .flex()
@@ -478,25 +706,48 @@ impl Render for PdfView {
             .child(icon_button(
                 "pdf-outline",
                 Icon::Contents,
-                if self.outline.is_empty() {
-                    "This PDF has no contents"
-                } else {
-                    "Contents"
-                },
-                !self.outline.is_empty(),
+                "Contents and info",
+                true,
                 t,
                 cx.listener(|this, _, _, cx| {
                     this.outline_on = !this.outline_on;
+                    if this.outline_on && this.side == Side::Info {
+                        this.want_info(cx);
+                    }
                     cx.notify();
                 }),
             ))
+            .child(div().flex_1())
+            .child(div().w(px(48.)).child(self.page_field.clone()))
             .child(
                 div()
                     .text_xs()
                     .text_color(t.muted)
-                    .child(format!("{} / {n}", self.page_now().min(n))),
+                    .child(format!("{now} of {n}")),
             )
-            .child(div().flex_1())
+            .child(icon_button(
+                "pdf-prev",
+                Icon::Prev,
+                "Previous page",
+                now > 1,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let p = this.page_now();
+                    this.go_page(p.saturating_sub(1).max(1), cx)
+                }),
+            ))
+            .child(icon_button(
+                "pdf-next",
+                Icon::Next,
+                "Next page",
+                now < n,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let p = this.page_now();
+                    this.go_page(p + 1, cx)
+                }),
+            ))
+            .child(div().w(px(8.)))
             .child(icon_button(
                 "pdf-out",
                 Icon::ZoomOut,
@@ -544,6 +795,40 @@ impl Render for PdfView {
                 self.zoom != Zoom::Scale(ACTUAL),
                 t,
                 cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Scale(ACTUAL), cx)),
+            ))
+            .child(div().w(px(8.)))
+            .child(
+                div()
+                    .rounded_md()
+                    .when(night, |d| d.bg(t.selected))
+                    .child(icon_button(
+                        "pdf-night",
+                        Icon::Night,
+                        if night {
+                            "Night: light pages on dark (on)"
+                        } else {
+                            "Night: light pages on dark"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.flip_night(cx)),
+                    )),
+            )
+            .child(icon_button(
+                "pdf-turn-left",
+                Icon::TurnLeft,
+                "Turn left",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.turn(3, cx)),
+            ))
+            .child(icon_button(
+                "pdf-turn-right",
+                Icon::TurnRight,
+                "Turn right",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.turn(1, cx)),
             ));
         let find_bar = div()
             .flex()
@@ -606,6 +891,35 @@ impl Render for PdfView {
                 .size_full(),
             );
         let outline = self.outline_on.then(|| {
+            let tab =
+                |id: &'static str, label: &'static str, side: Side, cx: &mut Context<Self>| {
+                    let on = self.side == side;
+                    div()
+                        .id(id)
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .text_xs()
+                        .text_color(if on { t.text } else { t.muted })
+                        .when(on, |d| d.bg(t.selected))
+                        .hover(|s| s.bg(t.hover))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.side = side;
+                            if side == Side::Info {
+                                this.want_info(cx);
+                            }
+                            cx.notify();
+                        }))
+                };
+            let tabs = div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .px_1()
+                .pb_1()
+                .child(tab("pdf-tab-contents", "Contents", Side::Contents, cx))
+                .child(tab("pdf-tab-info", "Info", Side::Info, cx));
             let mut col = div()
                 .id("pdf-contents")
                 .w(px(200.))
@@ -614,7 +928,20 @@ impl Render for PdfView {
                 .overflow_y_scroll()
                 .border_r_1()
                 .border_color(t.line)
-                .py_1();
+                .py_1()
+                .child(tabs);
+            if self.side == Side::Info {
+                return col.child(self.info_list(t));
+            }
+            if self.outline.is_empty() {
+                col = col.child(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .child("This PDF has no contents."),
+                );
+            }
             for (k, h) in self.outline.iter().enumerate() {
                 let page = h.page;
                 col = col.child(
@@ -649,5 +976,33 @@ impl Render for PdfView {
                     .children(outline)
                     .child(pages),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes_and_clicks_turn_with_the_page() {
+        let b = [0.1, 0.2, 0.3, 0.4];
+        for t in 0..4u8 {
+            let [x, y, w, h] = turn_box(b, t);
+            // The box's middle, turned, comes back to the unturned middle.
+            let (mx, my) = unturn_point(x + w / 2.0, y + h / 2.0, t);
+            assert!(
+                (mx - 0.25).abs() < 1e-5 && (my - 0.4).abs() < 1e-5,
+                "turn {t}"
+            );
+        }
+        assert_eq!(turn_box(b, 1), [1.0 - 0.2 - 0.4, 0.1, 0.4, 0.3]);
+    }
+
+    #[test]
+    fn night_makes_paper_dark_and_keeps_hues() {
+        assert_eq!(night_pixel([255, 255, 255]), [0, 0, 0]);
+        assert_eq!(night_pixel([0, 0, 0]), [255, 255, 255]);
+        let [r, g, b] = night_pixel([200, 0, 0]);
+        assert!(r > g && r > b, "red stays reddish: {r} {g} {b}");
     }
 }

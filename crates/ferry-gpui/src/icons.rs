@@ -81,6 +81,9 @@ icons! {
     Columns => "columns", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/>"#;
     TurnLeft => "turn-left", r#"<path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2"/><path d="M4.5 2v3h3"/>"#;
     TurnRight => "turn-right", r#"<path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M11.5 2v3h-3"/>"#;
+    Night => "night", r#"<path d="M13.5 9.5A5.75 5.75 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z"/>"#;
+    Prev => "prev", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#;
+    Next => "next", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
     Check => "check", r#"<path d="M3 8.5 6.5 12 13 4.5"/>"#;
     Blank => "blank", "";
     List => "list", r#"<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>"#;
