@@ -132,7 +132,7 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Search and the palette**: case, whole word and regex in the filter; the
+- **Search and the palette**: the
   palette's `:` options and paging; saving results as `.efu`; Everything's
   Search all (`search.rs`, `palette.rs`).
 - **Settings**: the Sidebar, Connections, Video, Scripts and Databases tabs;

@@ -343,6 +343,9 @@ pub struct Pane {
     /// The filter box under the bar (⌘F): names with what's typed in them are shown.
     filter: Option<(Entity<TextField>, Subscription)>,
     filter_text: String,
+    /// The filter's Match case, whole word and regex, and what's wrong with its pattern.
+    filter_opts: ferry_core::find::FindOpts,
+    bad_filter: Option<String>,
     /// The filter's kind, size and time (indexes into ferry-core's `find::KINDS`, `SIZES` and
     /// `TIMES`).
     narrow: (usize, usize, usize),
@@ -472,6 +475,8 @@ impl Pane {
             all: vec![],
             filter: None,
             filter_text: String::new(),
+            filter_opts: Default::default(),
+            bad_filter: None,
             narrow: (0, 0, 0),
             found: None,
             searching: false,
@@ -1164,14 +1169,22 @@ pub fn folder_name(label: &str, path: &str) -> SharedString {
     }
 }
 
-/// The entries whose names have `text` in them (any case), or match it as a pattern with * and ?.
-fn filtered(all: &[Entry], text: &str) -> Vec<Entry> {
-    let text = text.trim();
-    if text.is_empty() {
-        return all.to_vec();
+/// The entries whose names the filter lets through (`ferry_core::find::NameFilter`: text in
+/// them, any case; a pattern with * and ?; or as the find options say). A pattern that doesn't
+/// work filters nothing out, and says why.
+fn filtered(
+    all: &[Entry],
+    text: &str,
+    o: ferry_core::find::FindOpts,
+) -> (Vec<Entry>, Option<String>) {
+    match ferry_core::find::NameFilter::new(text, o) {
+        Ok(ferry_core::find::NameFilter::All) => (all.to_vec(), None),
+        Ok(f) => (
+            all.iter().filter(|e| f.fits(&e.name)).cloned().collect(),
+            None,
+        ),
+        Err(e) => (all.to_vec(), Some(e)),
     }
-    let q = ferry_core::files::find::Query::text(text);
-    all.iter().filter(|e| q.fits(&e.name)).cloned().collect()
 }
 
 /// Where `dir` is under `top`, as a search result shows it: "photos/2024", or "." for `top` itself.

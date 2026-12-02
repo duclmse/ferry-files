@@ -212,6 +212,66 @@ fn expand(with: &str, group: Group) -> String {
     out
 }
 
+/// Which names a filter box lets through, as the Tauri app's pane filters them: text the name
+/// contains (any case unless Match case), a pattern for the whole name when it has * or ? (any
+/// run of characters, one), else what the find options say.
+pub enum NameFilter {
+    All,
+    Text(String),
+    Glob(Vec<char>, bool),
+    Match(Regex, bool),
+}
+
+impl NameFilter {
+    /// The filter for `q`; Err is what's wrong with a regular expression.
+    pub fn new(q: &str, o: FindOpts) -> Result<NameFilter, String> {
+        let q = q.trim();
+        Ok(if q.is_empty() {
+            NameFilter::All
+        } else if !o.regex && (q.contains('*') || q.contains('?')) {
+            let q = if o.case {
+                q.to_string()
+            } else {
+                q.to_lowercase()
+            };
+            NameFilter::Glob(q.chars().collect(), o.case)
+        } else if !o.regex && !o.case && !o.word {
+            NameFilter::Text(q.to_lowercase())
+        } else {
+            NameFilter::Match(compiled(q, o)?, o.word)
+        })
+    }
+
+    pub fn fits(&self, name: &str) -> bool {
+        match self {
+            NameFilter::All => true,
+            NameFilter::Text(q) => name.to_lowercase().contains(q.as_str()),
+            NameFilter::Glob(p, case) => {
+                let n: Vec<char> = if *case {
+                    name.chars().collect()
+                } else {
+                    name.to_lowercase().chars().collect()
+                };
+                crate::files::find::glob(p, &n)
+            }
+            NameFilter::Match(re, word) => {
+                let mut at = 0;
+                while at <= name.len() {
+                    let Some(m) = re.find_at(name, at) else {
+                        return false;
+                    };
+                    let (a, b) = (m.start(), m.end());
+                    if a != b && (!word || whole_word(name, a, b)) {
+                        return true;
+                    }
+                    at = a + name[a..].chars().next().map_or(1, char::len_utf8);
+                }
+                false
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +385,22 @@ mod tests {
         );
         // A regex's special characters are plain text when it's not a regex.
         assert_eq!(find("a.b axb", "a.b", PLAIN, 10).unwrap(), [(0, 3)]);
+    }
+
+    #[test]
+    fn names_are_filtered_as_the_options_say() {
+        let o = |case, word, regex| FindOpts { case, word, regex };
+        let fits =
+            |q: &str, opts: FindOpts, name: &str| NameFilter::new(q, opts).unwrap().fits(name);
+        assert!(fits("PHOTO", o(false, false, false), "my photo.jpg"));
+        assert!(!fits("PHOTO", o(true, false, false), "my photo.jpg"));
+        assert!(fits("*.JPG", o(false, false, false), "a.jpg"));
+        assert!(!fits("*.JPG", o(true, false, false), "a.jpg"));
+        assert!(fits("photo", o(false, true, false), "my photo.jpg"));
+        assert!(!fits("photo", o(false, true, false), "photos.jpg"));
+        assert!(fits(r"^\d+\.png$", o(false, false, true), "12.png"));
+        assert!(!fits(r"^\d+\.png$", o(false, false, true), "a12.png"));
+        assert!(NameFilter::new("(", o(false, false, true)).is_err());
+        assert!(fits("", o(true, true, true), "anything"));
     }
 }

@@ -27,6 +27,8 @@ pub enum Query {
     Has(String),
     /// A pattern with * and ?, lowercased.
     Glob(Vec<char>),
+    /// As a filter box with find options takes it (`crate::find::NameFilter`).
+    Filter(crate::find::NameFilter),
 }
 
 impl Query {
@@ -44,6 +46,7 @@ impl Query {
         match self {
             Query::Has(q) => name.to_lowercase().contains(q),
             Query::Glob(p) => glob(p, &name.to_lowercase().chars().collect::<Vec<_>>()),
+            Query::Filter(f) => f.fits(name),
         }
     }
 }

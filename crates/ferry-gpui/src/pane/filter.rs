@@ -36,7 +36,8 @@ impl Pane {
     /// What's shown again: the filter's matches, without the same items when only differences
     /// are wanted.
     pub(super) fn refilter(&mut self) {
-        let mut v = filtered(&self.all, &self.filter_text);
+        let (mut v, bad) = filtered(&self.all, &self.filter_text, self.filter_opts);
+        self.bad_filter = bad;
         if self.narrow != (0, 0, 0) && self.filter.is_some() {
             let now = chrono::Utc::now().timestamp();
             v.retain(|e| ferry_core::files::find::narrowed_to(e, self.narrow, now));
@@ -246,6 +247,7 @@ impl Pane {
     pub(super) fn close_filter(&mut self, cx: &mut Context<Self>) {
         self.filter = None;
         self.filter_text.clear();
+        self.bad_filter = None;
         self.found = None;
         self.refilter();
         self.selected.clear();
@@ -266,17 +268,27 @@ impl Pane {
         let asked = self.asked;
         cx.notify();
         let q = text.clone();
+        let o = self.filter_opts;
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    match dev.search(&dir, &q, false, false, false, SEARCH_MAX) {
+                    match dev.search(&dir, &q, o.regex, o.case, false, SEARCH_MAX) {
                         Some(r) => r.map_err(|e| e.to_string()),
                         None => {
+                            use ferry_core::files::find::Query;
+                            let query = if o == Default::default() {
+                                Query::text(&q)
+                            } else {
+                                Query::Filter(
+                                    ferry_core::find::NameFilter::new(&q, o)
+                                        .map_err(|e| format!("Not a pattern: {e}"))?,
+                                )
+                            };
                             let m = ferry_core::files::find::find_in(
                                 &dev,
                                 &dir,
-                                &ferry_core::files::find::Query::text(&q),
+                                &query,
                                 false,
                                 SEARCH_MAX,
                                 SEARCH_TIME,
@@ -306,6 +318,22 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// Turns a find option of the filter on or off: the folder is filtered (or searched) again.
+    fn flip_filter_opt(
+        &mut self,
+        flip: fn(&mut ferry_core::find::FindOpts),
+        cx: &mut Context<Self>,
+    ) {
+        flip(&mut self.filter_opts);
+        if self.found.is_some() && self.global.is_none() {
+            let q = self.filter_text.trim().to_string();
+            self.search(q, cx);
+        } else {
+            self.refilter();
+        }
+        cx.notify();
     }
 
     pub(super) fn filter_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -338,6 +366,50 @@ impl Pane {
                 .border_color(t.line)
                 .child(icon(Icon::Search, t.muted))
                 .child(div().flex_1().child(field.clone()))
+                .children(
+                    [
+                        (
+                            "filter-case",
+                            "Aa",
+                            "Match case",
+                            self.filter_opts.case,
+                            (|o| o.case = !o.case) as fn(&mut ferry_core::find::FindOpts),
+                        ),
+                        (
+                            "filter-word",
+                            "ab",
+                            "Match whole word",
+                            self.filter_opts.word,
+                            |o| o.word = !o.word,
+                        ),
+                        (
+                            "filter-regex",
+                            ".*",
+                            "Use regular expression",
+                            self.filter_opts.regex,
+                            |o| o.regex = !o.regex,
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(id, glyph, label, on, flip)| {
+                        crate::widgets::toggle_button(
+                            id,
+                            glyph,
+                            label,
+                            on,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.flip_filter_opt(flip, cx)),
+                        )
+                    }),
+                )
+                .when_some(self.bad_filter.clone(), |d, e| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.danger)
+                            .child(format!("Not a pattern: {e}")),
+                    )
+                })
                 .when_some(words, |d, w| {
                     d.child(div().text_xs().text_color(t.muted).child(w))
                 })
