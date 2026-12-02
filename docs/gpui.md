@@ -59,8 +59,8 @@ feature. The root `AGENTS.md` applies here too.
   with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
-  pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
-  beside the video; click the picture to play or pause, hold it (or → or L) to play at the
+  pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitles off and on, and
+  the subtitles button a menu of the files beside the video, two at once (the second at the top); click the picture to play or pause, hold it (or → or L) to play at the
   speed in Settings > Video, double-click its sides to go back or on; turn the video by
   quarters; it goes on from where a file was stopped, and plays in a window of its
   own), books (the
@@ -105,7 +105,7 @@ Where it differs from the Tauri app:
 
 - **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
   each chapter's headings, paragraphs and pictures (`books::blocks`), without
-  the book's styles, and editing is of
+  the book's styles (so does the EPUB preview), and editing is of
   the chapter's XHTML in the editor. The Tauri app's visual chapter view has no
   counterpart. The Contents tab acts on the row picked with the buttons above
   the list (move, a level in or out, take out, rename) instead of a menu.
@@ -137,10 +137,7 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: the EPUB preview's book styles (it shows chapters as text and
-  pictures); the player's second subtitles at once
-  (`video/subtitles.rs`: it shows one file at a time, in the first language
-  picked in Settings > Video that the video has).
+- **Preview**: subtitle files dropped on the player (`video.rs`, `take_drop`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it, and the reading view's own colours and scrolling on into the

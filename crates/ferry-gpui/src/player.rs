@@ -219,11 +219,14 @@ pub struct PlayerView {
     resumed: Option<f64>,
     /// When where it is was last noted.
     noted: Instant,
-    /// The subtitle files beside it (name, path), which is shown, and its cues.
+    /// The subtitle files beside it (name, path); those shown (`subs_on`) (up to `subs::SHOWN_MAX`, the
+    /// second at the top), with their cues once read; and those shown before C hid them.
     tracks: Vec<(String, String)>,
-    sub_on: Option<usize>,
-    cues: Vec<subs::Cue>,
+    subs_on: Vec<(usize, Vec<subs::Cue>)>,
+    last_shown: Vec<usize>,
     sub_error: Option<String>,
+    /// The subtitles menu, open where it was asked for.
+    subs_menu: Option<gpui::Point<Pixels>>,
     input: Option<String>,
     info: Option<Info>,
     error: Option<String>,
@@ -284,9 +287,8 @@ impl PlayerView {
                     .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| {
                     this.tracks = found;
-                    if let Some(i) = this.first_track(cx) {
-                        this.show_track(Some(i), cx);
-                    }
+                    let first = this.first_tracks(cx);
+                    this.set_shown(first, cx);
                 });
             })
             .detach();
@@ -344,9 +346,10 @@ impl PlayerView {
             resumed: None,
             noted: Instant::now(),
             tracks: vec![],
-            sub_on: None,
-            cues: vec![],
+            subs_on: vec![],
+            last_shown: vec![],
             sub_error: None,
+            subs_menu: None,
             name,
             input: None,
             info: None,
@@ -672,15 +675,21 @@ impl PlayerView {
         }
     }
 
-    /// Shows the subtitle file `i` of `tracks` (None: none), read in the background.
-    fn show_track(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
-        self.sub_on = i;
-        self.cues.clear();
-        self.sub_error = None;
-        cx.notify();
-        let Some((_, path)) = i.and_then(|i| self.tracks.get(i)).cloned() else {
+    /// Shows the subtitle file `i` of `tracks` too, read in the background; with as many shown
+    /// as there can be, in place of the first of them.
+    fn show_track(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.subs_on.iter().any(|(j, _)| *j == i) {
+            return;
+        }
+        let Some((_, path)) = self.tracks.get(i).cloned() else {
             return;
         };
+        if self.subs_on.len() >= subs::SHOWN_MAX {
+            self.subs_on.remove(0);
+        }
+        self.subs_on.push((i, vec![]));
+        self.sub_error = None;
+        cx.notify();
         let dev = self.media.dev.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
@@ -688,48 +697,127 @@ impl PlayerView {
                 .spawn(async move { subs::read(&dev, &path).map(|v| subs::cues(&v)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.sub_on == i {
-                    match read {
-                        Ok(c) => this.cues = c,
-                        Err(e) => {
-                            this.sub_error = Some(format!("Couldn't show the subtitles: {e}"))
-                        }
+                let Some(at) = this.subs_on.iter().position(|(j, _)| *j == i) else {
+                    return;
+                };
+                match read {
+                    Ok(c) => this.subs_on[at].1 = c,
+                    Err(e) => {
+                        this.subs_on.remove(at);
+                        this.sub_error = Some(format!("Couldn't show the subtitles: {e}"));
                     }
-                    cx.notify();
                 }
+                cx.notify();
             });
         })
         .detach();
     }
 
-    /// C: the subtitles off, or back on (`first_track`).
+    fn hide_track(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.subs_on.retain(|(j, _)| *j != i);
+        cx.notify();
+    }
+
+    /// Shows the subtitle files `on` in place of those shown.
+    fn set_shown(&mut self, on: Vec<usize>, cx: &mut Context<Self>) {
+        self.subs_on.clear();
+        self.sub_error = None;
+        for i in on {
+            self.show_track(i, cx);
+        }
+        cx.notify();
+    }
+
+    /// C: the subtitles off, or back on (those shown last, else `first_tracks`).
     fn toggle_subs(&mut self, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
             return;
         }
-        let next = match self.sub_on {
-            Some(_) => None,
-            None => self.first_track(cx),
+        if !self.subs_on.is_empty() {
+            self.last_shown = self.subs_on.iter().map(|(i, _)| *i).collect();
+            self.set_shown(vec![], cx);
+            return;
+        }
+        let n = self.tracks.len();
+        let last: Vec<usize> = self.last_shown.iter().copied().filter(|i| *i < n).collect();
+        let on = if last.is_empty() {
+            self.first_tracks(cx)
+        } else {
+            last
         };
-        self.show_track(next, cx);
+        self.set_shown(on, cx);
     }
 
-    /// The subtitle file shown first: one in the first of the languages in Settings > Video
-    /// that has one, else the first file.
-    fn first_track(&self, cx: &App) -> Option<usize> {
+    /// The subtitle files shown first: one in each of the languages in Settings > Video, in
+    /// that order; none of them there, the first file.
+    fn first_tracks(&self, cx: &App) -> Vec<usize> {
         let names: Vec<String> = self.tracks.iter().map(|(n, _)| n.clone()).collect();
         let langs = subs::pref_langs(&crate::settings::prefs(cx).sub_langs);
-        subs::default_shown(&names, &langs).first().copied()
+        subs::default_shown(&names, &langs)
     }
 
-    /// The subtitles button: the next file, then none.
-    fn next_track(&mut self, cx: &mut Context<Self>) {
-        let next = match self.sub_on {
-            None => Some(0),
-            Some(i) if i + 1 < self.tracks.len() => Some(i + 1),
-            Some(_) => None,
-        };
-        self.show_track(next, cx);
+    /// The subtitles menu: Off, then each file, ticked when shown; drawn over what's drawn
+    /// with a lower `priority`.
+    fn subs_menu_view(&self, priority: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.subs_menu?;
+        let t = theme(cx);
+        let shown: Vec<usize> = self.subs_on.iter().map(|(i, _)| *i).collect();
+        let mut m = crate::widgets::menu_box(t).child(crate::widgets::menu_item(
+            "subs-off",
+            if shown.is_empty() {
+                Icon::Check
+            } else {
+                Icon::Blank
+            },
+            "Off",
+            "",
+            true,
+            t,
+            cx.listener(|this, _, _, cx| {
+                this.subs_menu = None;
+                this.set_shown(vec![], cx)
+            }),
+        ));
+        for (i, (name, _)) in self.tracks.iter().enumerate() {
+            let on = shown.contains(&i);
+            m = m.child(crate::widgets::menu_item(
+                ("subs-track", i),
+                if on { Icon::Check } else { Icon::Blank },
+                name.clone(),
+                if shown.get(1) == Some(&i) { "top" } else { "" },
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    if on {
+                        this.hide_track(i, cx)
+                    } else {
+                        this.show_track(i, cx)
+                    }
+                }),
+            ));
+        }
+        let m = m.child(crate::widgets::separator(t)).child(
+            div()
+                .px_2()
+                .py_1()
+                .max_w(px(260.))
+                .text_xs()
+                .text_color(t.muted)
+                .child("Up to two at once: the second shows at the top."),
+        );
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("subs-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.subs_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(priority),
+        )
     }
 
     fn set_full(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -980,11 +1068,15 @@ impl Render for PlayerView {
             self.full_os = false;
             self.full = false;
         }
-        let words = if self.sub_on.is_some() {
-            subs::at(&self.cues, self.at())
-        } else {
-            String::new()
-        };
+        let words = self
+            .subs_on
+            .first()
+            .map_or(String::new(), |(_, c)| subs::at(c, self.at()));
+        let top_words = self
+            .subs_on
+            .get(1)
+            .map_or(String::new(), |(_, c)| subs::at(c, self.at()));
+        let sub_size = px(if self.full { 28. } else { 18. });
         let playing = self.since.is_some();
         let (at, dur) = (self.at().min(self.duration()), self.duration());
         let frac = if dur > 0.0 { (at / dur) as f32 } else { 0.0 };
@@ -1180,9 +1272,32 @@ impl Render for PlayerView {
                                             .rounded_md()
                                             .bg(gpui::rgba(0x000000b0))
                                             .text_color(gpui::white())
-                                            .text_size(px(if self.full { 28. } else { 18. }))
+                                            .text_size(sub_size)
                                             .text_center()
                                             .child(words),
+                                    ),
+                            )
+                        })
+                        .when(!top_words.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(24.))
+                                    .left_0()
+                                    .right_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .max_w(gpui::relative(0.9))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(gpui::rgba(0x000000b0))
+                                            .text_color(gpui::white())
+                                            .text_size(sub_size)
+                                            .text_center()
+                                            .child(top_words),
                                     ),
                             )
                         })
@@ -1281,21 +1396,23 @@ impl Render for PlayerView {
                             }),
                         ))
                         .when(!self.tracks.is_empty(), |d| {
-                            let label = match self.sub_on.and_then(|i| self.tracks.get(i)) {
-                                Some((n, _)) => format!("Subtitles: {n} (C). Click for the next."),
-                                None => "Subtitles: off (C). Click to show them.".to_string(),
-                            };
                             d.child(
                                 div()
                                     .rounded_md()
-                                    .when(self.sub_on.is_some(), |d| d.bg(t.selected))
+                                    .when(!self.subs_on.is_empty(), |d| d.bg(t.selected))
                                     .child(icon_button(
                                         "player-subs",
                                         Icon::Subtitles,
-                                        label,
+                                        "Subtitles (C)",
                                         true,
                                         t,
-                                        cx.listener(|this, _, _, cx| this.next_track(cx)),
+                                        cx.listener(|this, _, window, cx| {
+                                            this.subs_menu = match this.subs_menu {
+                                                Some(_) => None,
+                                                None => Some(window.mouse_position()),
+                                            };
+                                            cx.notify();
+                                        }),
                                     )),
                             )
                         })
@@ -1333,6 +1450,8 @@ impl Render for PlayerView {
                             }),
                         )),
                 );
+        // Over the full-screen picture too.
+        let menu = self.subs_menu_view(3, cx);
         if self.full {
             div()
                 .size_full()
@@ -1349,9 +1468,10 @@ impl Render for PlayerView {
                     )
                     .with_priority(2),
                 )
+                .children(menu)
                 .into_any_element()
         } else {
-            body.into_any_element()
+            body.children(menu).into_any_element()
         }
     }
 }
