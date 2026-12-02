@@ -3,9 +3,8 @@
 //! many pixels across as it takes on the screen when it comes into view; zoom (as wide as the
 //! preview, a whole page, actual size, in and out); the outline; finding text, with the matches
 //! marked on the pages; links, to their page or (web and mail addresses only) the browser; going
-//! to a page; turning the pages; night (light pages on dark, for every PDF); and the Info tab.
-//!
-//! Selecting a page's text isn't here yet.
+//! to a page; turning the pages; night (light pages on dark, for every PDF); the Info tab; and
+//! selecting the pages' text with the pointer, to copy (⌘C).
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
@@ -14,7 +13,23 @@ use crate::widgets::{icon, icon_button};
 use ferry_core::books::epub::Query;
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
-use gpui::EventEmitter;
+use gpui::{actions, EventEmitter, FocusHandle, KeyBinding, MouseButton, Point};
+
+actions!(pdf, [CopyText]);
+
+const CONTEXT: &str = "PdfView";
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([KeyBinding::new("secondary-c", CopyText, Some(CONTEXT))]);
+}
+
+/// A place on a page: the page (from 0) and where on it, as fractions of the unturned page.
+#[derive(Clone, Copy, PartialEq)]
+struct Spot {
+    page: usize,
+    x: f32,
+    y: f32,
+}
 use gpui::{
     canvas, div, img, list, prelude::*, px, Bounds, Context, Entity, ListAlignment, ListOffset,
     ListState, ObjectFit, Pixels, RenderImage, Subscription, Window,
@@ -77,6 +92,14 @@ pub struct PdfView {
     page_field: Entity<TextField>,
     side: Side,
     info: Option<Result<pdf::Info, String>>,
+    /// The text selected: from where the pointer went down to where it is or went up.
+    sel: Option<(Spot, Spot)>,
+    dragging: bool,
+    /// The pages' text, read for selecting.
+    texts: HashMap<usize, Arc<pdfium::PageText>>,
+    reading: HashSet<usize>,
+    /// The keys (⌘C), once a page is clicked.
+    focus: FocusHandle,
     /// Each page's width and height in points.
     sizes: Vec<[f32; 2]>,
     zoom: Zoom,
@@ -167,6 +190,11 @@ impl PdfView {
             page_field,
             side: Side::Contents,
             info: None,
+            sel: None,
+            dragging: false,
+            texts: HashMap::new(),
+            reading: HashSet::new(),
+            focus: cx.focus_handle(),
             sizes,
             zoom: Zoom::Width,
             list: ListState::new(n, ListAlignment::Top, px(600.)),
@@ -300,6 +328,109 @@ impl PdfView {
         cx.set_global(p);
         cx.emit(PdfPrefs);
         cx.notify();
+    }
+
+    /// Reads page `i`'s text in the background, for selecting, unless it's here or being read.
+    fn want_text(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.texts.contains_key(&i) || !self.reading.insert(i) {
+            return;
+        }
+        let src = self.src.clone();
+        cx.spawn(async move |this, cx| {
+            let text = cx
+                .background_executor()
+                .spawn(async move { src.doc().and_then(|d| pdfium::text_of(&d, i)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading.remove(&i);
+                // A page without text selects nothing.
+                let text = text.unwrap_or_else(|_| pdfium::PageText::default());
+                this.texts.insert(i, Arc::new(text));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The spot under `at` on the screen: on the page there, or the page nearest above or
+    /// below, as fractions of the unturned page.
+    fn spot_at(&self, at: Point<Pixels>) -> Option<Spot> {
+        let bounds = self.page_bounds.borrow();
+        let (&page, b) = bounds.iter().min_by(|(_, a), (_, b)| {
+            let away = |b: &Bounds<Pixels>| -> f32 {
+                let (top, bottom): (f32, f32) = (b.top().into(), b.bottom().into());
+                let y: f32 = at.y.into();
+                (top - y).max(y - bottom).max(0.0)
+            };
+            away(a).total_cmp(&away(b))
+        })?;
+        let fx = ((at.x - b.origin.x) / b.size.width).clamp(0.0, 1.0);
+        let fy = ((at.y - b.origin.y) / b.size.height).clamp(0.0, 1.0);
+        let (x, y) = unturn_point(fx, fy, self.turns);
+        Some(Spot { page, x, y })
+    }
+
+    /// The selection as (page, byte offset in its text) from and to, in reading order; None
+    /// while a page at either end has no text read yet.
+    fn sel_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (a, b) = self.sel?;
+        let off = |s: Spot| self.texts.get(&s.page).map(|t| (s.page, t.at(s.x, s.y)));
+        let (a, b) = (off(a)?, off(b)?);
+        Some(if a <= b { (a, b) } else { (b, a) })
+    }
+
+    /// The part of page `i`'s text selected, as byte offsets.
+    fn sel_on(&self, i: usize) -> Option<(usize, usize)> {
+        let ((p0, o0), (p1, o1)) = self.sel_range()?;
+        if i < p0 || i > p1 {
+            return None;
+        }
+        let len = self.texts.get(&i)?.text.len();
+        let s = if i == p0 { o0 } else { 0 };
+        let e = if i == p1 { o1 } else { len };
+        (s < e).then_some((s, e))
+    }
+
+    /// Copies the text selected, reading the pages between its ends first if need be.
+    fn copy_text(&mut self, _: &CopyText, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(((p0, o0), (p1, o1))) = self.sel_range() else {
+            return;
+        };
+        let have: HashMap<usize, Arc<pdfium::PageText>> = (p0..=p1)
+            .filter_map(|i| self.texts.get(&i).map(|t| (i, t.clone())))
+            .collect();
+        let src = self.src.clone();
+        cx.spawn(async move |_, cx| {
+            let text = cx
+                .background_executor()
+                .spawn(async move {
+                    let doc = src.doc().ok();
+                    let mut out = String::new();
+                    for i in p0..=p1 {
+                        let read;
+                        let t = match have.get(&i) {
+                            Some(t) => t.as_ref(),
+                            None => {
+                                read = doc
+                                    .as_ref()
+                                    .and_then(|d| pdfium::text_of(d, i).ok())
+                                    .unwrap_or_default();
+                                &read
+                            }
+                        };
+                        let s = if i == p0 { o0 } else { 0 }.min(t.text.len());
+                        let e = if i == p1 { o1 } else { t.text.len() }.min(t.text.len());
+                        if i > p0 {
+                            out.push('\n');
+                        }
+                        out.push_str(t.text.get(s..e).unwrap_or_default());
+                    }
+                    out.replace("\r\n", "\n")
+                })
+                .await;
+            let _ = cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)));
+        })
+        .detach();
     }
 
     /// The Info tab's rows, read when it's first shown.
@@ -506,6 +637,14 @@ impl PdfView {
             .get(&i)
             .map(|m| m.iter().map(|b| turn_box(*b, turns)).collect())
             .unwrap_or_default();
+        let chosen: Vec<[f32; 4]> = match (self.sel_on(i), self.texts.get(&i)) {
+            (Some(r), Some(t)) => t.boxes(r).into_iter().map(|b| turn_box(b, turns)).collect(),
+            _ => vec![],
+        };
+        let chosen_bg = gpui::Rgba {
+            a: 0.35,
+            ..theme(cx).accent
+        };
         let paper = if self.night {
             gpui::black()
         } else {
@@ -537,6 +676,15 @@ impl PdfView {
                             .h(px(mh * h))
                             .bg(gpui::rgba(0xffd40066))
                     }))
+                    .children(chosen.into_iter().map(|[x, y, mw, mh]| {
+                        div()
+                            .absolute()
+                            .left(px(x * w))
+                            .top(px(y * h))
+                            .w(px(mw * w))
+                            .h(px(mh * h))
+                            .bg(chosen_bg)
+                    }))
                     .child({
                         // Where the page is on the screen, for where a click on it is.
                         let bounds = self.page_bounds.clone();
@@ -549,7 +697,22 @@ impl PdfView {
                         .absolute()
                         .size_full()
                     })
+                    .cursor_text()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.focus);
+                            this.want_text(i, cx);
+                            this.dragging = true;
+                            this.sel = this.spot_at(ev.position).map(|s| (s, s));
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        // A drag selects; only a click follows a link.
+                        if this.sel_range().is_some_and(|(a, b)| a != b) {
+                            return;
+                        }
                         if let gpui::ClickEvent::Mouse(m) = ev {
                             let at = m.up.position;
                             let b = this.page_bounds.borrow().get(&i).copied();
@@ -692,6 +855,9 @@ impl Render for PdfView {
             self.redraw();
         }
         let now = self.page_now().min(n);
+        // Where the pages are is found again as they're drawn.
+        self.page_bounds.borrow_mut().clear();
+        let selected = self.sel_range().is_some_and(|(a, b)| a != b);
         let area = self.area.clone();
         let bar = div()
             .flex()
@@ -718,6 +884,16 @@ impl Render for PdfView {
                 }),
             ))
             .child(div().flex_1())
+            .when(selected, |d| {
+                d.child(icon_button(
+                    "pdf-copy",
+                    Icon::Copy,
+                    "Copy the text selected (⌘C)",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.copy_text(&CopyText, window, cx)),
+                ))
+            })
             .child(div().w(px(48.)).child(self.page_field.clone()))
             .child(
                 div()
@@ -868,6 +1044,24 @@ impl Render for PdfView {
             .min_h_0()
             .relative()
             .bg(t.side)
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                if !this.dragging {
+                    return;
+                }
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    this.dragging = false;
+                    return;
+                }
+                if let (Some(to), Some((from, _))) = (this.spot_at(ev.position), this.sel) {
+                    this.want_text(to.page, cx);
+                    this.sel = Some((from, to));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging = false),
+            )
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -962,6 +1156,9 @@ impl Render for PdfView {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::copy_text))
             .child(bar)
             .child(find_bar)
             .when_some(self.error.clone(), |d, e| {

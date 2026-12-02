@@ -245,6 +245,7 @@ pub fn bind_all(changed: &BTreeMap<String, String>, cx: &mut App) {
     crate::app::bind_keys(cx);
     crate::text_field::bind_keys(cx);
     crate::editor::bind_keys(cx);
+    crate::pdf::bind_keys(cx);
     crate::terminal::bind_keys(cx);
     crate::player::bind_keys(cx);
     let mut extra = vec![];

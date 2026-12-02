@@ -210,6 +210,7 @@ pub fn render(
 /// fractions of the page shown: (left, top, width, height). Characters PDFium adds itself
 /// (spaces and line ends, "\r\n", between runs of text) have no box; a space in a search matches
 /// any run of white space, so a phrase across a line end is still found.
+#[derive(Default)]
 pub struct PageText {
     pub text: String,
     boxes: Vec<(usize, Option<[f32; 4]>)>,
@@ -346,6 +347,29 @@ impl PageText {
         out
     }
 
+    /// Where in `text` (a byte offset) a selection reaching the point (`x`, `y`, fractions of
+    /// the page) ends: before the letter there, or after it when the point is on its right half.
+    /// Off the text, the letter nearest it, by the line first.
+    pub fn at(&self, x: f32, y: f32) -> usize {
+        let away = |lo: f32, len: f32, v: f32| (lo - v).max(v - lo - len).max(0.0);
+        let mut best: Option<(f32, usize, [f32; 4])> = None;
+        for (k, &(_, b)) in self.boxes.iter().enumerate() {
+            let Some(b) = b else { continue };
+            let score = away(b[1], b[3], y) * 1000.0 + away(b[0], b[2], x);
+            if best.is_none_or(|(s, ..)| score < s) {
+                best = Some((score, k, b));
+            }
+        }
+        let Some((_, k, b)) = best else {
+            return 0;
+        };
+        if x < b[0] + b[2] / 2.0 {
+            self.boxes[k].0
+        } else {
+            self.boxes.get(k + 1).map_or(self.text.len(), |n| n.0)
+        }
+    }
+
     /// The text in runs along its lines. A run ends at a line end, or where the next letter
     /// isn't just after it on the same line (another column, or text drawn out of order).
     pub fn runs(&self) -> Vec<Run> {
@@ -433,4 +457,31 @@ pub fn layer_of(doc: &PdfDocument, n: usize) -> Result<Layer, String> {
 /// The text of page `n` (from 0).
 pub fn text_of(doc: &PdfDocument, n: usize) -> Result<PageText, String> {
     page_text(&page(doc, n)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PageText;
+
+    #[test]
+    fn a_point_is_before_or_after_the_letter_under_it() {
+        // "ab" on one line, "c" on the next.
+        let t = PageText {
+            text: "ab\nc".into(),
+            boxes: vec![
+                (0, Some([0.1, 0.1, 0.1, 0.05])),
+                (1, Some([0.2, 0.1, 0.1, 0.05])),
+                (2, None),
+                (3, Some([0.1, 0.2, 0.1, 0.05])),
+            ],
+        };
+        assert_eq!(t.at(0.11, 0.12), 0);
+        assert_eq!(t.at(0.19, 0.12), 1);
+        assert_eq!(t.at(0.29, 0.12), 2);
+        // Right of the line's end: after its last letter.
+        assert_eq!(t.at(0.9, 0.12), 2);
+        assert_eq!(t.at(0.19, 0.22), 4);
+        // Below everything: the last line.
+        assert_eq!(t.at(0.0, 0.9), 3);
+    }
 }
