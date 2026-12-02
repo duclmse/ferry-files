@@ -137,7 +137,7 @@ Where it differs from the Tauri app:
 In about the order they matter, with where the Tauri app has them:
 
 - **Preview**: the EPUB preview's book styles and pictures (it shows chapters
-  as text), and ⌘F to open its Find; the player's second subtitles at once
+  as text); the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI

@@ -18,6 +18,14 @@ use gpui::{
 use std::sync::Arc;
 use std::time::Duration;
 
+gpui::actions!(epub_peek, [Find]);
+
+const CONTEXT: &str = "EpubPeek";
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([gpui::KeyBinding::new("secondary-f", Find, Some(CONTEXT))]);
+}
+
 /// The text size, in percent of 15 px, and its bounds.
 const ZOOMS: (u32, u32) = (60, 250);
 
@@ -50,6 +58,8 @@ pub struct EpubPeek {
     hit: Option<(String, usize)>,
     /// Scroll to the picked match once its chapter has been read.
     to_hit: bool,
+    /// ⌘F, while the book has the focus (it takes it when clicked).
+    focus: gpui::FocusHandle,
     _sub: Subscription,
 }
 
@@ -155,6 +165,7 @@ impl EpubPeek {
             asked_find: 0,
             hit: None,
             to_hit: false,
+            focus: cx.focus_handle(),
             _sub: sub,
         }
     }
@@ -685,14 +696,35 @@ impl Render for EpubPeek {
             }
         };
         let find = self.finding.then(|| self.find_panel(t, cx));
-        div().flex_1().min_h_0().flex().flex_col().child(bar).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_row()
-                .children(find)
-                .child(div().flex_1().min_w_0().flex().flex_col().child(body)),
-        )
+        div()
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .children(find)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            // The page takes the focus, for ⌘F; the Find box keeps its own.
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, window, _| window.focus(&this.focus)),
+                            )
+                            .child(body),
+                    ),
+            )
     }
 }
