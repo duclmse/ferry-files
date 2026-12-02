@@ -297,6 +297,8 @@ pub struct Pane {
     typing: Option<(Entity<TextField>, Subscription)>,
     /// A text file being edited, shown in place of the files.
     editor: Option<(Entity<Editor>, Subscription)>,
+    /// A book open to read or edit, shown in place of the files.
+    book: Option<(Entity<crate::books::BookView>, Subscription)>,
     /// A video or sound file playing, shown in place of the files.
     player: Option<(Entity<crate::player::PlayerView>, Subscription)>,
     /// The terminal under the files, and the device it runs on; kept running while hidden.
@@ -369,6 +371,7 @@ impl Pane {
             term: None,
             term_on: false,
             player: None,
+            book: None,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
@@ -612,6 +615,10 @@ impl Pane {
         }
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
             self.open_editor(e.path, cx);
+            return;
+        }
+        if e.name.to_lowercase().ends_with(".epub") {
+            self.open_book(e.path, cx);
             return;
         }
         if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_some() {
@@ -1089,6 +1096,22 @@ impl Pane {
             to_dir: self.path.clone(),
             moving: false,
         });
+    }
+
+    /// Opens the book at `path` (on this pane's device) to read or edit, in place of the files.
+    pub fn open_book(&mut self, path: String, cx: &mut Context<Self>) {
+        let (dev, key) = (self.dev.clone(), self.cache_key());
+        let v = cx.new(|cx| crate::books::BookView::new(dev, key, path, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::books::BookEvent, cx| match ev {
+            crate::books::BookEvent::Close => {
+                this.book = None;
+                this.focus_next = true;
+                cx.notify();
+            }
+            crate::books::BookEvent::Saved => this.load(cx),
+        });
+        self.book = Some((v, sub));
+        cx.notify();
     }
 
     /// Whether hidden files are shown.
@@ -2787,6 +2810,15 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-library",
+                    Icon::FileText,
+                    "Books here (library)…",
+                    "",
+                    true,
+                    Box::new(crate::app::OpenLibrary),
+                    cx,
+                ))
+                .child(item(
                     "m-script",
                     Icon::FileText,
                     "Run script…",
@@ -2857,8 +2889,12 @@ impl Render for Pane {
                 None => window.focus(&self.focus),
             }
         }
-        if let Some((pl, _)) = &self.player {
-            let pl = pl.clone();
+        let shown: Option<gpui::AnyView> = self
+            .book
+            .as_ref()
+            .map(|b| b.0.clone().into())
+            .or_else(|| self.player.as_ref().map(|p| p.0.clone().into()));
+        if let Some(pl) = shown {
             return div()
                 .track_focus(&self.focus)
                 .size_full()

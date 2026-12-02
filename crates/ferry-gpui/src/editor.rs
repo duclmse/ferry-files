@@ -157,6 +157,9 @@ pub struct Editor {
     saving: bool,
     /// Asked to close with changes not saved: closing again leaves them.
     leaving: bool,
+    /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
+    /// the book is saved.
+    save_to: Option<Box<dyn Fn(&str) -> Result<(), String>>>,
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -279,6 +282,7 @@ impl Editor {
             note: None,
             saving: false,
             leaving: false,
+            save_to: None,
         };
         this.recolour(cx);
         this
@@ -286,6 +290,11 @@ impl Editor {
 
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus);
+    }
+
+    /// Save gives the text to `f` instead of writing the file.
+    pub fn save_to(&mut self, f: impl Fn(&str) -> Result<(), String> + 'static) {
+        self.save_to = Some(Box::new(f));
     }
 
     fn text(&self) -> String {
@@ -700,6 +709,19 @@ impl Editor {
     /// device since it was opened (or saved), and backs up what it replaces.
     fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
+            return;
+        }
+        if let Some(f) = &self.save_to {
+            match f(&self.text()) {
+                Ok(()) => {
+                    self.dirty = false;
+                    self.note =
+                        Some(("Kept in the book. Save the book to write it.".into(), false));
+                    cx.emit(EditorEvent::Saved);
+                }
+                Err(e) => self.note = Some((e, true)),
+            }
+            cx.notify();
             return;
         }
         self.saving = true;

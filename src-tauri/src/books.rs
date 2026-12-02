@@ -4,4 +4,4 @@
 pub use ferry_core::books::*;
 
 pub(crate) mod editor;
-pub(crate) mod library;
+pub mod library;

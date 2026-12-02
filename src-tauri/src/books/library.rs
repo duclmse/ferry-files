@@ -1,9 +1,10 @@
-//! Books, many at a time: info for the library, checks, info changes and shrinking.
-//! The work on each book is in batch.rs; these read and write it through the device.
+//! Books, many at a time: the commands for the library, checks, info changes and shrinking. The
+//! work is ferry-core's (`books::library`).
 
 use super::{batch, epub};
-use crate::files::{find_in, Matches, Query};
 use crate::*;
+use ferry_core::books::library as lib;
+use ferry_core::files::find::Matches;
 
 /// Every EPUB under `dir`, nearest first.
 #[tauri::command(rename_all = "snake_case")]
@@ -14,20 +15,7 @@ pub(crate) async fn library(
     hidden: bool,
 ) -> Result<Matches, String> {
     let dev = state.source(Some(&src))?;
-    blocking(move || {
-        let mut m = find_in(
-            &dev,
-            &dir,
-            &Query::text(".epub"),
-            hidden,
-            5000,
-            std::time::Duration::from_secs(90),
-        );
-        m.entries
-            .retain(|e| !e.dir && e.name.to_lowercase().ends_with(".epub"));
-        Ok(m)
-    })
-    .await
+    blocking(move || Ok(lib::library(&dev, &dir, hidden))).await
 }
 
 /// A book's title, authors and so on, for the library. Remembered on the Mac until the file changes.
@@ -43,15 +31,7 @@ pub(crate) async fn book_info(
         return Ok(i);
     }
     let dev = state.source(Some(&src))?;
-    blocking(move || {
-        let info = match dev.read(&path) {
-            Ok((data, _)) => batch::info(&data, &path),
-            Err(e) => return Err(msg(e)),
-        };
-        batch::remember(&src, &path, size, mtime, &info);
-        Ok(info)
-    })
-    .await
+    blocking(move || lib::info(&src, &dev, &path, size, mtime)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -61,11 +41,7 @@ pub(crate) async fn book_check(
     path: String,
 ) -> Result<Vec<epub::Issue>, String> {
     let dev = state.source(Some(&src))?;
-    blocking(move || {
-        let (data, _) = dev.read(&path).map_err(msg)?;
-        Ok(batch::check(&data, &path))
-    })
-    .await
+    blocking(move || lib::check(&dev, &path)).await
 }
 
 #[derive(Serialize)]
@@ -84,18 +60,8 @@ pub(crate) async fn book_change(
 ) -> Result<Changed, String> {
     let dev = state.source(Some(&src))?;
     blocking(move || {
-        let (data, version) = dev.read(&path).map_err(msg)?;
-        let Some(new) = batch::change(&data, &path, &change)? else {
-            return Ok(Changed {
-                changed: false,
-                backup: false,
-            });
-        };
-        let r = dev.write(&path, &new, Some(&version), false).map_err(msg)?;
-        Ok(Changed {
-            changed: true,
-            backup: r.backup.is_some(),
-        })
+        let (changed, backup) = lib::change(&dev, &path, &change)?;
+        Ok(Changed { changed, backup })
     })
     .await
 }
@@ -119,27 +85,8 @@ pub(crate) async fn book_shrink(
 ) -> Result<ShrinkResult, String> {
     let dev = state.source(Some(&src))?;
     blocking(move || {
-        let (data, _) = dev.read(&path).map_err(msg)?;
-        let (bytes, shrunk) =
-            batch::shrink(&data, &path, max_side.max(200), quality.clamp(30, 95))?;
-        if shrunk.after >= shrunk.before {
-            return Ok(ShrinkResult { shrunk, path: None });
-        }
-        let to = device::join(
-            &device::dirname(&path),
-            &batch::smaller_name(device::basename(&path)),
-        );
-        dev.write(&to, &bytes, None, true).map_err(|e| match e {
-            DevError::Conflict(_) => format!(
-                "{} is already there. Delete or rename it first.",
-                device::basename(&to)
-            ),
-            e => e.to_string(),
-        })?;
-        Ok(ShrinkResult {
-            shrunk,
-            path: Some(to),
-        })
+        let (shrunk, path) = lib::shrink(&dev, &path, max_side, quality)?;
+        Ok(ShrinkResult { shrunk, path })
     })
     .await
 }

@@ -61,7 +61,8 @@ actions!(
         OpenHistory,
         OpenWifi,
         LookAgain,
-        SaveWorkspace
+        SaveWorkspace,
+        OpenLibrary
     ]
 );
 
@@ -1358,6 +1359,45 @@ impl Ferry {
                 cx.notify();
             }
         });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// The Library: the books under the active pane's folder.
+    fn open_library(&mut self, cx: &mut Context<Self>) {
+        let act = self.active_pane();
+        let (src, dir, hidden) = {
+            let p = act.read(cx);
+            (p.src.clone(), p.path.clone(), p.hidden())
+        };
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                act.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let s2 = src.clone();
+        let v = cx.new(|cx| crate::books::LibraryView::new(src, dev, dir, hidden, cx));
+        let sub = cx.subscribe(
+            &v,
+            move |this, _, ev: &crate::books::LibraryEvent, cx| match ev {
+                crate::books::LibraryEvent::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                crate::books::LibraryEvent::Open(e) => {
+                    this.panel = None;
+                    let pane = this.active_pane();
+                    let (src, path) = (s2.clone(), e.path.clone());
+                    pane.update(cx, |p, cx| {
+                        p.go(&src, ferry_core::device::dirname(&path), cx);
+                        p.open_book(path, cx);
+                    });
+                    cx.notify();
+                }
+                crate::books::LibraryEvent::Changed(dir) => this.reload(&s2, dir, cx),
+            },
+        );
         self.show_panel(v.into(), sub, cx);
     }
 
@@ -3323,6 +3363,7 @@ impl Render for Ferry {
             }))
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
+            .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
             }))

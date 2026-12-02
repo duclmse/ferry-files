@@ -7,7 +7,6 @@ pub(crate) mod find;
 pub(crate) mod preview;
 
 pub(crate) use ferry_core::files::*;
-pub(crate) use find::*;
 pub(crate) use preview::*;
 
 /// A path typed for the computer with `~` and environment variables filled in
@@ -451,6 +450,7 @@ pub(super) fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use ferry_core::files::find::{find_in, Query};
     #[test]
     fn peek_drops_a_cut_character() {
         // "é" is two bytes; cut after the first, it starts the next piece.
@@ -484,10 +484,10 @@ mod tests {
         let mac = crate::Device::new(Box::new(crate::local::Local));
         let r = crate::platform::app_path(&root);
         let names = |hidden| -> Vec<String> {
-            super::find_in(
+            find_in(
                 &mac,
                 &r,
-                &super::Query::text("BOOK"),
+                &Query::text("BOOK"),
                 hidden,
                 100,
                 std::time::Duration::from_secs(5),
@@ -499,10 +499,10 @@ mod tests {
         };
         assert_eq!(names(false), ["Book one.epub", "book two.EPUB"]);
         assert_eq!(names(true).len(), 3);
-        let f = super::find_in(
+        let f = find_in(
             &mac,
             &r,
-            &super::Query::text("o"),
+            &Query::text("o"),
             true,
             2,
             std::time::Duration::from_secs(5),
@@ -510,10 +510,10 @@ mod tests {
         assert!(!f.complete && f.entries.len() == 2);
         // Patterns.
         let with = |q: &str| -> Vec<String> {
-            let mut v: Vec<String> = super::find_in(
+            let mut v: Vec<String> = find_in(
                 &mac,
                 &r,
-                &super::Query::text(q),
+                &Query::text(q),
                 false,
                 100,
                 std::time::Duration::from_secs(5),
