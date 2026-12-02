@@ -37,6 +37,26 @@ pub(in crate::watcher) const REASON_RENAME_OLD_NAME: u32 = 0x0000_1000;
 pub(in crate::watcher) const REASON_RENAME_NEW_NAME: u32 = 0x0000_2000;
 const ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 
+/// The changes that can change what the index holds: a file's data (size,
+/// modified time, content), its name and place, its links, its attributes
+/// and times (`BASIC_INFO_CHANGE`, which also covers hidden, read-only and
+/// the like), and the attributes kept by their own reasons (compressed,
+/// encrypted, reparse point). The kernel returns only records with one of
+/// these, so security, extended attribute, object ID and named stream
+/// changes, frequent on a busy system drive, are never read.
+pub(in crate::watcher) const INDEXED_REASONS: u32 = 0x0000_0001 // DATA_OVERWRITE
+    | 0x0000_0002 // DATA_EXTEND
+    | 0x0000_0004 // DATA_TRUNCATION
+    | REASON_FILE_CREATE
+    | REASON_FILE_DELETE
+    | REASON_RENAME_OLD_NAME
+    | REASON_RENAME_NEW_NAME
+    | 0x0000_8000 // BASIC_INFO_CHANGE
+    | 0x0001_0000 // HARD_LINK_CHANGE
+    | 0x0002_0000 // COMPRESSION_CHANGE
+    | 0x0004_0000 // ENCRYPTION_CHANGE
+    | 0x0010_0000; // REPARSE_POINT_CHANGE
+
 /// A volume's journal position: a different journal ID means the journal
 /// was deleted and recreated, and its USNs restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,7 +264,9 @@ mod imp {
     };
     use windows::Win32::System::IO::DeviceIoControl;
 
-    use super::{by_volume, fold, map_to_root, parse, strip_verbatim, Record, UsnPos};
+    use super::{
+        by_volume, fold, map_to_root, parse, strip_verbatim, Record, UsnPos, INDEXED_REASONS,
+    };
 
     /// FSCTL_READ_USN_JOURNAL output buffer; one call returns as many whole
     /// records as fit.
@@ -343,11 +365,12 @@ mod imp {
     }
 
     /// A read of `journal` from `from` that returns at once, in version 2
-    /// (NTFS) or version 3 (ReFS) records.
+    /// (NTFS) or version 3 (ReFS) records, of the changes the index cares
+    /// about.
     pub(in crate::watcher) fn request(journal: u64, from: i64) -> READ_USN_JOURNAL_DATA_V1 {
         READ_USN_JOURNAL_DATA_V1 {
             StartUsn: from,
-            ReasonMask: u32::MAX,
+            ReasonMask: INDEXED_REASONS,
             ReturnOnlyOnClose: 0,
             Timeout: 0,
             BytesToWaitFor: 0,
@@ -716,5 +739,19 @@ mod tests {
             ]
         );
         assert!(by_volume(&roots, |_| None).is_none());
+    }
+
+    #[test]
+    fn the_reason_mask_keeps_every_reason_the_trackers_act_on() {
+        for r in [
+            REASON_FILE_CREATE,
+            REASON_FILE_DELETE,
+            REASON_RENAME_OLD_NAME,
+            REASON_RENAME_NEW_NAME,
+        ] {
+            assert_ne!(INDEXED_REASONS & r, 0);
+        }
+        // Security (0x800) and named stream (0x10) changes are left out.
+        assert_eq!(INDEXED_REASONS & 0x0000_0810, 0);
     }
 }
