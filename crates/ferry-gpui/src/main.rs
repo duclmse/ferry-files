@@ -9,6 +9,7 @@ mod books;
 mod db;
 mod dupes;
 mod editor;
+mod epub_peek;
 mod folder;
 mod hex;
 mod icons;

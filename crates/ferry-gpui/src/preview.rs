@@ -2,6 +2,7 @@
 //! ferry-core's `preview::highlight`), or what's known about it. Read in the background through
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
+use crate::epub_peek::EpubPeek;
 use crate::folder;
 use crate::hex::HexView;
 use crate::icons::Icon;
@@ -57,6 +58,9 @@ enum Shown {
     Bytes(String, gpui::Entity<HexView>),
     /// A file to show in the hex view, made on the UI thread.
     ToBytes(Entry),
+    /// An EPUB, its contents and chapters (`epub_peek.rs`); and one to make on the UI thread.
+    Epub(String, gpui::Entity<EpubPeek>),
+    ToEpub(Entry),
     Zip {
         name: String,
         rows: Vec<ZipRow>,
@@ -330,6 +334,13 @@ impl Preview {
                                 None => Shown::Nothing,
                             }
                         }
+                        Shown::ToEpub(e) => match this.last.as_ref().map(|l| l.1.clone()) {
+                            Some(dev) => Shown::Epub(
+                                e.name.clone(),
+                                cx.new(|cx| EpubPeek::new(dev, e.path, e.size, cx)),
+                            ),
+                            None => Shown::Nothing,
+                        },
                         Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
                         other => other,
                     };
@@ -381,6 +392,9 @@ fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool, forced: Option<As>)
     }
     if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
         return zip(&dev, e);
+    }
+    if ext(&e.name) == "epub" {
+        return Shown::ToEpub(e);
     }
     if FONT_EXTS.contains(&ext(&e.name).as_str()) && e.size <= FONT_MAX {
         return match dev.read_range(&e.path, 0, e.size) {
@@ -700,7 +714,14 @@ impl Render for Preview {
                 .min_h_0()
                 .child(view.clone())
                 .into_any_element(),
-            Shown::ToBytes(_) => note(String::new(), t.muted),
+            Shown::ToBytes(_) | Shown::ToEpub(_) => note(String::new(), t.muted),
+            Shown::Epub(_, view) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(view.clone())
+                .into_any_element(),
             Shown::Zip { rows, total, .. } => {
                 let more = (*total as usize).saturating_sub(rows.len());
                 let n = rows.len();
@@ -971,6 +992,7 @@ impl Render for Preview {
             Shown::Picture(name, ..)
             | Shown::Pdf(name, _)
             | Shown::Bytes(name, _)
+            | Shown::Epub(name, _)
             | Shown::Zip { name, .. }
             | Shown::Text { name, .. }
             | Shown::Font(name, _)

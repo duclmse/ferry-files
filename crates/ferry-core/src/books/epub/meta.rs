@@ -373,6 +373,12 @@ impl Book {
         Ok(())
     }
 
+    /// The cover's path as the package document names it, whether or not its file is read
+    /// (a book from `contents_only`).
+    pub fn cover_named(&self) -> Option<String> {
+        self.package().ok()?.cover().map(|i| i.path.clone())
+    }
+
     pub fn cover_path(&self) -> Option<String> {
         let p = self.package().ok()?;
         p.cover()

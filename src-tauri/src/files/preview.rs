@@ -399,15 +399,10 @@ pub(crate) async fn epub_contents(
 ) -> Result<EpubContents, String> {
     let dev = state.source(Some(&src))?;
     blocking(move || {
-        let book = crate::preview::archive::unpack_each(
-            size,
-            &mut |at, len| dev.read_range(&path, at, len).map_err(msg),
-            UNPACK_MAX,
-            |get| crate::books::epub::Book::contents_only(get),
-        )??;
+        let c = crate::preview::peek::contents(&dev, &path, size, false)?;
         Ok(EpubContents {
-            title: book.meta().map(|m| m.title).unwrap_or_default(),
-            chapters: book.chapters()?,
+            title: c.title,
+            chapters: c.chapters,
         })
     })
     .await
@@ -425,12 +420,7 @@ pub(crate) async fn epub_peek(
 ) -> Result<String, String> {
     let dev = state.source(Some(&src))?;
     blocking(move || {
-        let data = crate::preview::archive::unpack(
-            size,
-            &mut |at, len| dev.read_range(&path, at, len).map_err(msg),
-            &chapter,
-            UNPACK_MAX,
-        )?;
+        let data = crate::preview::peek::chapter(&dev, &path, size, &chapter)?;
         crate::books::epub::Book::chapter_alone(
             &chapter,
             data,

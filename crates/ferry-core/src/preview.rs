@@ -8,6 +8,7 @@ pub mod highlight;
 pub mod media;
 pub mod pdf;
 pub mod pdfium;
+pub mod peek;
 pub mod stream;
 pub mod subs;
 pub mod text;

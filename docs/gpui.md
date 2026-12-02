@@ -49,7 +49,7 @@ feature. The root `AGENTS.md` applies here too.
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
-  a ZIP's contents; any file's bytes; and what's known about the rest.
+  an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the text editor (find and replace, undo, Save through
   `Device::write`), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
   pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
@@ -118,7 +118,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: the EPUB preview; WOFF fonts' samples; the player's subtitle languages
+- **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
+  chapters as text); WOFF fonts' samples; the player's subtitle languages
   (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
 - **The editor**: its file tree and tabs, find options, status bar and CRLF
   line endings (`editor.rs`).
