@@ -38,16 +38,16 @@ const MAX_CACHED_DIRS: usize = 500_000;
 pub(super) struct Tracker {
     /// Folder FRN -> its path under a watch root, or `None` for one outside
     /// every root or gone.
-    dirs: HashMap<u64, Option<PathBuf>>,
+    dirs: HashMap<u128, Option<PathBuf>>,
     /// The old path of a rename whose new name has not been read yet.
-    renamed_from: HashMap<u64, PathBuf>,
+    renamed_from: HashMap<u128, PathBuf>,
 }
 
 impl Tracker {
     pub(super) fn apply(
         &mut self,
         r: &Record,
-        mut resolve: impl FnMut(u64) -> Option<PathBuf>,
+        mut resolve: impl FnMut(u128) -> Option<PathBuf>,
         batch: &mut Batch,
     ) {
         if self.dirs.len() > MAX_CACHED_DIRS {
@@ -115,12 +115,12 @@ mod imp {
     use windows::Win32::Foundation::{
         ERROR_JOURNAL_DELETE_IN_PROGRESS, ERROR_JOURNAL_ENTRY_DELETED, ERROR_JOURNAL_NOT_ACTIVE,
     };
-    use windows::Win32::System::Ioctl::{FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V0};
+    use windows::Win32::System::Ioctl::{FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1};
     use windows::Win32::System::IO::DeviceIoControl;
 
     use super::super::super::journal::usn::{
-        by_volume, map_to_root, open_volume, parse, path_of, query, strip_verbatim, volume_of,
-        Handle, Record,
+        by_volume, map_to_root, open_volume, parse, path_of, query, request, strip_verbatim,
+        volume_of, Handle, Record,
     };
     use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
     use super::Tracker;
@@ -205,14 +205,7 @@ mod imp {
     }
 
     fn read(vol: &Volume, buf: &mut [u8], out: &mut Vec<Record>) -> Result<i64, ReadError> {
-        let req = READ_USN_JOURNAL_DATA_V0 {
-            StartUsn: vol.next,
-            ReasonMask: u32::MAX,
-            ReturnOnlyOnClose: 0,
-            Timeout: 0,
-            BytesToWaitFor: 0,
-            UsnJournalID: vol.journal,
-        };
+        let req = request(vol.journal, vol.next);
         let mut got = 0u32;
         // SAFETY: `req` and `buf` are valid for the sizes passed and outlive
         // the synchronous call.
@@ -221,7 +214,7 @@ mod imp {
                 vol.handle.0,
                 FSCTL_READ_USN_JOURNAL,
                 Some((&raw const req).cast()),
-                size_of::<READ_USN_JOURNAL_DATA_V0>() as u32,
+                size_of::<READ_USN_JOURNAL_DATA_V1>() as u32,
                 Some(buf.as_mut_ptr().cast()),
                 buf.len() as u32,
                 Some(&mut got),
@@ -318,7 +311,7 @@ mod tests {
     const DIR: bool = true;
     const FILE: bool = false;
 
-    fn rec(frn: u64, parent: u64, reason: u32, is_dir: bool, name: &str) -> Record {
+    fn rec(frn: u128, parent: u128, reason: u32, is_dir: bool, name: &str) -> Record {
         Record {
             frn,
             parent,
@@ -328,7 +321,7 @@ mod tests {
         }
     }
 
-    fn run(records: &[Record], known: &[(u64, &str)]) -> (Vec<String>, usize) {
+    fn run(records: &[Record], known: &[(u128, &str)]) -> (Vec<String>, usize) {
         let mut t = Tracker::default();
         let mut batch = Batch::default();
         let mut lookups = 0;

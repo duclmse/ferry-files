@@ -1,8 +1,10 @@
 //! Catch-up by NTFS USN journal replay, for Windows.
 //!
-//! Every NTFS volume keeps a change journal: one record per change, holding
-//! the file's and its parent directory's file reference numbers (FRN), the
-//! name, the attributes and a reason mask. The position stores the journal ID
+//! Every NTFS and ReFS volume (Dev Drive included) keeps a change journal:
+//! one record per change, holding the file's and its parent directory's file
+//! reference numbers (FRN), the name, the attributes and a reason mask. NTFS
+//! writes version 2 records with 64-bit FRNs; ReFS writes version 3 records
+//! with 128-bit ones. Both are read, and FRNs are kept as `u128`. The position stores the journal ID
 //! and next USN of each root's volume; a warm start reads the records written
 //! since and turns them into the same `path -> flags` map the FSEvents replay
 //! produces, so `plan` reads the current state of each changed path.
@@ -15,7 +17,7 @@
 //!
 //! Reading the journal needs a volume handle, which needs administrator
 //! rights (the service runs as LocalSystem). Without them, after the journal
-//! was reset or wrapped past the stored USN, or on a non-NTFS volume, the
+//! was reset or wrapped past the stored USN, or on a volume without one, the
 //! replay fails and catch-up falls back to the timestamp scan.
 
 // The parser and the fold are platform-independent so their tests run
@@ -45,8 +47,8 @@ pub struct UsnPos {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::watcher) struct Record {
-    pub frn: u64,
-    pub parent: u64,
+    pub frn: u128,
+    pub parent: u128,
     pub reason: u32,
     pub is_dir: bool,
     pub name: String,
@@ -64,20 +66,62 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
+fn u128_at(b: &[u8], at: usize) -> Option<u128> {
+    Some(u128::from_le_bytes(b.get(at..at + 16)?.try_into().ok()?))
+}
+
+/// Field offsets of one record version (`USN_RECORD_V2`, `USN_RECORD_V3`).
+struct Layout {
+    min_len: usize,
+    parent: usize,
+    reason: usize,
+    attributes: usize,
+    name_len: usize,
+}
+
+const V2: Layout = Layout {
+    min_len: 60,
+    parent: 16,
+    reason: 40,
+    attributes: 52,
+    name_len: 56,
+};
+
+const V3: Layout = Layout {
+    min_len: 76,
+    parent: 24,
+    reason: 56,
+    attributes: 68,
+    name_len: 72,
+};
+
 /// Parses one `FSCTL_READ_USN_JOURNAL` output buffer: the USN to continue
-/// from, then `USN_RECORD_V2`s. Returns that USN, or `None` when the buffer
-/// is malformed or holds a record version this parser does not know.
+/// from, then `USN_RECORD_V2`s or `USN_RECORD_V3`s. Returns that USN, or
+/// `None` when the buffer is malformed or holds a record version this parser
+/// does not know (a future file system), so the caller falls back rather than
+/// receiving nothing.
 pub(in crate::watcher) fn parse(buf: &[u8], out: &mut Vec<Record>) -> Option<i64> {
     let next = i64::from_le_bytes(buf.get(..8)?.try_into().ok()?);
     let mut at = 8;
     while at < buf.len() {
         let len = u32_at(buf, at)? as usize;
         let rec = buf.get(at..at + len)?;
-        if len < 60 || u16_at(rec, 4)? != 2 {
+        let version = u16_at(rec, 4)?;
+        let l = match version {
+            2 => &V2,
+            3 => &V3,
+            _ => return None,
+        };
+        if len < l.min_len {
             return None;
         }
-        let name_len = u16_at(rec, 56)? as usize;
-        let name_off = u16_at(rec, 58)? as usize;
+        let (frn, parent) = if version == 2 {
+            (u64_at(rec, 8)? as u128, u64_at(rec, l.parent)? as u128)
+        } else {
+            (u128_at(rec, 8)?, u128_at(rec, l.parent)?)
+        };
+        let name_len = u16_at(rec, l.name_len)? as usize;
+        let name_off = u16_at(rec, l.name_len + 2)? as usize;
         let units: Vec<u16> = rec
             .get(name_off..name_off + name_len)?
             .as_chunks::<2>()
@@ -86,10 +130,10 @@ pub(in crate::watcher) fn parse(buf: &[u8], out: &mut Vec<Record>) -> Option<i64
             .map(|c| u16::from_le_bytes(*c))
             .collect();
         out.push(Record {
-            frn: u64_at(rec, 8)?,
-            parent: u64_at(rec, 16)?,
-            reason: u32_at(rec, 40)?,
-            is_dir: u32_at(rec, 52)? & ATTRIBUTE_DIRECTORY != 0,
+            frn,
+            parent,
+            reason: u32_at(rec, l.reason)?,
+            is_dir: u32_at(rec, l.attributes)? & ATTRIBUTE_DIRECTORY != 0,
             name: String::from_utf16_lossy(&units),
         });
         // Records are 8-byte aligned; RecordLength already includes padding.
@@ -123,9 +167,9 @@ pub(in crate::watcher) fn map_to_root(
 /// (`None` when it is gone or outside every root).
 pub(super) fn fold(
     records: &[Record],
-    mut resolve: impl FnMut(u64) -> Option<PathBuf>,
+    mut resolve: impl FnMut(u128) -> Option<PathBuf>,
 ) -> Result<HashMap<PathBuf, u32>, String> {
-    let mut parents: HashMap<u64, Option<PathBuf>> = HashMap::new();
+    let mut parents: HashMap<u128, Option<PathBuf>> = HashMap::new();
     let mut changed: HashMap<PathBuf, u32> = HashMap::new();
     for r in records {
         let parent = parents.entry(r.parent).or_insert_with(|| resolve(r.parent));
@@ -175,7 +219,7 @@ pub(in crate::watcher) fn by_volume(
 #[cfg(windows)]
 pub(super) use imp::{current, replay};
 #[cfg(windows)]
-pub(in crate::watcher) use imp::{open_volume, path_of, query, volume_of, Handle};
+pub(in crate::watcher) use imp::{open_volume, path_of, query, request, volume_of, Handle};
 
 #[cfg(windows)]
 mod imp {
@@ -188,13 +232,14 @@ mod imp {
         CloseHandle, ERROR_JOURNAL_ENTRY_DELETED, GENERIC_READ, HANDLE,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FileIdType, GetFinalPathNameByHandleW, GetVolumePathNameW, OpenFileById,
-        FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_DESCRIPTOR,
-        FILE_ID_DESCRIPTOR_0, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, OPEN_EXISTING, VOLUME_NAME_DOS,
+        CreateFileW, ExtendedFileIdType, FileIdType, GetFinalPathNameByHandleW, GetVolumePathNameW,
+        OpenFileById, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_128,
+        FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, OPEN_EXISTING,
+        VOLUME_NAME_DOS,
     };
     use windows::Win32::System::Ioctl::{
-        FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V0,
+        FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1,
         USN_JOURNAL_DATA_V0,
     };
     use windows::Win32::System::IO::DeviceIoControl;
@@ -297,15 +342,23 @@ mod imp {
             .collect()
     }
 
-    fn read(vol: &Handle, journal: u64, from: i64, to: i64) -> Result<Vec<Record>, String> {
-        let mut req = READ_USN_JOURNAL_DATA_V0 {
+    /// A read of `journal` from `from` that returns at once, in version 2
+    /// (NTFS) or version 3 (ReFS) records.
+    pub(in crate::watcher) fn request(journal: u64, from: i64) -> READ_USN_JOURNAL_DATA_V1 {
+        READ_USN_JOURNAL_DATA_V1 {
             StartUsn: from,
             ReasonMask: u32::MAX,
             ReturnOnlyOnClose: 0,
             Timeout: 0,
             BytesToWaitFor: 0,
             UsnJournalID: journal,
-        };
+            MinMajorVersion: 2,
+            MaxMajorVersion: 3,
+        }
+    }
+
+    fn read(vol: &Handle, journal: u64, from: i64, to: i64) -> Result<Vec<Record>, String> {
+        let mut req = request(journal, from);
         let mut buf = vec![0u8; READ_BUF];
         let mut records = Vec::new();
         while req.StartUsn < to {
@@ -317,7 +370,7 @@ mod imp {
                     vol.0,
                     FSCTL_READ_USN_JOURNAL,
                     Some((&raw const req).cast()),
-                    size_of::<READ_USN_JOURNAL_DATA_V0>() as u32,
+                    size_of::<READ_USN_JOURNAL_DATA_V1>() as u32,
                     Some(buf.as_mut_ptr().cast()),
                     buf.len() as u32,
                     Some(&mut got),
@@ -342,11 +395,26 @@ mod imp {
         Ok(records)
     }
 
-    pub(in crate::watcher) fn path_of(vol: &Handle, frn: u64) -> Option<String> {
-        let id = FILE_ID_DESCRIPTOR {
-            dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
-            Type: FileIdType,
-            Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: frn as i64 },
+    pub(in crate::watcher) fn path_of(vol: &Handle, frn: u128) -> Option<String> {
+        // An NTFS FRN fits in 64 bits and opens as a plain file ID, which
+        // every Windows version takes; a ReFS one needs the 128-bit form.
+        let id = match u64::try_from(frn) {
+            Ok(short) => FILE_ID_DESCRIPTOR {
+                dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+                Type: FileIdType,
+                Anonymous: FILE_ID_DESCRIPTOR_0 {
+                    FileId: short as i64,
+                },
+            },
+            Err(_) => FILE_ID_DESCRIPTOR {
+                dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+                Type: ExtendedFileIdType,
+                Anonymous: FILE_ID_DESCRIPTOR_0 {
+                    ExtendedFileId: FILE_ID_128 {
+                        Identifier: frn.to_le_bytes(),
+                    },
+                },
+            },
         };
         // SAFETY: `id` is a valid descriptor that outlives the call.
         let h = unsafe {
@@ -495,11 +563,74 @@ mod tests {
             ]
         );
 
-        let mut v3 = buf.clone();
-        v3[12..14].copy_from_slice(&3u16.to_le_bytes());
-        assert_eq!(parse(&v3, &mut Vec::new()), None);
+        let mut v4 = buf.clone();
+        v4[12..14].copy_from_slice(&4u16.to_le_bytes());
+        assert_eq!(parse(&v4, &mut Vec::new()), None);
         assert_eq!(parse(&buf[..buf.len() - 1], &mut Vec::new()), None);
         assert_eq!(parse(&5i64.to_le_bytes(), &mut out), Some(5));
+    }
+
+    /// A `USN_RECORD_V3`, as ReFS writes it: 128-bit file IDs.
+    fn record_v3(frn: u128, parent: u128, reason: u32, attrs: u32, name: &str) -> Vec<u8> {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let name_len = units.len() * 2;
+        let len = (76 + name_len).next_multiple_of(8);
+        let mut r = vec![0u8; len];
+        r[0..4].copy_from_slice(&(len as u32).to_le_bytes());
+        r[4..6].copy_from_slice(&3u16.to_le_bytes());
+        r[8..24].copy_from_slice(&frn.to_le_bytes());
+        r[24..40].copy_from_slice(&parent.to_le_bytes());
+        r[56..60].copy_from_slice(&reason.to_le_bytes());
+        r[68..72].copy_from_slice(&attrs.to_le_bytes());
+        r[72..74].copy_from_slice(&(name_len as u16).to_le_bytes());
+        r[74..76].copy_from_slice(&76u16.to_le_bytes());
+        for (i, u) in units.iter().enumerate() {
+            r[76 + 2 * i..78 + 2 * i].copy_from_slice(&u.to_le_bytes());
+        }
+        r
+    }
+
+    #[test]
+    fn parses_v3_records_with_128_bit_ids() {
+        let big = (7u128 << 64) | 42;
+        let mut buf = 900i64.to_le_bytes().to_vec();
+        buf.extend(record_v3(
+            big,
+            5,
+            REASON_FILE_CREATE,
+            ATTRIBUTE_DIRECTORY,
+            "dev",
+        ));
+        // A buffer may hold both versions.
+        buf.extend(record(6, REASON_FILE_DELETE, 0, "x"));
+        let mut out = Vec::new();
+        assert_eq!(parse(&buf, &mut out), Some(900));
+        assert_eq!(
+            out,
+            vec![
+                Record {
+                    frn: big,
+                    parent: 5,
+                    reason: REASON_FILE_CREATE,
+                    is_dir: true,
+                    name: "dev".into()
+                },
+                Record {
+                    frn: 99,
+                    parent: 6,
+                    reason: REASON_FILE_DELETE,
+                    is_dir: false,
+                    name: "x".into()
+                },
+            ]
+        );
+        // Shorter than a v3 header.
+        let mut short = 1i64.to_le_bytes().to_vec();
+        let mut r = record_v3(1, 2, 0, 0, "");
+        r[0..4].copy_from_slice(&64u32.to_le_bytes());
+        r.truncate(64);
+        short.extend(r);
+        assert_eq!(parse(&short, &mut Vec::new()), None);
     }
 
     #[test]
