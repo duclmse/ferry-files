@@ -46,10 +46,66 @@ pub fn local_copy(dev: &Device, mac: bool, path: &str) -> Result<std::path::Path
     Ok(local)
 }
 
+/// Copies files on the computer into `dir` on a device (Upload). A file already there is
+/// replaced, its old version backed up first, as `Device::write_from` does. One line per file.
+pub fn upload(dev: &Device, dir: &str, files: &[std::path::PathBuf]) -> Vec<String> {
+    files
+        .iter()
+        .map(|local| {
+            let name = local
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let target = device::join(dir, &name);
+            match dev.write_from(&target, local, None, false) {
+                Ok(r) if r.backup.is_some() => format!("{name}: replaced (old version backed up)"),
+                Ok(_) => format!("{name}: uploaded"),
+                Err(e) => format!("{name}: {e}"),
+            }
+        })
+        .collect()
+}
+
+/// Copies a device's file to `dest` on the computer (Download).
+pub fn download(dev: &Device, path: &str, dest: &std::path::Path) -> Result<(), String> {
+    dev.read_to(
+        path,
+        dest,
+        &mut |_| {},
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 /// Where copies of phone files opened in the computer's apps go.
 pub fn opened_dir() -> std::path::PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("ferry-files")
         .join("opened")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_and_download_go_through_the_device() {
+        let dir = std::env::temp_dir().join(format!("ferry-files-updown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("to")).unwrap();
+        let from = dir.join("a.txt");
+        std::fs::write(&from, b"hello").unwrap();
+        let dev = Device::new(Box::new(crate::local::Local));
+        let to = crate::platform::app_path(&dir.join("to"));
+        let lines = upload(&dev, &to, std::slice::from_ref(&from));
+        let back = dir.join("back.txt");
+        let got = download(&dev, &device::join(&to, "a.txt"), &back);
+        let read = std::fs::read(&back);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lines, ["a.txt: uploaded"]);
+        assert_eq!(got, Ok(()));
+        assert_eq!(read.unwrap(), b"hello");
+    }
 }

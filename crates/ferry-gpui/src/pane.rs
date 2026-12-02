@@ -58,6 +58,8 @@ actions!(
         CopyToOther,
         MoveToOther,
         TogglePreview,
+        Upload,
+        Download,
         Find,
         AddFav,
         OpenInTab,
@@ -741,6 +743,15 @@ pub const fn keys(mac: &'static str, other: &'static str) -> &'static str {
     }
 }
 
+/// Download's words: where the file goes.
+const DOWNLOAD: &str = if cfg!(target_os = "macos") {
+    "Download to the Mac…"
+} else if cfg!(windows) {
+    "Download to the PC…"
+} else {
+    "Download to the computer…"
+};
+
 fn trash_name() -> &'static str {
     if cfg!(windows) {
         "Recycle Bin"
@@ -852,6 +863,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::move_to_other))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::upload))
+            .on_action(cx.listener(Self::download))
             .on_action(cx.listener(Self::toggle_view))
             .on_action(cx.listener(Self::add_fav))
             .on_action(cx.listener(Self::open_in_tab))

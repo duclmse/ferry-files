@@ -328,13 +328,7 @@ pub(super) async fn download(
             return Ok(None);
         };
         let dest = dest.into_path().map_err(|e| e.to_string())?;
-        dev.read_to(
-            &path,
-            &dest,
-            &mut |_| {},
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .map_err(msg)?;
+        ferry_core::files::download(&dev, &path, &dest)?;
         Ok(Some(dest.display().to_string()))
     })
     .await
@@ -354,24 +348,11 @@ pub(super) async fn upload(
         let Some(files) = app.dialog().file().blocking_pick_files() else {
             return Ok(vec![]);
         };
-        let mut report = Vec::new();
-        for f in files {
-            let local = f.into_path().map_err(|e| e.to_string())?;
-            let name = local
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let target = device::join(&dir, &name);
-            let line = match dev.write_from(&target, &local, None, false) {
-                Ok(r) => match r.backup {
-                    Some(_) => format!("{name}: replaced (old version backed up)"),
-                    None => format!("{name}: uploaded"),
-                },
-                Err(e) => format!("{name}: {e}"),
-            };
-            report.push(line);
-        }
-        Ok(report)
+        let files = files
+            .into_iter()
+            .map(|f| f.into_path().map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ferry_core::files::upload(&dev, &dir, &files))
     })
     .await
 }

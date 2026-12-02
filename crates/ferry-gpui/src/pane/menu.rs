@@ -13,6 +13,69 @@ impl Pane {
         }
     }
 
+    /// Upload: files picked on the computer are copied into this folder on the device.
+    pub(super) fn upload(&mut self, _: &Upload, _: &mut Window, cx: &mut Context<Self>) {
+        if self.src == "mac" {
+            return;
+        }
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Upload".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(files))) = picked.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let (dev, dir) = (this.dev.clone(), this.path.clone());
+                let n = files.len();
+                this.work(
+                    format!("Uploading {n} {}", if n == 1 { "file" } else { "files" }),
+                    move || {
+                        Ok(Some(
+                            ferry_core::files::upload(&dev, &dir, &files).join("\n"),
+                        ))
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// Download: the file picked is copied to where it's saved on the computer.
+    pub(super) fn download(&mut self, _: &Download, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.chosen().into_iter().next().filter(|e| !e.dir) else {
+            return;
+        };
+        if self.src == "mac" || self.selected.len() != 1 {
+            return;
+        }
+        let home = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let to = cx.prompt_for_new_path(&home, Some(&e.name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dest))) = to.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let dev = this.dev.clone();
+                this.work(
+                    format!("Downloading {}", e.name),
+                    move || {
+                        ferry_core::files::download(&dev, &e.path, &dest)?;
+                        Ok(Some(format!("Saved to {}", dest.display())))
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn right_click(
         &mut self,
         i: Option<usize>,
@@ -85,6 +148,17 @@ impl Pane {
                     Box::new(Rename),
                     cx,
                 ))
+                .when(self.src != "mac", |m| {
+                    m.child(item(
+                        "m-download",
+                        Icon::Save,
+                        DOWNLOAD,
+                        "",
+                        one_file,
+                        Box::new(Download),
+                        cx,
+                    ))
+                })
                 .child(separator(t))
                 .child(item(
                     "m-copy",
@@ -246,6 +320,17 @@ impl Pane {
                     Box::new(NewTextFile),
                     cx,
                 ))
+                .when(self.src != "mac", |m| {
+                    m.child(item(
+                        "m-upload",
+                        Icon::Upload,
+                        "Upload files…",
+                        "",
+                        true,
+                        Box::new(Upload),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "m-paste",
                     Icon::Copy,
