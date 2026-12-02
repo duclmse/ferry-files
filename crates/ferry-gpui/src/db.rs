@@ -1,0 +1,561 @@
+//! A database file opened in a pane (the Tauri app's Databases view, `src/app/db.rs`, for
+//! SQLite files): its tables, a table's rows a page at a time, and SQL to run. It opens read-only;
+//! Allow changes reopens a file of the computer's for changes, each statement that destroys
+//! something confirmed first, and the file backed up before its first change. A phone's or
+//! server's file is a copy, which isn't changed. The sessions are ferry-core's (`db`).
+
+use crate::icons::Icon;
+use crate::text_field::{FieldEvent, TextField};
+use crate::theme::{theme, MONO};
+use crate::widgets::{icon, icon_button, word_button};
+use ferry_core::db::{self, guard, Cell, Opts, Query, Session, TableRef};
+use ferry_core::device::Device;
+use gpui::{
+    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, SharedString, Subscription,
+    Window,
+};
+use std::sync::Arc;
+
+/// The file kinds opened as SQLite databases.
+pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
+/// Rows read at a time.
+const PAGE: usize = 200;
+const COL_W: f32 = 160.;
+
+pub fn opens(name: &str) -> bool {
+    let x = name
+        .rsplit_once('.')
+        .map(|(_, x)| x.to_lowercase())
+        .unwrap_or_default();
+    DB_EXTS.contains(&x.as_str())
+}
+
+pub enum DbEvent {
+    Close,
+}
+
+pub struct DbView {
+    dev: Arc<Device>,
+    path: String,
+    on_computer: bool,
+    name: String,
+    session: Option<Arc<dyn Session>>,
+    allow: bool,
+    tables: Vec<TableRef>,
+    table: Option<TableRef>,
+    columns: Vec<String>,
+    rows: Vec<Vec<String>>,
+    cursor: Option<u32>,
+    done: bool,
+    sql: Entity<TextField>,
+    /// A statement waiting to be confirmed, and what it would destroy.
+    confirm: Option<(String, String)>,
+    note: Option<(String, bool)>,
+    busy: bool,
+    _sub: Subscription,
+}
+
+impl EventEmitter<DbEvent> for DbView {}
+
+/// A cell as shown in the grid.
+fn shown(c: &Cell) -> String {
+    match c {
+        Cell::Null => "NULL".into(),
+        Cell::Int { v } | Cell::Float { v } => v.clone(),
+        Cell::Text { v, len } => match len {
+            Some(n) => format!("{v}… ({n} bytes)"),
+            None => v.replace('\n', " "),
+        },
+        Cell::Bytes { len, mime } => match mime {
+            Some(m) => format!("({len} bytes, {m})"),
+            None => format!("({len} bytes)"),
+        },
+    }
+}
+
+impl DbView {
+    pub fn new(dev: Arc<Device>, path: String, on_computer: bool, cx: &mut Context<Self>) -> Self {
+        let sql = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("SQL to run, then Enter");
+            f
+        });
+        let sub = cx.subscribe(&sql, |this, _, ev: &FieldEvent, cx| {
+            if let FieldEvent::Submit(s) = ev {
+                let s = s.trim().to_string();
+                this.run_sql(s, false, cx)
+            }
+        });
+        let mut this = DbView {
+            name: ferry_core::device::basename(&path).to_string(),
+            dev,
+            path,
+            on_computer,
+            session: None,
+            allow: false,
+            tables: vec![],
+            table: None,
+            columns: vec![],
+            rows: vec![],
+            cursor: None,
+            done: true,
+            sql,
+            confirm: None,
+            note: None,
+            busy: false,
+            _sub: sub,
+        };
+        this.connect(false, cx);
+        this
+    }
+
+    /// Opens the file, read-only or (on the computer) for changes.
+    fn connect(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let (dev, path, mac) = (self.dev.clone(), self.path.clone(), self.on_computer);
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let local = ferry_core::files::local_copy(&dev, mac, &path)?;
+                    let s: Box<dyn Session> = if allow && mac {
+                        let d = dev.clone();
+                        let backup: db::Backup = Arc::new(
+                            move |file: &std::path::Path,
+                                  copy: &mut dyn FnMut(&std::path::Path) -> db::Result<()>| {
+                                d.backup_with(&ferry_core::platform::app_path(file), |dest| {
+                                    copy(dest).map_err(ferry_core::device::DevError::Msg)
+                                })
+                                .map(|p| ferry_core::platform::app_path(&p))
+                                .map_err(|e| e.to_string())
+                            },
+                        );
+                        db::open_file(
+                            &local,
+                            Opts {
+                                allow: true,
+                                backup: Some(backup),
+                                via: None,
+                            },
+                        )?
+                    } else {
+                        db::open_read_only(&local)?
+                    };
+                    let s: Arc<dyn Session> = Arc::from(s);
+                    let tables = tables(&*s)?;
+                    Ok::<_, String>((s, tables))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match got {
+                    Ok((s, tables)) => {
+                        this.session = Some(s);
+                        this.allow = allow && this.on_computer;
+                        this.tables = tables;
+                        if let Some(t) = this.tables.first().cloned() {
+                            this.open_table(t, cx);
+                        }
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_query(&mut self, q: Query, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if let Some(c) = self.cursor.take() {
+            s.close_cursor(c);
+        }
+        self.busy = true;
+        self.note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let s2 = s.clone();
+            let got = cx
+                .background_executor()
+                .spawn(async move { s2.open(q, PAGE) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match got {
+                    Ok(o) => {
+                        this.columns = o.columns.iter().map(|c| c.name.clone()).collect();
+                        this.rows = o
+                            .page
+                            .rows
+                            .iter()
+                            .map(|r| r.iter().map(shown).collect())
+                            .collect();
+                        this.cursor = o.cursor;
+                        this.done = o.page.done;
+                        if let Some(n) = o.changed {
+                            this.note = Some((
+                                format!("Done: {n} row{} changed.", if n == 1 { "" } else { "s" }),
+                                false,
+                            ));
+                            // Tables may have come or gone.
+                            if let Ok(t) = tables(&*s) {
+                                this.tables = t;
+                            }
+                        }
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_table(&mut self, t: TableRef, cx: &mut Context<Self>) {
+        self.table = Some(t.clone());
+        self.open_query(
+            Query::Table {
+                table: t,
+                sort: None,
+                filter: None,
+            },
+            cx,
+        );
+    }
+
+    fn run_sql(&mut self, sql: String, confirmed: bool, cx: &mut Context<Self>) {
+        if sql.is_empty() {
+            return;
+        }
+        let w = guard::warnings(&sql);
+        if self.allow && !w.is_empty() && !confirmed {
+            self.confirm = Some((sql, w.join(" ")));
+            cx.notify();
+            return;
+        }
+        self.confirm = None;
+        self.table = None;
+        self.open_query(Query::Sql { sql, confirmed }, cx);
+    }
+
+    fn more(&mut self, cx: &mut Context<Self>) {
+        let (Some(s), Some(c)) = (self.session.clone(), self.cursor) else {
+            return;
+        };
+        if self.done || self.busy {
+            return;
+        }
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { s.fetch(c, PAGE) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match got {
+                    Ok(p) => {
+                        this.rows
+                            .extend(p.rows.iter().map(|r| r.iter().map(shown).collect()));
+                        this.done = p.done;
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Drop for DbView {
+    fn drop(&mut self) {
+        if let (Some(s), Some(c)) = (&self.session, self.cursor) {
+            s.close_cursor(c);
+        }
+    }
+}
+
+/// The tables and views, schema by schema.
+fn tables(s: &dyn Session) -> Result<Vec<TableRef>, String> {
+    let mut out = vec![];
+    for n in s.tree(&[])? {
+        match n.kind.as_str() {
+            "schema" => {
+                for t in s.tree(std::slice::from_ref(&n.name))? {
+                    if t.kind == "table" || t.kind == "view" {
+                        out.push(TableRef {
+                            schema: n.name.clone(),
+                            name: t.name,
+                        });
+                    }
+                }
+            }
+            "table" | "view" => out.push(TableRef {
+                schema: String::new(),
+                name: n.name,
+            }),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+impl Render for DbView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let ncols = self.columns.len();
+        let n = self.rows.len();
+        let rows = self.rows.clone();
+        let header = div()
+            .flex()
+            .flex_row()
+            .h(px(26.))
+            .bg(t.side)
+            .border_b_1()
+            .border_color(t.line)
+            .children(self.columns.iter().map(|c| {
+                div()
+                    .w(px(COL_W))
+                    .flex_none()
+                    .px_2()
+                    .truncate()
+                    .text_color(t.muted)
+                    .child(c.clone())
+            }));
+        let grid_w = (ncols as f32 * COL_W).max(200.);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(36.))
+                    .bg(t.side)
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(icon(Icon::List, t.muted))
+                    .child(div().truncate().child(self.name.clone()))
+                    .child(div().text_xs().text_color(t.muted).child(
+                        match (self.allow, self.on_computer) {
+                            (true, _) => "Changes allowed; backed up before the first",
+                            (false, true) => "Read-only",
+                            (false, false) => "A copy, read-only",
+                        },
+                    ))
+                    .child(div().flex_1())
+                    .when(self.on_computer && !self.allow, |d| {
+                        d.child(word_button(
+                            "db-allow",
+                            None,
+                            "Allow changes",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| this.connect(true, cx)),
+                        ))
+                    })
+                    .child(icon_button(
+                        "db-close",
+                        Icon::Close,
+                        "Close the database",
+                        true,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(DbEvent::Close)),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(div().flex_1().flex().flex_col().font_family(MONO).child(self.sql.clone()))
+                    .child(word_button(
+                        "db-run",
+                        None,
+                        "Run",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            let s = this.sql.read(cx).text().trim().to_string();
+                            this.run_sql(s, false, cx)
+                        }),
+                    )),
+            )
+            .when_some(self.confirm.clone(), |d, (sql, why)| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .text_color(t.danger)
+                        .child(div().flex_1().child(why))
+                        .child(word_button(
+                            "db-confirm",
+                            None,
+                            "Run it",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.run_sql(sql.clone(), true, cx)),
+                        ))
+                        .child(word_button(
+                            "db-cancel",
+                            None,
+                            "Cancel",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            }),
+                        )),
+                )
+            })
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(
+                        div()
+                            .id("db-tables")
+                            .w(px(200.))
+                            .flex_none()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .bg(t.side)
+                            .border_r_1()
+                            .border_color(t.line)
+                            .children(self.tables.iter().enumerate().map(|(i, tb)| {
+                                let on = self.table.as_ref() == Some(tb);
+                                let tb2 = tb.clone();
+                                div()
+                                    .id(("db-table", i))
+                                    .px_2()
+                                    .py_1()
+                                    .truncate()
+                                    .when(on, |d| d.bg(t.selected))
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(if tb.schema.is_empty() || tb.schema == "main" {
+                                        tb.name.clone()
+                                    } else {
+                                        format!("{}.{}", tb.schema, tb.name)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_table(tb2.clone(), cx)
+                                    }))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("db-grid")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_x_scroll()
+                            .child(
+                                div()
+                                    .w(px(grid_w))
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(header)
+                                    .child(
+                                        uniform_list(
+                                            "db-rows",
+                                            n,
+                                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                                let t = theme(cx);
+                                                // Near the end: the next page.
+                                                if range.end + 20 >= rows.len() && !this.done {
+                                                    this.more(cx);
+                                                }
+                                                range
+                                                    .map(|i| {
+                                                        div()
+                                                            .w_full()
+                                                            .h(px(24.))
+                                                            .flex()
+                                                            .flex_row()
+                                                            .when(i % 2 == 1, |d| d.bg(t.stripe))
+                                                            .children(rows[i].iter().map(|v| {
+                                                                div()
+                                                                    .w(px(COL_W))
+                                                                    .flex_none()
+                                                                    .px_2()
+                                                                    .truncate()
+                                                                    .when(v == "NULL", |d| {
+                                                                        d.text_color(t.muted)
+                                                                    })
+                                                                    .child(SharedString::from(
+                                                                        v.clone(),
+                                                                    ))
+                                                            }))
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                            }),
+                                        )
+                                        .flex_1(),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(if self.busy {
+                        "Working…".to_string()
+                    } else {
+                        format!(
+                            "{n} row{}{}",
+                            if n == 1 { "" } else { "s" },
+                            if self.done { "" } else { " so far" }
+                        )
+                    }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_as_shown() {
+        assert_eq!(shown(&Cell::Null), "NULL");
+        assert_eq!(shown(&Cell::int(5)), "5");
+        assert_eq!(shown(&Cell::Bytes { len: 3, mime: None }), "(3 bytes)");
+        assert!(opens("a.SQLite") && !opens("a.txt"));
+    }
+}

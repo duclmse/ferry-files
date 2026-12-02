@@ -8,6 +8,7 @@ mod app;
 mod backups;
 mod batch;
 mod books;
+mod db;
 mod dupes;
 mod editor;
 mod folder;

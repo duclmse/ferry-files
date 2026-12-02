@@ -297,6 +297,8 @@ pub struct Pane {
     typing: Option<(Entity<TextField>, Subscription)>,
     /// A text file being edited, shown in place of the files.
     editor: Option<(Entity<Editor>, Subscription)>,
+    /// A database file open, shown in place of the files.
+    dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
     book: Option<(Entity<crate::books::BookView>, Subscription)>,
     /// A video or sound file playing, shown in place of the files.
@@ -372,6 +374,7 @@ impl Pane {
             term_on: false,
             player: None,
             book: None,
+            dbv: None,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
@@ -615,6 +618,18 @@ impl Pane {
         }
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
             self.open_editor(e.path, cx);
+            return;
+        }
+        if crate::db::opens(&e.name) {
+            let (dev, mac) = (self.dev.clone(), self.src == "mac");
+            let v = cx.new(|cx| crate::db::DbView::new(dev, e.path.clone(), mac, cx));
+            let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
+                this.dbv = None;
+                this.focus_next = true;
+                cx.notify();
+            });
+            self.dbv = Some((v, sub));
+            cx.notify();
             return;
         }
         if e.name.to_lowercase().ends_with(".epub") {
@@ -2893,7 +2908,8 @@ impl Render for Pane {
             .book
             .as_ref()
             .map(|b| b.0.clone().into())
-            .or_else(|| self.player.as_ref().map(|p| p.0.clone().into()));
+            .or_else(|| self.player.as_ref().map(|p| p.0.clone().into()))
+            .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
             return div()
                 .track_focus(&self.focus)
