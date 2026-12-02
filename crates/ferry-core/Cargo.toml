@@ -122,3 +122,5 @@ windows = { version = "0.62", features = [
 # The PDF tests build their sample PDFs with it.
 lopdf = { version = "0.47.0", default-features = false }
 tempfile = "3"
+# The fsd service test reads back the settings it writes for fsd.
+toml = "0.8"

@@ -58,5 +58,3 @@ windows = "0.62"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The sample database the scripts' tests use (`db::testdb`).
 ferry-core = { path = "../crates/ferry-core", features = ["test-support"] }
-# The fsd service test reads back the settings it writes for fsd.
-toml = "0.8"

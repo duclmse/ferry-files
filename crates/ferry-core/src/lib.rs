@@ -12,6 +12,7 @@ pub mod dupes;
 pub mod files;
 #[cfg(feature = "fsd")]
 pub mod fsd;
+pub mod fsd_service;
 pub mod idle;
 pub mod import;
 pub mod local;

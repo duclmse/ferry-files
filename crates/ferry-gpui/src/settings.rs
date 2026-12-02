@@ -10,6 +10,8 @@ use ferry_core::settings::{self, Folder};
 use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+mod search;
+
 /// The light or dark look: as the system, or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -129,6 +131,7 @@ const KEYS: &[(&str, &str, &str)] = &[
 enum Tab {
     General,
     Files,
+    Search,
     Keys,
 }
 
@@ -142,6 +145,7 @@ pub struct SettingsView {
     tab: Tab,
     folders: Vec<(String, Folder)>,
     note: Option<(String, bool)>,
+    search: search::Search,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -152,6 +156,7 @@ impl SettingsView {
             tab: Tab::General,
             folders: vec![],
             note: None,
+            search: Default::default(),
         };
         this.load_folders(cx);
         this
@@ -416,12 +421,17 @@ impl Render for SettingsView {
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tab = id;
+                    this.note = None;
+                    if id == Tab::Search {
+                        this.load_search(cx);
+                    }
                     cx.notify();
                 }))
         };
         let body = match self.tab {
             Tab::General => self.general(cx),
             Tab::Files => self.files(cx),
+            Tab::Search => self.search_tab(cx),
             Tab::Keys => self.keys(cx),
         };
         div()
@@ -459,6 +469,7 @@ impl Render for SettingsView {
                     .border_color(t.line)
                     .child(tab(Tab::General, "General", cx))
                     .child(tab(Tab::Files, "Files", cx))
+                    .child(tab(Tab::Search, "Search", cx))
                     .child(tab(Tab::Keys, "Keyboard", cx)),
             )
             .when_some(self.note.clone(), |d, (w, bad)| {

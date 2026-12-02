@@ -1,0 +1,309 @@
+//! Settings > Search: fsd, the fs project's search daemon, as a service (ferry-core's
+//! `fsd_service`): whether it's there and how far its index is, Install and Remove, and the
+//! folders it indexes and what it leaves out. Ferry only changes a service it installed.
+
+use super::*;
+use crate::text_field::{FieldEvent, TextField};
+use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
+
+/// What the Search tab holds.
+#[derive(Default)]
+pub(super) struct Search {
+    status: Option<FsdStatus>,
+    settings: Option<FsdSettings>,
+    /// Asked once before Install or Remove.
+    confirming: Option<&'static str>,
+    busy: bool,
+    pub(super) field: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+}
+
+impl SettingsView {
+    /// Reads fsd's state and settings, in the background.
+    pub(super) fn load_search(&mut self, cx: &mut Context<Self>) {
+        if self.search.field.is_none() {
+            let f = cx.new(|cx| {
+                let mut f = TextField::new("", 0..0, cx);
+                f.set_hint("A folder to index, as a full path");
+                f
+            });
+            let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| {
+                if let FieldEvent::Submit(t) = ev {
+                    let t = t.trim().to_string();
+                    f.update(cx, |f, cx| f.set_text("", cx));
+                    this.add_folder(t, cx);
+                }
+            });
+            self.search.field = Some((f, sub));
+        }
+        cx.spawn(async move |this, cx| {
+            let (status, settings) = cx
+                .background_executor()
+                .spawn(async { (svc::status(), svc::settings()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.status = Some(status);
+                match settings {
+                    Ok(s) => this.search.settings = Some(s.settings),
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Install or Remove, once asked again.
+    fn service(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        if self.search.confirming != Some(what) {
+            self.search.confirming = Some(what);
+            cx.notify();
+            return;
+        }
+        self.search.confirming = None;
+        self.search.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    if what == "install" {
+                        svc::install()
+                    } else {
+                        svc::uninstall()
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.busy = false;
+                match done {
+                    Ok(s) => {
+                        this.search.status = Some(s);
+                        this.note = Some((
+                            if what == "install" {
+                                "fsd is installed and starting. It indexes the folders below."
+                            } else {
+                                "fsd's service is removed. Its settings and index stay."
+                            }
+                            .into(),
+                            false,
+                        ));
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut FsdSettings), cx: &mut Context<Self>) {
+        let Some(mut s) = self.search.settings.clone() else {
+            return;
+        };
+        f(&mut s);
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { svc::set_settings(&s) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(saved) => {
+                        this.search.settings = Some(saved.settings);
+                        this.note = Some((saved.note, false));
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn add_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        if path.is_empty() {
+            return;
+        }
+        let path = if path.starts_with('/') {
+            path
+        } else {
+            ferry_core::platform::app_path(std::path::Path::new(&path))
+        };
+        self.change(
+            move |s| {
+                if !s.folders.contains(&path) {
+                    s.folders.push(path)
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn search_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let Some(st) = &self.search.status else {
+            return div()
+                .p_4()
+                .text_color(t.muted)
+                .child("Asking fsd…")
+                .into_any_element();
+        };
+        let state = match st.state {
+            "ready" => format!(
+                "fsd is running: {} files and folders in its index.",
+                st.entries
+            ),
+            "indexing" => format!("fsd is indexing: {} so far.", st.entries),
+            "off" => "fsd isn't running.".to_string(),
+            _ => "This build can't ask fsd.".to_string(),
+        };
+        let service = match (&st.service, st.ours) {
+            (None, _) => "It isn't installed as a service.".to_string(),
+            (Some(p), true) => format!("Installed by Ferry Files as a service ({p})."),
+            (Some(p), false) => format!(
+                "Installed as a service with its own settings ({p}): Ferry Files searches with \
+                 it and leaves it as it is."
+            ),
+        };
+        let check = |id: &'static str,
+                     on: bool,
+                     words: &'static str,
+                     flip: fn(&mut FsdSettings),
+                     cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(crate::widgets::check_box(on, t))
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(flip, cx)))
+        };
+        let can_change = st.service.is_none() || st.ours;
+        div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().child(state))
+            .child(div().text_color(t.muted).child(service))
+            .when_some(st.problem.clone(), |d, p| {
+                d.child(div().text_color(t.danger).child(p))
+            })
+            .child(div().text_xs().text_color(t.muted).child(match &st.exe {
+                Some(e) => format!("The fsd program: {e}"),
+                None => "The fsd program isn't on this computer.".to_string(),
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .when(can_change, |d| {
+                        d.child(word_button(
+                            "fsd-install",
+                            Some(Icon::Plug),
+                            match (self.search.confirming, st.ours) {
+                                (Some("install"), _) => "Install fsd as a service now?",
+                                (_, true) => "Install again (restarts it)",
+                                _ => "Install…",
+                            },
+                            self.search.confirming == Some("install"),
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.search.busy {
+                                    this.service("install", cx)
+                                }
+                            }),
+                        ))
+                    })
+                    .when(st.ours, |d| {
+                        d.child(word_button(
+                            "fsd-remove",
+                            Some(Icon::Trash),
+                            if self.search.confirming == Some("remove") {
+                                "Remove the service now?"
+                            } else {
+                                "Remove…"
+                            },
+                            self.search.confirming == Some("remove"),
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.search.busy {
+                                    this.service("remove", cx)
+                                }
+                            }),
+                        ))
+                    })
+                    .child(icon_button(
+                        "fsd-again",
+                        Icon::Refresh,
+                        "Ask fsd again",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.load_search(cx)),
+                    )),
+            )
+            .when(self.search.busy, |d| {
+                d.child(div().text_color(t.muted).child("Working…"))
+            })
+            .when_some(
+                self.search.settings.clone().filter(|_| can_change),
+                |d, s| {
+                    d.child(div().pt_2().text_color(t.muted).child("Folders it indexes"))
+                        .children(s.folders.iter().enumerate().map(|(i, f)| {
+                            let gone = f.clone();
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().truncate().child(f.clone()))
+                                .child(icon_button(
+                                    ("fsd-folder", i),
+                                    Icon::Close,
+                                    "Don't index this folder",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let gone = gone.clone();
+                                        this.change(move |s| s.folders.retain(|x| *x != gone), cx)
+                                    }),
+                                ))
+                        }))
+                        .children(
+                            self.search
+                                .field
+                                .as_ref()
+                                .map(|f| div().flex().flex_col().child(f.0.clone())),
+                        )
+                        .child(check(
+                            "fsd-hidden",
+                            s.hidden,
+                            "Leave out hidden files and folders",
+                            |s| s.hidden = !s.hidden,
+                            cx,
+                        ))
+                        .child(check(
+                            "fsd-text",
+                            s.text,
+                            "Find the words inside text files (reads them)",
+                            |s| s.text = !s.text,
+                            cx,
+                        ))
+                        .when(!s.skip.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .pt_2()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .child(format!("Left out: {}", s.skip.join(", "))),
+                            )
+                        })
+                },
+            )
+            .into_any_element()
+    }
+}
