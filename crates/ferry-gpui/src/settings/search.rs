@@ -139,6 +139,51 @@ impl SettingsView {
         );
     }
 
+    /// Everything file lists (.efu) picked on the computer, for fsd to find their files too.
+    fn add_lists(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(got))) = picked.await else {
+                return;
+            };
+            let (lists, other): (Vec<_>, Vec<_>) = got
+                .iter()
+                .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("efu")));
+            let lists: Vec<String> = lists
+                .into_iter()
+                .map(|p| ferry_core::platform::app_path(p))
+                .collect();
+            let _ = this.update(cx, |this, cx| {
+                if !other.is_empty() {
+                    this.note = Some((
+                        "Only Everything file lists (.efu) can be added there.".into(),
+                        true,
+                    ));
+                    cx.notify();
+                }
+                if lists.is_empty() {
+                    return;
+                }
+                this.change(
+                    move |s| {
+                        for l in lists {
+                            if !s.lists.contains(&l) {
+                                s.lists.push(l)
+                            }
+                        }
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn search_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let Some(st) = &self.search.status else {
@@ -279,6 +324,52 @@ impl SettingsView {
                                 .as_ref()
                                 .map(|f| div().flex().flex_col().child(f.0.clone())),
                         )
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_color(t.muted)
+                                        .child("Everything file lists"),
+                                )
+                                .child(icon_button(
+                                    "fsd-add-list",
+                                    Icon::FilePlus,
+                                    "Add an Everything file list (.efu), so fsd finds its files too…",
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.add_lists(cx)),
+                                )),
+                        )
+                        .child(div().text_xs().text_color(t.muted).child(
+                            "Files listed in .efu files are found as if they were here: catalogues \
+                             of other drives and computers. A list is read again when it changes.",
+                        ))
+                        .children(s.lists.iter().enumerate().map(|(i, f)| {
+                            let gone = f.clone();
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().truncate().child(f.clone()))
+                                .child(icon_button(
+                                    ("fsd-list", i),
+                                    Icon::Close,
+                                    "Stop finding this list's files",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let gone = gone.clone();
+                                        this.change(move |s| s.lists.retain(|x| *x != gone), cx)
+                                    }),
+                                ))
+                        }))
                         .child(check(
                             "fsd-hidden",
                             s.hidden,
