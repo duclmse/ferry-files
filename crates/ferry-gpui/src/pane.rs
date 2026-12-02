@@ -302,6 +302,16 @@ impl Render for Dragged {
     }
 }
 
+/// A file open in a tab of the Editor view.
+enum Doc {
+    Text {
+        ed: Entity<Editor>,
+        _sub: Subscription,
+    },
+    /// A file that isn't text, kept open from the preview tab: shown as the preview shows it.
+    File(Entry, Entity<Preview>),
+}
+
 enum Edit {
     NewFolder(Entity<TextField>),
     NewFile(Entity<TextField>),
@@ -376,8 +386,12 @@ pub struct Pane {
     /// The Editor view, shown in place of the files while a text file is open: the files open in
     /// its tabs, the one shown, and the folders open in its tree, by path, with their items
     /// (`None` while being read).
-    docs: Vec<(Entity<Editor>, Subscription)>,
+    docs: Vec<Doc>,
     doc_at: usize,
+    /// The Editor view's preview tab: a file that isn't text, shown as the preview shows it, and
+    /// whether it's the tab shown.
+    peek: Option<(Entry, Entity<Preview>)>,
+    peek_on: bool,
     code_open: HashMap<String, Option<Vec<Entry>>>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
     tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
@@ -492,6 +506,8 @@ impl Pane {
             rows: vec![],
             docs: vec![],
             doc_at: 0,
+            peek: None,
+            peek_on: false,
             code_open: HashMap::new(),
             tree_menu: None,
             term: None,
@@ -800,7 +816,7 @@ impl Pane {
 
     /// What in this pane has changes not saved, if anything: a file being edited or a book.
     pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
-        if self.docs.iter().any(|(e, _)| e.read(cx).is_dirty()) {
+        if self.editors().any(|e| e.read(cx).is_dirty()) {
             Some("The file being edited")
         } else if self
             .book
@@ -993,7 +1009,7 @@ impl Render for Pane {
                 .child(div().flex_1().min_h_0().child(pl))
                 .into_any_element();
         }
-        if !self.docs.is_empty() {
+        if !self.docs.is_empty() || self.peek.is_some() {
             return div()
                 .track_focus(&self.focus)
                 .size_full()

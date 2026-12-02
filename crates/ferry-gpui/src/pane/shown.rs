@@ -109,7 +109,11 @@ impl Pane {
     /// Reads `path` (in the background) and edits it in the pane, in a tab of the Editor view;
     /// shows its tab when it's open already.
     pub(super) fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
-        if let Some(i) = self.docs.iter().position(|(e, _)| e.read(cx).path == path) {
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path))
+        {
             self.show_doc(i, cx);
             return;
         }
@@ -134,11 +138,12 @@ impl Pane {
                             EditorEvent::Saved => this.changed(cx),
                         });
                         // A file opened from the list starts the tree at its folder again.
-                        if this.docs.is_empty() {
+                        if this.docs.is_empty() && this.peek.is_none() {
                             this.code_open.clear();
                         }
-                        this.docs.push((ed, sub));
+                        this.docs.push(Doc::Text { ed, _sub: sub });
                         this.doc_at = this.docs.len() - 1;
+                        this.peek_on = false;
                         this.focus_next = true;
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),

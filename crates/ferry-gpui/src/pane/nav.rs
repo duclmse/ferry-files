@@ -58,6 +58,12 @@ impl Pane {
             self.go(&src, e.path, cx);
             return;
         }
+        self.open_file(e, cx);
+    }
+
+    /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
+    /// the pane, else in the computer's app for it.
+    pub(super) fn open_file(&mut self, e: Entry, cx: &mut Context<Self>) {
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
             self.open_editor(e.path, cx);
             return;

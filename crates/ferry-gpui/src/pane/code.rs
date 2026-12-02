@@ -19,14 +19,34 @@ fn tree_order(es: &[Entry]) -> Vec<Entry> {
 }
 
 impl Pane {
-    /// The file shown in the Editor view.
+    /// The text file shown in the Editor view, if that's what's shown.
     pub(super) fn doc(&self) -> Option<&Entity<Editor>> {
-        self.docs.get(self.doc_at).map(|(e, _)| e)
+        match self.docs.get(self.doc_at) {
+            Some(Doc::Text { ed: e, .. }) if !self.peek_on => Some(e),
+            _ => None,
+        }
+    }
+
+    /// The text files open in the Editor view.
+    pub(super) fn editors(&self) -> impl Iterator<Item = &Entity<Editor>> {
+        self.docs.iter().filter_map(|d| match d {
+            Doc::Text { ed: e, .. } => Some(e),
+            Doc::File(..) => None,
+        })
+    }
+
+    /// The path of the file in tab `d`.
+    fn doc_path(d: &Doc, cx: &App) -> String {
+        match d {
+            Doc::Text { ed: e, .. } => e.read(cx).path.clone(),
+            Doc::File(e, _) => e.path.clone(),
+        }
     }
 
     pub(super) fn show_doc(&mut self, i: usize, cx: &mut Context<Self>) {
         if i < self.docs.len() {
             self.doc_at = i;
+            self.peek_on = false;
             self.focus_next = true;
             cx.notify();
         }
@@ -35,8 +55,10 @@ impl Pane {
     /// Closes tab `i`: with changes not saved, it's shown and says so, and closes when asked
     /// again (`Editor::leave`).
     fn close_doc(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(ed) = self.docs.get(i).map(|(e, _)| e.clone()) else {
-            return;
+        let ed = match self.docs.get(i) {
+            Some(Doc::Text { ed: e, .. }) => e.clone(),
+            Some(Doc::File(..)) => return self.drop_doc_at(i, cx),
+            None => return,
         };
         if ed.read(cx).is_dirty() {
             self.show_doc(i, cx);
@@ -46,14 +68,61 @@ impl Pane {
 
     /// Takes a closed file's tab away; with none left, the folder's files are shown again.
     pub(super) fn drop_doc(&mut self, ed: &Entity<Editor>, cx: &mut Context<Self>) {
-        let Some(i) = self.docs.iter().position(|(e, _)| e == ed) else {
-            return;
-        };
-        // Its subscription goes with it.
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::Text { ed: e, .. } if e == ed))
+        {
+            self.drop_doc_at(i, cx);
+        }
+    }
+
+    fn drop_doc_at(&mut self, i: usize, cx: &mut Context<Self>) {
+        // A text file's subscription goes with it.
         drop(self.docs.remove(i));
         if self.doc_at > i || self.doc_at >= self.docs.len() {
             self.doc_at = self.doc_at.saturating_sub(1);
         }
+        if self.docs.is_empty() && self.peek.is_some() {
+            self.peek_on = true;
+        }
+        self.focus_next = true;
+        cx.notify();
+    }
+
+    /// Shows `e`, a file that isn't text, in the preview tab, or its own tab when it has one.
+    fn peek_doc(&mut self, e: Entry, cx: &mut Context<Self>) {
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::File(f, _) if f.path == e.path))
+        {
+            return self.show_doc(i, cx);
+        }
+        let pv = match &self.peek {
+            Some((_, pv)) => pv.clone(),
+            None => cx.new(Preview::new),
+        };
+        let (key, dev) = (self.cache_key(), self.dev.clone());
+        pv.update(cx, |p, cx| p.show(key, dev, Some(e.clone()), cx));
+        self.peek = Some((e, pv));
+        self.peek_on = true;
+        cx.notify();
+    }
+
+    /// The preview tab's file, kept open in a tab of its own.
+    fn keep_peek(&mut self, cx: &mut Context<Self>) {
+        if let Some((e, pv)) = self.peek.take() {
+            self.docs.push(Doc::File(e, pv));
+            self.doc_at = self.docs.len() - 1;
+            self.peek_on = false;
+            cx.notify();
+        }
+    }
+
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek = None;
+        self.peek_on = false;
         self.focus_next = true;
         cx.notify();
     }
@@ -104,14 +173,30 @@ impl Pane {
     /// the tree's folder stays open.
     pub(super) fn doc_moved(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
         let inside = format!("{old}/");
-        for (ed, _) in &self.docs {
+        let moved = |p: &str| {
+            if p == old {
+                Some(new.to_string())
+            } else {
+                p.strip_prefix(&inside).map(|rest| join(new, rest))
+            }
+        };
+        for d in &mut self.docs {
+            if let Doc::File(e, _) = d {
+                if let Some(p) = moved(&e.path) {
+                    e.name = basename(&p).to_string();
+                    e.path = p;
+                }
+            }
+        }
+        if let Some((e, _)) = &mut self.peek {
+            if let Some(p) = moved(&e.path) {
+                e.name = basename(&p).to_string();
+                e.path = p;
+            }
+        }
+        for ed in self.editors() {
             ed.update(cx, |e, cx| {
-                let moved = if e.path == old {
-                    Some(new.to_string())
-                } else {
-                    e.path.strip_prefix(&inside).map(|rest| join(new, rest))
-                };
-                if let Some(p) = moved {
+                if let Some(p) = moved(&e.path) {
                     e.path = p;
                     cx.notify();
                 }
@@ -486,7 +571,10 @@ impl Pane {
 
     pub(super) fn code_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let shown = self.doc().map(|e| e.read(cx).path.clone());
+        let shown = match &self.peek {
+            Some((e, _)) if self.peek_on => Some(e.path.clone()),
+            _ => self.docs.get(self.doc_at).map(|d| Self::doc_path(d, cx)),
+        };
         let root = match self.path.as_str() {
             "/" => self.label.clone(),
             p => basename(p).to_string(),
@@ -515,7 +603,11 @@ impl Pane {
                 let tip: SharedString = if text {
                     e.path.clone().into()
                 } else {
-                    format!("{}\nNot a text file", e.path).into()
+                    format!(
+                        "{}\nNot a text file: shown in the preview tab; double-click to open it",
+                        e.path
+                    )
+                    .into()
                 };
                 div()
                     .id(("code-row", i))
@@ -529,8 +621,8 @@ impl Pane {
                     .rounded_md()
                     .text_sm()
                     .when(active, |d| d.bg(t.selected))
-                    .when(!text, |d| d.text_color(t.disabled))
-                    .when(text, |d| d.hover(|s| s.bg(t.hover)))
+                    .when(!text, |d| d.text_color(t.muted))
+                    .hover(|s| s.bg(t.hover))
                     .child(div().size(px(16.)).flex_none().when(e.dir, |d| {
                         d.child(icon(
                             if open { Icon::ChevDown } else { Icon::Forward },
@@ -560,15 +652,21 @@ impl Pane {
                             cx.notify();
                         })
                     })
-                    .when(text, |d| {
-                        let dir = e.dir;
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            if dir {
-                                this.toggle_code_dir(path.clone(), cx);
-                            } else {
+                    .on_click({
+                        let e = e.clone();
+                        cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                            if e.dir {
+                                if ev.click_count() < 2 {
+                                    this.toggle_code_dir(path.clone(), cx);
+                                }
+                            } else if text {
                                 this.open_editor(path.clone(), cx);
+                            } else if ev.click_count() >= 2 {
+                                this.open_file(e.clone(), cx);
+                            } else {
+                                this.peek_doc(e.clone(), cx);
                             }
-                        }))
+                        })
                     })
             });
         let tree_w = crate::settings::prefs(cx).tree_w;
@@ -630,11 +728,7 @@ impl Pane {
                     .cursor_col_resize()
                     .on_drag(TreeEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
             );
-        let names: Vec<String> = self
-            .docs
-            .iter()
-            .map(|(e, _)| e.read(cx).path.clone())
-            .collect();
+        let names: Vec<String> = self.docs.iter().map(|d| Self::doc_path(d, cx)).collect();
         let tabs = div()
             .id("code-tabs")
             .flex_none()
@@ -644,14 +738,14 @@ impl Pane {
             .border_b_1()
             .border_color(t.line)
             .bg(t.side)
-            .children(self.docs.iter().enumerate().map(|(i, (ed, _))| {
+            .children(self.docs.iter().enumerate().map(|(i, d)| {
                 let path = &names[i];
                 let name = basename(path).to_string();
                 // Its folder's name, when another tab's file has the same name.
                 let clash = names.iter().filter(|p| basename(p) == name).count() > 1;
                 let where_ = clash.then(|| basename(&dirname(path)).to_string());
-                let dirty = ed.read(cx).is_dirty();
-                let on = i == self.doc_at;
+                let dirty = matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty());
+                let on = i == self.doc_at && !self.peek_on;
                 let tip: SharedString = path.clone().into();
                 div()
                     .id(("code-tab", i))
@@ -695,7 +789,61 @@ impl Pane {
                         MouseButton::Middle,
                         cx.listener(move |this, _, _, cx| this.close_doc(i, cx)),
                     )
+            }))
+            // The preview tab, for a file that isn't text: its name in italics. Double-clicked,
+            // it's kept open in a tab of its own.
+            .children(self.peek.as_ref().map(|(e, _)| {
+                let on = self.peek_on;
+                let tip: SharedString = format!("{}\nDouble-click to keep it open", e.path).into();
+                div()
+                    .id("code-peek")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .pl_3()
+                    .pr_1()
+                    .h(px(32.))
+                    .max_w(px(240.))
+                    .border_r_1()
+                    .border_color(t.line)
+                    .text_sm()
+                    .italic()
+                    .when(on, |d| d.bg(t.bg))
+                    .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
+                    .child(div().min_w_0().truncate().child(e.name.clone()))
+                    .child(icon_button(
+                        "code-peek-close",
+                        Icon::Close,
+                        format!("Close {}", e.name),
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_peek(cx)
+                        }),
+                    ))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.click_count() >= 2 {
+                            this.keep_peek(cx);
+                        } else {
+                            this.peek_on = true;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, _, _, cx| this.close_peek(cx)),
+                    )
             }));
+        let main: Option<gpui::AnyView> = match &self.peek {
+            Some((_, pv)) if self.peek_on => Some(pv.clone().into()),
+            _ => self.docs.get(self.doc_at).map(|d| match d {
+                Doc::Text { ed, .. } => ed.clone().into(),
+                Doc::File(_, pv) => pv.clone().into(),
+            }),
+        };
         div()
             .flex_1()
             .min_h_0()
@@ -719,11 +867,7 @@ impl Pane {
                     .flex()
                     .flex_col()
                     .child(tabs)
-                    .children(
-                        self.doc()
-                            .cloned()
-                            .map(|ed| div().flex_1().min_h_0().child(ed)),
-                    ),
+                    .children(main.map(|v| div().flex_1().min_h_0().flex().flex_col().child(v))),
             )
             .into_any_element()
     }
