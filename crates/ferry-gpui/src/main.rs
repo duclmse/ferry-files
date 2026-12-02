@@ -11,6 +11,7 @@ mod editor;
 mod folder;
 mod icons;
 mod import;
+mod palette;
 mod pane;
 mod pdf;
 mod places;
@@ -53,6 +54,7 @@ fn main() {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
             pane::bind_keys(cx);
+            palette::bind_keys(cx);
             terminal::bind_keys(cx);
             app::bind_keys(cx);
             text_field::bind_keys(cx);

@@ -26,6 +26,9 @@ pub struct Saved {
     /// Phones connected over Wi-Fi, as (name, address), newest first.
     #[serde(default)]
     pub wifi: Vec<(String, String)>,
+    /// The computer's folders shown lately, newest first, for the palette.
+    #[serde(default)]
+    pub recent: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +102,7 @@ mod tests {
             prefs: Default::default(),
             pairs: vec![],
             wifi: vec![],
+            recent: vec![],
         };
         save(&at, &saved).unwrap();
         assert_eq!(load(&at), saved);

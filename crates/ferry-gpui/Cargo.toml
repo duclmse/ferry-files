@@ -8,6 +8,12 @@ description = "Ferry's file browser drawn with GPUI, Zed's GPU UI framework, on 
 name = "ferry-gpui"
 path = "src/main.rs"
 
+[features]
+# fsd's search of the computer (the palette's `:`) and folders that list again when fsd sees
+# them change, as in the Tauri app. On unless built with --no-default-features.
+default = ["fsd"]
+fsd = ["ferry-core/fsd"]
+
 [dependencies]
 # Pinned: GPUI is before 1.0, and its API changes between releases.
 gpui = "=0.2.2"

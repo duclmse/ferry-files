@@ -6,6 +6,7 @@ use crate::backups::{BackupsEvent, BackupsView};
 use crate::dupes::{DupesEvent, DupesView};
 use crate::icons::Icon;
 use crate::import::{ImportEvent, ImportView};
+use crate::palette::{Choice, Cmd, PaletteEvent, PaletteView};
 use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
@@ -32,6 +33,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Shows sync pair `.0`'s preview (from the palette).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct RunPair(pub usize);
+
 actions!(
     ferry,
     [
@@ -47,7 +53,13 @@ actions!(
         ImportPhotos,
         CompareMarks,
         SyncOther,
-        RunScript
+        RunScript,
+        OpenPalette,
+        OpenSettings,
+        OpenBackups,
+        OpenHistory,
+        OpenWifi,
+        LookAgain
     ]
 );
 
@@ -66,8 +78,14 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("secondary-\\", Split, c),
         KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
         KeyBinding::new("secondary-z", UndoLast, c),
+        KeyBinding::new("secondary-k", OpenPalette, c),
+        KeyBinding::new("secondary-shift-p", OpenPalette, c),
+        KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
 }
+
+/// The computer's folders kept for the palette.
+const RECENT_MAX: usize = 20;
 
 /// How often devices are looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -150,6 +168,10 @@ pub struct Ferry {
     wifi: Vec<(String, String)>,
     /// The Connect over Wi-Fi panel, while it's open.
     wifi_view: Option<gpui::WeakEntity<WifiView>>,
+    /// The command palette, over the window while it's open.
+    palette: Option<(Entity<PaletteView>, Subscription)>,
+    /// The computer's folders shown lately, newest first.
+    recent: Vec<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -239,6 +261,8 @@ impl Ferry {
             pairs: saved.pairs.clone(),
             wifi: saved.wifi.clone(),
             wifi_view: None,
+            palette: None,
+            recent: saved.recent.clone(),
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -247,6 +271,8 @@ impl Ferry {
         this.activate(0, window, cx);
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
+        #[cfg(feature = "fsd")]
+        this.follow_fsd(cx);
         // The servers are connected again at launch, as the Tauri app does; shares stay as the
         // system has them.
         for c in this.servers.clone() {
@@ -560,7 +586,18 @@ impl Ferry {
                     cx.notify();
                 }
             }
-            PaneEvent::Moved => self.remember(cx),
+            PaneEvent::Moved => {
+                let (src, path) = {
+                    let p = pane.read(cx);
+                    (p.src.clone(), p.path.clone())
+                };
+                if src == "mac" && self.recent.first() != Some(&path) {
+                    self.recent.retain(|r| *r != path);
+                    self.recent.insert(0, path);
+                    self.recent.truncate(RECENT_MAX);
+                }
+                self.remember(cx)
+            }
             PaneEvent::Did(what, u) => self.undos.push((what.clone(), u.clone())),
             PaneEvent::Compare(content) => {
                 if let Some(c) = content {
@@ -828,6 +865,280 @@ impl Ferry {
     fn show_panel(&mut self, view: gpui::AnyView, sub: Subscription, cx: &mut Context<Self>) {
         self.history_on = false;
         self.panel = Some(Panel { view, _sub: sub });
+        cx.notify();
+    }
+
+    /// While the app runs: the computer's folders fsd sees change are listed again in the panes
+    /// showing them (all the computer's, when fsd may have left some out).
+    #[cfg(feature = "fsd")]
+    fn follow_fsd(&mut self, cx: &mut Context<Self>) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
+        ferry_core::fsd::follow(move |dirs| {
+            let _ = tx.unbounded_send(dirs);
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(dirs) = rx.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    for p in this.every() {
+                        p.update(cx, |p, cx| {
+                            if p.src == "mac" && (dirs.is_empty() || dirs.contains(&p.path)) {
+                                p.load(cx);
+                            }
+                        });
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Looks for devices and disks again now.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        let st = self.st.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { (connect::look(&st), connect::connections(&st)) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.found(found.0, found.1, cx));
+        })
+        .detach();
+    }
+
+    /// What the palette offers: the actions, then the places to go.
+    fn choices(&self, cx: &mut Context<Self>) -> Vec<Choice> {
+        use crate::pane as p;
+        let k = crate::pane::keys;
+        let act = |group: &'static str,
+                   label: &str,
+                   keys: &'static str,
+                   a: Box<dyn gpui::Action>| Choice {
+            group,
+            label: label.to_string(),
+            keys,
+            cmd: Cmd::Act(a),
+        };
+        let mut out = vec![
+            act("Here", "Open", k("↩", "Enter"), Box::new(p::Open)),
+            act("Here", "Rename…", "F2", Box::new(p::Rename)),
+            act(
+                "Here",
+                "New folder…",
+                k("⇧⌘N", "Ctrl+Shift+N"),
+                Box::new(p::NewFolder),
+            ),
+            act("Here", "Delete…", k("⌘⌫", "Delete"), Box::new(p::Delete)),
+            act(
+                "Here",
+                "Delete permanently…",
+                k("⇧⌫", "Shift+Delete"),
+                Box::new(p::DeleteForever),
+            ),
+            act("Here", "Copy", k("⌘C", "Ctrl+C"), Box::new(p::Copy)),
+            act("Here", "Cut", k("⌘X", "Ctrl+X"), Box::new(p::Cut)),
+            act("Here", "Paste", k("⌘V", "Ctrl+V"), Box::new(p::Paste)),
+            act(
+                "Here",
+                "Copy to the other pane",
+                "F5",
+                Box::new(p::CopyToOther),
+            ),
+            act(
+                "Here",
+                "Move to the other pane",
+                "F6",
+                Box::new(p::MoveToOther),
+            ),
+            act(
+                "Here",
+                "Select all",
+                k("⌘A", "Ctrl+A"),
+                Box::new(p::SelectAll),
+            ),
+            act("Here", "Edit as text", "", Box::new(p::EditText)),
+            act("Here", "Open in a new tab", "", Box::new(p::OpenInTab)),
+            act("Here", "Add to Favourites", "", Box::new(p::AddFav)),
+            act("Here", "List again", "", Box::new(p::Refresh)),
+            act(
+                "Here",
+                "Filter or search",
+                k("⌘F", "Ctrl+F"),
+                Box::new(p::Find),
+            ),
+            act(
+                "Here",
+                "Type a path",
+                k("⌘L", "Ctrl+L"),
+                Box::new(p::TypePath),
+            ),
+            act(
+                "Here",
+                "Show or hide hidden files",
+                k("⌘.", "Ctrl+."),
+                Box::new(p::ToggleHidden),
+            ),
+            act(
+                "Here",
+                "Show or hide the preview",
+                "Space",
+                Box::new(p::TogglePreview),
+            ),
+            act(
+                "Here",
+                "Next view (list, thumbnails, columns)",
+                k("⌘2", "Ctrl+2"),
+                Box::new(p::ToggleView),
+            ),
+            act("Here", "Terminal", "Ctrl+`", Box::new(p::ToggleTerminal)),
+            act("Here", "Go up a folder", k("⌘↑", "Alt+Up"), Box::new(p::Up)),
+            act("Here", "Back", k("⌘[", "Alt+Left"), Box::new(p::Back)),
+            act(
+                "Here",
+                "Forward",
+                k("⌘]", "Alt+Right"),
+                Box::new(p::Forward),
+            ),
+            act("Here", "Find duplicates…", "", Box::new(FindDupes)),
+            act(
+                "Here",
+                "Compare with the other pane",
+                "",
+                Box::new(CompareMarks),
+            ),
+            act("Here", "Sync to the other pane…", "", Box::new(SyncOther)),
+            act("Here", "Run script…", "", Box::new(RunScript)),
+            act(
+                "Here",
+                "Import photos from here…",
+                "",
+                Box::new(ImportPhotos),
+            ),
+            act("App", "Undo", k("⌘Z", "Ctrl+Z"), Box::new(UndoLast)),
+            act("App", "History", "", Box::new(OpenHistory)),
+            act("App", "Backups", "", Box::new(OpenBackups)),
+            act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
+            act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
+            act("App", "Look for devices again", "", Box::new(LookAgain)),
+            act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),
+            act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
+            act(
+                "App",
+                "One pane or two",
+                k("⌘\\", "Ctrl+\\"),
+                Box::new(Split),
+            ),
+            act("App", "The other pane", "Tab", Box::new(OtherPane)),
+            act(
+                "App",
+                "Show or hide the sidebar",
+                k("⌥⌘S", "Ctrl+Alt+S"),
+                Box::new(ToggleSidebar),
+            ),
+        ];
+        let here = {
+            let p = self.active_pane();
+            let p = p.read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let mut seen: HashSet<(String, String)> = HashSet::from([here]);
+        let mut go =
+            |out: &mut Vec<Choice>, group: &'static str, src: &str, path: &str, label: String| {
+                if seen.insert((src.to_string(), path.to_string())) {
+                    out.push(Choice {
+                        group,
+                        label,
+                        keys: "",
+                        cmd: Cmd::Go(src.to_string(), path.to_string()),
+                    });
+                }
+            };
+        let name = |path: &str| match basename(path) {
+            "" => path.to_string(),
+            n => n.to_string(),
+        };
+        let pc = ferry_core::platform::COMPUTER;
+        for f in &self.favs {
+            go(
+                &mut out,
+                "Favourite",
+                "mac",
+                f,
+                format!("{} on {pc}", name(f)),
+            );
+        }
+        for pl in &self.places {
+            go(
+                &mut out,
+                "Place",
+                "mac",
+                &pl.path,
+                format!("{} on {pc}", pl.name),
+            );
+        }
+        for (n, path) in &self.devices.drives {
+            go(&mut out, "Disk", "mac", path, n.clone());
+        }
+        for c in &self.conns {
+            go(
+                &mut out,
+                "Device",
+                &c.id,
+                "/",
+                format!("All of {}", c.label),
+            );
+            for (q, path) in &c.quick_dirs {
+                go(
+                    &mut out,
+                    "Device",
+                    &c.id,
+                    path,
+                    format!("{q} on {}", c.label),
+                );
+            }
+        }
+        for r in &self.recent {
+            go(&mut out, "Recent", "mac", r, format!("{} ({r})", name(r)));
+        }
+        for (i, pair) in self.pairs.iter().enumerate() {
+            out.push(Choice {
+                group: "Sync pair",
+                label: format!("{} → {}", name(&pair.from_dir), name(&pair.to_dir)),
+                keys: "",
+                cmd: Cmd::Act(Box::new(RunPair(i))),
+            });
+        }
+        out
+    }
+
+    /// ⌘K: the command palette, over the window.
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.choices(cx);
+        let v = cx.new(|cx| PaletteView::new(all, window, cx));
+        let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
+            this.palette = None;
+            let pane = this.active_pane();
+            pane.read(cx).focus(window);
+            match ev {
+                PaletteEvent::Close => {}
+                PaletteEvent::Run(Cmd::Act(a)) => {
+                    let a = a.boxed_clone();
+                    // Once the pane has the keyboard, so the action goes to it.
+                    window.defer(cx, move |window, cx| window.dispatch_action(a, cx));
+                }
+                PaletteEvent::Run(Cmd::Go(src, path)) => {
+                    pane.update(cx, |p, cx| p.go(src, path.clone(), cx))
+                }
+                PaletteEvent::Run(Cmd::Show(path)) => {
+                    pane.update(cx, |p, cx| p.show_file("mac", path.clone(), cx))
+                }
+            }
+            cx.notify();
+        });
+        self.palette = Some((v, sub));
         cx.notify();
     }
 
@@ -1646,6 +1957,7 @@ impl Ferry {
             prefs: prefs(cx),
             pairs: self.pairs.clone(),
             wifi: self.wifi.clone(),
+            recent: self.recent.clone(),
         };
         if let Err(e) = store::save(&store::file(), &saved) {
             eprintln!("{e}");
@@ -2152,6 +2464,17 @@ impl Ferry {
                         cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
                     ))
                     .child(div().flex_1())
+                    .child(icon_button(
+                        "palette",
+                        Icon::Search,
+                        format!(
+                            "Commands and places ({})",
+                            crate::pane::keys("⌘K", "Ctrl+K")
+                        ),
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+                    ))
                     .child(icon_button(
                         "look",
                         Icon::Refresh,
@@ -2694,6 +3017,23 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &CompareMarks, _, cx| this.compare(cx)))
             .on_action(cx.listener(|this, _: &SyncOther, _, cx| this.sync_to_other(cx)))
             .on_action(cx.listener(|this, _: &RunScript, _, cx| this.open_scripts(cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
+            .on_action(cx.listener(|this, _: &OpenBackups, _, cx| this.open_backups(cx)))
+            .on_action(cx.listener(|this, _: &OpenHistory, _, cx| {
+                this.panel = None;
+                this.history_on = true;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
+            .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
+            .on_action(cx.listener(|this, a: &RunPair, _, cx| {
+                if let Some(pair) = this.pairs.get(a.0).cloned() {
+                    this.open_pair(pair, cx)
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -2749,6 +3089,36 @@ impl Render for Ferry {
                     })
                     .children(self.progress(cx)),
             )
+            .when_some(self.palette.as_ref().map(|p| p.0.clone()), |d, pal| {
+                d.child(
+                    div()
+                        .id("palette-layer")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .pt(px(60.))
+                        .px_4()
+                        .bg(gpui::rgba(0x00000033))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.palette = None;
+                                this.active_pane().read(cx).focus(window);
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .child(pal),
+                        ),
+                )
+            })
             .when_some(self.form.as_ref().map(|f| f.0.clone()), |d, form| {
                 // The form over a dimmed window; nothing behind it takes clicks meanwhile.
                 d.child(
