@@ -1,8 +1,6 @@
 //! Ferry Files drawn with GPUI in place of the web view. The backend is the Tauri app's
-//! (`crates/ferry-core`). So far: the computer's places and disks, phones found on USB and
-//! connected, one or two panes of folders with their file commands, copying and moving between
-//! them, and a preview. The rest is still only the web view's (`src/`, `src-tauri/`); see
-//! `docs/gpui.md`.
+//! (`crates/ferry-core`). Most of the Tauri app is here; what isn't yet is listed in
+//! `docs/gpui.md` ("Not ported yet").
 
 mod app;
 mod backups;

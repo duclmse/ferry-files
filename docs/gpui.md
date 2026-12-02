@@ -11,7 +11,54 @@ feature. The root `AGENTS.md` applies here too.
 
 ## What it has
 
-Everything the Tauri app has, drawn natively, with these differences:
+- **Sidebar**: the computer's usual folders and its disks; phones on USB (adb,
+  MTP, iPhone), looked for every 3 seconds, with Connect, their quick folders
+  once connected, and Disconnect; phones over Wi-Fi (pairing, connecting by
+  address); favourites; sync pairs; workspaces. Its width is dragged at its
+  right edge and remembered.
+- **Servers** in the sidebar: adding (+) and changing SFTP, SMB and NFS,
+  WebDAV, FTP, S3, Everything and fsd connections with the web view's form,
+  their passwords in the system's keychain, connecting them at launch and when
+  clicked, their quick folders, unmounting shares, and removing them. The list
+  is kept in `connections.json` with the app's data (`servers::conns` in
+  ferry-core); the Tauri app keeps its own in the web view's storage, so the
+  two lists aren't shared.
+- **Panes**: one, or two side by side, each with tabs. Each tab has its own
+  history (back, forward, up), the path as buttons (or typed, ⌘L), and a list,
+  thumbnails or columns. Sorting by column or from the folder's menu (Sort by),
+  selection with the mouse and keys, typing the start of a name to pick it,
+  Escape to clear. Every tab comes back at launch; named workspaces keep sets
+  of tabs. Closing a tab, a side, a workspace or the window with unsaved edits
+  stops at the tab that has them.
+- **Filter and search** (⌘F): the folder filtered by name as you type, with
+  kind, size and date; Enter searches the subfolders too (an Everything
+  server's own index when it has one), each found file showing the folder it's
+  in.
+- **File commands**: open (a folder in place; a file in its own app, a phone's
+  as a copy), new folder, rename, rename several at once and Find and replace
+  in names (⌥⌘F; ⌘R with the filter's words), delete (to the Trash on the
+  computer; elsewhere with a backup, after asking), delete permanently, copy,
+  cut and paste, copy or move to the other pane, drag and drop, with progress
+  and Stop; Quick Look, Open in default app, Copy name, Copy path and Get Info.
+  Undo, and the list of what can be undone. From the context menu, the palette
+  (⌘K) and keys, which can be changed in Settings > Keyboard.
+- **Preview** beside the list, its width dragged at its left edge and
+  remembered: pictures (big photos shrunk, as in the Tauri app) with zoom, turns
+  and ‹ › (or ← →) to the picture before or after; text and code in colour; the
+  PDF reader (every page, zoom, the outline, find, links) when PDFium is there;
+  a ZIP's contents; any file's bytes; and what's known about the rest.
+- **In a pane**: the text editor (find and replace, undo, Save through
+  `Device::write`), the player (video and sound through ffmpeg), books (the
+  Library, reading chapters as text, editing their XHTML, Check, Find and
+  replace, Save), and the terminal under the pane.
+- **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
+  saved sync pairs), Run script, Backups (and Restore), Settings (General,
+  Files, Search, Keyboard), Connect over Wi-Fi.
+- **Search** (the activity bar) in the sidebar's place, anywhere on the
+  computer with fsd, its results opened in a new tab.
+- Light and dark mode, following the system.
+
+Where it differs from the Tauri app:
 
 - **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
   each chapter's headings and paragraphs (`books::blocks`), and editing is of
@@ -32,6 +79,31 @@ Everything the Tauri app has, drawn natively, with these differences:
   the two don't share them.
 - **No screen reader names.** GPUI has no `aria-label` yet; buttons have
   tooltips only.
+
+### Not ported yet
+
+In about the order they matter, with where the Tauri app has them:
+
+- **Browsing**: the Finder's clipboard; the list as a tree, and Group by;
+  the sidebar's trees and managing its sections; dragging tabs between the
+  sides; Upload and Download; New text file; choosing the list's columns; Load
+  more in big folders; the last folder of each place; ⇧⌘F and `?`; ← → in
+  thumbnails and columns; media keys (`views.rs`, `sidebar.rs`, `keymap.rs`).
+- **Preview**: subtitles and resuming in the player, its keys, full screen and
+  pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
+  reader's text selection, Info tab, turns, night mode and go to page
+  (`pdf_view.rs`); font samples; the whole of a long text file, and wrapping.
+- **The editor**: its file tree and tabs, find options, status bar and CRLF
+  line endings (`editor.rs`).
+- **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
+  can't show), the table of contents, cover, stats, find options, previous and
+  next chapter, Save a copy, the reading view, and the Library's batch actions
+  (`epub.rs`, `src/epub/`, `books.rs`).
+- **Search and the palette**: case, whole word and regex in the filter; the
+  palette's `:` options and paging; saving results as `.efu`; Everything's
+  Search all (`search.rs`, `palette.rs`).
+- **Settings**: the Sidebar, Connections, Video, Scripts and Databases tabs;
+  shortcuts for scripts; the terminal's New and End shell.
 
 ## Build, run, test
 
