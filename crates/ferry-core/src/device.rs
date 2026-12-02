@@ -338,6 +338,11 @@ pub struct Device {
     op: Mutex<()>,
 }
 
+/// The order `Device::listdir` gives: folders first, then by name, ignoring case.
+pub fn sort_listing(entries: &mut [Entry]) {
+    entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+}
+
 impl Device {
     pub fn new(t: Box<dyn Transport>) -> Self {
         Device {
@@ -402,8 +407,7 @@ impl Device {
         let path = norm(path)?;
         let _g = self.read_lock();
         let mut entries = self.t.listdir(&path)?;
-        // Each name lowercased once, not at every comparison.
-        entries.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
+        sort_listing(&mut entries);
         Ok(entries)
     }
 

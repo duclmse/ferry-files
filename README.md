@@ -124,6 +124,18 @@ cargo run -p ferry-core --example smoke      [-- adb|mtp]
 cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
 ```
 
+How long listing a big folder on the computer takes, the work behind the `list` command
+(reading it, sorting it, the JSON for the web view). It makes a scratch folder of 100,000 items
+and deletes it afterwards; `--files N`, `--runs N`, or `--dir PATH` to list one of yours, which
+is only read:
+
+```sh
+cargo run --release -p ferry-core --example list_bench
+```
+
+On an M1 Pro (APFS, warm cache), median of 5 runs: 685 ms in all, of which 467 ms reading the
+folder, 179 ms sorting and 30 ms JSON; peak memory 46 MB.
+
 ## Layout
 
 - `crates/ferry-ui`: the app, drawn with GPUI. It has its own workspace, `Cargo.lock` and
