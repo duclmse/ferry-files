@@ -3,6 +3,7 @@
 //! seconds (`devices::connect::look`, as the Tauri app does when it can't watch USB).
 
 use crate::backups::{BackupsEvent, BackupsView};
+use crate::batch::{BatchEvent, BatchView};
 use crate::dupes::{DupesEvent, DupesView};
 use crate::icons::Icon;
 use crate::import::{ImportEvent, ImportView};
@@ -606,6 +607,10 @@ impl Ferry {
                 self.compare(cx);
             }
             PaneEvent::CompareStop => self.stop_compare(cx),
+            PaneEvent::RenameMany(items, names) => {
+                let src = pane.read(cx).src.clone();
+                self.open_batch(src, items.clone(), names.clone(), cx);
+            }
             PaneEvent::ReplaceOlder(paths) => {
                 if let Some(other) = self
                     .panes
@@ -1140,6 +1145,51 @@ impl Ferry {
         });
         self.palette = Some((v, sub));
         cx.notify();
+    }
+
+    /// Renaming several items at once.
+    fn open_batch(
+        &mut self,
+        src: String,
+        items: Vec<ferry_core::device::Entry>,
+        names: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.active_pane().update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let v = cx.new(|cx| BatchView::new(src, dev, items, names, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &BatchEvent, cx| match ev {
+            BatchEvent::Close => {
+                this.panel = None;
+                cx.notify();
+            }
+            BatchEvent::Done {
+                src,
+                dir,
+                what,
+                undo,
+                error,
+            } => {
+                this.panel = None;
+                if let Some(u) = undo {
+                    this.undos.push((what.clone(), u.clone()));
+                }
+                this.reload(src, dir, cx);
+                let (words, bad) = match error {
+                    None => (format!("{what}."), false),
+                    Some(e) => (format!("{what}, then: {e}"), true),
+                };
+                this.active_pane()
+                    .update(cx, |p, cx| p.tell(words, bad, cx));
+                cx.notify();
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
     }
 
     /// Run script, on what's picked in the active pane.

@@ -210,6 +210,8 @@ pub enum PaneEvent {
     CompareStop,
     /// Write these newer files over the other pane's older ones (backed up first).
     ReplaceOlder(Vec<String>),
+    /// Rename these, several at once; the names in the folder are the second.
+    RenameMany(Vec<Entry>, Vec<String>),
 }
 
 enum Edit {
@@ -767,6 +769,11 @@ impl Pane {
 
     fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.chosen();
+        if chosen.len() > 1 && self.found.is_none() {
+            let names = self.all.iter().map(|e| e.name.clone()).collect();
+            cx.emit(PaneEvent::RenameMany(chosen, names));
+            return;
+        }
         let [e] = chosen.as_slice() else {
             return;
         };
