@@ -64,7 +64,8 @@ feature. The root `AGENTS.md` applies here too.
   speed in Settings > Video, double-click its sides to go back or on; turn the video by
   quarters; it goes on from where a file was stopped, and plays in a window of its
   own), books (the
-  Library, reading chapters as text, editing their XHTML, Check, Find and
+  Library, reading chapters as text on a quiet page of their own, scrolling on
+  past the end into the next chapter (← and → too), editing their XHTML, Check, Find and
   replace, Save), and the terminal under the pane.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
   saved sync pairs), Run script, Backups (and Restore), Settings (General,
@@ -139,9 +140,7 @@ In about the order they matter, with where the Tauri app has them:
 
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
-  picked in it, and the reading view's own colours and scrolling on into the
-  next chapter
-  (`epub.rs`, `src/epub/`, `books.rs`).
+  picked in it (`epub.rs`, `src/epub/`).
 
 ## Build, run, test
 

@@ -27,7 +27,9 @@ use std::sync::Arc;
 
 mod contents;
 mod library;
+mod reading;
 pub use library::{LibraryEvent, LibraryView};
+pub use reading::bind_keys;
 
 pub enum BookEvent {
     Close,
@@ -80,6 +82,10 @@ pub struct BookView {
     leaving: bool,
     /// Close once the save asked for has worked.
     close_after_save: bool,
+    /// The reading page's scrolling and keys, and scrolling on at its edge (`reading.rs`).
+    scroll: gpui::ScrollHandle,
+    read_focus: gpui::FocusHandle,
+    wheel: reading::Wheel,
 }
 
 impl EventEmitter<BookEvent> for BookView {}
@@ -136,6 +142,9 @@ impl BookView {
             saving: false,
             leaving: false,
             close_after_save: false,
+            scroll: gpui::ScrollHandle::new(),
+            read_focus: cx.focus_handle(),
+            wheel: reading::Wheel::default(),
         }
     }
 
@@ -217,6 +226,9 @@ impl BookView {
         let Some(ch) = self.chapters.get(i).cloned() else {
             return;
         };
+        if self.at != i {
+            self.scroll.set_offset(gpui::Point::default());
+        }
         self.at = i;
         let b = book.borrow();
         let (text, paths) = match b.body_inner(&ch.path) {
@@ -639,32 +651,7 @@ impl BookView {
                 None => div().p_4().child("No chapter.").into_any_element(),
             },
             Mode::Contents => self.contents_view(cx),
-            Mode::Read => div()
-                .id("book-text")
-                .size_full()
-                .overflow_y_scroll()
-                .px_8()
-                .py_4()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .max_w(px(760.))
-                .children(self.text.iter().map(|(h, words)| {
-                    if *h == PICTURE {
-                        return picture_block(self.pictures.get(words));
-                    }
-                    div()
-                        .when(*h > 0, |d| {
-                            d.font_weight(gpui::FontWeight::BOLD).text_size(px(match h {
-                                1 => 22.,
-                                2 => 19.,
-                                _ => 16.,
-                            }))
-                        })
-                        .child(words.clone())
-                        .into_any_element()
-                }))
-                .into_any_element(),
+            Mode::Read => self.read_view(t.dark, cx),
             Mode::Info => div()
                 .id("book-info")
                 .size_full()
