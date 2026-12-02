@@ -184,6 +184,46 @@ fn system_set(paths: &[String], names: String) -> Result<(), String> {
     r.map_err(|e| format!("Couldn't copy: {e}"))
 }
 
+/// A tab being dragged: its side and place, and its name, shown under the pointer.
+#[derive(Clone)]
+struct DraggedTab {
+    side: usize,
+    i: usize,
+    name: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_3()
+            .py_1()
+            .rounded(crate::theme::size::r8())
+            .bg(t.overlay)
+            .shadow(t.floating())
+            .border_1()
+            .border_color(t.accent)
+            .text_color(t.text)
+            .child(self.name.clone())
+    }
+}
+
+/// A tab moved along its strip from `i` to before place `to` (counted before it left): its new
+/// place, and where the tab shown (`shown`) is then, as it stays shown.
+fn reorder(i: usize, to: usize, shown: usize, n: usize) -> (usize, usize) {
+    let to = if to > i { to - 1 } else { to }.min(n.saturating_sub(1));
+    let now = if shown == i {
+        to
+    } else if i < shown && to >= shown {
+        shown - 1
+    } else if i > shown && to <= shown {
+        shown + 1
+    } else {
+        shown
+    };
+    (to, now)
+}
+
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
 struct Clip {
     src: String,
@@ -599,11 +639,24 @@ impl Render for Ferry {
                                         // with the accent.
                                         let lit = n > 1 && i == self.active;
                                         div()
+                                            .id(("side", i))
                                             .flex_1()
                                             .min_w_0()
                                             .h_full()
                                             .flex()
                                             .flex_col()
+                                            // A tab dropped on the other side goes last there.
+                                            .on_drop(cx.listener(
+                                                move |this, d: &DraggedTab, window, cx| {
+                                                    let end = this.tabs[i].len();
+                                                    this.move_tab(
+                                                        (d.side, d.i),
+                                                        (i, end),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                },
+                                            ))
                                             .children(bar)
                                             .child(paper(lit).child(p.clone()))
                                     },
@@ -666,5 +719,22 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
         Look::System => Theme::for_appearance(a),
         Look::Light => Theme::for_appearance(gpui::WindowAppearance::Light),
         Look::Dark => Theme::for_appearance(gpui::WindowAppearance::Dark),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reorder;
+
+    #[test]
+    fn a_tab_moved_along_keeps_the_shown_one_shown() {
+        // Tabs a b c d, b shown: a dropped before d goes to 2, and b is then at 0.
+        assert_eq!(reorder(0, 3, 1, 4), (2, 0));
+        // The shown tab moved: it's shown where it went.
+        assert_eq!(reorder(1, 4, 1, 4), (3, 3));
+        // d dropped before a: b moves right.
+        assert_eq!(reorder(3, 0, 1, 4), (0, 2));
+        // Dropped on itself: nothing moves.
+        assert_eq!(reorder(2, 2, 1, 4), (2, 1));
     }
 }

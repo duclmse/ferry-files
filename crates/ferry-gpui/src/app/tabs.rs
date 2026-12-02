@@ -157,6 +157,44 @@ impl Ferry {
         }
     }
 
+    /// Moves tab `i` of side `side` to place `to` of side `into`: along the strip, or across to
+    /// the other side, where it's then shown. A side keeps one tab at least.
+    pub(super) fn move_tab(
+        &mut self,
+        (side, i): (usize, usize),
+        (into, to): (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let n = self.tabs.get(side).map_or(0, Vec::len);
+        if i >= n || into >= self.tabs.len() {
+            return;
+        }
+        if side == into {
+            let (to, now) = reorder(i, to, self.tab_on[side], n);
+            if to == i {
+                return;
+            }
+            let tab = self.tabs[side].remove(i);
+            self.tabs[side].insert(to, tab);
+            self.tab_on[side] = now;
+            self.remember(cx);
+            cx.notify();
+            return;
+        }
+        if n < 2 {
+            return;
+        }
+        let tab = self.tabs[side].remove(i);
+        let on = self.tab_on[side];
+        let on = if i < on { on - 1 } else { on.min(n - 2) };
+        self.tab_on[side] = on;
+        self.panes[side] = self.tabs[side][on].clone();
+        let to = to.min(self.tabs[into].len());
+        self.tabs[into].insert(to, tab);
+        self.show_tab(into, to, window, cx);
+    }
+
     pub(super) fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.active.min(self.panes.len() - 1);
         let n = self.tabs[side].len() as isize;
@@ -238,7 +276,7 @@ impl Ferry {
                         .rounded(crate::theme::size::r8())
                         .when(shown, |d| d.bg(t.hover_strong).text_color(t.text))
                         .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-                        .child(div().truncate().child(name))
+                        .child(div().truncate().child(name.clone()))
                         .child(icon_button(
                             SharedString::from(format!("close-tab-{side}-{i}")),
                             Icon::Close,
@@ -254,6 +292,16 @@ impl Ferry {
                         ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.show_tab(side, i, window, cx)
+                        }))
+                        // Dragged along the strip, or to the other side.
+                        .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
+                            cx.new(|_| d.clone())
+                        })
+                        .drag_over::<DraggedTab>(move |s, _, _, cx| {
+                            s.border_l_2().border_color(theme(cx).accent)
+                        })
+                        .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
+                            this.move_tab((d.side, d.i), (side, i), window, cx)
                         }))
                 }))
                 .child(icon_button(

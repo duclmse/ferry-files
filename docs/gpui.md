@@ -60,6 +60,7 @@ feature. The root `AGENTS.md` applies here too.
 - Upload (files picked on the computer, into a phone's or server's folder) and
   Download (a phone's or server's file, saved where asked), from the context
   menu; the work is ferry-core's `files::upload` and `files::download`.
+- Tabs dragged along their strip, or to the other side (a side keeps one).
 - The system clipboard: Copy puts the computer's files there for Finder (a
   phone's as names), and Paste pastes files copied in Finder since.
 - The list's columns: right-click the header to show or hide Kind, Modified
@@ -93,8 +94,7 @@ Where it differs from the Tauri app:
 In about the order they matter, with where the Tauri app has them:
 
 - **Browsing**: the list as a tree, and Group by;
-  the sidebar's trees and managing its sections; dragging tabs between the
-  sides; dragging the list's columns to reorder or resize
+  the sidebar's trees and managing its sections; dragging the list's columns to reorder or resize
   them (`views.rs`, `sidebar.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
