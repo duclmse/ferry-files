@@ -23,6 +23,7 @@ pub mod safety;
 pub mod servers;
 pub mod settings;
 pub mod state;
+pub mod terminal;
 pub mod transfer;
 pub mod undo;
 

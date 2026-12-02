@@ -1,0 +1,176 @@
+//! Terminals: a shell in a pseudo-terminal (ConPTY on Windows) on a device that has a command
+//! line (this computer, a phone over adb, an SFTP server over ssh), so programs can ask for input
+//! and draw full-screen. Each has an id; what the shell prints goes to the `out` callback given
+//! when it opened, from a thread of its own, and its end to `exit`.
+
+use crate::device::Device;
+use portable_pty::{CommandBuilder, MasterPty, PtySize};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+
+struct Term {
+    writer: Mutex<Box<dyn Write + Send>>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+}
+
+static TERMS: LazyLock<Mutex<HashMap<u32, Arc<Term>>>> = LazyLock::new(Default::default);
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+fn terms() -> std::sync::MutexGuard<'static, HashMap<u32, Arc<Term>>> {
+    TERMS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn term(id: u32) -> Result<Arc<Term>, String> {
+    terms()
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| "This terminal has ended.".to_string())
+}
+
+fn size(rows: u16, cols: u16) -> PtySize {
+    PtySize {
+        rows: rows.clamp(2, 500),
+        cols: cols.clamp(10, 1000),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+/// `c` (from `Transport::shell`) as a command for the pseudo-terminal.
+fn builder(c: &std::process::Command) -> CommandBuilder {
+    let mut b = CommandBuilder::new(c.get_program());
+    b.args(c.get_args());
+    for (k, v) in c.get_envs() {
+        match v {
+            Some(v) => b.env(k, v),
+            None => b.env_remove(k),
+        }
+    }
+    if let Some(d) = c.get_current_dir() {
+        b.cwd(d);
+    }
+    b.env("TERM", "xterm-256color");
+    b.env("COLORTERM", "truecolor");
+    b
+}
+
+/// Starts a shell in `dir` on `dev`, `rows` by `cols` characters. Gives the terminal's id. What
+/// it prints goes to `out` with the id (a part may end mid-character), and its exit code, when it
+/// ended by itself, to `exit`. Slow: it starts a program.
+pub fn open(
+    dev: &Device,
+    dir: &str,
+    rows: u16,
+    cols: u16,
+    mut out: impl FnMut(u32, &[u8]) + Send + 'static,
+    exit: impl FnOnce(u32, Option<u32>) + Send + 'static,
+) -> Result<u32, String> {
+    let cmd = dev
+        .shell(dir)
+        .ok_or("This device has no command line.")?
+        .map_err(|e| e.to_string())?;
+    let pair = portable_pty::native_pty_system()
+        .openpty(size(rows, cols))
+        .map_err(|e| format!("Couldn't open a terminal: {e}"))?;
+    let mut child = pair.slave.spawn_command(builder(&cmd)).map_err(|e| {
+        format!(
+            "Couldn't start {}: {e}",
+            cmd.get_program().to_string_lossy()
+        )
+    })?;
+    // The shell has its own copy now; holding ours would keep the terminal open after it ends.
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let t = Term {
+        writer: Mutex::new(writer),
+        master: Mutex::new(pair.master),
+        killer: Mutex::new(child.clone_killer()),
+    };
+    terms().insert(id, Arc::new(t));
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 16 * 1024];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out(id, &buf[..n]);
+        }
+        let code = child.wait().ok().map(|s| s.exit_code());
+        terms().remove(&id);
+        exit(id, code);
+    });
+    Ok(id)
+}
+
+/// Types `data` (text and the keys' escape sequences) into terminal `id`.
+pub fn write(id: u32, data: &[u8]) -> Result<(), String> {
+    let t = term(id)?;
+    let mut w = t.writer.lock().unwrap_or_else(|e| e.into_inner());
+    w.write_all(data)
+        .and_then(|_| w.flush())
+        .map_err(|e| format!("Couldn't type into the terminal: {e}"))
+}
+
+/// Tells terminal `id` it's now `rows` by `cols` characters.
+pub fn resize(id: u32, rows: u16, cols: u16) -> Result<(), String> {
+    let t = term(id)?;
+    let r = t
+        .master
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .resize(size(rows, cols));
+    r.map_err(|e| e.to_string())
+}
+
+/// Ends terminal `id`'s shell. Fine when it has already ended.
+pub fn close(id: u32) {
+    if let Some(t) = terms().remove(&id) {
+        let _ = t.killer.lock().unwrap_or_else(|e| e.into_inner()).kill();
+    }
+}
+
+/// The line that goes to `dir` in the shell on a device: PowerShell's on Windows' own computer,
+/// else a POSIX shell's (a Mac's or Linux's, a phone's over adb, an SFTP server's).
+pub fn cd_line(on_computer: bool, dir: &str) -> String {
+    if on_computer && cfg!(windows) {
+        format!(
+            "Set-Location -LiteralPath '{}'\r",
+            crate::platform::native(dir)
+                .to_string_lossy()
+                .replace('\'', "''")
+        )
+    } else {
+        format!("cd '{}'\r", dir.replace('\'', r"'\''"))
+    }
+}
+
+// The test runs `sh`.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_a_shell_in_a_terminal() {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "stty size; printf 'hi\\n'; read x; echo got $x"])
+            .current_dir("/");
+        let pair = portable_pty::native_pty_system()
+            .openpty(size(24, 80))
+            .unwrap();
+        let mut child = pair.slave.spawn_command(builder(&c)).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut w = pair.master.take_writer().unwrap();
+        w.write_all(b"yes\r").unwrap();
+        let mut out = String::new();
+        let _ = reader.read_to_string(&mut out);
+        assert_eq!(child.wait().unwrap().exit_code(), 0);
+        assert!(out.contains("24 80"), "{out:?}");
+        assert!(out.contains("got yes"), "{out:?}");
+    }
+}

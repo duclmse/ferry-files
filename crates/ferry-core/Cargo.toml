@@ -52,6 +52,8 @@ hmac = "0.13"
 sha2 = "0.11"
 hex = "0.4"
 base64 = "0.23"
+# Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
+portable-pty = "0.9"
 # PDF pages drawn for the preview.
 pdfium-render = { version = "0.9.6", default-features = false, features = [
     "pdfium_8125",

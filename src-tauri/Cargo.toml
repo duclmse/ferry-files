@@ -35,8 +35,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 # File lists on the clipboard (the plugin only does text and images).
 arboard = { version = "3.7", default-features = false }
-# Terminals: a real pseudo-terminal (ConPTY on Windows), so programs can ask for input.
-portable-pty = "0.9"
+# Terminal output to the window, which may cut a character in two.
 base64 = "0.23"
 # The Databases view's values, and the protocol extension drivers speak (crates/ in this repo).
 ferry-db-protocol = { path = "../crates/ferry-db-protocol" }

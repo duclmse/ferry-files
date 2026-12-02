@@ -7,6 +7,7 @@ use crate::editor::{Editor, EditorEvent};
 use crate::folder::{self, Entry, Sort, SortKey};
 use crate::icons::Icon;
 use crate::preview::Preview;
+use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
@@ -54,6 +55,7 @@ actions!(
         ToggleHidden,
         DeleteForever,
         TypePath,
+        ToggleTerminal,
     ]
 );
 
@@ -178,6 +180,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-l", TypePath, c),
         KeyBinding::new("/", Find, c),
         KeyBinding::new("secondary-2", ToggleView, c),
+        KeyBinding::new("ctrl-`", ToggleTerminal, c),
     ]);
 }
 
@@ -256,6 +259,9 @@ pub struct Pane {
     typing: Option<(Entity<TextField>, Subscription)>,
     /// A text file being edited, shown in place of the files.
     editor: Option<(Entity<Editor>, Subscription)>,
+    /// The terminal under the files, and the device it runs on; kept running while hidden.
+    term: Option<(Entity<TermView>, String, Subscription)>,
+    term_on: bool,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: HashMap<String, Thumb>,
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
@@ -319,6 +325,8 @@ impl Pane {
             sort: Sort::default(),
             view: View::List,
             editor: None,
+            term: None,
+            term_on: false,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
@@ -1469,6 +1477,44 @@ impl Pane {
     }
 
     /// Edits the selected file as text, in the pane.
+    /// ⌃`: shows the terminal (a shell on the pane's device, in its folder) or hides it.
+    fn toggle_terminal(&mut self, _: &ToggleTerminal, window: &mut Window, cx: &mut Context<Self>) {
+        if self.term_on {
+            self.term_on = false;
+            self.focus(window);
+            cx.notify();
+            return;
+        }
+        // On another device than the one shown now: a new shell, on this one.
+        if self.term.as_ref().is_some_and(|t| t.1 != self.src) {
+            self.term = None;
+        }
+        if self.term.is_none() {
+            let (dev, path, label) = (self.dev.clone(), self.path.clone(), self.label.clone());
+            let on_computer = self.src == "mac";
+            let v = cx.new(|cx| TermView::new(dev, path, label, on_computer, cx));
+            let sub = cx.subscribe_in(&v, window, |this, _, ev: &TermEvent, window, cx| match ev {
+                TermEvent::Hide => {
+                    this.term_on = false;
+                    this.focus(window);
+                    cx.notify();
+                }
+                TermEvent::CdHere => {
+                    let path = this.path.clone();
+                    if let Some((t, _, _)) = &this.term {
+                        t.update(cx, |t, cx| t.cd(&path, cx));
+                    }
+                }
+            });
+            self.term = Some((v, self.src.clone(), sub));
+        }
+        self.term_on = true;
+        if let Some((t, _, _)) = &self.term {
+            t.read(cx).focus(window);
+        }
+        cx.notify();
+    }
+
     fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice() {
             if !e.dir {
@@ -1843,6 +1889,18 @@ impl Pane {
                 true,
                 t,
                 cx.listener(|this, _, w, cx| this.refresh(&Refresh, w, cx)),
+            ))
+            .child(icon_button(
+                "terminal",
+                Icon::Terminal,
+                if self.term_on {
+                    "Hide the terminal (Ctrl+`)"
+                } else {
+                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
+                },
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.toggle_terminal(&ToggleTerminal, w, cx)),
             ))
             .child(icon_button(
                 "preview",
@@ -2582,6 +2640,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))
             .on_action(cx.listener(Self::type_path))
+            .on_action(cx.listener(Self::toggle_terminal))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -2624,6 +2683,13 @@ impl Render for Pane {
                                 .child(self.preview.clone()),
                         )
                     }),
+            )
+            .when_some(
+                self.term
+                    .as_ref()
+                    .filter(|_| self.term_on)
+                    .map(|t| t.0.clone()),
+                |d, term| d.child(div().h(gpui::relative(0.4)).flex_none().child(term)),
             )
             .child(self.status(cx))
             .children(self.context_menu(cx))

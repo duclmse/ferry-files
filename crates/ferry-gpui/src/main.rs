@@ -19,6 +19,7 @@ mod servers;
 mod settings;
 mod store;
 mod sync;
+mod terminal;
 mod text_field;
 mod theme;
 mod widgets;
@@ -51,6 +52,7 @@ fn main() {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
             pane::bind_keys(cx);
+            terminal::bind_keys(cx);
             app::bind_keys(cx);
             text_field::bind_keys(cx);
             editor::bind_keys(cx);
