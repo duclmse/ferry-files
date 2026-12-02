@@ -1060,7 +1060,8 @@ mod tests {
             vec![
                 (1, "One & only".to_string()),
                 (0, "First line.".to_string()),
-                (0, "Second\u{2014}more\u{a0}x".to_string())
+                // A no-break space is a space between words like the others.
+                (0, "Second\u{2014}more x".to_string())
             ]
         );
     }

@@ -116,6 +116,9 @@ pub enum EditorEvent {
     Saved,
 }
 
+/// Where Save puts the text instead of the file.
+type SaveTo = Box<dyn Fn(&str) -> Result<(), String>>;
+
 /// A place in the text: a line, and a byte in it.
 type Pos = (usize, usize);
 
@@ -159,7 +162,7 @@ pub struct Editor {
     leaving: bool,
     /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
     /// the book is saved.
-    save_to: Option<Box<dyn Fn(&str) -> Result<(), String>>>,
+    save_to: Option<SaveTo>,
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
