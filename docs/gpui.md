@@ -1,85 +1,34 @@
 # Working on the GPUI version
 
 `crates/ferry-gpui` is Ferry Files drawn with [GPUI](https://gpui.rs), the GPU
-UI framework Zed is built on, instead of the web view. It is the Tauri app being
-ported, a part at a time. It uses the same backend, `crates/ferry-core`, so a
-file listed, opened or copied here goes through the same code (and the same
-backups) as in the Tauri app.
+UI framework Zed is built on, instead of the web view. It uses the same backend,
+`crates/ferry-core`, so a file listed, opened or copied here goes through the
+same code (and the same backups) as in the Tauri app.
 
-## What's ported
+This guide is for working on that crate: how it's built and laid out, the
+patterns it follows, the GPUI behaviour that isn't obvious, and how to add a
+feature. The root `AGENTS.md` applies here too.
 
-- **Sidebar**: the computer's usual folders and its disks; phones on USB (adb,
-  MTP, iPhone), looked for every 3 seconds, with Connect, their quick folders
-  once connected, and Disconnect. A phone that goes from USB is disconnected,
-  and panes showing it go home.
-- **Servers** in the sidebar: adding (+) and changing SFTP, SMB and NFS,
-  WebDAV, FTP, S3, Everything and fsd connections with the web view's form,
-  their passwords in the system's keychain, connecting them at launch and when
-  clicked, their quick folders, unmounting shares, and removing them. The list
-  is kept in `connections.json` with the app's data (`servers::conns` in
-  ferry-core); the Tauri app keeps its own in the web view's storage, so the
-  two lists aren't shared.
-- **Panes**: one, or two side by side. Each has its own history (back, forward,
-  up), the path as buttons, sorting by column, and selection with the mouse (⌘
-  or Ctrl, Shift) and keys. A list, or thumbnails (made and cached as in the
-  Tauri app, as their tiles come into view).
-- **Favourites** in the sidebar (the computer's folders, added from the context
-  menu), and the **panes as they were left** (folders, views, preview, one or
-  two), kept in `gpui.json` with the app's data (`store.rs`). Only the
-  computer's folders are remembered: a phone or server gets a new id each time.
-- **Filter and search** (⌘F): the folder filtered by name as you type; Enter
-  searches the subfolders too (an Everything server's own index when it has
-  one), each found file showing the folder it's in.
-- **File commands**: open (a folder in place; a file in its own app, a phone's
-  as a copy), new folder, rename, delete (to the Trash on the computer;
-  elsewhere with a backup, after asking), copy, cut and paste, copy or move to
-  the other pane, with progress and Stop. From the context menu and from keys.
-- **Preview** beside the list: pictures (big photos shrunk, as in the Tauri
-  app), text and code in colour, a PDF's first page (when PDFium is there), and
-  what's known about the rest.
-- Light and dark mode, following the system.
+## What it has
 
-## Not ported yet
+Everything the Tauri app has, drawn natively, with these differences:
 
-In about the order they matter, with where the Tauri app has them:
-
-- **Views**: columns (`src/app/views.rs`), tabs (`pane.rs`), workspaces and
-  sync pairs in the sidebar (`sidebar.rs`).
-- **Search** by kind, size and date, Replace with, and fsd's search of the
-  computer (the palette: `search.rs`, `palette.rs`, `fsd.rs`).
-- **The PDF reader** (`pdf_view.rs`, `pdf.rs`): all pages, zoom, the outline,
-  find and selecting text. ferry-core has it all; only the first page is drawn
-  here.
-- **The players** (`video.rs`): GPUI has no video element, so playing means
-  decoding frames (ffmpeg, which ferry-core already runs) and sound.
-- **The text editor** (`editor.rs`), **the EPUB reader and editor**
-  (`reading.rs`, `epub.rs`, `src/epub/`; a book's pages are HTML, which GPUI
-  can't show), **the Databases view** (`db.rs`, `db/`), **scripts**, **the
-  terminal**, **duplicates**, **photo import**, **compare and sync**,
-  **backups**, **settings** and **Wi-Fi pairing**.
-- **Drag and drop**, **undo**, and the **keyboard shortcuts** the Tauri app has
-  beyond these (`keymap.rs`).
-
-## Why it's built apart
-
-ferry-gpui is not a member of the repo's workspace (`exclude` in the root
-`Cargo.toml`). It has its own `[workspace]`, `Cargo.lock` and `target/`.
-
-The reason is GPUI's pinned versions. GPUI pins some of its dependencies to
-exact versions below the ones in Ferry's lock (for example `core-foundation`
-0.10.0 against Ferry's 0.10.1). In one workspace, adding it would move those
-versions for the Tauri app too.
-
-Two things follow from this:
-
-- **ferry-core gets its own resolution.** It is a path dependency of ferry-gpui,
-  so it is resolved again in ferry-gpui's lock. Its `workspace = true`
-  dependencies (`rusqlite`) still come from the root `Cargo.toml`.
-- **Nothing is shared with the root `target/`.** The first build compiles GPUI
-  and all of ferry-core, which takes a few minutes. Later builds are
-  incremental.
-
-Don't add it back to the workspace.
+- **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
+  each chapter's headings and paragraphs (`books::blocks`), and editing is of
+  the chapter's XHTML in the editor. The Tauri app's visual chapter view has no
+  counterpart.
+- **The player decodes with ffmpeg** (frames and samples, see
+  `ferry_core::preview::ffmpeg::decode`) instead of feeding a `<video>`. It needs
+  an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
+- **Databases are SQLite files**, opened from the pane. The Tauri app's
+  Databases view also connects to servers (Postgres, extension drivers, SSH
+  tunnels); that isn't here yet.
+- **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
+  tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
+  `connections.json`. The Tauri app keeps its own in the web view's storage, so
+  the two don't share them.
+- **No screen reader names.** GPUI has no `aria-label` yet; buttons have
+  tooltips only.
 
 ## Build, run, test
 
@@ -87,167 +36,228 @@ Run these in `crates/ferry-gpui`:
 
 ```sh
 cargo run --release [-- FOLDER]  # run it, on FOLDER if given (a debug build draws more slowly)
-cargo test                   # its own tests (folder.rs, preview.rs)
-cargo clippy --all-targets   # keep it free of warnings
-cargo fmt                    # rustfmt; there are no view! macros, so no leptosfmt
+cargo test                       # its own tests
+cargo clippy --all-targets       # keep it free of warnings
+cargo fmt                        # rustfmt; there are no view! macros, so no leptosfmt
+cargo build --no-default-features  # without fsd: keep this building too
 ```
+
+fsd (the palette's `:` search, folders that list again when fsd sees them
+change, Settings > Search's index) is the `fsd` feature, on by default here
+(unlike the Tauri app's plain `cargo build`).
 
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep the Tauri app building
-(`cd src-tauri && cargo test --lib`) and ferry-gpui building (`cargo build`
-here).
+(`cd src-tauri && cargo test --lib`) and this crate building.
 
-PDFium is found as the Tauri app finds it: a debug build looks in
-`src-tauri/libs/pdfium` (`scripts/fetch-pdfium.sh`), a release build beside the
-program, so copy `pdfium.dll` (or `libpdfium.so`, `libpdfium.dylib`) into
-`target/release` to see PDFs there.
+PDFium and ffmpeg are found as the Tauri app finds them: a debug build looks in
+`src-tauri/libs/pdfium` and `src-tauri/libs/ffmpeg` (the `scripts/fetch-*.sh`
+scripts), a release build beside the program. ffmpeg on the PATH works too.
 
-On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
-Xcode's command-line tools. On Linux it uses Vulkan under Wayland or X11, and
-needs their development packages: Zed's Linux build instructions list them. Only
-Windows has been tried so far.
+On Windows the window draws with DirectX, on macOS with Metal (Xcode's
+command-line tools needed), on Linux with Vulkan under Wayland or X11 (Zed's
+Linux build instructions list the packages). Only Windows has been tried.
 
-`cargo build` also warns that `proc-macro-error2`, a dependency of GPUI's, has
-code a future Rust will reject. That's GPUI's to fix; it isn't a warning in this
-crate's code.
+`cargo build` warns that `proc-macro-error2`, a dependency of GPUI's, has code a
+future Rust will reject. That's GPUI's to fix.
+
+### Why it's built apart
+
+ferry-gpui isn't a member of the repo's workspace (`exclude` in the root
+`Cargo.toml`): it has its own `[workspace]`, `Cargo.lock` and `target/`. GPUI
+pins some dependencies below the versions in Ferry's lock, and in one workspace
+those would move for the Tauri app too. So ferry-core is resolved again in this
+crate's lock, and the first build compiles GPUI and all of ferry-core. Don't add
+it back to the workspace.
 
 ## How it's put together
 
-| File            | What it does                                                                                                                                                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | Starts the app: assets, key bindings, the menu, the window and one `ferry_core::state::AppState`, which closes phones' sessions on quitting.                      |
-| `app.rs`        | The window (`Ferry`): the sidebar, the panes, looking for devices, connecting them, the app's clipboard and the transfers with their progress.                    |
-| `pane.rs`       | A pane (`Pane`): one folder on one device, with its history, selection, file commands, context menu and notices. It tells the window what it needs (`PaneEvent`). |
-| `preview.rs`    | The preview beside a pane's list.                                                                                                                                 |
-| `servers.rs`    | The form that adds or changes a server connection. The window keeps the list and connects.                                                                        |
-| `text_field.rs` | A one-line text field with the system's text input (new folder, rename, filter, forms), passwords as dots. GPUI has none.                                         |
-| `widgets.rs`    | Icons, icon buttons with tooltips, word buttons, menus.                                                                                                           |
-| `folder.rs`     | Reading a folder through a `Device`, sorting, and the words shown (kind, size, date). No GPUI, so it's unit-tested.                                               |
-| `places.rs`     | The computer's usual folders, as app paths.                                                                                                                       |
-| `store.rs`      | What's remembered between runs: the favourites and the panes as they were left.                                                                                   |
-| `icons.rs`      | The web view's icons (`src/app/icons.rs`), served to GPUI by name (`AssetSource`).                                                                                |
-| `theme.rs`      | The web view's colour tokens (`styles/base.css`), light and dark, as a GPUI `Global`.                                                                             |
+| File                             | What it does                                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
+| `app.rs`                         | The window (`Ferry`): the sidebar, the panes and their tabs, the panels, the palette, transfers with their progress, undo, devices and servers, workspaces, what's remembered. |
+| `pane.rs`                        | A pane: one folder on one device, its views, selection, file commands, filter, context menu, notices, drag and drop, and what it shows in place of the files.                  |
+| `preview.rs`, `pdf.rs`           | The preview beside a pane's list; the PDF reader.                                                                                                                               |
+| `editor.rs`                      | The text editor (in a pane), also used for a book's chapter (`save_to`).                                                                                                        |
+| `player.rs`, `books.rs`, `db.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel), a database file.                                                                             |
+| `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
+| `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
+| `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |
+| `keys.rs`                        | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                       |
+| `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
+| `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
+| `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
+| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; its colour tokens, light and dark.                                                           |
+| `folder.rs`, `places.rs`, `store.rs` | Reading and sorting a folder and its words; the usual folders; `gpui.json`. No GPUI in them, so they're unit-tested.                                                       |
+
+### The window, panes and what goes where
+
+- **`Ferry`** (app.rs) owns the panes: `tabs[side]` holds each side's tabs and
+  `panes[side]` the one shown. It subscribes to each pane's `PaneEvent`s and does
+  what needs both panes or the window: transfers, compare, the clipboard, undo,
+  remembering.
+- **A panel** (Backups, Settings, Find duplicates…) replaces the panes:
+  `show_panel(view, subscription)`. Each panel is its own view with its own
+  event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`.
+- **In a pane** (the editor, a book, the player, a database) a view replaces the
+  pane's files while it's open: the pane holds `Option<(Entity<…>, Subscription)>`
+  and its `render` returns that view instead.
+- **Over the window**: the palette and the server form, in an absolute,
+  occluding layer.
+- **Settings** are `Prefs`, a GPUI global (`prefs(cx)`); change it with
+  `cx.set_global(p)` and `remember` saves it. Add a field with
+  `#[serde(default)]` so older `gpui.json` files still load.
+- **Undo**: anything that can be taken back pushes `(what, Undo)` onto
+  `Ferry::undos` (from a pane through `PaneEvent::Did`). `ferry_core::undo` does
+  the taking back, after checking things are still as they were left.
 
 ### The backend
 
-Everything that touches files goes through ferry-core, exactly as in the Tauri
-app.
+Everything that touches files goes through ferry-core, as in the Tauri app.
 
-- **`AppState`** (`ferry_core::state`) holds what's connected. `state.mac` is
-  the computer's files, and `state.source(Some(id))` gives the device a phone or
-  server id names.
-- **`Device`** (`ferry_core::device`) is how files are listed, read, written and
-  removed. Writes and removes check the version and make a backup, so never go
-  around them (the root `AGENTS.md`, "User data comes first").
-- **Paths are app paths**, `/a/b` everywhere, and `/C:/Users` on Windows.
-  Convert with `platform::native` only where the file system or the user sees a
-  path, and use `device::dirname`, `basename` and `join` for the rest.
-- **`platform`** has what differs between systems, such as `open` (a file in its
-  default app), `drives` and `COMPUTER`. Don't add `cfg`s to the UI; add a
-  function to ferry-core's `platform.rs`.
+- **`AppState`** (`ferry_core::state`) holds what's connected: `state.mac` is
+  the computer, `state.source(Some(id))` a phone or server.
+- **`Device`** lists, reads, writes and removes. Writes and removes check the
+  version and make a backup, so never go around them.
+- **Paths are app paths**, `/a/b`, and `/C:/Users` on Windows. Convert with
+  `platform::native` only where the file system or the user sees a path; use
+  `device::dirname`, `basename` and `join` for the rest.
+- **`platform`** has what differs between systems. Don't add `cfg`s to the UI
+  for that; add a function to ferry-core's `platform.rs`.
+
+## Patterns
 
 ### Slow work stays off the UI thread
 
-Listing a phone's folder can take seconds, and anything in ferry-core may block.
-`Pane::load` shows the pattern to follow (and `Pane::work` wraps it for the file
-commands):
+Anything in ferry-core may block (a phone's folder, ffprobe, a server). Run it
+on the background executor and come back with `update`; `Pane::load` is the
+model:
 
 ```rust
+self.asked += 1;
+let asked = self.asked;
 cx.spawn(async move |this, cx| {
     let read = cx
         .background_executor()
-        .spawn(async move { folder::read(&dev, &path) }) // ferry-core, on a background thread
+        .spawn(async move { folder::read(&dev, &path) })
         .await;
-    this.update(cx, |this, cx| {
+    let _ = this.update(cx, |this, cx| {
         if this.asked != asked {
             return; // a later folder was asked for meanwhile
         }
-        // ...store the result, then
+        // store the result, then
         cx.notify();
-    })
+    });
 })
 .detach();
 ```
 
 The `asked` counter keeps a slow answer from replacing a newer one. Never call
-ferry-core from `render`: `render` runs every frame that something changes.
+ferry-core from `render`: it runs on every frame that something changed.
 
-### GPUI as used here
+### Output that keeps coming
 
-- **Views** are structs that implement `Render`, made with `cx.new(...)`.
-  `render` builds the element tree from scratch each time; call `cx.notify()`
-  after changing the state it reads.
-- **Events** go through `cx.listener(|this, event, window, cx| ...)`, which
-  hands the handler the view's state.
-- **Keys** are actions (`actions!`). Bind them with
-  `KeyBinding::new("alt-left", Back, Some("Pane"))`, then handle them with
-  `.on_action(cx.listener(Self::back))` on an element that has
-  `.key_context("Pane")` and `.track_focus(&self.focus)`. `secondary-` means ⌘
-  on macOS and Ctrl elsewhere. Menus write keys as each system does (`keys` in
-  `pane.rs`).
-- **Views talk through events**: a pane emits `PaneEvent`s and the window
-  subscribes (`cx.subscribe`). A text field emits `FieldEvent::Submit` or
-  `Cancel`.
+A shell's output, a script's lines, fsd's changed folders, ffmpeg's frames come
+from threads ferry-core starts. Send them through a channel and read it in a
+spawned task: `futures::channel::mpsc::unbounded` for messages
+(`terminal.rs`, `scripts.rs`, `app.rs`'s `follow_fsd`), or a bounded
+`std::sync::mpsc::sync_channel` read with `try_recv` on a timer when the
+producer should wait (the player's frames).
+
+For a progress that changes often (a transfer), keep it in an
+`Arc<Mutex<Option<Progress>>>` the work writes and redraw on a timer while it
+runs (`Ferry::tick`).
+
+### Moving logic into ferry-core
+
+A Tauri command's work belongs in ferry-core: take the body (what it runs in
+`blocking(...)`) into a function with plain arguments and a `Result`, events
+becoming callbacks (`impl Fn(Progress)`, `impl FnMut(u32, &[u8])`). Leave the
+command calling it, so the Tauri app keeps working. Most of ferry-core's newer
+modules were made that way: `dupes`, `import`, `undo`, `rename`, `terminal`,
+`scripts`, `fsd_service`, `books::library`, `devices::wifi`. Logic only the web
+view has (the frontend is wasm and can't use ferry-core) is copied into
+ferry-core with the same rules, as `rename` is.
+
+## GPUI as used here
+
+- **Views** implement `Render` and are made with `cx.new(...)`. `render` builds
+  the tree each time; call `cx.notify()` after changing what it reads.
+- **Events** go through `cx.listener(|this, event, window, cx| ...)`. Views
+  talk through `EventEmitter` and `cx.subscribe` (`subscribe_in` when the
+  handler needs the window).
+- **Keys** are actions (`actions!`), bound in a key context:
+  `KeyBinding::new("alt-left", Back, Some("Pane"))`, handled by `.on_action` on
+  an element with `.key_context("Pane")` and `.track_focus(..)`. `secondary-` is
+  ⌘ on macOS and Ctrl elsewhere. Every module's `bind_keys` is called from
+  `keys::bind_all`; a key that can be changed in Settings belongs in
+  `keys::COMMANDS` too.
+- **Bindings come before key listeners.** GPUI matches a key against the
+  bindings of every context the focus is in before an element's `on_key_down`
+  sees it. The terminal, which wants Enter, Tab and Ctrl keys for the shell,
+  binds `NoAction` for them in its own deeper context (`terminal::bind_keys`).
+  To catch any key (Settings > Keyboard), use `cx.intercept_keystrokes`.
+- **Measuring**: `render` doesn't know its size. Draw a `canvas` that records
+  its bounds into an `Rc<Cell<..>>` and use them on the next frame
+  (`cx.on_next_frame` asks for one): the terminal's size, the player's seek
+  bar, the editor's lines.
+- **Long lists** use `uniform_list` (every row the same height; only rows in
+  view are built). Give rows `.w_full()`, or they shrink to their text.
+- **A text field** fills its width only in a column: wrap it in
+  `div().flex_1().flex().flex_col()` inside a row.
+- **Pictures**: `img(Arc<Image>)` for a file's bytes; `img(Arc<RenderImage>)`
+  for pixels made here, which are BGRA (ffmpeg's `bgra` frames as they are;
+  PDFium's RGBA swapped). Put it `absolute().inset_0()` with `ObjectFit::Contain`
+  to fit a box.
 - **Menus** are `deferred(anchored().position(..))`, closed by
-  `on_mouse_down_out`.
-- **Pictures**: `img(Arc<Image>)` for a file's bytes (PNG, JPEG…);
-  `img(Arc<RenderImage>)` for pixels drawn here (BGRA frames), as a PDF's page
-  is.
-- **Long lists** use `uniform_list`: every row is the same height, and only the
-  rows in view are built, so drawing a folder of 100,000 files costs what a
-  screenful does. Scroll it with its `UniformListScrollHandle`.
-- **Light and dark**: the `Theme` global (`theme(cx)`), set again from
-  `cx.observe_window_appearance`. Use the theme's colours, never fixed ones.
-- **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
-  text colour. To add one, add its drawing and name to `icons.rs`.
+  `on_mouse_down_out`. **Drag and drop**: `.on_drag(value, preview)` and
+  `.on_drop::<T>(..)`; files from the system arrive as `ExternalPaths`.
+- **Traits for methods**: `focus_handle` needs `gpui::Focusable` in scope.
+- **Light and dark**: the `Theme` global (`theme(cx)`). Use its colours, never
+  fixed ones (the player's black backdrop is the exception).
+- **Icons**: `icon(Icon::Back, colour)`; add a 16×16 line drawing to `icons.rs`
+  when none fits.
 
-GPUI is before 1.0 and its API changes between releases. The version is pinned
-(`=0.2.2`); updating it is a change of its own, made with the crate's examples
-(`~/.cargo/registry/src/*/gpui-*/examples/`) open beside you.
+GPUI is before 1.0 and pinned (`=0.2.2`). Updating it is a change of its own,
+made with the crate's source and examples
+(`~/.cargo/registry/src/*/gpui-*/`) open beside you.
+
+## Platform notes
+
+- **Windows' ConPTY** asks where the cursor is (`ESC [6n`) before it shows a
+  shell's output; the terminal answers it (`TermView::got`). Without that the
+  shell starts and shows nothing.
+- **Keys typed** arrive as key-down events with `key_char` set; an IME's text
+  goes to an element's input handler (`text_field.rs`, the editor).
 
 ## Rules carried over from the Tauri app
 
-The root `AGENTS.md` applies here too. These rules matter most:
-
-- **User data comes first.** Writes and deletes only through `Device`. Tests use
-  scratch folders and clean up afterwards (see
-  `reads_a_folder_without_hidden_files`).
-- **Buttons show icons.** Each says what it does in a tooltip (`icon_button`).
-  GPUI has no `aria-label` yet, so screen readers can't name these buttons.
-  That's a known gap, so don't build anything that depends on a screen reader.
-- **UI text** is plain, short and specific: say what happened and what to do
-  next.
+- **User data comes first.** Writes and deletes only through `Device`. Tests and
+  trials use scratch folders and clean up, backups made included (the backups
+  folder's files and their lines in `index.tsv`).
+- **Buttons show icons**, and say what they do in a tooltip (`icon_button`).
+  Words only where no picture is clear or the label is a value.
+- **UI text** is plain, short and specific: what happened, what to do next. A
+  computer is `platform::COMPUTER`, and keys are written as each system does
+  (`pane::keys`, `keys::shown`).
 - **Both light and dark mode** work.
+- **Asked twice before it's done**: deleting, mirroring, installing a service,
+  running SQL that destroys something. The first click turns the button into the
+  question.
 
 ## Adding a feature
 
-1. **Check ferry-core has the logic.** The backend modules (`device`, `devices`,
-   `servers`, `preview`, `books`, `db`, `transfer`, `files`, `fsd`) are there.
-   Some of the Tauri app's work is still in its commands in `src-tauri`, and
-   must move to ferry-core before this UI can use it:
-   - connecting servers (the `*_connect` commands in `src-tauri/src/servers/`;
-     phones are `ferry_core::devices::connect`);
-   - watching for USB devices (`devices/watch.rs`);
-   - the EPUB editor's commands and the library (`books/`);
-   - scripts (`scripts.rs`);
-   - the terminal;
-   - finding duplicates;
-   - importing photos;
-   - the Backups panel (`safety.rs`);
-   - settings;
-   - installing fsd (`fsd_service.rs`);
-   - the file commands that do more than call ferry-core (`files.rs`,
-     `files/preview.rs`).
-2. **To move some**, take the body of the Tauri command (what it runs inside
-   `blocking(...)`) into a ferry-core function with plain arguments and a
-   `Result`. Leave the command calling it. ferry-core's
-   `transfer::compare_report` and `preview::ffmpeg::open` were made that way.
-   Progress becomes a callback (`impl Fn(Progress)`), not an event. Run
-   `cargo test -p ferry-core` and the Tauri app's tests.
-3. **Build the UI here**, calling ferry-core from a background task as above.
-   Keep logic that doesn't draw anything in a module without GPUI, and test it.
-4. **Run it and look**: `cargo run --release -- <a scratch folder>`, in both
-   light and dark mode. Try file commands on scratch copies only.
+1. **Find or move the logic into ferry-core** (see above), with tests there.
+2. **Build the view here.** A panel, a view in a pane, or part of one; slow
+   calls on the background executor; an event enum for what it tells the window.
+   Keep code that draws nothing out of the view, and test it.
+3. **Wire it**: a `PaneEvent` or an action (`app.rs`'s `actions!`), a menu item
+   in `Pane::context_menu`, a palette entry (`Ferry::choices`), and a key in
+   `keys::COMMANDS` if it deserves one.
+4. **Run it and look**: `cargo run -- <a scratch folder>`, in light and dark
+   mode, on scratch copies only. Then `cargo fmt`, `cargo clippy --all-targets`
+   and `cargo test`, and the root's ferry-core and Tauri checks when ferry-core
+   changed.
 
 ## How it compares
 
@@ -261,4 +271,4 @@ GPUI 0.2.2, the same list virtualised in both):
 | CPU per frame while scrolling  | 5 to 6.7 ms  | 2.1 ms       |
 
 Both kept up at 60 frames a second. Ferry's slow parts (phones, servers, ffmpeg,
-scans) are in ferry-core and are the same in both UIs.
+scans) are in ferry-core and the same in both UIs.
