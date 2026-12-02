@@ -85,6 +85,8 @@ actions!(
 );
 
 pub const CONTEXT: &str = "Pane";
+/// Where the pane's keys that type a letter work: not in a text field inside it.
+pub const KEYS_CONTEXT: &str = "Pane && !TextField";
 /// Most a search of the subfolders finds, and how long it looks.
 const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
@@ -197,13 +199,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-v", Paste, c),
         KeyBinding::new("f5", CopyToOther, c),
         KeyBinding::new("f6", MoveToOther, c),
-        KeyBinding::new("space", TogglePreview, c),
         KeyBinding::new("secondary-f", Find, c),
         KeyBinding::new("secondary-.", ToggleHidden, c),
         KeyBinding::new("shift-delete", DeleteForever, c),
         KeyBinding::new("shift-backspace", DeleteForever, c),
         KeyBinding::new("secondary-l", TypePath, c),
-        KeyBinding::new("/", Find, c),
         KeyBinding::new("secondary-2", ToggleView, c),
         KeyBinding::new("ctrl-`", ToggleTerminal, c),
         KeyBinding::new("secondary-i", GetInfo, c),
@@ -212,6 +212,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", PrevPicture, c),
         KeyBinding::new("right", NextPicture, c),
         KeyBinding::new("alt-secondary-f", ReplaceNames, c),
+    ]);
+    // Keys that type a letter: not while a field (the filter, Go to page) has the keyboard.
+    let typing = Some(KEYS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("space", TogglePreview, typing),
+        KeyBinding::new("/", Find, typing),
     ]);
 }
 

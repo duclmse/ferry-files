@@ -101,7 +101,7 @@ pub const COMMANDS: &[Command] = &[
         "preview",
         "Show or hide the preview",
         "pane::TogglePreview",
-        "Pane",
+        "Pane && !TextField",
         "space",
     ),
     c(
