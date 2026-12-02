@@ -12,6 +12,7 @@ mod editor;
 mod folder;
 mod icons;
 mod import;
+mod keys;
 mod palette;
 mod pane;
 mod pdf;
@@ -29,8 +30,8 @@ mod widgets;
 mod wifi;
 
 use gpui::{
-    actions, px, size, App, AppContext, Application, Bounds, KeyBinding, Menu, MenuItem,
-    TitlebarOptions, WindowBounds, WindowOptions,
+    actions, px, size, App, AppContext, Application, Bounds, Menu, MenuItem, TitlebarOptions,
+    WindowBounds, WindowOptions,
 };
 use std::sync::Arc;
 
@@ -53,13 +54,7 @@ fn main() {
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
-            pane::bind_keys(cx);
-            palette::bind_keys(cx);
-            terminal::bind_keys(cx);
-            app::bind_keys(cx);
-            text_field::bind_keys(cx);
-            editor::bind_keys(cx);
+            keys::bind_all(&saved.prefs.keys, cx);
             cx.set_menus(vec![Menu {
                 name: "Ferry Files".into(),
                 items: vec![MenuItem::action("Quit Ferry Files", Quit)],

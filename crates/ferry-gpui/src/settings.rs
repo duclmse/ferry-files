@@ -10,6 +10,7 @@ use ferry_core::settings::{self, Folder};
 use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+mod keyboard;
 mod search;
 
 /// The light or dark look: as the system, or always one.
@@ -51,6 +52,9 @@ pub struct Prefs {
     /// Folders (and .lua files) scripts are taken from besides the scripts folder, as app paths.
     #[serde(default)]
     pub script_places: Vec<String>,
+    /// Keys given to commands in Settings > Keyboard: command id (`keys::COMMANDS`) → key.
+    #[serde(default)]
+    pub keys: std::collections::BTreeMap<String, String>,
 }
 
 fn by_month() -> String {
@@ -73,6 +77,7 @@ impl Default for Prefs {
             phone_thumbs: true,
             import_pattern: by_month(),
             script_places: vec![],
+            keys: Default::default(),
         }
     }
 }
@@ -146,6 +151,7 @@ pub struct SettingsView {
     folders: Vec<(String, Folder)>,
     note: Option<(String, bool)>,
     search: search::Search,
+    keyboard: keyboard::Keyboard,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -157,6 +163,7 @@ impl SettingsView {
             folders: vec![],
             note: None,
             search: Default::default(),
+            keyboard: Default::default(),
         };
         this.load_folders(cx);
         this
@@ -379,26 +386,6 @@ impl SettingsView {
             );
         }
         list.into_any_element()
-    }
-
-    fn keys(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let t = theme(cx);
-        let mac = cfg!(target_os = "macos");
-        div()
-            .p_4()
-            .flex()
-            .flex_col()
-            .children(KEYS.iter().map(|(what, m, o)| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(div().flex_1().child(*what))
-                    .child(div().text_color(t.muted).child(if mac { *m } else { *o }))
-            }))
-            .into_any_element()
     }
 }
 

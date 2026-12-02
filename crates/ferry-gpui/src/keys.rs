@@ -1,0 +1,336 @@
+//! The keyboard shortcuts that can be changed in Settings > Keyboard (the Tauri app's
+//! `src/app/keymap.rs`): each command, where it works, and its key. The changes are kept in
+//! `Prefs::keys` (by command), and `bind_all` binds every module's keys again with them: the
+//! command's own key is turned off where it worked, and the new one bound there instead.
+
+use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// A command that can be given another key: its id (as kept), what it does, the action's name,
+/// the key context it works in, and its key (the same on every system; `secondary` is ⌘ on the
+/// Mac and Ctrl elsewhere).
+pub struct Command {
+    pub id: &'static str,
+    pub what: &'static str,
+    pub action: &'static str,
+    pub context: &'static str,
+    pub key: &'static str,
+}
+
+const fn c(
+    id: &'static str,
+    what: &'static str,
+    action: &'static str,
+    context: &'static str,
+    key: &'static str,
+) -> Command {
+    Command {
+        id,
+        what,
+        action,
+        context,
+        key,
+    }
+}
+
+pub const COMMANDS: &[Command] = &[
+    c("open", "Open", "pane::Open", "Pane", "enter"),
+    c("rename", "Rename", "pane::Rename", "Pane", "f2"),
+    c(
+        "new_folder",
+        "New folder",
+        "pane::NewFolder",
+        "Pane",
+        "secondary-shift-n",
+    ),
+    c("delete", "Delete", "pane::Delete", "Pane", "delete"),
+    c(
+        "forever",
+        "Delete permanently",
+        "pane::DeleteForever",
+        "Pane",
+        "shift-delete",
+    ),
+    c("copy", "Copy", "pane::Copy", "Pane", "secondary-c"),
+    c("cut", "Cut", "pane::Cut", "Pane", "secondary-x"),
+    c("paste", "Paste", "pane::Paste", "Pane", "secondary-v"),
+    c(
+        "to_other",
+        "Copy to the other pane",
+        "pane::CopyToOther",
+        "Pane",
+        "f5",
+    ),
+    c(
+        "move_other",
+        "Move to the other pane",
+        "pane::MoveToOther",
+        "Pane",
+        "f6",
+    ),
+    c(
+        "all",
+        "Pick everything",
+        "pane::SelectAll",
+        "Pane",
+        "secondary-a",
+    ),
+    c(
+        "find",
+        "Filter or search",
+        "pane::Find",
+        "Pane",
+        "secondary-f",
+    ),
+    c(
+        "path",
+        "Type a path",
+        "pane::TypePath",
+        "Pane",
+        "secondary-l",
+    ),
+    c(
+        "hidden",
+        "Show or hide hidden files",
+        "pane::ToggleHidden",
+        "Pane",
+        "secondary-.",
+    ),
+    c(
+        "preview",
+        "Show or hide the preview",
+        "pane::TogglePreview",
+        "Pane",
+        "space",
+    ),
+    c(
+        "view",
+        "List, thumbnails, columns",
+        "pane::ToggleView",
+        "Pane",
+        "secondary-2",
+    ),
+    c(
+        "terminal",
+        "Show or hide the terminal",
+        "pane::ToggleTerminal",
+        "Pane",
+        "ctrl-`",
+    ),
+    c("up", "Go up a folder", "pane::Up", "Pane", "alt-up"),
+    c("back", "Back", "pane::Back", "Pane", "alt-left"),
+    c("forward", "Forward", "pane::Forward", "Pane", "alt-right"),
+    c("undo", "Undo", "ferry::UndoLast", "Ferry", "secondary-z"),
+    c(
+        "palette",
+        "Commands and places",
+        "ferry::OpenPalette",
+        "Ferry",
+        "secondary-k",
+    ),
+    c(
+        "settings",
+        "Settings",
+        "ferry::OpenSettings",
+        "Ferry",
+        "secondary-,",
+    ),
+    c(
+        "other_pane",
+        "The other pane",
+        "ferry::OtherPane",
+        "Ferry",
+        "tab",
+    ),
+    c(
+        "split",
+        "One pane or two",
+        "ferry::Split",
+        "Ferry",
+        "secondary-\\",
+    ),
+    c(
+        "new_tab",
+        "New tab",
+        "ferry::NewTab",
+        "Ferry",
+        "secondary-t",
+    ),
+    c(
+        "close_tab",
+        "Close tab",
+        "ferry::CloseTab",
+        "Ferry",
+        "secondary-w",
+    ),
+    c(
+        "sidebar",
+        "Show or hide the sidebar",
+        "ferry::ToggleSidebar",
+        "Ferry",
+        "alt-secondary-s",
+    ),
+];
+
+/// Binds every key: each module's, then the changes in `changed` (command id → key).
+pub fn bind_all(changed: &BTreeMap<String, String>, cx: &mut App) {
+    cx.clear_key_bindings();
+    cx.bind_keys([KeyBinding::new("secondary-q", crate::Quit, None)]);
+    crate::pane::bind_keys(cx);
+    crate::palette::bind_keys(cx);
+    crate::app::bind_keys(cx);
+    crate::text_field::bind_keys(cx);
+    crate::editor::bind_keys(cx);
+    crate::terminal::bind_keys(cx);
+    let mut extra = vec![];
+    for cmd in COMMANDS {
+        let Some(key) = changed.get(cmd.id) else {
+            continue;
+        };
+        let Ok(predicate) = KeyBindingContextPredicate::parse(cmd.context) else {
+            continue;
+        };
+        let predicate: Rc<KeyBindingContextPredicate> = predicate.into();
+        // The command's own key does nothing there now.
+        if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
+            extra.push(off);
+        }
+        if key.is_empty() {
+            continue;
+        }
+        if let Ok(action) = cx.build_action(cmd.action, None) {
+            if let Ok(on) = load(key, action, &predicate) {
+                extra.push(on);
+            }
+        }
+    }
+    cx.bind_keys(extra);
+}
+
+fn load(
+    key: &str,
+    action: Box<dyn gpui::Action>,
+    predicate: &Rc<KeyBindingContextPredicate>,
+) -> Result<KeyBinding, gpui::InvalidKeystrokeError> {
+    KeyBinding::load(
+        key,
+        action,
+        Some(predicate.clone()),
+        false,
+        None,
+        &gpui::DummyKeyboardMapper,
+    )
+}
+
+/// A key as the system writes it: "secondary-shift-n" as ⇧⌘N on the Mac, Ctrl+Shift+N elsewhere.
+pub fn shown(key: &str) -> String {
+    if key.is_empty() {
+        return "None".into();
+    }
+    let mac = cfg!(target_os = "macos");
+    let parts: Vec<&str> = key.split('-').collect();
+    let (mods, last) = match parts.split_last() {
+        // "ctrl--" is Ctrl and the minus key.
+        Some((&"", rest)) => (&rest[..rest.len().saturating_sub(1)], "-"),
+        Some((last, rest)) => (rest, *last),
+        None => return key.into(),
+    };
+    let name = match last {
+        "enter" => "Enter".to_string(),
+        "space" => "Space".to_string(),
+        "delete" => "Delete".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "tab" => "Tab".to_string(),
+        "escape" => "Escape".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        "left" => "←".to_string(),
+        "right" => "→".to_string(),
+        k => k.to_uppercase(),
+    };
+    let word = |m: &str| -> &'static str {
+        match (m, mac) {
+            ("secondary" | "cmd" | "platform", true) => "⌘",
+            ("secondary", false) => "Ctrl",
+            ("cmd" | "platform", false) => "Win",
+            ("ctrl" | "control", true) => "⌃",
+            ("ctrl" | "control", false) => "Ctrl",
+            ("alt", true) => "⌥",
+            ("alt", false) => "Alt",
+            ("shift", true) => "⇧",
+            ("shift", false) => "Shift",
+            _ => "",
+        }
+    };
+    if mac {
+        let mut s: String = mods.iter().map(|m| word(m)).collect();
+        s.push_str(&name);
+        s
+    } else {
+        let mut v: Vec<String> = mods.iter().map(|m| word(m).to_string()).collect();
+        v.push(name);
+        v.join("+")
+    }
+}
+
+/// A keystroke as `KeyBinding` takes it, with ⌘ on the Mac (Ctrl elsewhere) as "secondary".
+pub fn as_binding(k: &gpui::Keystroke) -> String {
+    let m = &k.modifiers;
+    let mut parts = vec![];
+    let mac = cfg!(target_os = "macos");
+    if (mac && m.platform) || (!mac && m.control) {
+        parts.push("secondary");
+    }
+    if mac && m.control {
+        parts.push("ctrl");
+    }
+    if !mac && m.platform {
+        parts.push("cmd");
+    }
+    if m.alt {
+        parts.push("alt");
+    }
+    if m.shift {
+        parts.push("shift");
+    }
+    let mut s = parts.join("-");
+    if !s.is_empty() {
+        s.push('-');
+    }
+    s.push_str(&k.key);
+    s
+}
+
+/// Whether a keystroke is only modifiers, which aren't a key on their own.
+pub fn only_modifiers(k: &gpui::Keystroke) -> bool {
+    matches!(
+        k.key.as_str(),
+        "shift" | "control" | "ctrl" | "alt" | "platform" | "cmd" | "function" | "fn" | ""
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_written_as_the_system_does() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(shown("secondary-shift-n"), "⇧⌘N");
+        } else {
+            assert_eq!(shown("secondary-shift-n"), "Ctrl+Shift+N");
+            assert_eq!(shown("alt-up"), "Alt+↑");
+        }
+        assert_eq!(shown("f2"), "F2");
+        assert_eq!(shown(""), "None");
+    }
+
+    #[test]
+    fn every_command_has_its_own_id() {
+        let mut ids: Vec<&str> = COMMANDS.iter().map(|c| c.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), COMMANDS.len());
+    }
+}
