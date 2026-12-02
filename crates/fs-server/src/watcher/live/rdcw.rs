@@ -112,6 +112,7 @@ mod imp {
         CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
     };
 
+    use super::super::device::{After, Guard};
     use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
     use super::{parse, Pairing};
 
@@ -137,6 +138,13 @@ mod imp {
                 let _ = CloseHandle(self.0);
             }
         }
+    }
+
+    /// Why [`pump`] returned.
+    enum Pumped {
+        Stop,
+        /// Windows asked for the volume: the watch is to be closed.
+        Release,
     }
 
     enum Wait {
@@ -342,8 +350,38 @@ mod imp {
                     reason: format!("watch on {} was reopened", root.display()),
                 });
             }
-            match pump(&mut watch, root, window, tx, stop, &mut since) {
-                Ok(()) => return,
+            let guard = Guard::watch(watch.dir.0, &root.display().to_string());
+            match pump(
+                &mut watch,
+                guard.as_ref(),
+                root,
+                window,
+                tx,
+                stop,
+                &mut since,
+            ) {
+                Ok(Pumped::Stop) => return,
+                Ok(Pumped::Release) => {
+                    drop(watch);
+                    let Some(guard) = guard else { continue };
+                    tracing::info!("watch {}: let go of the drive for Windows", root.display());
+                    let after = guard.released(stop);
+                    // Only now: unregistering waits for the callback, which
+                    // waits for the release above.
+                    drop(guard);
+                    match after {
+                        After::Stop => return,
+                        After::Reopen => {}
+                        After::Gone => {
+                            tracing::info!(
+                                "watch {}: drive removed; watching it again when it returns",
+                                root.display()
+                            );
+                        }
+                    }
+                    // Reopening reports the changes made in between as lost.
+                    failed = true;
+                }
                 Err(e) => {
                     tracing::warn!("watch {}: {e}; reopening", root.display());
                     failed = true;
@@ -357,18 +395,26 @@ mod imp {
 
     fn pump(
         watch: &mut Watch,
+        guard: Option<&Guard>,
         root: &std::path::Path,
         window: Duration,
         tx: &UnboundedSender<Msg>,
         stop: &AtomicBool,
         since: &mut u64,
-    ) -> windows::core::Result<()> {
+    ) -> windows::core::Result<Pumped> {
         let mut batch = Batch::default();
         let mut pairing = Pairing::default();
         let mut records = Vec::new();
         loop {
             if stop.load(Ordering::Relaxed) {
-                return Ok(());
+                return Ok(Pumped::Stop);
+            }
+            if guard.is_some_and(Guard::asked) {
+                pairing.flush(&mut batch);
+                if !batch.is_empty() && tx.send(Msg::Events(batch.take())).is_err() {
+                    return Ok(Pumped::Stop);
+                }
+                return Ok(Pumped::Release);
             }
             match watch.wait(wait_for(&batch, window))? {
                 Wait::Timeout => {}
@@ -401,7 +447,7 @@ mod imp {
             {
                 pairing.flush(&mut batch);
                 if tx.send(Msg::Events(batch.take())).is_err() {
-                    return Ok(());
+                    return Ok(Pumped::Stop);
                 }
             }
         }

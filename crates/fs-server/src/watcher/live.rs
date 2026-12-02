@@ -27,6 +27,7 @@ use crate::store::FileStore;
 
 use super::journal::{self, CatchUp};
 
+mod device;
 mod rdcw;
 mod usn;
 
@@ -75,7 +76,6 @@ impl Batch {
         self.events.push(Some(event));
     }
 
-    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.opened.is_none()
     }

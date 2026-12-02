@@ -111,6 +111,7 @@ sd-notify = "0.5"
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
 windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

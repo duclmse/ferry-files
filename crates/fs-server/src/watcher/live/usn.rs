@@ -159,6 +159,7 @@ mod imp {
         by_volume, map_to_root, open_volume, open_volume_overlapped, parse, path_of, query,
         request, strip_verbatim, volume_of, Handle, Record,
     };
+    use super::super::device::{After, Guard};
     use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
     use super::Tracker;
 
@@ -437,21 +438,97 @@ mod imp {
         !stop.load(Ordering::Relaxed)
     }
 
-    fn run(mut vol: Volume, window: Duration, tx: &UnboundedSender<Msg>, stop: &AtomicBool) {
-        let mut waiter = Waiter::open(&vol.name)
+    fn open_waiter(volume: &str) -> Option<Waiter> {
+        Waiter::open(volume)
             .inspect_err(|e| {
                 tracing::warn!(
-                    "watcher: {e}; asking the USN journal of {} for changes every 50 ms",
-                    vol.name
+                    "watcher: {e}; asking the USN journal of {volume} for changes every 50 ms"
                 );
             })
-            .ok();
+            .ok()
+    }
+
+    /// Closes the volume for Windows, waits until it can be opened again,
+    /// and opens it. The journal goes on from where it was when it is the
+    /// same one; else the changes in between are reported lost. `None` on
+    /// stop.
+    fn release(
+        vol: Volume,
+        guard: Guard,
+        since: u64,
+        tx: &UnboundedSender<Msg>,
+        stop: &AtomicBool,
+    ) -> Option<Volume> {
+        let Volume {
+            name,
+            handle,
+            journal,
+            next,
+            prefixes,
+        } = vol;
+        drop(handle);
+        tracing::info!("watcher: let go of {name} for Windows");
+        let after = guard.released(stop);
+        // Only now: unregistering waits for the callback, which waits for
+        // the release above.
+        drop(guard);
+        match after {
+            After::Stop => return None,
+            After::Reopen => {}
+            After::Gone => {
+                tracing::info!("watcher: {name} removed; following it again when it returns");
+            }
+        }
+        loop {
+            match open_volume(&name).and_then(|h| Ok((query(&h)?, h))) {
+                Ok((data, handle)) => {
+                    let same = data.UsnJournalID == journal;
+                    if !same {
+                        let _ = tx.send(Msg::Lost {
+                            since,
+                            reason: format!("the USN journal of {name} was replaced"),
+                        });
+                    }
+                    tracing::info!("watcher: following the USN journal of {name} again");
+                    return Some(Volume {
+                        name,
+                        handle,
+                        journal: data.UsnJournalID,
+                        next: if same { next } else { data.NextUsn },
+                        prefixes,
+                    });
+                }
+                Err(_) if pause(RETRY, stop) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn run(mut vol: Volume, window: Duration, tx: &UnboundedSender<Msg>, stop: &AtomicBool) {
+        let mut guard = Guard::watch(vol.handle.0, &vol.name);
+        let mut waiter = open_waiter(&vol.name);
         let mut buf = vec![0u8; READ_BUF];
         let mut records = Vec::new();
         let mut tracker = Tracker::default();
         let mut batch = Batch::default();
         let mut since = unix_now();
         while !stop.load(Ordering::Relaxed) {
+            if let Some(g) = guard.take_if(|g| g.asked()) {
+                tracker.flush(&mut batch);
+                if !batch.is_empty() && tx.send(Msg::Events(batch.take())).is_err() {
+                    return;
+                }
+                // Closes its handle before the volume's.
+                drop(waiter.take());
+                tracker = Tracker::default();
+                let Some(v) = release(vol, g, since, tx, stop) else {
+                    return;
+                };
+                vol = v;
+                guard = Guard::watch(vol.handle.0, &vol.name);
+                waiter = open_waiter(&vol.name);
+                continue;
+            }
             records.clear();
             let read_at = unix_now();
             match read(&vol, &mut buf, &mut records) {
