@@ -163,11 +163,38 @@ impl BookView {
         }
     }
 
+    /// Keeps the chapter's XHTML being edited in the book, before something else is shown. False
+    /// (and why, in the note) when it isn't valid.
+    fn commit_chapter(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) else {
+            return true;
+        };
+        match ed.update(cx, |ed, cx| ed.commit(cx)) {
+            Ok(()) => true,
+            Err(e) => {
+                self.note = Some((e, true));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// The chapter `by` away from the one shown.
+    fn go(&mut self, by: isize, cx: &mut Context<Self>) {
+        let to = self.at as isize + by;
+        if to >= 0 && (to as usize) < self.chapters.len() {
+            self.show(to as usize, cx);
+        }
+    }
+
     /// Shows chapter `i`, as text and (in Source) as its XHTML.
     fn show(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(book) = self.book.clone() else {
             return;
         };
+        if !self.commit_chapter(cx) {
+            return;
+        }
         let Some(ch) = self.chapters.get(i).cloned() else {
             return;
         };
@@ -227,6 +254,16 @@ impl BookView {
     }
 
     fn set_mode(&mut self, m: Mode, cx: &mut Context<Self>) {
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        if self.mode == Mode::Source && m != Mode::Source {
+            // Shown as text again, with the edits.
+            self.editor = None;
+            let at = self.at;
+            self.mode = m;
+            self.show(at, cx);
+        }
         self.mode = m;
         self.note = None;
         match m {
@@ -672,6 +709,22 @@ impl Render for BookView {
                         if dirty { " (changed)" } else { "" }
                     )))
                     .child(div().flex_1())
+                    .child(icon_button(
+                        "book-prev",
+                        Icon::Prev,
+                        "Previous chapter",
+                        self.at > 0,
+                        t,
+                        cx.listener(|this, _, _, cx| this.go(-1, cx)),
+                    ))
+                    .child(icon_button(
+                        "book-next",
+                        Icon::Next,
+                        "Next chapter",
+                        self.at + 1 < self.chapters.len(),
+                        t,
+                        cx.listener(|this, _, _, cx| this.go(1, cx)),
+                    ))
                     .child(tab(Mode::Read, "Read", cx))
                     .child(tab(Mode::Source, "Edit the chapter", cx))
                     .child(tab(Mode::Info, "Info", cx))

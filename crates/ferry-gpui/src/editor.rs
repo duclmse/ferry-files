@@ -457,6 +457,18 @@ impl Editor {
         self.save(&Save, window, cx);
     }
 
+    /// Puts changes not saved where `save_to` keeps them (a chapter into its book), quietly:
+    /// before the chapter shown changes. Err says why they couldn't be.
+    pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(f) = self.save_to.as_ref().filter(|_| self.dirty) else {
+            return Ok(());
+        };
+        f(&self.saved_text())?;
+        self.dirty = false;
+        cx.notify();
+        Ok(())
+    }
+
     pub fn save_to(&mut self, f: impl Fn(&str) -> Result<(), String> + 'static) {
         self.save_to = Some(Box::new(f));
     }
