@@ -8,9 +8,7 @@ pub(crate) use ferry_core::db::*;
 use crate::{blocking, AppState};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use tauri::State;
 
 /// Asks for a database file on the computer (with `certificate`, a CA certificate's file; with
@@ -62,7 +60,7 @@ pub(crate) async fn db_drivers() -> Result<Vec<DriverInfo>> {
 pub(crate) async fn db_connect(
     state: State<'_, AppState>,
     driver: String,
-    mut fields: HashMap<String, String>,
+    fields: HashMap<String, String>,
     src: Option<String>,
     secret: Option<String>,
     allow: Option<bool>,
@@ -72,84 +70,16 @@ pub(crate) async fn db_connect(
     let d = blocking(move || find_driver(&driver)).await?;
     let mac = src.as_deref().is_none_or(|s| s == "mac");
     let dev = state.source(Some(src.as_deref().unwrap_or("mac")))?;
-    // A copy's changes would be lost with it, so it isn't changed (see the plan's phase 3 notes).
-    let allow = allow.unwrap_or(false) && mac;
-    let opts = Opts {
-        allow,
-        backup: mac.then(|| {
-            let dev = dev.clone();
-            let b: Backup = Arc::new(
-                move |file: &Path, copy: &mut dyn FnMut(&Path) -> Result<()>| {
-                    dev.backup_with(&crate::platform::app_path(file), |dest| {
-                        copy(dest).map_err(crate::device::DevError::Msg)
-                    })
-                    .map(|p| crate::platform::app_path(&p))
-                    .map_err(|e| e.to_string())
-                },
-            );
-            b
-        }),
-        via: None,
-    };
-    let info = d.info();
-    let keys = |kind: &str| -> Vec<String> {
-        info.fields
-            .iter()
-            .filter(|f| f.kind == kind)
-            .map(|f| f.key.clone())
-            .collect()
-    };
-    let (files, secrets) = (keys("file"), keys("secret"));
-    let session = blocking(move || {
-        for key in secrets {
-            fields.remove(&key);
-            if let Some(id) = &secret {
-                if let Some(s) = crate::servers::secrets::get(id) {
-                    fields.insert(key, s);
-                }
-            }
-        }
-        for key in files {
-            if let Some(path) = fields.get_mut(&key).filter(|p| !p.trim().is_empty()) {
-                let local = crate::files::local_copy(&dev, mac, path)?;
-                *path = crate::platform::app_path(&local);
-            }
-        }
-        let Some(ssh) = ssh else {
-            return d.connect(&fields, opts);
-        };
-        // The database's host and port, as the SSH server sees them.
-        let field = |k: &str| {
-            let typed = fields.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
-            let default = info
-                .fields
-                .iter()
-                .find(|f| f.key == k)
-                .map(|f| f.default.as_str());
-            typed.or(default).map(str::to_string)
-        };
-        let (Some(host), Some(port)) = (field("host"), field("port")) else {
-            return Err(format!("“{}” can't connect through SSH.", info.title));
-        };
-        let port = port
-            .parse::<u16>()
-            .map_err(|_| "The port is a number from 1 to 65535.".to_string())?;
-        let via = crate::servers::sftp::Address::with_login(&ssh.server, ssh.key_file, ssh.secret)?;
-        let t = tunnel::Tunnel::open(&via, &host, port)?;
-        // An extension is told the tunnel's end in its fields; Postgres keeps its host for TLS.
-        if ext::is_ext(&info.name) {
-            fields.insert("host".into(), t.local.ip().to_string());
-            fields.insert("port".into(), t.local.port().to_string());
-        }
-        let opts = Opts {
-            via: Some(t.local),
-            ..opts
-        };
-        let s = d.connect(&fields, opts)?;
-        Ok(Box::new(tunnel::Tunneled {
-            s,
-            t: Mutex::new(t),
-        }) as Box<dyn Session>)
+    let (session, allow) = blocking(move || {
+        connect(
+            &*d,
+            fields,
+            dev,
+            mac,
+            secret.as_deref(),
+            allow.unwrap_or(false),
+            ssh,
+        )
     })
     .await?;
     let id = state.dbs.add(session, allow);

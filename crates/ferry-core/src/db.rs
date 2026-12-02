@@ -194,6 +194,99 @@ pub struct Connected {
     pub copy: bool,
 }
 
+/// Opens a session with `d`. `fields` are its form's; a "file" field names a file on `dev` (the
+/// computer when `on_computer`): another device's is copied to the computer first, and the copy
+/// browsed. `secret` names the keychain entry holding the "secret" fields (the password). With
+/// `allow`, changes are allowed (a copy's never are: they'd be lost with it), and a file on the
+/// computer is backed up before its first change. With `ssh`, a server is reached through that
+/// SFTP server's tunnel. Gives the session and whether changes are allowed. Slow.
+pub fn connect(
+    d: &dyn Driver,
+    mut fields: HashMap<String, String>,
+    dev: Arc<crate::device::Device>,
+    on_computer: bool,
+    secret: Option<&str>,
+    allow: bool,
+    ssh: Option<Ssh>,
+) -> Result<(Box<dyn Session>, bool)> {
+    let allow = allow && on_computer;
+    let opts = Opts {
+        allow,
+        backup: on_computer.then(|| {
+            let dev = dev.clone();
+            let b: Backup = Arc::new(
+                move |file: &Path, copy: &mut dyn FnMut(&Path) -> Result<()>| {
+                    dev.backup_with(&crate::platform::app_path(file), |dest| {
+                        copy(dest).map_err(crate::device::DevError::Msg)
+                    })
+                    .map(|p| crate::platform::app_path(&p))
+                    .map_err(|e| e.to_string())
+                },
+            );
+            b
+        }),
+        via: None,
+    };
+    let info = d.info();
+    let keys = |kind: &str| -> Vec<String> {
+        info.fields
+            .iter()
+            .filter(|f| f.kind == kind)
+            .map(|f| f.key.clone())
+            .collect()
+    };
+    for key in keys("secret") {
+        fields.remove(&key);
+        if let Some(s) = secret.and_then(crate::servers::secrets::get) {
+            fields.insert(key, s);
+        }
+    }
+    for key in keys("file") {
+        if let Some(path) = fields.get_mut(&key).filter(|p| !p.trim().is_empty()) {
+            let local = crate::files::local_copy(&dev, on_computer, path)?;
+            *path = crate::platform::app_path(&local);
+        }
+    }
+    let Some(ssh) = ssh else {
+        return Ok((d.connect(&fields, opts)?, allow));
+    };
+    // The database's host and port, as the SSH server sees them.
+    let field = |k: &str| {
+        let typed = fields.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+        let default = info
+            .fields
+            .iter()
+            .find(|f| f.key == k)
+            .map(|f| f.default.as_str());
+        typed.or(default).map(str::to_string)
+    };
+    let (Some(host), Some(port)) = (field("host"), field("port")) else {
+        return Err(format!("“{}” can't connect through SSH.", info.title));
+    };
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| "The port is a number from 1 to 65535.".to_string())?;
+    let via = crate::servers::sftp::Address::with_login(&ssh.server, ssh.key_file, ssh.secret)?;
+    let t = tunnel::Tunnel::open(&via, &host, port)?;
+    // An extension is told the tunnel's end in its fields; Postgres keeps its host for TLS.
+    if ext::is_ext(&info.name) {
+        fields.insert("host".into(), t.local.ip().to_string());
+        fields.insert("port".into(), t.local.port().to_string());
+    }
+    let opts = Opts {
+        via: Some(t.local),
+        ..opts
+    };
+    let s = d.connect(&fields, opts)?;
+    Ok((
+        Box::new(tunnel::Tunneled {
+            s,
+            t: Mutex::new(t),
+        }) as Box<dyn Session>,
+        allow,
+    ))
+}
+
 /// Most tables a diagram shows.
 const DIAGRAM_MAX: usize = 150;
 

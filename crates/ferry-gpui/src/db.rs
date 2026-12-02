@@ -16,6 +16,8 @@ use gpui::{
 };
 use std::sync::Arc;
 
+pub mod connect;
+
 /// The file kinds opened as SQLite databases.
 pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
 /// Rows read at a time.
@@ -52,6 +54,8 @@ pub struct DbView {
     confirm: Option<(String, String)>,
     note: Option<(String, bool)>,
     busy: bool,
+    /// A server's session, not a file's.
+    server: bool,
     _sub: Subscription,
 }
 
@@ -75,6 +79,13 @@ fn shown(c: &Cell) -> String {
 
 impl DbView {
     pub fn new(dev: Arc<Device>, path: String, on_computer: bool, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::blank(dev, path, cx);
+        this.on_computer = on_computer;
+        this.connect(false, cx);
+        this
+    }
+
+    fn blank(dev: Arc<Device>, path: String, cx: &mut Context<Self>) -> Self {
         let sql = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("SQL to run, then Enter");
@@ -86,11 +97,11 @@ impl DbView {
                 this.run_sql(s, false, cx)
             }
         });
-        let mut this = DbView {
+        DbView {
             name: ferry_core::device::basename(&path).to_string(),
             dev,
             path,
-            on_computer,
+            on_computer: false,
             session: None,
             allow: false,
             tables: vec![],
@@ -103,9 +114,45 @@ impl DbView {
             confirm: None,
             note: None,
             busy: false,
+            server: false,
             _sub: sub,
-        };
-        this.connect(false, cx);
+        }
+    }
+
+    /// A session opened elsewhere (a server's, from `connect::ConnectView`), called `title`.
+    pub fn from_session(
+        mac: Arc<Device>,
+        session: Arc<dyn Session>,
+        allow: bool,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::blank(mac, title, cx);
+        this.server = true;
+        this.allow = allow;
+        this.busy = true;
+        let s = session.clone();
+        this.session = Some(session);
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { tables(&*s) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match got {
+                    Ok(t) => {
+                        this.tables = t;
+                        if let Some(t) = this.tables.first().cloned() {
+                            this.open_table(t, cx);
+                        }
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         this
     }
 
@@ -343,17 +390,18 @@ impl Render for DbView {
                     .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::List, t.muted))
+                    .child(icon(Icon::Database, t.muted))
                     .child(div().truncate().child(self.name.clone()))
                     .child(div().text_xs().text_color(t.muted).child(
-                        match (self.allow, self.on_computer) {
-                            (true, _) => "Changes allowed; backed up before the first",
-                            (false, true) => "Read-only",
-                            (false, false) => "A copy, read-only",
+                        match (self.allow, self.on_computer, self.server) {
+                            (true, _, true) => "Changes allowed",
+                            (true, _, false) => "Changes allowed; backed up before the first",
+                            (false, true, _) | (false, _, true) => "Read-only",
+                            (false, false, false) => "A copy, read-only",
                         },
                     ))
                     .child(div().flex_1())
-                    .when(self.on_computer && !self.allow, |d| {
+                    .when(self.on_computer && !self.allow && !self.server, |d| {
                         d.child(word_button(
                             "db-allow",
                             None,

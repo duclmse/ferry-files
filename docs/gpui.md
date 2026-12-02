@@ -20,9 +20,11 @@ Everything the Tauri app has, drawn natively, with these differences:
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`) instead of feeding a `<video>`. It needs
   an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
-- **Databases are SQLite files**, opened from the pane. The Tauri app's
-  Databases view also connects to servers (Postgres, extension drivers, SSH
-  tunnels); that isn't here yet.
+- **Databases open in a pane**: a SQLite file from the list, or a connection
+  from the Databases button (Postgres, SQLite, the extension drivers that are
+  on, optionally through an SSH server), with tables, rows a page at a time and
+  SQL. The Tauri app's diagram of foreign keys, cell editing and exports aren't
+  here.
 - **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`. The Tauri app keeps its own in the web view's storage, so
@@ -79,7 +81,7 @@ it back to the workspace.
 | `pane.rs`                        | A pane: one folder on one device, its views, selection, file commands, filter, context menu, notices, drag and drop, and what it shows in place of the files.                  |
 | `preview.rs`, `pdf.rs`           | The preview beside a pane's list; the PDF reader.                                                                                                                               |
 | `editor.rs`                      | The text editor (in a pane), also used for a book's chapter (`save_to`).                                                                                                        |
-| `player.rs`, `books.rs`, `db.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel), a database file.                                                                             |
+| `player.rs`, `books.rs`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel), a database (and the connection panel).                                |
 | `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
 | `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |

@@ -62,7 +62,8 @@ actions!(
         OpenWifi,
         LookAgain,
         SaveWorkspace,
-        OpenLibrary
+        OpenLibrary,
+        OpenDatabases
     ]
 );
 
@@ -1184,6 +1185,7 @@ impl Ferry {
             act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
             act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
             act("App", "Look for devices again", "", Box::new(LookAgain)),
+            act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
             act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),
             act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
             act(
@@ -1357,6 +1359,40 @@ impl Ferry {
                 this.active_pane()
                     .update(cx, |p, cx| p.tell(words, bad, cx));
                 cx.notify();
+            }
+        });
+        self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Connect to a database server; what's opened shows in the active pane.
+    fn open_databases(&mut self, cx: &mut Context<Self>) {
+        let saved = prefs(cx).db_conns;
+        let mac = self.st.mac.clone();
+        let v = cx.new(|cx| crate::db::connect::ConnectView::new(mac, saved, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::db::connect::ConnectEvent, cx| {
+            use crate::db::connect::ConnectEvent as E;
+            match ev {
+                E::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                E::Kept(list) => {
+                    let mut p = prefs(cx);
+                    p.db_conns = list.clone();
+                    cx.set_global(p);
+                    this.remember(cx);
+                }
+                E::Opened {
+                    session,
+                    allow,
+                    title,
+                } => {
+                    this.panel = None;
+                    let pane = this.active_pane();
+                    let (s, a, t) = (session.clone(), *allow, title.clone());
+                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, cx));
+                    cx.notify();
+                }
             }
         });
         self.show_panel(v.into(), sub, cx);
@@ -2551,6 +2587,14 @@ impl Ferry {
                 cx.listener(|this, _, _, cx| this.open_settings(cx)),
             ))
             .child(icon_button(
+                "open-databases",
+                Icon::Database,
+                "Databases: connect to a database server",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.open_databases(cx)),
+            ))
+            .child(icon_button(
                 "open-history",
                 Icon::History,
                 "History: undo a rename, new folder, delete, copy or move",
@@ -3364,6 +3408,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
+            .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
             }))

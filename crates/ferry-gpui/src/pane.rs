@@ -1113,6 +1113,25 @@ impl Pane {
         });
     }
 
+    /// Shows a database session opened elsewhere (a server's) in place of the files.
+    pub fn open_db_session(
+        &mut self,
+        session: std::sync::Arc<dyn ferry_core::db::Session>,
+        allow: bool,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mac = self.st.mac.clone();
+        let v = cx.new(|cx| crate::db::DbView::from_session(mac, session, allow, title, cx));
+        let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
+            this.dbv = None;
+            this.focus_next = true;
+            cx.notify();
+        });
+        self.dbv = Some((v, sub));
+        cx.notify();
+    }
+
     /// Opens the book at `path` (on this pane's device) to read or edit, in place of the files.
     pub fn open_book(&mut self, path: String, cx: &mut Context<Self>) {
         let (dev, key) = (self.dev.clone(), self.cache_key());

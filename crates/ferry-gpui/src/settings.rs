@@ -55,6 +55,9 @@ pub struct Prefs {
     /// Keys given to commands in Settings > Keyboard: command id (`keys::COMMANDS`) → key.
     #[serde(default)]
     pub keys: std::collections::BTreeMap<String, String>,
+    /// Database connections used before (passwords in the keychain).
+    #[serde(default)]
+    pub db_conns: Vec<crate::db::connect::Saved>,
 }
 
 fn by_month() -> String {
@@ -78,6 +81,7 @@ impl Default for Prefs {
             import_pattern: by_month(),
             script_places: vec![],
             keys: Default::default(),
+            db_conns: vec![],
         }
     }
 }
