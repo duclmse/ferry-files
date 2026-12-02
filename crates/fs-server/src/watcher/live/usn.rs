@@ -60,10 +60,10 @@ impl Tracker {
             .clone();
         let path = parent.map(|p| p.join(&r.name));
         if r.is_dir {
-            if r.reason & (REASON_RENAME_OLD_NAME | REASON_RENAME_NEW_NAME) != 0 {
-                // Every cached path below a renamed folder is stale, and a
-                // folder moved in from outside a root was cached as outside.
-                self.dirs.clear();
+            if r.reason & REASON_RENAME_OLD_NAME != 0 {
+                self.forget_moved(r.frn, path.as_deref());
+            } else if r.reason & REASON_RENAME_NEW_NAME != 0 {
+                self.moved_to(r.frn, path.as_ref());
             } else if r.reason & REASON_FILE_DELETE != 0 {
                 self.dirs.remove(&r.frn);
             } else if r.reason & REASON_FILE_CREATE != 0 {
@@ -90,6 +90,37 @@ impl Tracker {
             batch.push(IndexEvent::Created(path));
         } else {
             batch.push(IndexEvent::Modified(path));
+        }
+    }
+
+    /// Folder `frn` is moving away from `old` (`None`: from outside every
+    /// root). The paths cached at or below `old` are stale; the rest stay,
+    /// as clearing the whole cache made a tree being deleted or moved look
+    /// up every parent again.
+    fn forget_moved(&mut self, frn: u128, old: Option<&std::path::Path>) {
+        self.dirs.remove(&frn);
+        if let Some(old) = old {
+            self.dirs
+                .retain(|_, p| p.as_ref().is_none_or(|p| !p.starts_with(old)));
+        }
+    }
+
+    /// Folder `frn` arrived at `new` (`None`: outside every root). Coming
+    /// from outside every root into one, the folders below it were cached as
+    /// outside, and there is no telling which: every "outside" entry goes,
+    /// which costs a lookup each when next seen.
+    fn moved_to(&mut self, frn: u128, new: Option<&PathBuf>) {
+        let from_outside = !self.renamed_from.contains_key(&frn);
+        match new {
+            Some(new) => {
+                if from_outside {
+                    self.dirs.retain(|_, p| p.is_some());
+                }
+                self.dirs.insert(frn, Some(new.clone()));
+            }
+            None => {
+                self.dirs.remove(&frn);
+            }
         }
     }
 
@@ -419,5 +450,62 @@ mod tests {
             got.last(),
             Some(&ev(IndexEvent::Modified(PathBuf::from("/w/new").join("f"))))
         );
+    }
+
+    #[test]
+    fn a_folder_rename_keeps_the_cached_folders_outside_it() {
+        let records = [
+            rec(40, 1, REASON_FILE_CREATE, DIR, "a"),
+            rec(42, 40, REASON_FILE_CREATE, DIR, "s"),
+            rec(43, 1, REASON_FILE_CREATE, DIR, "b"),
+            rec(40, 1, REASON_RENAME_OLD_NAME, DIR, "a"),
+            rec(40, 1, REASON_RENAME_NEW_NAME, DIR, "c"),
+            rec(44, 43, 0x0000_0002, FILE, "kept"),
+            rec(45, 42, 0x0000_0002, FILE, "moved"),
+        ];
+        let (got, lookups) = run(&records, &[(1, "/w"), (42, "/w/c/s")]);
+        assert_eq!(
+            lookups, 2,
+            "the root, then only the folder below the rename"
+        );
+        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/b/kept")))));
+        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/c/s/moved")))));
+    }
+
+    #[test]
+    fn a_folder_moved_in_from_outside_resolves_its_subfolders_again() {
+        let mut t = Tracker::default();
+        let mut batch = Batch::default();
+        let mut moved = false;
+        let resolve = |moved: bool, frn: u128| match frn {
+            1 => Some(PathBuf::from("/w")),
+            51 if moved => Some(PathBuf::from("/w/m/s")),
+            _ => None,
+        };
+        // Folder 51 inside folder 50 is seen while both are outside the roots.
+        t.apply(
+            &rec(52, 51, 0x0000_0002, FILE, "f"),
+            |f| resolve(moved, f),
+            &mut batch,
+        );
+        t.apply(
+            &rec(50, 2, REASON_RENAME_OLD_NAME, DIR, "m"),
+            |f| resolve(moved, f),
+            &mut batch,
+        );
+        moved = true;
+        t.apply(
+            &rec(50, 1, REASON_RENAME_NEW_NAME, DIR, "m"),
+            |f| resolve(moved, f),
+            &mut batch,
+        );
+        t.apply(
+            &rec(52, 51, 0x0000_0002, FILE, "f"),
+            |f| resolve(moved, f),
+            &mut batch,
+        );
+        t.flush(&mut batch);
+        let got: Vec<String> = batch.take().iter().map(|e| format!("{e:?}")).collect();
+        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/m/s/f")))));
     }
 }
