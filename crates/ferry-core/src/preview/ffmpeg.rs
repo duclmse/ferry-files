@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use crate::platform;
 
+pub mod decode;
 pub mod serve;
 
 /// What ffmpeg's tools are called.

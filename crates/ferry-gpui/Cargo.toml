@@ -28,6 +28,8 @@ image = { version = "0.25", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The terminal's screen (terminal.rs), as the web view keeps it.
 vt100 = "0.18.1"
+# The player's sound, through the system's output (ffmpeg decodes it).
+rodio = { version = "0.20", default-features = false }
 # The shell's output reaches the terminal's view through a channel.
 futures = "0.3"
 

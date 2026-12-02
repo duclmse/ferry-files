@@ -297,6 +297,8 @@ pub struct Pane {
     typing: Option<(Entity<TextField>, Subscription)>,
     /// A text file being edited, shown in place of the files.
     editor: Option<(Entity<Editor>, Subscription)>,
+    /// A video or sound file playing, shown in place of the files.
+    player: Option<(Entity<crate::player::PlayerView>, Subscription)>,
     /// The terminal under the files, and the device it runs on; kept running while hidden.
     term: Option<(Entity<TermView>, String, Subscription)>,
     term_on: bool,
@@ -366,6 +368,7 @@ impl Pane {
             editor: None,
             term: None,
             term_on: false,
+            player: None,
             hidden: crate::settings::prefs(cx).hidden,
             space: vec![],
             space_of: String::new(),
@@ -609,6 +612,20 @@ impl Pane {
         }
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
             self.open_editor(e.path, cx);
+            return;
+        }
+        if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_some() {
+            let (dev, mac) = (self.dev.clone(), self.src == "mac");
+            let v = cx.new(|cx| {
+                crate::player::PlayerView::new(dev, e.path.clone(), e.size, mac, e.name.clone(), cx)
+            });
+            let sub = cx.subscribe(&v, |this, _, _: &crate::player::PlayerEvent, cx| {
+                this.player = None;
+                this.focus_next = true;
+                cx.notify();
+            });
+            self.player = Some((v, sub));
+            cx.notify();
             return;
         }
         let (dev, mac) = (self.dev.clone(), self.src == "mac");
@@ -2839,6 +2856,23 @@ impl Render for Pane {
                 Some((ed, _)) => ed.read(cx).focus(window),
                 None => window.focus(&self.focus),
             }
+        }
+        if let Some((pl, _)) = &self.player {
+            let pl = pl.clone();
+            return div()
+                .track_focus(&self.focus)
+                .size_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .when(self.active, |d| d.border_t_2().border_color(t.accent))
+                .when(!self.active, |d| d.border_t_2().border_color(t.side))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
+                )
+                .child(pl)
+                .into_any_element();
         }
         if let Some((ed, _)) = &self.editor {
             let ed = ed.clone();

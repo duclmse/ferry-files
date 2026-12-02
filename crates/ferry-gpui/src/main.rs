@@ -17,6 +17,7 @@ mod palette;
 mod pane;
 mod pdf;
 mod places;
+mod player;
 mod preview;
 mod scripts;
 mod servers;

@@ -1,0 +1,114 @@
+//! Decoding with ffmpeg for a UI that draws the frames and plays the sound itself (the GPUI app;
+//! the web view gets an MP4 from `serve` instead): what's in a file, its pictures as raw BGRA
+//! frames at a fixed rate, and its sound as 16-bit stereo samples, each from any second on.
+
+use super::{probe, serve, tools, NO_FFMPEG};
+use crate::device::Device;
+use crate::platform;
+use std::process::{Child, Stdio};
+use std::sync::Arc;
+
+/// Frames a second the pictures come at.
+pub const FPS: u32 = 30;
+/// The sound's samples a second, and channels.
+pub const RATE: u32 = 48_000;
+pub const CHANNELS: u16 = 2;
+
+/// What ffmpeg finds in a file.
+#[derive(Clone, Debug, Default)]
+pub struct Info {
+    /// Seconds; 0 when it isn't known.
+    pub duration: f64,
+    /// The picture's size, when it has moving pictures (not only a cover).
+    pub size: Option<(u32, u32)>,
+    pub sound: bool,
+}
+
+/// What ffmpeg reads the file as: its path on the computer, else an address of `serve`'s that
+/// reads it from the phone or server.
+pub fn input(dev: Arc<Device>, path: &str, size: u64, on_computer: bool) -> Result<String, String> {
+    let input = if on_computer {
+        serve::Input::File(platform::native(path))
+    } else {
+        serve::Input::Device(dev, path.to_string(), size)
+    };
+    Ok(serve::server()?.add_input(input).1)
+}
+
+/// What's in `input`. Slow: it runs ffprobe.
+pub fn info(input: &str) -> Result<Info, String> {
+    let p = probe(input)?;
+    let duration = p
+        .format
+        .duration
+        .as_deref()
+        .and_then(|d| d.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let video = p
+        .streams
+        .iter()
+        .find(|s| s.codec_type == "video" && s.disposition.attached_pic == 0);
+    Ok(Info {
+        duration,
+        size: video.and_then(|s| Some((s.width?, s.height?))),
+        sound: p.streams.iter().any(|s| s.codec_type == "audio"),
+    })
+}
+
+/// The size to draw a `w`×`h` picture at, to fit within `max_w`×`max_h` and keep its shape,
+/// even numbers (as ffmpeg's scaler wants).
+pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let s = (max_w as f64 / w.max(1) as f64)
+        .min(max_h as f64 / h.max(1) as f64)
+        .min(1.0);
+    let even = |v: f64| ((v as u32).max(2) / 2) * 2;
+    (even(w as f64 * s), even(h as f64 * s))
+}
+
+/// ffmpeg giving `input`'s pictures from `at` seconds on, `w`×`h` BGRA frames at `FPS`, on its
+/// standard output (`w * h * 4` bytes each). Stop it by killing it.
+pub fn frames(input: &str, at: f64, w: u32, h: u32) -> Result<Child, String> {
+    let t = tools().ok_or(NO_FFMPEG)?;
+    platform::command(&t.ffmpeg)
+        .args(["-v", "error", "-nostdin"])
+        .args(["-ss", &format!("{at:.3}")])
+        .arg("-i")
+        .arg(input)
+        .args(["-map", "0:v:0", "-an", "-sn"])
+        .args(["-vf", &format!("scale={w}:{h},fps={FPS}")])
+        .args(["-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Can't start ffmpeg: {e}"))
+}
+
+/// ffmpeg giving `input`'s sound from `at` seconds on, as 16-bit little-endian samples, `RATE` a
+/// second, `CHANNELS` interleaved, on its standard output. Stop it by killing it.
+pub fn sound(input: &str, at: f64) -> Result<Child, String> {
+    let t = tools().ok_or(NO_FFMPEG)?;
+    platform::command(&t.ffmpeg)
+        .args(["-v", "error", "-nostdin"])
+        .args(["-ss", &format!("{at:.3}")])
+        .arg("-i")
+        .arg(input)
+        .args(["-map", "0:a:0", "-vn", "-sn"])
+        .args(["-ac", &CHANNELS.to_string(), "-ar", &RATE.to_string()])
+        .args(["-f", "s16le", "pipe:1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Can't start ffmpeg: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pictures_fit_and_keep_their_shape() {
+        assert_eq!(super::fit(1920, 1080, 960, 960), (960, 540));
+        assert_eq!(super::fit(640, 480, 1920, 1080), (640, 480));
+        assert_eq!(super::fit(1081, 1921, 500, 500), (280, 500));
+    }
+}
