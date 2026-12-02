@@ -68,7 +68,6 @@ impl Pane {
     /// The folder changed: list it again, and tell the panes that show it.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
-        self.relist_tree(cx);
         cx.emit(PaneEvent::Changed {
             src: self.src.clone(),
             dir: self.path.clone(),

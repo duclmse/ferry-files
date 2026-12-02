@@ -508,6 +508,10 @@ impl Pane {
                 let open = self.code_open.contains_key(&e.path);
                 let active = shown.as_deref() == Some(e.path.as_str());
                 let path = e.path.clone();
+                let dragged = Dragged {
+                    src: self.src.clone(),
+                    paths: vec![e.path.clone()],
+                };
                 let tip: SharedString = if text {
                     e.path.clone().into()
                 } else {
@@ -538,6 +542,16 @@ impl Pane {
                         None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
                     })
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    // Dragged as a pane's items are, and a folder takes what's dropped on it.
+                    .on_drag(dragged, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+                    .when(e.dir, |d| {
+                        let target = e.path.clone();
+                        d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                            .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                                cx.stop_propagation();
+                                this.dropped(d, target.clone(), window, cx)
+                            }))
+                    })
                     .on_mouse_down(MouseButton::Right, {
                         let e = e.clone();
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -588,6 +602,15 @@ impl Pane {
                     // A new file's or folder's name, typed in the top folder.
                     .children(adding.map(|f| div().pl(px(22.)).pr_2().py_0p5().child(f)))
                     .children(rows)
+                    // Dropped elsewhere in the tree: into its top folder.
+                    .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
+                    .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
+                        let here = this.path.clone();
+                        this.dropped(d, here, window, cx)
+                    }))
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                        this.dropped_outside(paths, cx)
+                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, ev: &MouseDownEvent, _, cx| {

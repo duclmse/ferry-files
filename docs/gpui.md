@@ -53,7 +53,8 @@ feature. The root `AGENTS.md` applies here too.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
   tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu, as
   the Tauri app's, renames in place, and open files follow a rename; its right edge drags to resize it, one width
-  for every pane where the Tauri app keeps one per pane) and the text editor (find and replace with match case, whole word, regular expressions
+  for every pane where the Tauri app keeps one per pane; its items drag as a pane's do, onto
+  its folders or another pane) and the text editor (find and replace with match case, whole word, regular expressions
   with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
@@ -138,7 +139,7 @@ In about the order they matter, with where the Tauri app has them:
   chapters as text); WOFF fonts' samples; the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
-- **The Editor view**: dragging in the tree, and the preview tab for files that aren't text (`pane/code.rs`).
+- **The Editor view**: the preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it, and the reading view's own colours and scrolling on into the

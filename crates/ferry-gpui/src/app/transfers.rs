@@ -132,8 +132,8 @@ impl Ferry {
                 // Both ends changed: the panes that show them list them again.
                 for p in &this.every() {
                     p.update(cx, |p, cx| {
-                        if (p.src == to_src && p.path == to_dir)
-                            || (moving && p.src == src && from_dirs.contains(&p.path))
+                        if (p.src == to_src && p.shows(&to_dir))
+                            || (moving && p.src == src && from_dirs.iter().any(|d| p.shows(d)))
                         {
                             p.load(cx);
                         }

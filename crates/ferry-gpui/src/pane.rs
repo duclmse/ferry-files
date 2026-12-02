@@ -624,6 +624,7 @@ impl Pane {
             self.kids_of = self.path.clone();
         }
         let open: Vec<String> = self.kids.keys().cloned().collect();
+        self.relist_tree(cx);
         self.want_space(cx);
         self.loading = true;
         self.loading_more = false;
@@ -746,6 +747,12 @@ impl Pane {
     /// The paths of the items picked.
     pub fn chosen_paths(&self) -> Vec<String> {
         self.chosen().into_iter().map(|e| e.path).collect()
+    }
+
+    /// Whether the folder `dir` is listed here: the folder shown, or one open in its tree or
+    /// in the Editor view's.
+    pub fn shows(&self, dir: &str) -> bool {
+        self.path == dir || self.kids.contains_key(dir) || self.code_open.contains_key(dir)
     }
 
     /// Whether hidden files are shown.
