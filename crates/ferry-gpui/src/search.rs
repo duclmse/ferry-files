@@ -1,6 +1,7 @@
 //! Search (the activity bar's magnifier): files and folders anywhere on the computer, from fsd's
 //! index, in fsd's search syntax (`ext:pdf`, `size:>10mb`, `dm:thisweek`, `path:`, `|`, `!`…).
-//! A result shows in the active pane; Open in a new tab puts them all in a tab of their own.
+//! It's shown in the sidebar's place; a result shows in the active pane, and Open in a new tab
+//! puts them all in a tab of their own.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
@@ -120,6 +121,12 @@ impl SearchView {
         .detach();
     }
 
+    /// Gives the keyboard to the search box when next drawn.
+    pub fn focus_field(&mut self, cx: &mut Context<Self>) {
+        self.focus_first = true;
+        cx.notify();
+    }
+
     fn more(&mut self, cx: &mut Context<Self>) {
         if let (Some(at), false) = (self.next, self.busy) {
             self.page(at, cx);
@@ -157,7 +164,7 @@ impl Render for SearchView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .bg(t.side)
             .child(
                 div()
                     .flex()
@@ -165,19 +172,34 @@ impl Render for SearchView {
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .h(px(40.))
-                    .bg(t.side)
+                    .h(px(36.))
+                    .child(div().flex_1().text_xs().text_color(t.muted).child("SEARCH"))
+                    .child(icon_button(
+                        "search-close",
+                        Icon::Close,
+                        "Close the search: the folders again",
+                        true,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close)),
+                    )),
+            )
+            .child(div().px_2().flex().flex_col().child(self.field.clone()))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::Search, t.muted))
-                    .child(div().text_base().child("Search"))
-                    .child(div().text_xs().text_color(t.muted).child(count))
-                    .child(div().flex_1())
+                    .child(div().flex_1().text_xs().text_color(t.muted).child(count))
                     .child(word_button(
                         "search-tab",
                         Some(Icon::Plus),
                         "Open in a new tab",
-                        n > 0,
+                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             if !this.found.is_empty() {
@@ -188,31 +210,14 @@ impl Render for SearchView {
                                 })
                             }
                         }),
-                    ))
-                    .child(icon_button(
-                        "search-close",
-                        Icon::Close,
-                        "Close",
-                        true,
-                        t,
-                        cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close)),
                     )),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .flex()
-                    .flex_col()
-                    .child(self.field.clone()),
             )
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
                     div()
                         .px_3()
                         .py_1()
+                        .text_xs()
                         .text_color(if bad { t.danger } else { t.muted })
                         .child(w),
                 )
@@ -233,13 +238,12 @@ impl Render for SearchView {
                                 div()
                                     .id(("found", i))
                                     .w_full()
-                                    .h(px(26.))
-                                    .px_3()
+                                    .h(px(40.))
+                                    .px_2()
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .when(i % 2 == 1, |d| d.bg(t.stripe))
                                     .hover(|s| s.bg(t.hover))
                                     .child(icon(
                                         if dir { Icon::Folder } else { Icon::File },
@@ -247,18 +251,22 @@ impl Render for SearchView {
                                     ))
                                     .child(
                                         div()
-                                            .w(px(260.))
-                                            .flex_none()
-                                            .truncate()
-                                            .child(SharedString::from(e.name.clone())),
-                                    )
-                                    .child(
-                                        div()
                                             .flex_1()
                                             .min_w_0()
-                                            .truncate()
-                                            .text_color(t.muted)
-                                            .child(SharedString::from(dirname(&e.path))),
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .child(SharedString::from(e.name.clone())),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(t.muted)
+                                                    .child(SharedString::from(dirname(&e.path))),
+                                            ),
                                     )
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.emit(SearchEvent::Show {

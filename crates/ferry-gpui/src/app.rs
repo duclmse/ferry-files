@@ -178,6 +178,10 @@ pub struct Ferry {
     history_on: bool,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
+    /// Search, shown in the sidebar's place while `search_on`; kept, with its results, when
+    /// the folders are shown again.
+    search: Option<(Entity<crate::search::SearchView>, Subscription)>,
+    search_on: bool,
     /// Syncs kept in the sidebar, to run again.
     pairs: Vec<Pair>,
     /// Phones connected over Wi-Fi before, as (name, address), newest first.
@@ -280,6 +284,8 @@ impl Ferry {
             history_on: false,
             cmp_content: false,
             pairs: saved.pairs.clone(),
+            search: None,
+            search_on: false,
             wifi: saved.wifi.clone(),
             wifi_view: None,
             palette: None,
@@ -1394,57 +1400,69 @@ impl Ferry {
     /// The activity bar's tool shown now: a panel's, History, or the files.
     fn tool_on(&self) -> &'static str {
         match (&self.panel, self.history_on) {
-            (Some(p), _) => p.tool,
-            (None, true) => "history",
-            (None, false) => "files",
+            (Some(p), _) if !p.tool.is_empty() => p.tool,
+            (_, true) => "history",
+            _ if self.search_on && self.sidebar_on => "search",
+            _ => "files",
         }
     }
 
-    /// Search: anywhere on the computer, with fsd.
+    /// Search: anywhere on the computer, with fsd, in the sidebar's place. Again: the folders.
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let v = cx.new(crate::search::SearchView::new);
-        let sub = cx.subscribe_in(
-            &v,
-            window,
-            |this, _, ev: &crate::search::SearchEvent, window, cx| {
-                use crate::search::SearchEvent as E;
-                match ev {
-                    E::Close => {
-                        this.panel = None;
-                        this.active_pane().read(cx).focus(window);
-                        cx.notify();
+        if self.search_on && self.sidebar_on {
+            self.search_on = false;
+            cx.notify();
+            return;
+        }
+        if self.search.is_none() {
+            let v = cx.new(crate::search::SearchView::new);
+            let sub = cx.subscribe_in(
+                &v,
+                window,
+                |this, _, ev: &crate::search::SearchEvent, window, cx| {
+                    use crate::search::SearchEvent as E;
+                    match ev {
+                        E::Close => {
+                            this.search_on = false;
+                            this.active_pane().read(cx).focus(window);
+                        }
+                        E::Show { path, dir } => {
+                            this.panel = None;
+                            this.history_on = false;
+                            let pane = this.active_pane();
+                            let (path, dir) = (path.clone(), *dir);
+                            pane.update(cx, |p, cx| {
+                                if dir {
+                                    p.go("mac", path, cx)
+                                } else {
+                                    p.show_file("mac", path, cx)
+                                }
+                            });
+                        }
+                        E::OpenTab {
+                            query,
+                            found,
+                            complete,
+                        } => {
+                            this.panel = None;
+                            this.history_on = false;
+                            this.open_tab(Some(("mac".into(), places::home())), window, cx);
+                            let pane = this.active_pane();
+                            let (q, f, c) = (query.clone(), found.clone(), *complete);
+                            pane.update(cx, |p, cx| p.show_found(q, f, c, cx));
+                        }
                     }
-                    E::Show { path, dir } => {
-                        this.panel = None;
-                        let pane = this.active_pane();
-                        let (path, dir) = (path.clone(), *dir);
-                        pane.update(cx, |p, cx| {
-                            if dir {
-                                p.go("mac", path, cx)
-                            } else {
-                                p.show_file("mac", path, cx)
-                            }
-                        });
-                        pane.read(cx).focus(window);
-                        cx.notify();
-                    }
-                    E::OpenTab {
-                        query,
-                        found,
-                        complete,
-                    } => {
-                        this.panel = None;
-                        this.open_tab(Some(("mac".into(), places::home())), window, cx);
-                        let pane = this.active_pane();
-                        let (q, f, c) = (query.clone(), found.clone(), *complete);
-                        pane.update(cx, |p, cx| p.show_found(q, f, c, cx));
-                        cx.notify();
-                    }
-                }
-            },
-        );
-        self.show_panel(v.into(), sub, cx);
-        self.tool("search");
+                    cx.notify();
+                },
+            );
+            self.search = Some((v, sub));
+        }
+        if let Some((v, _)) = &self.search {
+            v.update(cx, |v, cx| v.focus_field(cx));
+        }
+        self.search_on = true;
+        self.sidebar_on = true;
+        cx.notify();
     }
 
     /// The bar down the window's left edge, as in the Tauri app (and VS Code): the files (again
@@ -1509,7 +1527,10 @@ impl Ferry {
                 Box::new(|this, _, cx| {
                     if this.tool_on() == "files" {
                         this.sidebar_on = !this.sidebar_on;
+                    } else {
+                        this.sidebar_on = true;
                     }
+                    this.search_on = false;
                     this.panel = None;
                     this.history_on = false;
                     cx.notify();
@@ -3599,11 +3620,23 @@ impl Render for Ferry {
             .child(self.activity_bar(cx))
             .when(self.sidebar_on, |d| {
                 d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .h_full()
-                        .child(div().flex_1().min_h_0().child(self.sidebar(cx))),
+                    div().flex().flex_col().h_full().child(
+                        match self.search.as_ref().filter(|_| self.search_on) {
+                            Some((v, _)) => div()
+                                .flex_1()
+                                .min_h_0()
+                                .w(px(320.))
+                                .border_r_1()
+                                .border_color(t.line)
+                                .child(v.clone())
+                                .into_any_element(),
+                            None => div()
+                                .flex_1()
+                                .min_h_0()
+                                .child(self.sidebar(cx))
+                                .into_any_element(),
+                        },
+                    ),
                 )
             })
             .child(
