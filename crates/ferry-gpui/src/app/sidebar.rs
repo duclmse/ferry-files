@@ -15,6 +15,27 @@ impl Ferry {
         pane.read(cx).focus(window);
     }
 
+    /// Where `last` keeps a side's folder on a phone or server: the side, and the device's kind
+    /// and name, which stay the same across connections.
+    pub(super) fn last_key(&self, pane: &Entity<Pane>, src: &str) -> Option<String> {
+        let side = self.side_of(pane)?;
+        let place = self.place_key(src);
+        (!place.is_empty()).then(|| format!("{side}|{place}"))
+    }
+
+    /// Shows a phone or server in the active pane: the folder this side was last in there, or
+    /// `home` (also when that folder has gone).
+    pub(super) fn go_device(&mut self, src: &str, home: String, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        let last = self
+            .last_key(&pane, src)
+            .and_then(|k| self.last.get(&k).cloned());
+        pane.update(cx, |p, cx| match last {
+            Some(path) if path != home => p.go_or(src, path, home, cx),
+            _ => p.go(src, home, cx),
+        });
+    }
+
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let (here_src, here_path) = {
@@ -59,7 +80,13 @@ impl Ferry {
                 .child(icon(i, if here { t.accent } else { t.muted }))
                 .child(div().flex_1().truncate().child(name))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.go(src.clone(), path.clone(), window, cx)
+                    // A phone or server: where this side was last in it.
+                    if depth == 0 && src != "mac" {
+                        this.go_device(&src, path.clone(), cx);
+                        this.active_pane().read(cx).focus(window);
+                    } else {
+                        this.go(src.clone(), path.clone(), window, cx)
+                    }
                 }))
         };
         let mut side = div()

@@ -29,6 +29,9 @@ pub struct Saved {
     /// The computer's folders shown lately, newest first, for the palette.
     #[serde(default)]
     pub recent: Vec<String>,
+    /// The folder each side was last in on each phone and server: "side|kind:name" → path.
+    #[serde(default)]
+    pub last: std::collections::BTreeMap<String, String>,
     /// Every tab as it was left, brought back at launch (with Settings' "Bring back the panes").
     #[serde(default)]
     pub session: Option<Workspace>,
@@ -119,6 +122,7 @@ mod tests {
             pairs: vec![],
             wifi: vec![],
             recent: vec![],
+            last: [("0|adb:Pixel 7".to_string(), "/sdcard/DCIM".to_string())].into(),
             session: None,
             workspaces: vec![],
         };

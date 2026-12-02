@@ -215,6 +215,8 @@ pub struct Ferry {
     palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The computer's folders shown lately, newest first.
     recent: Vec<String>,
+    /// The folder each side was last in on each phone and server (`store::Saved::last`).
+    last: std::collections::BTreeMap<String, String>,
     /// Named workspaces: the panes' tabs, to open again.
     workspaces: Vec<Workspace>,
     /// The name being typed for a new workspace, in the sidebar.
@@ -319,6 +321,7 @@ impl Ferry {
             wifi_view: None,
             palette: None,
             recent: saved.recent.clone(),
+            last: saved.last.clone(),
             workspaces: saved.workspaces.clone(),
             ws_name: None,
             _subs: vec![appearance, release],

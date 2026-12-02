@@ -47,8 +47,7 @@ impl Ferry {
                         }
                         this.conns = connect::connections(&st);
                         if show {
-                            let pane = this.active_pane();
-                            pane.update(cx, |p, cx| p.go(&info.id, info.default_dir.clone(), cx));
+                            this.go_device(&info.id, info.default_dir.clone(), cx);
                         }
                     }
                     Ok(Connected::Mounted(m)) => {

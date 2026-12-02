@@ -131,8 +131,7 @@ impl Ferry {
                                 this.panel = None;
                             }
                         }
-                        let pane = this.active_pane();
-                        pane.update(cx, |p, cx| p.go(&info.id, info.default_dir.clone(), cx));
+                        this.go_device(&info.id, info.default_dir.clone(), cx);
                     }
                     Err(e) => {
                         if let Some(v) = this.wifi_view.as_ref().and_then(|v| v.upgrade()) {

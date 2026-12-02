@@ -40,6 +40,8 @@ impl Ferry {
                     self.recent.retain(|r| *r != path);
                     self.recent.insert(0, path);
                     self.recent.truncate(RECENT_MAX);
+                } else if let Some(key) = self.last_key(&pane, &src) {
+                    self.last.insert(key, path);
                 }
                 self.remember(cx)
             }

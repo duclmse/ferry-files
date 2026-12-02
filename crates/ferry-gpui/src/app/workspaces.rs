@@ -145,6 +145,7 @@ impl Ferry {
             pairs: self.pairs.clone(),
             wifi: self.wifi.clone(),
             recent: self.recent.clone(),
+            last: self.last.clone(),
             session: Some(self.snapshot(String::new(), cx)),
             workspaces: self.workspaces.clone(),
         };

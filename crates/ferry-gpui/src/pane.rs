@@ -315,6 +315,8 @@ pub struct Pane {
     pub path: String,
     back: Vec<(String, String)>,
     forward: Vec<(String, String)>,
+    /// Where to go if the folder being listed can't be (`go_or`).
+    fallback: Option<String>,
     /// What's shown: the folder's files, those the filter lets through, or what a search found.
     entries: Vec<Entry>,
     /// The folder's files, all of them.
@@ -415,6 +417,7 @@ impl Pane {
             st,
             src: "mac".into(),
             path,
+            fallback: None,
             back: vec![],
             forward: vec![],
             entries: vec![],
@@ -490,9 +493,18 @@ impl Pane {
         }
     }
 
+    /// As `go`, to `path` or, when it can't be listed (it's gone), to `fallback`.
+    pub fn go_or(&mut self, src: &str, path: String, fallback: String, cx: &mut Context<Self>) {
+        self.go(src, path, cx);
+        if self.src == src {
+            self.fallback = Some(fallback);
+        }
+    }
+
     /// Changes device and folder without touching the history. False when the device isn't
     /// connected any more.
     fn switch(&mut self, src: &str, path: String, cx: &mut Context<Self>) -> bool {
+        self.fallback = None;
         match self.st.source(Some(src)) {
             Ok(dev) => {
                 if src != self.src {
@@ -568,6 +580,7 @@ impl Pane {
                     Some(p) => vec![p],
                     None => this.chosen().into_iter().map(|e| e.path).collect(),
                 };
+                let fell_back = this.fallback.take();
                 match read {
                     Ok(mut entries) => {
                         folder::sort(&mut entries, this.sort);
@@ -581,6 +594,12 @@ impl Pane {
                         if matches!(this.notice, Some(Notice::Error(_))) {
                             this.notice = None;
                         }
+                    }
+                    // The folder last shown there has gone: its home folder instead.
+                    Err(_) if fell_back.is_some() => {
+                        this.path = fell_back.unwrap_or_default();
+                        this.load(cx);
+                        return;
                     }
                     Err(e) => {
                         this.all.clear();
