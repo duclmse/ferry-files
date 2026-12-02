@@ -769,6 +769,29 @@ impl Ferry {
                 }),
             ));
         }
+        // A shell: on this computer, an adb phone or an SFTP server.
+        let shell = mac
+            || self
+                .conns
+                .iter()
+                .find(|c| c.id == src)
+                .is_some_and(|c| matches!(c.transport, "adb" | "sftp"));
+        if shell {
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                "place-terminal",
+                Icon::Terminal,
+                "Open in terminal",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    let pane = this.active_pane();
+                    pane.update(cx, |pane, cx| pane.terminal_at(&s, p.clone(), window, cx));
+                }),
+            ));
+        }
         let p = path.clone();
         m = m.child(crate::widgets::menu_item(
             "place-path",
@@ -802,6 +825,59 @@ impl Ferry {
                     pane.update(cx, |pane, cx| pane.show_info(p.clone(), cx));
                 }),
             ));
+        }
+        // The folder itself, unless it stays put: a device's top, a disk, or a folder the
+        // device names (Home, Storage).
+        let fixed = path == "/"
+            || ferry_core::device::dirname(&path) == "/"
+            || self.devices.drives.iter().any(|(_, p)| *p == path)
+            || (mac && self.places.iter().any(|pl| pl.path == path))
+            || self.conns.iter().find(|c| c.id == src).is_some_and(|c| {
+                c.default_dir == path || c.quick_dirs.iter().any(|(_, d)| *d == path)
+            });
+        if !fixed {
+            let read_only = self
+                .conns
+                .iter()
+                .find(|c| c.id == src)
+                .is_some_and(|c| matches!(c.transport, "everything" | "fsd"));
+            m = m.child(crate::widgets::separator(t));
+            let delete = if mac {
+                format!("Move to {}…", crate::pane::trash_name())
+            } else {
+                "Delete folder if empty…".to_string()
+            };
+            let acts = [
+                (
+                    "place-rename",
+                    Icon::Rename,
+                    "Rename".to_string(),
+                    crate::pane::FolderAct::Rename,
+                ),
+                (
+                    "place-delete",
+                    Icon::Trash,
+                    delete,
+                    crate::pane::FolderAct::Delete,
+                ),
+            ];
+            for (id, i, label, act) in acts {
+                let (s, p) = (src.clone(), path.clone());
+                m = m.child(crate::widgets::menu_item(
+                    id,
+                    i,
+                    label,
+                    "",
+                    !read_only,
+                    t,
+                    cx.listener(move |this, _, window, cx| {
+                        close(this, cx);
+                        let pane = this.active_pane();
+                        pane.update(cx, |pane, cx| pane.act_on(&s, p.clone(), act, cx));
+                        pane.read(cx).focus(window);
+                    }),
+                ));
+            }
         }
         if mac {
             let fav = self.favs.contains(&path);

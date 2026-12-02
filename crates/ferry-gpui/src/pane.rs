@@ -228,6 +228,13 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// What a pane tells the window.
+/// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderAct {
+    Rename,
+    Delete,
+}
+
 pub enum PaneEvent {
     /// It was clicked or got the keyboard: commands go to it.
     Activated,
@@ -397,6 +404,10 @@ pub struct Pane {
     pending_found: Option<(String, Vec<Entry>, bool)>,
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
+    /// Done to what `pending_select` picks once it's listed: a sidebar folder's Rename or Delete.
+    pending_act: Option<FolderAct>,
+    /// Set when that listing is in, so the next draw (which has the window) does it.
+    act_now: Option<FolderAct>,
     notice: Option<Notice>,
     /// While comparing: the folder compared and its items' marks against the other pane's.
     cmp: Option<(String, HashMap<String, &'static str>)>,
@@ -489,6 +500,9 @@ impl Pane {
             pending_select: None,
             global: None,
             pending_found: None,
+            pending_act: None,
+            act_now: None,
+
             notice: None,
             cmp: None,
             cmp_content: false,
@@ -650,7 +664,10 @@ impl Pane {
                     }
                 }
                 let chosen: Vec<String> = match this.pending_select.take() {
-                    Some(p) => vec![p],
+                    Some(p) => {
+                        this.act_now = this.pending_act.take();
+                        vec![p]
+                    }
                     None => this.chosen().into_iter().map(|e| e.path).collect(),
                 };
                 let fell_back = this.fallback.take();
@@ -718,6 +735,33 @@ impl Pane {
     /// Whether hidden files are shown.
     pub fn hidden(&self) -> bool {
         self.hidden
+    }
+
+    /// Shows the terminal in the folder `path` on `src`, going there first when it's on another
+    /// device: a sidebar folder's Open in terminal.
+    pub fn terminal_at(
+        &mut self,
+        src: &str,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if src != self.src {
+            self.go(src, path.clone(), cx);
+        }
+        if !self.term_on {
+            self.toggle_terminal(&ToggleTerminal, window, cx);
+        }
+        if let Some((t, _, _)) = &self.term {
+            t.update(cx, |t, cx| t.cd(&path, cx));
+        }
+    }
+
+    /// Picks the folder `path` on `src` in its parent folder, then renames or deletes it there:
+    /// a sidebar folder's menu.
+    pub fn act_on(&mut self, src: &str, path: String, act: FolderAct, cx: &mut Context<Self>) {
+        self.pending_act = Some(act);
+        self.show_file(src, path, cx);
     }
 
     /// Shows `path` on `src` selected, in its folder.
@@ -881,7 +925,7 @@ const DOWNLOAD: &str = if cfg!(target_os = "macos") {
     "Download to the computer…"
 };
 
-fn trash_name() -> &'static str {
+pub fn trash_name() -> &'static str {
     if cfg!(windows) {
         "Recycle Bin"
     } else {
@@ -892,6 +936,15 @@ fn trash_name() -> &'static str {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        // What a sidebar folder's menu asked for, once the folder is picked (only that one).
+        if let Some(act) = self.act_now.take() {
+            if self.selected.len() == 1 {
+                match act {
+                    FolderAct::Rename => self.rename(&Rename, window, cx),
+                    FolderAct::Delete => self.delete(&Delete, window, cx),
+                }
+            }
+        }
         if std::mem::take(&mut self.focus_next) {
             match &self.editor {
                 Some((ed, _)) => ed.read(cx).focus(window),
