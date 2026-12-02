@@ -712,6 +712,48 @@ impl Ferry {
             ));
         }
         m = m.child(crate::widgets::separator(t));
+        // What goes in it: done by the active pane, gone there first. Nothing goes on an
+        // Everything or fsd server, nor at the top of an MTP phone (its storages).
+        let writable = self.conns.iter().find(|c| c.id == src).is_none_or(|c| {
+            !matches!(c.transport, "everything" | "fsd") && !(c.transport == "mtp" && path == "/")
+        });
+        let in_it: [(&str, Icon, &str, Box<dyn gpui::Action>); 3] = [
+            (
+                "place-paste",
+                Icon::Copy,
+                "Paste",
+                Box::new(crate::pane::Paste),
+            ),
+            (
+                "place-new-folder",
+                Icon::FolderPlus,
+                "New folder…",
+                Box::new(crate::pane::NewFolder),
+            ),
+            (
+                "place-new-file",
+                Icon::FileText,
+                "New text file…",
+                Box::new(crate::pane::NewTextFile),
+            ),
+        ];
+        for (id, i, label, action) in in_it {
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                id,
+                i,
+                label,
+                "",
+                writable,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.go(s.clone(), p.clone(), window, cx);
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }),
+            ));
+        }
+        m = m.child(crate::widgets::separator(t));
         if mac {
             let p = path.clone();
             m = m.child(crate::widgets::menu_item(
@@ -745,6 +787,22 @@ impl Ferry {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown));
             }),
         ));
+        if mac {
+            let p = path.clone();
+            m = m.child(crate::widgets::menu_item(
+                "place-info",
+                Icon::Info,
+                crate::pane::PROPERTIES,
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    let pane = this.active_pane();
+                    pane.update(cx, |pane, cx| pane.show_info(p.clone(), cx));
+                }),
+            ));
+        }
         if mac {
             let fav = self.favs.contains(&path);
             let p = path.clone();

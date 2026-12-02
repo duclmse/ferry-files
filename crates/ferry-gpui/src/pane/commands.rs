@@ -499,6 +499,11 @@ impl Pane {
             [] => self.path.clone(),
             _ => return,
         };
+        self.show_info(path, cx);
+    }
+
+    /// The system's window about `path` on the computer, saying here when it can't open.
+    pub fn show_info(&mut self, path: String, cx: &mut Context<Self>) {
         // Windows' Properties sheet must open on the UI thread: it's handed back here to run
         // while the work waits for it. Elsewhere nothing is handed back.
         let (tx, rx) = futures::channel::oneshot::channel::<Box<dyn FnOnce() + Send>>();
