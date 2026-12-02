@@ -3,11 +3,12 @@
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
 use crate::folder;
+use crate::hex::HexView;
 use crate::icons::Icon;
 use crate::pdf::{OpenedPdf, PdfView};
 use crate::theme::{theme, Theme, MONO};
 use ferry_core::device::{Device, Entry};
-use ferry_core::preview::{highlight, thumbs};
+use ferry_core::preview::{archive, highlight, media, thumbs};
 use gpui::{
     div, img, prelude::*, px, uniform_list, Context, FontStyle, FontWeight, HighlightStyle, Image,
     ImageFormat, ObjectFit, SharedString, StyledText, Window,
@@ -23,10 +24,44 @@ const LINE_H: f32 = 18.0;
 /// (`highlight::Kind`).
 type Line = (SharedString, Vec<(Range<usize>, u8)>);
 
+/// A way to show a file other than its own, picked by the user.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum As {
+    Text,
+    Bytes,
+    Zip,
+}
+
+/// Packed files' names that make a file shown as a ZIP's contents.
+const ZIP_EXTS: &[&str] = &[
+    "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
+];
+
+/// A line of a ZIP's contents: how deep, the name, whether a folder, and its unpacked size.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ZipRow {
+    depth: usize,
+    name: String,
+    dir: bool,
+    size: u64,
+}
+
 enum Shown {
     Nothing,
+    /// Several items picked: how many, and their size.
+    Several(usize, u64),
     Loading(String),
-    Picture(String, Arc<Image>),
+    /// A picture, with its width and height when its header gives them.
+    Picture(String, Arc<Image>, Option<(u32, u32)>),
+    /// The bytes, in the hex view.
+    Bytes(String, gpui::Entity<HexView>),
+    /// A file to show in the hex view, made on the UI thread.
+    ToBytes(Entry),
+    Zip {
+        name: String,
+        rows: Vec<ZipRow>,
+        total: u64,
+    },
     /// A PDF, in the reader.
     Pdf(String, gpui::Entity<PdfView>),
     /// A PDF just opened, to put in the reader on the UI thread.
@@ -55,6 +90,10 @@ pub struct Preview {
     asked: u64,
     /// The file shown, as (device key, path, size, mtime), so the same one isn't read again.
     showing: Option<(String, String, u64, i64)>,
+    /// What's shown, to show again another way.
+    last: Option<(String, Arc<Device>, Entry)>,
+    /// The way it's shown, when the user picked one; forgotten with the next file.
+    forced: Option<As>,
 }
 
 impl Preview {
@@ -64,7 +103,25 @@ impl Preview {
             shown: Shown::Nothing,
             asked: 0,
             showing: None,
+            last: None,
+            forced: None,
         }
+    }
+
+    /// Shows that several items are picked, `bytes` in all.
+    pub fn several(&mut self, n: usize, bytes: u64, cx: &mut Context<Self>) {
+        self.showing = None;
+        self.last = None;
+        self.asked += 1;
+        self.shown = Shown::Several(n, bytes);
+        cx.notify();
+    }
+
+    /// Shows the file shown now another way (`None`: its own).
+    fn show_as(&mut self, how: Option<As>, cx: &mut Context<Self>) {
+        self.forced = how;
+        self.showing = None;
+        self.load(cx);
     }
 
     /// Shows `e` from `dev` (`key` names the device for the caches: "mac" or "adb:Pixel 7"), or
@@ -86,6 +143,22 @@ impl Preview {
         if self.showing.as_ref() == Some(&id) {
             return;
         }
+        if self.last.as_ref().map(|l| &l.2.path) != Some(&e.path) {
+            self.forced = None;
+        }
+        self.last = Some((key, dev, e));
+        self.load(cx);
+    }
+
+    /// Reads and shows `last`, the way it's `forced` to, if it is.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some((key, dev, e)) = self.last.clone() else {
+            return;
+        };
+        let id = (key.clone(), e.path.clone(), e.size, e.mtime);
+        if self.showing.as_ref() == Some(&id) {
+            return;
+        }
         self.showing = Some(id);
         self.asked += 1;
         let asked = self.asked;
@@ -97,10 +170,11 @@ impl Preview {
         self.shown = Shown::Loading(e.name.clone());
         cx.notify();
         let colour = crate::settings::prefs(cx).colour;
+        let forced = self.forced;
         cx.spawn(async move |this, cx| {
             let shown = cx
                 .background_executor()
-                .spawn(async move { read(&key, dev, e, colour) })
+                .spawn(async move { read(&key, dev, e, colour, forced) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
@@ -108,6 +182,16 @@ impl Preview {
                         Shown::Opened(name, opened) => {
                             let (o, sizes, outline) = *opened;
                             Shown::Pdf(name, cx.new(|cx| PdfView::with(o, sizes, outline, cx)))
+                        }
+                        Shown::ToBytes(e) => {
+                            let dev = this.last.as_ref().map(|l| l.1.clone());
+                            match dev {
+                                Some(dev) => Shown::Bytes(
+                                    e.name.clone(),
+                                    cx.new(|cx| HexView::new(dev, e.path, e.size, cx)),
+                                ),
+                                None => Shown::Nothing,
+                            }
                         }
                         other => other,
                     };
@@ -139,7 +223,16 @@ fn ext(name: &str) -> String {
 }
 
 /// Reads what the preview shows of `e`. Slow: on a background thread.
-fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool) -> Shown {
+fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool, forced: Option<As>) -> Shown {
+    match forced {
+        Some(As::Bytes) => return Shown::ToBytes(e),
+        Some(As::Zip) => return zip(&dev, e),
+        Some(As::Text) => return text(key, &dev, e, colour, true),
+        None => {}
+    }
+    if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
+        return zip(&dev, e);
+    }
     if ext(&e.name) == "pdf" {
         // Without PDFium, it's shown as any other file.
         match PdfView::open(key, dev.clone(), &e.path, e.size, e.mtime) {
@@ -164,18 +257,92 @@ fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool) -> Shown {
                 thumbs::Fitted::Original(b) => (b, format),
             })
         };
+        // Its width and height, from the header (a shrunk copy's would be smaller).
+        let dims = dev
+            .read_range(&e.path, 0, media::HEAD.min(e.size))
+            .ok()
+            .and_then(|head| media::picture(&head));
         return match got {
             Ok((bytes, format)) => {
-                Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)))
+                Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
             }
             Err(why) => Shown::Failed(why),
         };
     }
+    text(key, &dev, e, colour, false)
+}
+
+/// A ZIP's contents, from its directory at the end.
+fn zip(dev: &Device, e: Entry) -> Shown {
+    let mut read = |at: u64, len: u64| dev.read_range(&e.path, at, len).map_err(|e| e.to_string());
+    match archive::list(e.size, &mut read) {
+        Ok(l) => Shown::Zip {
+            name: e.name,
+            rows: zip_rows(&l.items),
+            total: l.total,
+        },
+        Err(why) => Shown::Failed(why),
+    }
+}
+
+/// A ZIP's items as a tree: each folder (named in it or only in its items' paths) before what's
+/// in it, all by name.
+pub(crate) fn zip_rows(items: &[archive::Packed]) -> Vec<ZipRow> {
+    use std::collections::BTreeMap;
+    // Path parts to (dir, size); folders that are only in paths are added.
+    let mut all: BTreeMap<Vec<String>, (bool, u64)> = BTreeMap::new();
+    for it in items {
+        let parts: Vec<String> = it
+            .name
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect();
+        if parts.is_empty() {
+            continue;
+        }
+        for n in 1..parts.len() {
+            all.entry(parts[..n].to_vec()).or_insert((true, 0));
+        }
+        let me = all.entry(parts).or_insert((it.dir, it.size));
+        me.0 |= it.dir;
+        if !it.dir {
+            me.1 = it.size;
+        }
+    }
+    // Folders first among their neighbours: sort each part by (not a folder, name).
+    // Each path with what it sorts by.
+    type Keyed = (Vec<(bool, String)>, Vec<String>);
+    let mut keys: Vec<Keyed> = all
+        .keys()
+        .map(|k| {
+            let sort = (1..=k.len())
+                .map(|n| (!all[&k[..n]].0, k[n - 1].to_lowercase()))
+                .collect();
+            (sort, k.clone())
+        })
+        .collect();
+    keys.sort();
+    keys.into_iter()
+        .map(|(_, k)| {
+            let (dir, size) = all[&k];
+            ZipRow {
+                depth: k.len() - 1,
+                name: k.last().cloned().unwrap_or_default(),
+                dir,
+                size,
+            }
+        })
+        .collect()
+}
+
+/// A file as text: the start of it, coloured as code. `anyway`: even when it looks binary.
+fn text(key: &str, dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown {
     let bytes = match dev.read_range(&e.path, 0, TEXT_MAX.min(e.size)) {
         Ok(b) => b,
         Err(why) => return Shown::Failed(why.to_string()),
     };
-    if bytes.iter().take(8192).any(|&b| b == 0) {
+    if !anyway && bytes.iter().take(8192).any(|&b| b == 0) {
         return Shown::About(e);
     }
     let cut = e.size > TEXT_MAX;
@@ -188,7 +355,8 @@ fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool) -> Shown {
             b.truncate(n);
             String::from_utf8(b).unwrap_or_default()
         }
-        Err(_) => return Shown::About(e),
+        Err(_) if !anyway => return Shown::About(e),
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
     };
     let colours = if colour {
         highlight::colour(&format!("{key}\n{}", e.path), &e.name, 0, &text, None)
@@ -302,9 +470,86 @@ impl Render for Preview {
                 t,
             )
             .into_any_element(),
+            Shown::Several(n, bytes) => crate::widgets::empty_state(
+                Icon::File,
+                format!("{n} items picked"),
+                Some(format!("{} in all.", folder::human_size(*bytes)).into()),
+                t,
+            )
+            .into_any_element(),
             Shown::Loading(name) => note(format!("Reading {name}…"), t.muted),
+            Shown::Bytes(_, view) => div()
+                .flex_1()
+                .min_h_0()
+                .child(view.clone())
+                .into_any_element(),
+            Shown::ToBytes(_) => note(String::new(), t.muted),
+            Shown::Zip { rows, total, .. } => {
+                let more = (*total as usize).saturating_sub(rows.len());
+                let n = rows.len();
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        uniform_list(
+                            "zip-rows",
+                            n,
+                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                                let t = theme(cx);
+                                let Shown::Zip { rows, .. } = &this.shown else {
+                                    return vec![];
+                                };
+                                range
+                                    .filter_map(|i| rows.get(i).map(|r| (i, r)))
+                                    .map(|(i, r)| {
+                                        div()
+                                            .id(i)
+                                            .h(px(26.))
+                                            .mx_1p5()
+                                            .px_2()
+                                            .pl(px(8. + 16. * r.depth as f32))
+                                            .rounded(crate::theme::size::r8())
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .hover(|s| s.bg(t.hover))
+                                            .child(crate::widgets::icon(
+                                                if r.dir { Icon::Folder } else { Icon::File },
+                                                if r.dir { t.accent } else { t.subtle },
+                                            ))
+                                            .child(div().flex_1().truncate().child(r.name.clone()))
+                                            .when(!r.dir, |d| {
+                                                d.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(t.subtle)
+                                                        .child(folder::human_size(r.size)),
+                                                )
+                                            })
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .flex_1(),
+                    )
+                    .when(more > 0, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px_3()
+                                .py_1p5()
+                                .text_xs()
+                                .text_color(t.subtle)
+                                .child(format!("{more} more items aren't listed.")),
+                        )
+                    })
+                    .into_any_element()
+            }
             Shown::Failed(why) => note(why.clone(), t.danger),
-            Shown::Picture(_, image) => div()
+            Shown::Picture(_, image, _) => div()
                 .flex_1()
                 .min_h_0()
                 .p_3()
@@ -322,7 +567,28 @@ impl Render for Preview {
                         ),
                 )
                 .into_any_element(),
-            Shown::About(e) => about(e, t).into_any_element(),
+            Shown::About(e) => {
+                let mut ways = vec![(As::Text, "Show as text"), (As::Bytes, "Show the bytes")];
+                if !ZIP_EXTS.contains(&ext(&e.name).as_str()) {
+                    ways.push((As::Zip, "Show as a ZIP"));
+                }
+                about(e, t)
+                    .when(!e.dir, |d| {
+                        d.child(div().pt_3().flex().flex_row().flex_wrap().gap_2().children(
+                            ways.into_iter().map(|(how, label)| {
+                                crate::widgets::word_button(
+                                    label,
+                                    None,
+                                    label,
+                                    false,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| this.show_as(Some(how), cx)),
+                                )
+                            }),
+                        ))
+                    })
+                    .into_any_element()
+            }
             Shown::Pdf(_, view) => div()
                 .flex_1()
                 .min_h_0()
@@ -381,13 +647,27 @@ impl Render for Preview {
             }
         };
         let title = match &self.shown {
-            Shown::Picture(name, _)
+            Shown::Picture(name, ..)
             | Shown::Pdf(name, _)
+            | Shown::Bytes(name, _)
+            | Shown::Zip { name, .. }
             | Shown::Text { name, .. }
             | Shown::Loading(name) => Some(name.clone()),
             Shown::About(e) => Some(e.name.clone()),
             _ => None,
         };
+        // Beside the name: the size, and a picture's width × height.
+        let mut measures: Vec<String> = vec![];
+        if let Some((_, _, e)) = &self.last {
+            if !e.dir && title.is_some() {
+                measures.push(folder::human_size(e.size));
+            }
+        }
+        if let Shown::Picture(_, _, Some((w, h))) = &self.shown {
+            measures.push(format!("{w} × {h}"));
+        }
+        let measures = measures.join(" · ");
+        let forced = self.forced.is_some();
         let wide = self.wide;
         base.when_some(title, |d, title| {
             d.child(
@@ -400,7 +680,27 @@ impl Render for Preview {
                     .flex_row()
                     .items_center()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(div().flex_1().truncate().child(title))
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(title))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.subtle)
+                            .child(measures),
+                    )
+                    .child(div().flex_1())
+                    .when(forced, |d| {
+                        d.child(crate::widgets::icon_button(
+                            "preview-own-way",
+                            Icon::Eye,
+                            "Show it as usual",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.show_as(None, cx)),
+                        ))
+                    })
                     .child(crate::widgets::icon_button(
                         "preview-wide",
                         Icon::FitWidth,
@@ -423,7 +723,7 @@ impl Render for Preview {
 }
 
 /// What's known about a file the preview doesn't show, or a folder.
-fn about(e: &Entry, t: Theme) -> impl IntoElement {
+fn about(e: &Entry, t: Theme) -> gpui::Div {
     // The Info table: a label in the quiet colour, the value beside it, a hairline between.
     let row = |k: &'static str, v: String| {
         div()
@@ -469,6 +769,39 @@ fn about(e: &Entry, t: Theme) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
+    use ferry_core::preview::archive::Packed;
+
+    #[test]
+    fn a_zip_lists_as_a_tree_folders_first() {
+        let p = |name: &str, size, dir| Packed {
+            name: name.into(),
+            size,
+            dir,
+            stored: false,
+        };
+        // "res/" is named only in its items' paths.
+        let rows = super::zip_rows(&[
+            p("b.txt", 3, false),
+            p("res/x.png", 10, false),
+            p("META-INF/", 0, true),
+            p("META-INF/MANIFEST.MF", 5, false),
+        ]);
+        let got: Vec<(usize, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.depth, r.name.as_str(), r.dir))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, "META-INF", true),
+                (1, "MANIFEST.MF", false),
+                (0, "res", true),
+                (1, "x.png", false),
+                (0, "b.txt", false),
+            ]
+        );
+    }
+
     #[test]
     fn colours_are_cut_into_lines() {
         // "let x" with "let" a keyword (4), then a new line with a comment (1).

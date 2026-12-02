@@ -141,6 +141,13 @@ impl Pane {
         if !self.preview_on {
             return;
         }
+        if self.selected.len() > 1 {
+            let picked = self.chosen();
+            let bytes = picked.iter().filter(|e| !e.dir).map(|e| e.size).sum();
+            let n = picked.len();
+            self.preview.update(cx, |p, cx| p.several(n, bytes, cx));
+            return;
+        }
         let one = (self.selected.len() == 1)
             .then(|| self.chosen().into_iter().next())
             .flatten();

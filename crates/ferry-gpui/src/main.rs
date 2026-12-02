@@ -12,6 +12,7 @@ mod db;
 mod dupes;
 mod editor;
 mod folder;
+mod hex;
 mod icons;
 mod import;
 mod keys;

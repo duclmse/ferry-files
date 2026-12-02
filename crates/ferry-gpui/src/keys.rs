@@ -264,7 +264,10 @@ pub fn shown(key: &str) -> String {
         }
     };
     if mac {
-        let mut s: String = mods.iter().map(|m| word(m)).collect();
+        // In the Mac's own order: ⌃⌥⇧⌘, whatever order they're bound in.
+        let mut signs: Vec<&str> = mods.iter().map(|m| word(m)).collect();
+        signs.sort_by_key(|w| ["⌃", "⌥", "⇧", "⌘"].iter().position(|o| o == w));
+        let mut s: String = signs.concat();
         s.push_str(&name);
         s
     } else {
@@ -318,6 +321,7 @@ mod tests {
     fn keys_are_written_as_the_system_does() {
         if cfg!(target_os = "macos") {
             assert_eq!(shown("secondary-shift-n"), "⇧⌘N");
+            assert_eq!(shown("alt-secondary-f"), "⌥⌘F");
         } else {
             assert_eq!(shown("secondary-shift-n"), "Ctrl+Shift+N");
             assert_eq!(shown("alt-up"), "Alt+↑");
