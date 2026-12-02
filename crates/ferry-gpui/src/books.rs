@@ -8,11 +8,12 @@ use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{icon, icon_button, toggle_button, word_button};
 use ferry_core::books::batch::Info;
 use ferry_core::books::epub::{Book, ChapterRef, Issue, Meta, Query};
 use ferry_core::books::library as lib;
 use ferry_core::device::{Device, Entry};
+use ferry_core::find::FindOpts;
 use gpui::{
     div, prelude::*, px, uniform_list, App, Context, Entity, EventEmitter, SharedString,
     Subscription, Window,
@@ -57,6 +58,9 @@ pub struct BookView {
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
     hits: Vec<(String, String)>,
+    find_opts: FindOpts,
+    /// Replace keeps each match's case (Foo becomes Bar, FOO becomes BAR).
+    keep_case: bool,
     note: Option<(String, bool)>,
     saving: bool,
     /// Asked to close with changes not saved: Save, Close without saving, or Keep editing.
@@ -107,6 +111,8 @@ impl BookView {
             issues: None,
             find: None,
             hits: vec![],
+            find_opts: FindOpts::default(),
+            keep_case: false,
             note: None,
             saving: false,
             leaving: false,
@@ -326,10 +332,10 @@ impl BookView {
         let q = Query {
             find: text,
             replace: with.clone(),
-            match_case: false,
-            whole_word: false,
-            regex: false,
-            preserve_case: true,
+            match_case: self.find_opts.case,
+            whole_word: self.find_opts.word,
+            regex: self.find_opts.regex,
+            preserve_case: self.keep_case,
         };
         Some((q, with))
     }
@@ -361,6 +367,12 @@ impl BookView {
             Err(e) => self.note = Some((e.to_string(), true)),
         }
         cx.notify();
+    }
+
+    /// Flips one of the find options (case, whole word, regex; preserve case), then finds again.
+    fn set_find_opt(&mut self, flip: fn(&mut FindOpts, &mut bool), cx: &mut Context<Self>) {
+        flip(&mut self.find_opts, &mut self.keep_case);
+        self.search(cx);
     }
 
     fn replace_all(&mut self, cx: &mut Context<Self>) {
@@ -521,6 +533,21 @@ impl BookView {
                 let Some((f, r, _)) = &self.find else {
                     return div().into_any_element();
                 };
+                let o = self.find_opts;
+                let opt = |id: &'static str,
+                           glyph: &'static str,
+                           label: &'static str,
+                           on: bool,
+                           flip: fn(&mut FindOpts, &mut bool)| {
+                    toggle_button(
+                        id,
+                        glyph,
+                        label,
+                        on,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.set_find_opt(flip, cx)),
+                    )
+                };
                 div()
                     .size_full()
                     .flex()
@@ -532,8 +559,33 @@ impl BookView {
                             .flex()
                             .flex_row()
                             .gap_2()
+                            .items_center()
                             .child(div().flex_1().flex().flex_col().child(f.clone()))
+                            .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
+                                o.case = !o.case
+                            }))
+                            .child(opt(
+                                "book-word",
+                                "ab",
+                                "Match whole word",
+                                o.word,
+                                |o, _| o.word = !o.word,
+                            ))
+                            .child(opt(
+                                "book-regex",
+                                ".*",
+                                "Use regular expression",
+                                o.regex,
+                                |o, _| o.regex = !o.regex,
+                            ))
                             .child(div().flex_1().flex().flex_col().child(r.clone()))
+                            .child(opt(
+                                "book-keep",
+                                "AB",
+                                "Preserve case: Foo becomes Bar, FOO becomes BAR",
+                                self.keep_case,
+                                |_, k| *k = !*k,
+                            ))
                             .child(word_button(
                                 "book-replace",
                                 None,
