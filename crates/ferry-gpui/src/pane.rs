@@ -236,7 +236,6 @@ pub enum PaneEvent {
     CompareStop,
     /// Write these newer files over the other pane's older ones (backed up first).
     ReplaceOlder(Vec<String>),
-    /// Rename these, several at once; the names in the folder are the second.
     /// Rename these together; the folder's names, and what to put in Find.
     RenameMany(Vec<Entry>, Vec<String>, String),
     /// Items dropped here: copy (or move) `paths` on `src` into `to_dir` on this pane's device.
@@ -247,6 +246,9 @@ pub enum PaneEvent {
         moving: bool,
     },
 }
+
+/// The preview's left edge, being dragged.
+struct PreviewEdge;
 
 /// Items dragged from a pane: what's on the move, and its picture under the pointer.
 #[derive(Clone)]
@@ -820,14 +822,43 @@ impl Render for Pane {
                     .flex_row()
                     .children(left)
                     .child(files)
+                    .on_drag_move(
+                        cx.listener(|_, e: &gpui::DragMoveEvent<PreviewEdge>, _, cx| {
+                            let room = f32::from(e.bounds.size.width);
+                            let w = f32::from(e.bounds.right() - e.event.position.x);
+                            let mut p = crate::settings::prefs(cx);
+                            p.preview_w = crate::settings::preview_width(w, room);
+                            cx.set_global(p);
+                            cx.notify();
+                        }),
+                    )
+                    .on_drop(cx.listener(|_, _: &PreviewEdge, _, cx| cx.emit(PaneEvent::Moved)))
                     .when(self.preview_on, |d| {
                         let wide = self.preview.read(cx).wide;
+                        let w = crate::settings::prefs(cx).preview_w;
                         d.child(
                             div()
+                                .relative()
                                 .when(wide, |d| d.flex_1())
-                                .when(!wide, |d| d.w(px(340.)).flex_none())
+                                .when(!wide, |d| d.w(px(w)).flex_none())
                                 .min_w_0()
-                                .child(self.preview.clone()),
+                                .child(self.preview.clone())
+                                // Its left edge, dragged to make it wider or narrower.
+                                .when(!wide, |d| {
+                                    d.child(
+                                        div()
+                                            .id("preview-edge")
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left_0()
+                                            .w(px(6.))
+                                            .cursor_col_resize()
+                                            .on_drag(PreviewEdge, |_, _, _, cx| {
+                                                cx.new(|_| gpui::Empty)
+                                            }),
+                                    )
+                                }),
                         )
                     }),
             )

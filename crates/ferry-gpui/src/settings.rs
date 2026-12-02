@@ -58,6 +58,29 @@ pub struct Prefs {
     /// Database connections used before (passwords in the keychain).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
+    /// The sidebar's width and the preview's, as last dragged (px).
+    #[serde(default = "sidebar_w")]
+    pub sidebar_w: f32,
+    #[serde(default = "preview_w")]
+    pub preview_w: f32,
+}
+
+fn sidebar_w() -> f32 {
+    crate::theme::size::SIDEBAR
+}
+
+fn preview_w() -> f32 {
+    crate::theme::size::PREVIEW
+}
+
+/// A width dragged to, kept where the part stays usable: the sidebar from 160 to 480 px, the
+/// preview from 220 px to all but 240 px of the space it shares with the files.
+pub fn sidebar_width(w: f32) -> f32 {
+    w.clamp(160., 480.)
+}
+
+pub fn preview_width(w: f32, room: f32) -> f32 {
+    w.min(room - 240.).max(220.)
 }
 
 fn by_month() -> String {
@@ -82,6 +105,8 @@ impl Default for Prefs {
             script_places: vec![],
             keys: Default::default(),
             db_conns: vec![],
+            sidebar_w: sidebar_w(),
+            preview_w: preview_w(),
         }
     }
 }
@@ -485,5 +510,29 @@ impl Render for SettingsView {
                 t,
                 cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
             )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dragged_widths_stay_usable() {
+        assert_eq!(sidebar_width(40.), 160.);
+        assert_eq!(sidebar_width(300.), 300.);
+        assert_eq!(sidebar_width(2000.), 480.);
+        assert_eq!(preview_width(500., 1200.), 500.);
+        assert_eq!(preview_width(1100., 1200.), 960.);
+        assert_eq!(preview_width(50., 1200.), 220.);
+        // A pane narrower than both: the preview keeps its least.
+        assert_eq!(preview_width(300., 400.), 220.);
+    }
+
+    #[test]
+    fn older_settings_get_the_first_widths() {
+        let p: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.sidebar_w, crate::theme::size::SIDEBAR);
+        assert_eq!(p.preview_w, crate::theme::size::PREVIEW);
     }
 }

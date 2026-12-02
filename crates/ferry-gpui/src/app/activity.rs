@@ -113,7 +113,7 @@ impl Ferry {
         };
         let k = crate::pane::keys;
         div()
-            .w(px(44.))
+            .w(px(crate::theme::size::ACTIVITY))
             .flex_none()
             .h_full()
             .flex()

@@ -206,8 +206,12 @@ pub mod size {
     pub const CTL_SM: f32 = 26.;
     /// A compact word button.
     pub const CTL_XS: f32 = 24.;
-    /// The sidebar's width.
+    /// The activity bar's width, down the window's left edge.
+    pub const ACTIVITY: f32 = 44.;
+    /// The sidebar's width, until it's dragged.
     pub const SIDEBAR: f32 = 232.;
+    /// The preview's width beside the files, until it's dragged.
+    pub const PREVIEW: f32 = 340.;
     /// The gap between the frame's edge and the paper.
     pub const INSET: f32 = 8.;
 

@@ -66,7 +66,7 @@ impl Ferry {
             .id("sidebar")
             .flex()
             .flex_col()
-            .w(px(crate::theme::size::SIDEBAR))
+            .w_full()
             .flex_none()
             .h_full()
             .bg(t.side)

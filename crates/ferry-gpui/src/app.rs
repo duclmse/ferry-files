@@ -88,6 +88,9 @@ pub struct OpenWorkspace(pub usize);
 
 const CONTEXT: &str = "Ferry";
 
+/// The sidebar's right edge, being dragged.
+struct SidebarEdge;
+
 pub fn bind_keys(cx: &mut gpui::App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
@@ -461,6 +464,17 @@ impl Render for Ferry {
                     this.open_pair(pair, cx)
                 }
             }))
+            .on_drag_move(
+                cx.listener(|_, e: &gpui::DragMoveEvent<SidebarEdge>, _, cx| {
+                    let mut p = prefs(cx);
+                    p.sidebar_w = crate::settings::sidebar_width(
+                        f32::from(e.event.position.x) - crate::theme::size::ACTIVITY,
+                    );
+                    cx.set_global(p);
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|this, _: &SidebarEdge, _, cx| this.remember(cx)))
             .relative()
             .size_full()
             .flex()
@@ -471,12 +485,17 @@ impl Render for Ferry {
             .child(self.activity_bar(cx))
             .when(self.sidebar_on, |d| {
                 d.child(
-                    div().flex().flex_col().h_full().child(
-                        match self.search.as_ref().filter(|_| self.search_on) {
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .flex_col()
+                        .w(px(prefs(cx).sidebar_w))
+                        .h_full()
+                        .child(match self.search.as_ref().filter(|_| self.search_on) {
                             Some((v, _)) => div()
                                 .flex_1()
                                 .min_h_0()
-                                .w(px(320.))
                                 .border_r_1()
                                 .border_color(t.line)
                                 .child(v.clone())
@@ -486,8 +505,19 @@ impl Render for Ferry {
                                 .min_h_0()
                                 .child(self.sidebar(cx))
                                 .into_any_element(),
-                        },
-                    ),
+                        })
+                        // Its right edge, dragged to make it wider or narrower.
+                        .child(
+                            div()
+                                .id("sidebar-edge")
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(px(6.))
+                                .cursor_col_resize()
+                                .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                        ),
                 )
             })
             .child(
