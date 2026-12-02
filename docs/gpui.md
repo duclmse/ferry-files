@@ -60,7 +60,7 @@ feature. The root `AGENTS.md` applies here too.
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
   pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitles off and on, and
-  the subtitles button a menu of the files beside the video, two at once (the second at the top); click the picture to play or pause, hold it (or → or L) to play at the
+  the subtitles button a menu of the files beside the video and those dropped on it (from the computer or the video's own place), two at once (the second at the top); click the picture to play or pause, hold it (or → or L) to play at the
   speed in Settings > Video, double-click its sides to go back or on; turn the video by
   quarters; it goes on from where a file was stopped, and plays in a window of its
   own), books (the
@@ -137,7 +137,6 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: subtitle files dropped on the player (`video.rs`, `take_drop`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it, and the reading view's own colours and scrolling on into the

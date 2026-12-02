@@ -173,6 +173,18 @@ pub struct Media {
     pub mtime: i64,
     pub on_computer: bool,
     pub name: String,
+    /// Where it is (a pane's source key, "mac" for the computer), and the computer, for
+    /// subtitle files dropped from either.
+    pub src: String,
+    pub mac: Arc<Device>,
+}
+
+/// A subtitle file: its name, its path and the device it is on.
+#[derive(Clone)]
+struct Track {
+    name: String,
+    path: String,
+    dev: Arc<Device>,
 }
 
 impl Media {
@@ -219,9 +231,9 @@ pub struct PlayerView {
     resumed: Option<f64>,
     /// When where it is was last noted.
     noted: Instant,
-    /// The subtitle files beside it (name, path); those shown (`subs_on`) (up to `subs::SHOWN_MAX`, the
+    /// The subtitle files beside it and those dropped on it; those shown (`subs_on`) (up to `subs::SHOWN_MAX`, the
     /// second at the top), with their cues once read; and those shown before C hid them.
-    tracks: Vec<(String, String)>,
+    tracks: Vec<Track>,
     subs_on: Vec<(usize, Vec<subs::Cue>)>,
     last_shown: Vec<usize>,
     sub_error: Option<String>,
@@ -286,7 +298,33 @@ impl PlayerView {
                     .await
                     .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| {
-                    this.tracks = found;
+                    let dev = this.media.dev.clone();
+                    let dropped = std::mem::take(&mut this.tracks);
+                    this.tracks = found
+                        .into_iter()
+                        .map(|(name, path)| Track {
+                            name,
+                            path,
+                            dev: dev.clone(),
+                        })
+                        .collect();
+                    // Any dropped before these were found stay, shown.
+                    if !dropped.is_empty() {
+                        let shown: Vec<String> = this
+                            .subs_on
+                            .iter()
+                            .filter_map(|(i, _)| dropped.get(*i).map(|t| t.name.clone()))
+                            .collect();
+                        this.subs_on.clear();
+                        for t in dropped {
+                            let on = shown.contains(&t.name);
+                            let i = this.add_track(t);
+                            if on {
+                                this.show_track(i, cx);
+                            }
+                        }
+                        return;
+                    }
                     let first = this.first_tracks(cx);
                     this.set_shown(first, cx);
                 });
@@ -681,7 +719,7 @@ impl PlayerView {
         if self.subs_on.iter().any(|(j, _)| *j == i) {
             return;
         }
-        let Some((_, path)) = self.tracks.get(i).cloned() else {
+        let Some(Track { path, dev, .. }) = self.tracks.get(i).cloned() else {
             return;
         };
         if self.subs_on.len() >= subs::SHOWN_MAX {
@@ -690,7 +728,6 @@ impl PlayerView {
         self.subs_on.push((i, vec![]));
         self.sub_error = None;
         cx.notify();
-        let dev = self.media.dev.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
@@ -728,6 +765,54 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Adds a subtitle file, in place of one with the same name; its index.
+    fn add_track(&mut self, t: Track) -> usize {
+        match self.tracks.iter().position(|o| o.name == t.name) {
+            Some(i) => {
+                self.tracks[i] = t;
+                // Read again, as the file may differ.
+                self.subs_on.retain(|(j, _)| *j != i);
+                i
+            }
+            None => {
+                self.tracks.push(t);
+                self.tracks.len() - 1
+            }
+        }
+    }
+
+    /// Subtitle files dropped on the player, from `src` ("mac" for the computer): added and
+    /// shown.
+    fn take_drop(&mut self, src: &str, paths: &[String], cx: &mut Context<Self>) {
+        let dev = if src == self.media.src {
+            self.media.dev.clone()
+        } else if src == "mac" {
+            self.media.mac.clone()
+        } else {
+            self.sub_error =
+                Some("Drop subtitle files from the computer or from beside the video.".into());
+            cx.notify();
+            return;
+        };
+        let subs: Vec<&String> = paths
+            .iter()
+            .filter(|p| subs::is_subtitle(ferry_core::device::basename(p)))
+            .collect();
+        if subs.is_empty() {
+            self.sub_error = Some("Only .srt, .sub and .vtt files can be dropped here.".into());
+            cx.notify();
+            return;
+        }
+        for path in subs {
+            let i = self.add_track(Track {
+                name: ferry_core::device::basename(path).to_string(),
+                path: path.clone(),
+                dev: dev.clone(),
+            });
+            self.show_track(i, cx);
+        }
+    }
+
     /// C: the subtitles off, or back on (those shown last, else `first_tracks`).
     fn toggle_subs(&mut self, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
@@ -751,7 +836,7 @@ impl PlayerView {
     /// The subtitle files shown first: one in each of the languages in Settings > Video, in
     /// that order; none of them there, the first file.
     fn first_tracks(&self, cx: &App) -> Vec<usize> {
-        let names: Vec<String> = self.tracks.iter().map(|(n, _)| n.clone()).collect();
+        let names: Vec<String> = self.tracks.iter().map(|t| t.name.clone()).collect();
         let langs = subs::pref_langs(&crate::settings::prefs(cx).sub_langs);
         subs::default_shown(&names, &langs)
     }
@@ -778,7 +863,7 @@ impl PlayerView {
                 this.set_shown(vec![], cx)
             }),
         ));
-        for (i, (name, _)) in self.tracks.iter().enumerate() {
+        for (i, Track { name, .. }) in self.tracks.iter().enumerate() {
             let on = shown.contains(&i);
             m = m.child(crate::widgets::menu_item(
                 ("subs-track", i),
@@ -1139,6 +1224,17 @@ impl Render for PlayerView {
                     MouseButton::Left,
                     cx.listener(|this, _, window, _| window.focus(&this.focus)),
                 )
+                .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| {
+                    this.take_drop(&d.src.clone(), &d.paths.clone(), cx)
+                }))
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                    let paths: Vec<String> = paths
+                        .paths()
+                        .iter()
+                        .map(|p| ferry_core::platform::app_path(p))
+                        .collect();
+                    this.take_drop("mac", &paths, cx)
+                }))
                 .when(self.full, |d| d.w(vp.width).h(vp.height))
                 .when(!self.full, |d| d.size_full())
                 .flex()

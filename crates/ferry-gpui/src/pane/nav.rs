@@ -92,6 +92,8 @@ impl Pane {
                 mtime: e.mtime,
                 on_computer: self.src == "mac",
                 name: e.name.clone(),
+                src: self.src.clone(),
+                mac: self.st.mac.clone(),
             };
             let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
             let sub = cx.subscribe(&v, |this, _, _: &crate::player::PlayerEvent, cx| {
