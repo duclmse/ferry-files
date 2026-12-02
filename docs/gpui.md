@@ -139,7 +139,7 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Settings**: the Databases tab; Video's hold-to-play speed
+- **Settings**: Video's hold-to-play speed
   and turned controls; the terminal's New and End shell.
 
 ## Build, run, test

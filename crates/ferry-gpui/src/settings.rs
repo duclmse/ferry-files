@@ -11,6 +11,7 @@ use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString
 use serde::{Deserialize, Serialize};
 
 mod connections;
+mod databases;
 mod keyboard;
 mod scripts;
 mod search;
@@ -226,6 +227,7 @@ enum Tab {
     Video,
     Keys,
     Scripts,
+    Databases,
 }
 
 pub enum SettingsEvent {
@@ -265,6 +267,7 @@ pub struct SettingsView {
     scripts: scripts::Scripts,
     servers: Servers,
     conns: connections::Conns,
+    drivers: databases::Drivers,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -281,6 +284,7 @@ impl SettingsView {
             scripts: Default::default(),
             servers: std::rc::Rc::new(|_| vec![]),
             conns: Default::default(),
+            drivers: Default::default(),
         };
         this.load_folders(cx);
         this
@@ -558,6 +562,9 @@ impl Render for SettingsView {
                         this.load_video(cx);
                     }
                     this.stop_script_key();
+                    if id == Tab::Databases {
+                        this.load_drivers(cx);
+                    }
                     if id == Tab::Connections {
                         this.load_conns(window, cx);
                     }
@@ -576,6 +583,7 @@ impl Render for SettingsView {
             Tab::Keys => self.keys(cx),
             Tab::Connections => self.conns_tab(cx),
             Tab::Scripts => self.scripts_tab(cx),
+            Tab::Databases => self.drivers_tab(cx),
         };
         div()
             .size_full()
@@ -615,7 +623,8 @@ impl Render for SettingsView {
                     .child(tab(Tab::Search, "Search", cx))
                     .child(tab(Tab::Video, "Video", cx))
                     .child(tab(Tab::Keys, "Keyboard", cx))
-                    .child(tab(Tab::Scripts, "Scripts", cx)),
+                    .child(tab(Tab::Scripts, "Scripts", cx))
+                    .child(tab(Tab::Databases, "Databases", cx)),
             )
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
