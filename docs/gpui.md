@@ -134,7 +134,7 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Settings**: the Sidebar, Connections, Video, Scripts and Databases tabs;
+- **Settings**: the Connections, Video, Scripts and Databases tabs;
   shortcuts for scripts; the terminal's New and End shell.
 
 ## Build, run, test

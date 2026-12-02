@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 mod keyboard;
 mod search;
+mod sidebar;
 
 /// The light or dark look: as the system, or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +204,7 @@ const KEYS: &[(&str, &str, &str)] = &[
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     General,
+    Sidebar,
     Files,
     Search,
     Keys,
@@ -289,28 +291,7 @@ impl SettingsView {
                      on: bool,
                      words: &'static str,
                      flip: fn(&mut Prefs),
-                     cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .py_1()
-                .child(
-                    div()
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(if on { t.accent } else { t.line_strong })
-                        .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓")),
-                )
-                .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| this.set(flip, cx)))
-        };
+                     cx: &mut Context<Self>| check(id, on, words, flip, cx);
         let look = |l: Look, words: &'static str, cx: &mut Context<Self>| {
             let on = p.look == l;
             div()
@@ -462,6 +443,42 @@ impl SettingsView {
     }
 }
 
+/// A choice that's on or off: a box and its words, flipped by a click.
+fn check(
+    id: impl Into<gpui::ElementId>,
+    on: bool,
+    words: impl Into<SharedString>,
+    flip: impl Fn(&mut Prefs) + 'static,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Stateful<gpui::Div> {
+    let t = theme(cx);
+    let flip = std::rc::Rc::new(flip);
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .py_1()
+        .child(
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .border_1()
+                .border_color(if on { t.accent } else { t.line_strong })
+                .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓")),
+        )
+        .child(words.into())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let flip = flip.clone();
+            this.set(move |p| flip(p), cx)
+        }))
+}
+
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -490,6 +507,7 @@ impl Render for SettingsView {
         };
         let body = match self.tab {
             Tab::General => self.general(cx),
+            Tab::Sidebar => self.sidebar_tab(cx),
             Tab::Files => self.files(cx),
             Tab::Search => self.search_tab(cx),
             Tab::Keys => self.keys(cx),
@@ -526,6 +544,7 @@ impl Render for SettingsView {
                     .border_b_1()
                     .border_color(t.line)
                     .child(tab(Tab::General, "General", cx))
+                    .child(tab(Tab::Sidebar, "Sidebar", cx))
                     .child(tab(Tab::Files, "Files", cx))
                     .child(tab(Tab::Search, "Search", cx))
                     .child(tab(Tab::Keys, "Keyboard", cx)),
