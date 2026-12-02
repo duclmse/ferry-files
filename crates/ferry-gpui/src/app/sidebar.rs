@@ -43,17 +43,6 @@ impl Ferry {
             let p = p.read(cx);
             (p.src.clone(), p.path.clone())
         };
-        // A group's name: 14 semibold, with room above to set the groups apart.
-        let heading = |words: &'static str| {
-            div()
-                .px_3()
-                .pt_4()
-                .pb_1()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(words)
-        };
         let item = |id: SharedString,
                     i: Icon,
                     name: String,
@@ -153,16 +142,14 @@ impl Ferry {
                         }),
                     )),
             );
-        if !self.favs.is_empty() {
-            side = side.child(heading("Favourites"));
-        }
+        let mut favs = div().flex().flex_col();
         for (i, path) in self.favs.iter().enumerate() {
             let gone = path.clone();
             let name = match ferry_core::device::basename(path) {
                 "" => path.clone(),
                 n => n.to_string(),
             };
-            side = side.child(
+            favs = favs.child(
                 div()
                     .flex()
                     .flex_row()
@@ -190,24 +177,9 @@ impl Ferry {
                     )),
             );
         }
-        side = side.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .pr_1()
-                .child(div().flex_1().child(heading("Workspaces")))
-                .child(icon_button(
-                    "ws-save",
-                    Icon::Plus,
-                    "Save these tabs as a workspace",
-                    true,
-                    t,
-                    cx.listener(|this, _, window, cx| this.ask_workspace_name(window, cx)),
-                )),
-        );
+        let mut ws = div().flex().flex_col();
         if let Some((f, _)) = &self.ws_name {
-            side = side.child(div().px_2().py_1().flex().flex_col().child(f.clone()));
+            ws = ws.child(div().px_2().py_1().flex().flex_col().child(f.clone()));
         }
         for (i, w) in self.workspaces.iter().enumerate() {
             let tip: SharedString = format!(
@@ -221,7 +193,7 @@ impl Ferry {
             )
             .into();
             let gone = w.name.clone();
-            side = side.child(
+            ws = ws.child(
                 div()
                     .flex()
                     .flex_row()
@@ -263,9 +235,7 @@ impl Ferry {
                     )),
             );
         }
-        if !self.pairs.is_empty() {
-            side = side.child(heading("Sync pairs"));
-        }
+        let mut pairs = div().flex().flex_col();
         for (i, pair) in self.pairs.iter().enumerate() {
             let (p1, p2) = (pair.clone(), pair.clone());
             let how = crate::sync::MODES
@@ -277,7 +247,7 @@ impl Ferry {
                 pair.from_dir, pair.to_dir
             )
             .into();
-            side = side.child(
+            pairs = pairs.child(
                 div()
                     .flex()
                     .flex_row()
@@ -321,9 +291,9 @@ impl Ferry {
                     )),
             );
         }
-        side = side.child(heading(ferry_core::platform::COMPUTER));
+        let mut mac = div().flex().flex_col();
         for (i, p) in self.places.iter().enumerate() {
-            side = side.child(item(
+            mac = mac.child(item(
                 format!("place-{i}").into(),
                 Icon::Folder,
                 p.name.clone(),
@@ -336,7 +306,7 @@ impl Ferry {
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
             let gone = path.clone();
-            side = side.child(
+            mac = mac.child(
                 div()
                     .flex()
                     .flex_row()
@@ -362,26 +332,11 @@ impl Ferry {
                     }),
             );
         }
-        side = side.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .pr_1()
-                .child(div().flex_1().child(heading("Devices")))
-                .child(icon_button(
-                    "wifi",
-                    Icon::Plus,
-                    "Connect a phone over Wi-Fi",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.open_wifi(cx)),
-                )),
-        );
+        let mut devs = div().flex().flex_col();
         let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
         for c in self.conns.iter().filter(phones) {
             let id = c.id.clone();
-            side = side.child(
+            devs = devs.child(
                 div()
                     .flex()
                     .flex_row()
@@ -405,7 +360,7 @@ impl Ferry {
                     )),
             );
             for (j, (name, path)) in c.quick_dirs.iter().enumerate() {
-                side = side.child(item(
+                devs = devs.child(item(
                     format!("dev-{}-{j}", c.id).into(),
                     Icon::Folder,
                     name.clone(),
@@ -420,7 +375,7 @@ impl Ferry {
             let busy = self.connecting.contains(&f.usb);
             let (transport, which, serial) =
                 (f.transport.to_string(), f.which.clone(), f.serial.clone());
-            side = side.child(
+            devs = devs.child(
                 div()
                     .flex()
                     .flex_row()
@@ -451,7 +406,7 @@ impl Ferry {
             );
         }
         if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
-            side = side.child(
+            devs = devs.child(
                 div()
                     .px_3()
                     .py_1()
@@ -461,13 +416,13 @@ impl Ferry {
             );
         }
         if self.devices.adb_waiting {
-            side =
-                side.child(div().px_3().py_1().text_xs().text_color(t.text).child(
+            devs =
+                devs.child(div().px_3().py_1().text_xs().text_color(t.text).child(
                     "A phone is asking whether to allow this computer: allow it on the phone.",
                 ));
         }
         if let Some((words, bad)) = &self.note {
-            side = side.child(
+            devs = devs.child(
                 div()
                     .px_3()
                     .py_1()
@@ -476,22 +431,7 @@ impl Ferry {
                     .child(words.clone()),
             );
         }
-        side = side.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .pr_1()
-                .child(div().flex_1().child(heading("Servers")))
-                .child(icon_button(
-                    "add-server",
-                    Icon::Plus,
-                    "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
-                    true,
-                    t,
-                    cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
-                )),
-        );
+        let mut srv = div().flex().flex_col();
         for c in &self.servers {
             let id = c.id.clone();
             let (edit_id, remove_id) = (id.clone(), id.clone());
@@ -519,7 +459,7 @@ impl Ferry {
                 ));
             let name = format!("{} ({})", c.name(), c.kind.label());
             if let Some(info) = self.server_info(c) {
-                side = side.child(
+                srv = srv.child(
                     div()
                         .flex()
                         .flex_row()
@@ -536,7 +476,7 @@ impl Ferry {
                         .child(buttons),
                 );
                 for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
-                    side = side.child(item(
+                    srv = srv.child(item(
                         format!("srv-{id}-{j}").into(),
                         Icon::Folder,
                         qname.clone(),
@@ -550,7 +490,7 @@ impl Ferry {
             }
             if let Some(m) = self.mount_of(c) {
                 let path = m.path.clone();
-                side = side.child(
+                srv = srv.child(
                     div()
                         .flex()
                         .flex_row()
@@ -582,7 +522,7 @@ impl Ferry {
                 None => ("Not connected. Click it to connect.".to_string(), false),
             };
             let conn = c.clone();
-            side = side.child(
+            srv = srv.child(
                 div()
                     .flex()
                     .flex_col()
@@ -626,7 +566,7 @@ impl Ferry {
             );
         }
         if self.servers.is_empty() {
-            side = side.child(
+            srv = srv.child(
                 div()
                     .px_3()
                     .py_1()
@@ -635,6 +575,228 @@ impl Ferry {
                     .child("No servers yet: add one with +."),
             );
         }
-        side
+        let mut buttons: HashMap<&str, gpui::AnyElement> = HashMap::from([
+            (
+                "workspaces",
+                icon_button(
+                    "ws-save",
+                    Icon::Plus,
+                    "Save these tabs as a workspace",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.ask_workspace_name(window, cx)),
+                )
+                .into_any_element(),
+            ),
+            (
+                "devices",
+                icon_button(
+                    "wifi",
+                    Icon::Plus,
+                    "Connect a phone over Wi-Fi",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.open_wifi(cx)),
+                )
+                .into_any_element(),
+            ),
+            (
+                "servers",
+                icon_button(
+                    "add-server",
+                    Icon::Plus,
+                    "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
+                )
+                .into_any_element(),
+            ),
+        ]);
+        let mut bodies = HashMap::from([
+            ("favs", favs),
+            ("workspaces", ws),
+            ("pairs", pairs),
+            ("mac", mac),
+            ("devices", devs),
+            ("servers", srv),
+        ]);
+        let prefs = prefs(cx);
+        for key in section_order(&prefs.side_order) {
+            // Hidden from the headings' menu; Favourites and Sync pairs show once there are some.
+            let empty = match key {
+                "favs" => self.favs.is_empty(),
+                "pairs" => self.pairs.is_empty(),
+                _ => false,
+            };
+            if prefs.side_hidden.contains(key) || empty {
+                continue;
+            }
+            let folded = prefs.side_folded.contains(key);
+            side = side.child(self.section_head(key, folded, buttons.remove(key), cx));
+            if let Some(body) = bodies.remove(key).filter(|_| !folded) {
+                side = side.child(body);
+            }
+        }
+        side.children(self.side_menu(cx))
+    }
+
+    /// A section's heading: its name, which folds the section away, and its buttons. Dragged
+    /// onto another heading it goes there; right-clicked, it gives the sections' menu.
+    fn section_head(
+        &self,
+        key: &'static str,
+        folded: bool,
+        buttons: Option<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = theme(cx);
+        let title: SharedString = SECTIONS
+            .iter()
+            .find(|s| s.0 == key)
+            .map_or("", |s| s.1)
+            .into();
+        let tip = if folded {
+            "Show this section"
+        } else {
+            "Fold this section away"
+        };
+        div()
+            .id((
+                "section",
+                SECTIONS.iter().position(|s| s.0 == key).unwrap_or(0),
+            ))
+            .flex()
+            .flex_row()
+            .items_center()
+            .pr_1()
+            .child(
+                div()
+                    .id((
+                        "fold",
+                        SECTIONS.iter().position(|s| s.0 == key).unwrap_or(0),
+                    ))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .pt_4()
+                    .pb_1()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(crate::widgets::sized_icon(
+                        if folded {
+                            Icon::Forward
+                        } else {
+                            Icon::ChevDown
+                        },
+                        12.,
+                        t.subtle,
+                    ))
+                    .child(div().truncate().child(title.clone()))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut p = prefs(cx);
+                        if !p.side_folded.remove(key) {
+                            p.side_folded.insert(key.to_string());
+                        }
+                        cx.set_global(p);
+                        this.remember(cx);
+                        cx.notify();
+                    })),
+            )
+            .children(buttons)
+            .on_drag(
+                DraggedSection(key, title),
+                |d: &DraggedSection, _, _, cx| cx.new(|_| d.clone()),
+            )
+            .drag_over::<DraggedSection>(move |s, _, _, cx| {
+                s.border_t_2().border_color(theme(cx).accent)
+            })
+            .on_drop(cx.listener(move |this, d: &DraggedSection, _, cx| {
+                let mut p = prefs(cx);
+                p.side_order = moved_section(&section_order(&p.side_order), d.0, key)
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                cx.set_global(p);
+                this.remember(cx);
+                cx.notify();
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                    this.side_menu = Some(ev.position);
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// The headings' menu: ✓ beside each section shown, and Show all sections.
+    fn side_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.side_menu?;
+        let t = theme(cx);
+        let hidden = prefs(cx).side_hidden;
+        let mut m = crate::widgets::menu_box(t);
+        for (i, (key, title)) in SECTIONS.iter().enumerate() {
+            let key = *key;
+            m = m.child(crate::widgets::menu_item(
+                ("side-sec", i),
+                if hidden.contains(key) {
+                    Icon::Blank
+                } else {
+                    Icon::Check
+                },
+                *title,
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    let mut p = prefs(cx);
+                    if !p.side_hidden.remove(key) {
+                        p.side_hidden.insert(key.to_string());
+                    }
+                    cx.set_global(p);
+                    this.side_menu = None;
+                    this.remember(cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        m = m
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "side-all",
+                Icon::Blank,
+                "Show all sections",
+                "",
+                !hidden.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let mut p = prefs(cx);
+                    p.side_hidden.clear();
+                    cx.set_global(p);
+                    this.side_menu = None;
+                    this.remember(cx);
+                    cx.notify();
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("side-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.side_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 }

@@ -294,7 +294,74 @@ pub struct Ferry {
     workspaces: Vec<Workspace>,
     /// The name being typed for a new workspace, in the sidebar.
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
+    /// The sidebar headings' menu, for choosing the sections, where it was opened.
+    side_menu: Option<gpui::Point<gpui::Pixels>>,
     _subs: Vec<Subscription>,
+}
+
+/// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
+pub const SECTIONS: [(&str, &str); 6] = [
+    ("workspaces", "Workspaces"),
+    ("favs", "Favourites"),
+    ("mac", ferry_core::platform::COMPUTER),
+    ("pairs", "Sync pairs"),
+    ("devices", "Devices"),
+    ("servers", "Servers"),
+];
+
+/// The sections in the order chosen (`stored`, keys of `SECTIONS`), then any it doesn't name.
+pub fn section_order(stored: &[String]) -> Vec<&'static str> {
+    let mut order: Vec<&'static str> = vec![];
+    for k in stored {
+        if let Some(s) = SECTIONS.iter().find(|s| s.0 == k) {
+            if !order.contains(&s.0) {
+                order.push(s.0);
+            }
+        }
+    }
+    order.extend(
+        SECTIONS
+            .iter()
+            .map(|s| s.0)
+            .filter(|k| !order.contains(k))
+            .collect::<Vec<_>>(),
+    );
+    order
+}
+
+/// `order` with section `from` dropped on section `to`: put where `to` was, so `to` moves aside
+/// (down when `from` came from above it, else up).
+pub fn moved_section(order: &[&'static str], from: &str, to: &str) -> Vec<&'static str> {
+    let mut v = order.to_vec();
+    let (Some(a), Some(b)) = (
+        v.iter().position(|k| *k == from),
+        v.iter().position(|k| *k == to),
+    ) else {
+        return v;
+    };
+    let key = v.remove(a);
+    v.insert(b, key);
+    v
+}
+
+/// A section's heading being dragged to another place in the sidebar.
+#[derive(Clone)]
+pub struct DraggedSection(&'static str, SharedString);
+
+impl Render for DraggedSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_3()
+            .py_1()
+            .rounded(crate::theme::size::r8())
+            .bg(t.overlay)
+            .shadow(t.floating())
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(t.text)
+            .child(self.1.clone())
+    }
 }
 
 impl Ferry {
@@ -395,6 +462,7 @@ impl Ferry {
             last: saved.last.clone(),
             workspaces: saved.workspaces.clone(),
             ws_name: None,
+            side_menu: None,
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -721,6 +789,31 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sections_keep_the_order_chosen() {
+        let stored = vec![
+            "servers".to_string(),
+            "nope".into(),
+            "favs".into(),
+            "servers".into(),
+        ];
+        let o = super::section_order(&stored);
+        assert_eq!(
+            o,
+            ["servers", "favs", "workspaces", "mac", "pairs", "devices"]
+        );
+        // Dropped on a heading below, it goes there and that one moves up; above, it moves down.
+        assert_eq!(
+            super::moved_section(&o, "servers", "mac"),
+            ["favs", "workspaces", "mac", "servers", "pairs", "devices"]
+        );
+        assert_eq!(
+            super::moved_section(&o, "devices", "favs"),
+            ["servers", "devices", "favs", "workspaces", "mac", "pairs"]
+        );
+        assert_eq!(super::moved_section(&o, "gone", "favs"), o);
+    }
+
     use super::reorder;
 
     #[test]

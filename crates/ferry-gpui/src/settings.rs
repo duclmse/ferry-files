@@ -66,6 +66,14 @@ pub struct Prefs {
     /// The list's columns hidden from the header's menu: "kind", "date", "size".
     #[serde(default)]
     pub hide_cols: std::collections::BTreeSet<String>,
+    /// The sidebar's sections in the order dragged to (keys of `app::SECTIONS`), those hidden
+    /// from its menu, and those folded away under their heading.
+    #[serde(default)]
+    pub side_order: Vec<String>,
+    #[serde(default)]
+    pub side_hidden: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub side_folded: std::collections::BTreeSet<String>,
 }
 
 fn sidebar_w() -> f32 {
@@ -111,6 +119,9 @@ impl Default for Prefs {
             sidebar_w: sidebar_w(),
             preview_w: preview_w(),
             hide_cols: Default::default(),
+            side_order: vec![],
+            side_hidden: Default::default(),
+            side_folded: Default::default(),
         }
     }
 }
