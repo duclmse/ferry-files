@@ -38,6 +38,7 @@ impl Ferry {
                 k("⇧⌘N", "Ctrl+Shift+N"),
                 Box::new(p::NewFolder),
             ),
+            act("Here", "New text file…", "", Box::new(p::NewTextFile)),
             act("Here", "Delete…", k("⌘⌫", "Delete"), Box::new(p::Delete)),
             act(
                 "Here",

@@ -60,7 +60,7 @@ impl Pane {
 
     pub(super) fn start_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &edit {
-            Edit::NewFolder(f) | Edit::Rename(_, f) => f.clone(),
+            Edit::NewFolder(f) | Edit::NewFile(f) | Edit::Rename(_, f) => f.clone(),
         };
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
             match ev {
@@ -88,6 +88,17 @@ impl Pane {
         let name = "New folder";
         let field = cx.new(|cx| TextField::new(name, 0..name.len(), cx));
         self.start_edit(Edit::NewFolder(field), window, cx);
+    }
+
+    pub(super) fn new_text_file(
+        &mut self,
+        _: &NewTextFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = "notes.txt";
+        let field = cx.new(|cx| TextField::new(name, 0..5, cx));
+        self.start_edit(Edit::NewFile(field), window, cx);
     }
 
     /// Find and replace in names (⌥⌘F, ⌘R): in what's picked when that's several items, else in
@@ -180,6 +191,40 @@ impl Pane {
                     Some(made),
                     cx,
                 );
+            }
+            Edit::NewFile(_) => {
+                let at = join(&self.path, &name);
+                let src = self.src.clone();
+                self.notice = Some(Notice::Working(format!("Making {name}")));
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    let path = at.clone();
+                    // `create`: refused when something has that name already.
+                    let done = cx
+                        .background_executor()
+                        .spawn(async move { dev.write(&path, b"", None, true) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| match done {
+                        Ok(_) => {
+                            this.notice = None;
+                            let u = Undo::Create {
+                                src,
+                                path: at.clone(),
+                                folder: false,
+                            };
+                            cx.emit(PaneEvent::Did(format!("New file {name}"), u));
+                            this.selected.clear();
+                            this.pending_select = Some(at.clone());
+                            this.changed(cx);
+                            this.open_editor(at, cx);
+                        }
+                        Err(e) => {
+                            this.notice = Some(Notice::Error(e.to_string()));
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             }
             Edit::Rename(path, _) => {
                 if basename(&path) == name {

@@ -50,6 +50,7 @@ actions!(
         SelectAll,
         Rename,
         NewFolder,
+        NewTextFile,
         Delete,
         Copy,
         Cut,
@@ -283,6 +284,7 @@ impl Render for Dragged {
 
 enum Edit {
     NewFolder(Entity<TextField>),
+    NewFile(Entity<TextField>),
     Rename(String, Entity<TextField>),
 }
 
@@ -760,6 +762,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::rename))
             .on_action(cx.listener(Self::new_folder))
+            .on_action(cx.listener(Self::new_text_file))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))

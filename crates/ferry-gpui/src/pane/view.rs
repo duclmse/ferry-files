@@ -8,8 +8,9 @@ mod thumbs;
 impl Pane {
     pub(super) fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let new_folder = match &self.edit {
-            Some((Edit::NewFolder(f), _)) => Some(f.clone()),
+        let new_item = match &self.edit {
+            Some((Edit::NewFolder(f), _)) => Some((Icon::Folder, f.clone())),
+            Some((Edit::NewFile(f), _)) => Some((Icon::FileText, f.clone())),
             _ => None,
         };
         let body = if self.entries.is_empty() {
@@ -55,7 +56,7 @@ impl Pane {
             .min_h_0()
             .flex()
             .flex_col()
-            .when_some(new_folder, |d, f| {
+            .when_some(new_item, |d, (i, f)| {
                 d.child(
                     div()
                         .flex()
@@ -67,7 +68,7 @@ impl Pane {
                         .px_2()
                         .rounded(crate::theme::size::r8())
                         .bg(t.selected)
-                        .child(icon(Icon::Folder, t.accent))
+                        .child(icon(i, t.accent))
                         .child(f),
                 )
             })

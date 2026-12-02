@@ -86,7 +86,7 @@ In about the order they matter, with where the Tauri app has them:
 
 - **Browsing**: the Finder's clipboard; the list as a tree, and Group by;
   the sidebar's trees and managing its sections; dragging tabs between the
-  sides; Upload and Download; New text file; choosing the list's columns; Load
+  sides; Upload and Download; choosing the list's columns; Load
   more in big folders; the last folder of each place; ⇧⌘F and `?`; ← → in
   thumbnails and columns; media keys (`views.rs`, `sidebar.rs`, `keymap.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and

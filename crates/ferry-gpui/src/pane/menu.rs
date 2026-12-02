@@ -228,6 +228,15 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-new-file",
+                    Icon::FileText,
+                    "New text file…",
+                    "",
+                    true,
+                    Box::new(NewTextFile),
+                    cx,
+                ))
+                .child(item(
                     "m-paste",
                     Icon::Copy,
                     "Paste",
