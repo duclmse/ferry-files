@@ -86,6 +86,37 @@ pub fn word_button(
         .on_click(on_click)
 }
 
+/// An option that's on or off, shown by a few characters (Aa, .*) as editors do, filled with
+/// the selection's colour while on.
+pub fn toggle_button(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    label: impl Into<SharedString>,
+    on: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(size::CTL_SM))
+        .min_w(px(size::CTL_SM))
+        .px_1()
+        .rounded(size::r8())
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if on { t.text } else { t.muted })
+        .when(on, |d| d.bg(t.selected).border_1().border_color(t.accent))
+        .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+        .child(glyph)
+        .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .on_click(on_click)
+}
+
 /// A tick box, ticked or not; the row it's in takes the click.
 pub fn check_box(on: bool, t: Theme) -> impl IntoElement {
     div()

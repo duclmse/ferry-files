@@ -10,6 +10,7 @@ pub mod device;
 pub mod devices;
 pub mod dupes;
 pub mod files;
+pub mod find;
 #[cfg(feature = "fsd")]
 pub mod fsd;
 pub mod fsd_service;

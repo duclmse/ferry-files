@@ -50,7 +50,8 @@ feature. The root `AGENTS.md` applies here too.
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
   an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
-- **In a pane**: the text editor (find and replace, undo, Save through
+- **In a pane**: the text editor (find and replace with match case, whole word, regular expressions
+  with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
   pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
@@ -122,7 +123,7 @@ In about the order they matter, with where the Tauri app has them:
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
   chapters as text); WOFF fonts' samples; the player's subtitle languages
   (`video/subtitles.rs`: it shows the first file beside the video, one at a time).
-- **The editor**: its file tree and tabs, and find options (`editor.rs`).
+- **The editor**: its file tree and tabs (`editor.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show), the table of contents, cover, stats, find options, previous and
   next chapter, Save a copy, the reading view, and the Library's batch actions

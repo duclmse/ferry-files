@@ -55,25 +55,77 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// Finds every match (any case) of what's typed in the find box.
+    /// Flips one of the find options (case, whole word, regex; preserve case), then finds again.
+    pub(super) fn set_find_opt(
+        &mut self,
+        flip: fn(&mut FindOpts, &mut bool),
+        cx: &mut Context<Self>,
+    ) {
+        flip(&mut self.find_opts, &mut self.keep_case);
+        self.find_all(cx);
+    }
+
+    /// Where each line starts in `text()`, in bytes.
+    fn line_starts(&self) -> Vec<usize> {
+        let mut at = 0;
+        self.lines
+            .iter()
+            .map(|l| {
+                let s = at;
+                at += l.len() + 1;
+                s
+            })
+            .collect()
+    }
+
+    /// The place of byte `b` of `text()`.
+    fn pos_of(starts: &[usize], b: usize) -> Pos {
+        let l = starts.partition_point(|&s| s <= b).saturating_sub(1);
+        (l, b - starts[l])
+    }
+
+    /// Finds every match of what's typed in the find box, with the options set.
     pub(super) fn find_all(&mut self, cx: &mut Context<Self>) {
-        let q = self.find_text(cx).to_lowercase();
+        let q = self.find_text(cx);
         self.hits.clear();
+        self.find_err = None;
         if !q.is_empty() {
-            for (l, line) in self.lines.iter().enumerate() {
-                let low = line.to_lowercase();
-                // Lowercasing keeps byte offsets only for text it doesn't change in length.
-                if low.len() != line.len() {
-                    continue;
+            let starts = self.line_starts();
+            match ferry_core::find::find(&self.text(), &q, self.find_opts, FIND_MAX) {
+                Ok(found) => {
+                    self.hits = found
+                        .into_iter()
+                        .map(|(a, b)| (Self::pos_of(&starts, a), Self::pos_of(&starts, b)))
+                        .collect()
                 }
-                let mut from = 0;
-                while let Some(i) = low[from..].find(&q) {
-                    self.hits.push((l, from + i..from + i + q.len()));
-                    from += i + q.len().max(1);
-                }
+                Err(e) => self.find_err = Some(e),
             }
         }
         cx.notify();
+    }
+
+    /// "3 of 12" when a match is selected, else how many there are.
+    pub(super) fn hit_count(&self) -> String {
+        let n = self.hits.len();
+        let more = if n >= FIND_MAX { "+" } else { "" };
+        let at = self
+            .selection()
+            .and_then(|s| self.hits.iter().position(|h| *h == s));
+        match (n, at) {
+            (0, _) => "No matches".into(),
+            (_, Some(i)) => format!("{} of {n}{more}", i + 1),
+            (1, None) => "1 match".into(),
+            _ => format!("{n}{more} matches"),
+        }
+    }
+
+    fn go_to_hit(&mut self, h: Option<(Pos, Pos)>, cx: &mut Context<Self>) {
+        if let Some((a, b)) = h {
+            self.anchor = Some(a);
+            self.cursor = b;
+            self.reveal();
+            cx.notify();
+        }
     }
 
     pub(super) fn next_hit(&mut self, cx: &mut Context<Self>) {
@@ -81,44 +133,75 @@ impl Editor {
         let next = self
             .hits
             .iter()
-            .find(|(l, r)| (*l, r.start) >= after)
+            .find(|(a, _)| *a >= after)
             .or_else(|| self.hits.first())
-            .cloned();
-        if let Some((l, r)) = next {
-            self.anchor = Some((l, r.start));
-            self.cursor = (l, r.end);
-            self.reveal();
-            cx.notify();
-        }
+            .copied();
+        self.go_to_hit(next, cx);
     }
 
-    /// Replaces the match selected, then goes to the next.
+    pub(super) fn prev_hit(&mut self, cx: &mut Context<Self>) {
+        let before = self.selection().map_or(self.cursor, |(a, _)| a);
+        let prev = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(a, _)| *a < before)
+            .or_else(|| self.hits.last())
+            .copied();
+        self.go_to_hit(prev, cx);
+    }
+
+    fn with_text(&self, cx: &App) -> Option<String> {
+        self.find
+            .as_ref()
+            .map(|(_, w, _)| w.read(cx).text().to_string())
+    }
+
+    /// Replaces the match selected, then goes to the next; when none is selected, goes to it.
     pub(super) fn replace_one(&mut self, cx: &mut Context<Self>) {
-        let Some((_, with, _)) = &self.find else {
+        let Some(with) = self.with_text(cx) else {
             return;
         };
-        let with = with.read(cx).text().to_string();
-        let q = self.find_text(cx).to_lowercase();
-        let picked = self.selected_text().map(|t| t.to_lowercase());
-        if !q.is_empty() && picked.as_deref() == Some(q.as_str()) {
-            self.type_text(&with, cx);
+        let q = self.find_text(cx);
+        if let Some(s) = self.selection().filter(|s| self.hits.contains(s)) {
+            let a = self.line_starts()[s.0 .0] + s.0 .1;
+            let put = ferry_core::find::replacement_at(
+                &self.text(),
+                &q,
+                self.find_opts,
+                &with,
+                self.keep_case,
+                a,
+            );
+            if let Some(put) = put {
+                self.type_text(&put, cx);
+            }
         }
         self.next_hit(cx);
     }
 
     pub(super) fn replace_all(&mut self, cx: &mut Context<Self>) {
-        let Some((_, with, _)) = &self.find else {
+        let Some(with) = self.with_text(cx) else {
             return;
         };
-        let with = with.read(cx).text().to_string();
+        let q = self.find_text(cx);
         if self.hits.is_empty() {
             return;
         }
+        let Ok((text, n)) =
+            ferry_core::find::replace_all(&self.text(), &q, self.find_opts, &with, self.keep_case)
+        else {
+            return;
+        };
         self.before_edit();
-        for (l, r) in self.hits.clone().into_iter().rev() {
-            self.lines[l].replace_range(r, &with);
+        self.lines = text.split('\n').map(str::to_string).collect();
+        // The cursor stays on its line, or the last one, at a character's start.
+        let l = self.cursor.0.min(self.lines.len() - 1);
+        let mut b = self.cursor.1.min(self.lines[l].len());
+        while !self.lines[l].is_char_boundary(b) {
+            b -= 1;
         }
-        let n = self.hits.len();
+        self.cursor = (l, b);
         self.note = Some((
             format!("Replaced {n} {}.", if n == 1 { "match" } else { "matches" }),
             false,

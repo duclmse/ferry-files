@@ -6,8 +6,9 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, MONO};
-use crate::widgets::{icon_button, word_button};
+use crate::widgets::{icon_button, toggle_button, word_button};
 use ferry_core::device::{DevError, Device};
+use ferry_core::find::FindOpts;
 use ferry_core::preview::highlight;
 use gpui::{
     actions, canvas, div, prelude::*, px, App, Bounds, ClipboardItem, Context, Entity,
@@ -57,6 +58,11 @@ actions!(
         Redo,
         Save,
         Find,
+        FindCase,
+        FindWord,
+        FindRegex,
+        FindKeepCase,
+        FindPrev,
         Close,
         WordLeft,
         WordRight
@@ -64,6 +70,10 @@ actions!(
 );
 
 const CONTEXT: &str = "Editor";
+/// The find bar, where the find options' keys work too.
+const FIND_CONTEXT: &str = "EditorFind";
+/// At most this many matches are found and marked.
+const FIND_MAX: usize = 10_000;
 const LINE_H: f32 = 20.0;
 const GUTTER: f32 = 56.0;
 /// Text files bigger than this open as downloads instead, as in the Tauri app (`TEXT_MAX`).
@@ -113,6 +123,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-f", Find, c),
         KeyBinding::new("escape", Close, c),
     ]);
+    for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
+        cx.bind_keys([
+            KeyBinding::new("alt-secondary-c", FindCase, c),
+            KeyBinding::new("alt-secondary-w", FindWord, c),
+            KeyBinding::new("alt-secondary-r", FindRegex, c),
+            KeyBinding::new("alt-secondary-p", FindKeepCase, c),
+        ]);
+    }
+    cx.bind_keys([KeyBinding::new("shift-enter", FindPrev, Some(FIND_CONTEXT))]);
 }
 
 pub enum EditorEvent {
@@ -163,8 +182,13 @@ pub struct Editor {
     drawn: Rc<RefCell<Vec<(usize, f32)>>>,
     selecting: bool,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
-    /// Where what's found is: (line, byte range).
-    hits: Vec<(usize, Range<usize>)>,
+    /// Where what's found is: from, to (at most `FIND_MAX`).
+    hits: Vec<(Pos, Pos)>,
+    find_opts: FindOpts,
+    /// Replace keeps each match's case (Foo becomes Bar, FOO becomes BAR).
+    keep_case: bool,
+    /// What's wrong with the regular expression typed.
+    find_err: Option<String>,
     note: Option<(String, bool)>,
     saving: bool,
     /// Asked to close with changes not saved: closing again leaves them.
@@ -406,6 +430,9 @@ impl Editor {
             selecting: false,
             find: None,
             hits: vec![],
+            find_opts: FindOpts::default(),
+            keep_case: false,
+            find_err: None,
             note: None,
             saving: false,
             leaving: false,
@@ -538,8 +565,16 @@ impl Editor {
         let mut marks: Vec<(f32, f32, gpui::Rgba)> = self
             .hits
             .iter()
-            .filter(|(l, _)| *l == i)
-            .map(|(_, r)| (x_of(r.start), x_of(r.end), gpui::rgba(0xffd40055)))
+            .filter(|((l0, _), (l1, _))| *l0 <= i && i <= *l1)
+            .map(|((l0, b0), (l1, b1))| {
+                let a = if *l0 == i { x_of(*b0) } else { 0.0 };
+                let b = if *l1 == i {
+                    x_of(*b1)
+                } else {
+                    x_of(line.len()) + cw
+                };
+                (a, b, gpui::rgba(0xffd40055))
+            })
             .collect();
         if let Some(((l0, b0), (l1, b1))) = self.selection() {
             if i >= l0 && i <= l1 {
@@ -785,23 +820,99 @@ impl Render for Editor {
                 cx.listener(|this, _, w, cx| this.save(&Save, w, cx)),
             ));
         let find_bar = self.find.as_ref().map(|(f, w, _)| {
+            let o = self.find_opts;
+            let k = crate::pane::keys;
+            let opt = |id: &'static str,
+                       glyph: &'static str,
+                       label: &'static str,
+                       on: bool,
+                       flip: fn(&mut FindOpts, &mut bool)| {
+                toggle_button(
+                    id,
+                    glyph,
+                    label,
+                    on,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.set_find_opt(flip, cx)),
+                )
+            };
+            let count = match &self.find_err {
+                Some(e) => div()
+                    .text_xs()
+                    .text_color(t.danger)
+                    .max_w(px(260.))
+                    .truncate()
+                    .child(format!("Not a pattern: {e}")),
+                None => div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .flex_none()
+                    .child(self.hit_count()),
+            };
             div()
+                .key_context(FIND_CONTEXT)
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .px_2()
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .child(div().flex_1().child(f.clone()))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child(format!("{} found", self.hits.len())),
-                )
-                .child(div().flex_1().child(w.clone()))
+                .child(div().flex_1().min_w(px(160.)).child(f.clone()))
+                .child(opt(
+                    "find-case",
+                    "Aa",
+                    k("Match case (⌥⌘C)", "Match case (Ctrl+Alt+C)"),
+                    o.case,
+                    |o, _| o.case = !o.case,
+                ))
+                .child(opt(
+                    "find-word",
+                    "ab",
+                    k("Match whole word (⌥⌘W)", "Match whole word (Ctrl+Alt+W)"),
+                    o.word,
+                    |o, _| o.word = !o.word,
+                ))
+                .child(opt(
+                    "find-regex",
+                    ".*",
+                    k(
+                        "Use regular expression (⌥⌘R)",
+                        "Use regular expression (Ctrl+Alt+R)",
+                    ),
+                    o.regex,
+                    |o, _| o.regex = !o.regex,
+                ))
+                .child(count)
+                .child(icon_button(
+                    "find-prev",
+                    Icon::Prev,
+                    "Previous match (⇧Enter)",
+                    !self.hits.is_empty(),
+                    t,
+                    cx.listener(|this, _, _, cx| this.prev_hit(cx)),
+                ))
+                .child(icon_button(
+                    "find-next",
+                    Icon::Next,
+                    "Next match (Enter)",
+                    !self.hits.is_empty(),
+                    t,
+                    cx.listener(|this, _, _, cx| this.next_hit(cx)),
+                ))
+                .child(div().flex_1().min_w(px(160.)).child(w.clone()))
+                .child(opt(
+                    "find-keep",
+                    "AB",
+                    k(
+                        "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
+                        "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
+                    ),
+                    self.keep_case,
+                    |_, k| *k = !*k,
+                ))
                 .child(word_button(
                     "replace-one",
                     None,
@@ -899,6 +1010,19 @@ impl Render for Editor {
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.prev_hit(cx)))
+            .on_action(cx.listener(|this, _: &FindCase, _, cx| {
+                this.set_find_opt(|o, _| o.case = !o.case, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindWord, _, cx| {
+                this.set_find_opt(|o, _| o.word = !o.word, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FindRegex, _, cx| {
+                this.set_find_opt(|o, _| o.regex = !o.regex, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &FindKeepCase, _, cx| this.set_find_opt(|_, k| *k = !*k, cx)),
+            )
             .on_action(cx.listener(Self::close))
             .size_full()
             .flex()
