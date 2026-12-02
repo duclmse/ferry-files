@@ -2,18 +2,33 @@
 //! pane and the window, and the places to go (favourites, the computer's folders and disks,
 //! devices and servers, recent folders, sync pairs), found by typing a few letters. Typing `>`
 //! first keeps to the actions; `:` finds files and folders on the computer in fsd's index, in
-//! fsd's search syntax.
+//! fsd's search syntax, a page at a time, with Match case, Whole word and Regular expression
+//! (`ferry_core::fsd_query`), or the words inside files.
 
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
+use crate::widgets::{toggle_button, word_button};
+use ferry_core::find::FindOpts;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, Action, App, Context, Entity, EventEmitter,
     Focusable, KeyBinding, SharedString, Subscription, UniformListScrollHandle, Window,
 };
+use std::sync::Mutex;
 
 const CONTEXT: &str = "Palette";
-/// Most files fsd is asked for.
-const FIND_MAX: u32 = 200;
+/// How many files fsd is asked for at a time.
+const FIND_PAGE: u32 = 100;
+
+/// The `:` options (Match case, Whole word, Regular expression; inside files), kept while the
+/// app runs.
+static OPTS: Mutex<(FindOpts, bool)> = Mutex::new((
+    FindOpts {
+        case: false,
+        word: false,
+        regex: false,
+    },
+    false,
+));
 
 actions!(palette, [PalUp, PalDown]);
 
@@ -57,6 +72,12 @@ pub struct PaletteView {
     found: Vec<Choice>,
     finding: Option<String>,
     asked: u64,
+    /// The query fsd was last sent, where its next page starts, and whether it's being asked for.
+    sent: String,
+    next: Option<u32>,
+    more_busy: bool,
+    opts: FindOpts,
+    inside: bool,
     at: usize,
     scroll: UniformListScrollHandle,
     _sub: Subscription,
@@ -83,6 +104,7 @@ impl PaletteView {
             FieldEvent::Cancel => cx.emit(PaletteEvent::Close),
         });
         window.focus(&field.read(cx).focus_handle(cx));
+        let (opts, inside) = OPTS.lock().map(|o| *o).unwrap_or_default();
         let mut this = PaletteView {
             field,
             shown: (0..all.len()).collect(),
@@ -90,6 +112,11 @@ impl PaletteView {
             found: vec![],
             finding: None,
             asked: 0,
+            sent: String::new(),
+            next: None,
+            more_busy: false,
+            opts,
+            inside,
             at: 0,
             scroll: UniformListScrollHandle::new(),
             _sub: sub,
@@ -111,7 +138,12 @@ impl PaletteView {
     fn filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.at = 0;
         if let Some(q) = text.strip_prefix(':') {
-            self.find(q.trim().to_string(), cx);
+            let q = if self.inside {
+                ferry_core::fsd_query::content_query(q)
+            } else {
+                ferry_core::fsd_query::fsd_query(q, self.opts)
+            };
+            self.find(q, cx);
             return;
         }
         let (only_acts, rest) = match text.strip_prefix('>') {
@@ -137,6 +169,9 @@ impl PaletteView {
         let asked = self.asked;
         self.found.clear();
         self.shown.clear();
+        self.next = None;
+        self.more_busy = false;
+        self.sent = q.clone();
         if q.is_empty() {
             self.finding = Some("Type what to find, in fsd's search syntax.".into());
             cx.notify();
@@ -147,16 +182,17 @@ impl PaletteView {
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
-                .spawn(async move { find(&q) })
+                .spawn(async move { find(&q, 0) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked != asked {
                     return;
                 }
                 match got {
-                    Ok(found) => {
+                    Ok((found, next)) => {
                         this.finding = found.is_empty().then(|| "Nothing found.".to_string());
                         this.found = found;
+                        this.next = next;
                         this.shown = (0..this.found.len()).collect();
                     }
                     Err(e) => this.finding = Some(e),
@@ -165,6 +201,51 @@ impl PaletteView {
             });
         })
         .detach();
+    }
+
+    /// The next page of what fsd found, after what's shown.
+    fn more(&mut self, cx: &mut Context<Self>) {
+        let (Some(offset), false) = (self.next, self.more_busy) else {
+            return;
+        };
+        self.more_busy = true;
+        cx.notify();
+        let (q, asked) = (self.sent.clone(), self.asked);
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { find(&q, offset) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.more_busy = false;
+                match got {
+                    Ok((found, next)) => {
+                        this.found.extend(found);
+                        this.next = next;
+                        this.shown = (0..this.found.len()).collect();
+                    }
+                    Err(e) => {
+                        this.next = None;
+                        this.finding = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Turns a `:` option on or off, and finds again.
+    fn flip(&mut self, f: fn(&mut FindOpts, &mut bool), cx: &mut Context<Self>) {
+        f(&mut self.opts, &mut self.inside);
+        if let Ok(mut o) = OPTS.lock() {
+            *o = (self.opts, self.inside);
+        }
+        let text = self.field.read(cx).text().to_string();
+        self.filter(&text, cx);
     }
 
     fn choices(&self, cx: &App) -> &[Choice] {
@@ -209,10 +290,12 @@ impl PaletteView {
     }
 }
 
+/// A page of what fsd finds for `q`, from its `offset`th, and where the next one starts.
 #[cfg(feature = "fsd")]
-fn find(q: &str) -> Result<Vec<Choice>, String> {
-    let found = ferry_core::fsd::find(q, 0, FIND_MAX)?;
-    Ok(found
+fn find(q: &str, offset: u32) -> Result<(Vec<Choice>, Option<u32>), String> {
+    let found = ferry_core::fsd::find(q, offset, FIND_PAGE)?;
+    let next = found.next;
+    let choices = found
         .entries
         .into_iter()
         .map(|e| Choice {
@@ -225,12 +308,13 @@ fn find(q: &str) -> Result<Vec<Choice>, String> {
                 Cmd::Show(e.path)
             },
         })
-        .collect())
+        .collect();
+    Ok((choices, next))
 }
 
 #[cfg(not(feature = "fsd"))]
-fn find(_: &str) -> Result<Vec<Choice>, String> {
-    let _ = FIND_MAX;
+fn find(_: &str, _: u32) -> Result<(Vec<Choice>, Option<u32>), String> {
+    let _ = FIND_PAGE;
     Err("This build can't search with fsd: build it with --features fsd.".into())
 }
 
@@ -247,6 +331,79 @@ impl Render for PaletteView {
                 .collect()
         };
         let at = self.at;
+        let searching = self.searching(cx);
+        let (o, inside) = (self.opts, self.inside);
+        let opt = |id: &'static str,
+                   glyph: &'static str,
+                   label: &'static str,
+                   on: bool,
+                   f: fn(&mut FindOpts, &mut bool),
+                   cx: &mut Context<Self>| {
+            toggle_button(
+                id,
+                glyph,
+                label,
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| this.flip(f, cx)),
+            )
+            .into_any_element()
+        };
+        let opts_row = searching.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .child(opt(
+                    "pal-case",
+                    "Aa",
+                    "Match case",
+                    o.case && !inside,
+                    |o, _| o.case = !o.case,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-word",
+                    "ab",
+                    "Match whole word",
+                    o.word && !inside,
+                    |o, _| o.word = !o.word,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-regex",
+                    ".*",
+                    "Use regular expression",
+                    o.regex && !inside,
+                    |o, _| o.regex = !o.regex,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-inside",
+                    "≡",
+                    "Find the words inside files instead of in names",
+                    inside,
+                    |_, i| *i = !*i,
+                    cx,
+                ))
+                .child(div().flex_1())
+                .when(self.next.is_some(), |d| {
+                    d.child(word_button(
+                        "pal-more",
+                        None,
+                        if self.more_busy {
+                            "Finding more…".to_string()
+                        } else {
+                            format!("Show {FIND_PAGE} more")
+                        },
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| this.more(cx)),
+                    ))
+                })
+        });
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::up))
@@ -262,6 +419,7 @@ impl Render for PaletteView {
             .p_2()
             .gap_2()
             .child(self.field.clone())
+            .children(opts_row)
             .when_some(self.finding.clone(), |d, w| {
                 d.child(div().px_2().text_color(t.muted).child(w))
             })

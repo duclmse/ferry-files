@@ -13,6 +13,7 @@ pub mod files;
 pub mod find;
 #[cfg(feature = "fsd")]
 pub mod fsd;
+pub mod fsd_query;
 pub mod fsd_service;
 pub mod idle;
 pub mod import;
