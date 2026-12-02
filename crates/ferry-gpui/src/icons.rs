@@ -64,6 +64,7 @@ icons! {
     FitWidth => "fit-width", r#"<rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4 8h8M5.5 6.5 4 8l1.5 1.5M10.5 6.5 12 8l-1.5 1.5"/>"#;
     FitPage => "fit-page", r#"<rect x="4" y="1.5" width="8" height="13" rx="1"/><path d="M8 4.5v7M6.5 6 8 4.5 9.5 6M6.5 10 8 11.5 9.5 10"/>"#;
     ActualSize => "actual-size", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M5 6v4M9.5 6v4M7.25 7h.01M7.25 9h.01"/>"#;
+    ChevDown => "chev-down", r#"<path d="M3.5 6 8 10.5 12.5 6"/>"#;
     Down => "down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
     Save => "save", r#"<path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 10.5v3h11v-3"/>"#;
     Upload => "upload", r#"<path d="M8 10.5V3M5 6l3-3 3 3M2.5 10.5v3h11v-3"/>"#;

@@ -4,7 +4,7 @@
 //! (`PaneEvent`): which pane is in use, copies, and changes other panes may show.
 
 use crate::editor::{Editor, EditorEvent};
-use crate::folder::{self, Entry, Sort, SortKey};
+use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;
 use crate::preview::Preview;
 use crate::terminal::{TermEvent, TermView};
@@ -343,6 +343,18 @@ pub struct Pane {
     searching: bool,
     sort: Sort,
     pub view: View,
+    /// The list shows as a tree: folders open in place (`kids`), their items under them.
+    pub tree: bool,
+    /// What the list's headings go by; the other views keep the groups together.
+    pub group: Group,
+    /// The folders open in the tree, by path, with their items (`None` while being read), and
+    /// the folder they're open in.
+    kids: HashMap<String, Option<Vec<Entry>>>,
+    kids_of: String,
+    /// How deep in the tree each of `entries` is (empty when it isn't a tree).
+    depth: Vec<usize>,
+    /// The list view's rows: `entries`, with the groups' headings among them.
+    rows: Vec<Row>,
     /// Hidden files are shown (⌘.).
     hidden: bool,
     /// How much room the device has: its storages, as `Device::space` gives them.
@@ -445,6 +457,12 @@ impl Pane {
             searching: false,
             sort: Sort::default(),
             view: View::List,
+            tree: false,
+            group: Group::None,
+            kids: HashMap::new(),
+            kids_of: String::new(),
+            depth: vec![],
+            rows: vec![],
             editor: None,
             term: None,
             term_on: false,
@@ -565,6 +583,13 @@ impl Pane {
         let columns = self.view == View::Columns;
         let hidden = self.hidden;
         let sort = self.sort;
+        // Gone to another folder: the tree's open folders were in the one before. Here still,
+        // they're listed again with it.
+        if self.kids_of != self.path {
+            self.kids.clear();
+            self.kids_of = self.path.clone();
+        }
+        let open: Vec<String> = self.kids.keys().cloned().collect();
         self.want_space(cx);
         self.loading = true;
         self.loading_more = false;
@@ -572,7 +597,7 @@ impl Pane {
         self.col_menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (read, left) = cx
+            let (read, left, kids) = cx
                 .background_executor()
                 .spawn(async move {
                     // The column view also lists the folders this one is in, up to COLUMNS.
@@ -587,7 +612,21 @@ impl Pane {
                         }
                         left.reverse();
                     }
-                    (folder::read_page(&dev, &path, hidden, 0, PAGE, sort), left)
+                    let kids: Vec<(String, Option<Vec<Entry>>)> = open
+                        .into_iter()
+                        .map(|k| {
+                            let es = folder::read_with(&dev, &k, hidden).ok().map(|mut es| {
+                                folder::sort(&mut es, sort);
+                                es
+                            });
+                            (k, es)
+                        })
+                        .collect();
+                    (
+                        folder::read_page(&dev, &path, hidden, 0, PAGE, sort),
+                        left,
+                        kids,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -596,6 +635,16 @@ impl Pane {
                 }
                 this.columns = left;
                 this.loading = false;
+                // An open folder that can't be read now (gone) closes.
+                for (k, es) in kids {
+                    match es {
+                        Some(es) if this.kids.contains_key(&k) => {
+                            this.kids.insert(k, Some(es));
+                        }
+                        Some(_) => {}
+                        None => folder::close_kids(&mut this.kids, &k),
+                    }
+                }
                 let chosen: Vec<String> = match this.pending_select.take() {
                     Some(p) => vec![p],
                     None => this.chosen().into_iter().map(|e| e.path).collect(),
@@ -710,6 +759,29 @@ impl Pane {
 
 /// The list's columns besides Name, as the header's menu lists them.
 const LIST_COLS: [(&str, &str); 3] = [("kind", "Kind"), ("date", "Modified"), ("size", "Size")];
+
+/// A group's heading in the list, with how many are in it.
+fn head_row(name: String, count: usize, cx: &mut Context<Pane>) -> gpui::AnyElement {
+    let t = theme(cx);
+    div()
+        .w_full()
+        .h(px(ROW_H))
+        .px_3()
+        .flex()
+        .flex_row()
+        .items_end()
+        .pb_1()
+        .gap_2()
+        .text_xs()
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.muted)
+                .child(name),
+        )
+        .child(div().text_color(t.subtle).child(grouped(count as u64)))
+        .into_any_element()
+}
 
 /// Whether the list shows a column (`LIST_COLS`).
 fn col_shown(key: &str, cx: &App) -> bool {

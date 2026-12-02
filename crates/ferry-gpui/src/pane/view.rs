@@ -39,15 +39,32 @@ impl Pane {
         } else if self.view == View::Thumbs {
             self.tiles(cx)
         } else {
+            // The list's rows have the groups' headings among the items; the columns' don't.
+            let n = if self.view == View::List {
+                self.rows.len()
+            } else {
+                self.entries.len()
+            };
             uniform_list(
                 "files",
-                self.entries.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                n,
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     // Scrolled to the end of what's here: the next page.
-                    if range.end + MORE_NEAR >= this.entries.len() && this.more() {
+                    if range.end + MORE_NEAR >= n && this.more() {
                         cx.defer_in(window, |this, _, cx| this.load_more(cx));
                     }
-                    range.map(|i| this.row(i, cx)).collect::<Vec<_>>()
+                    range
+                        .map(|i| {
+                            if this.view != View::List {
+                                return this.row(i, cx);
+                            }
+                            match this.rows.get(i).cloned() {
+                                Some(Row::Item(j)) => this.row(j, cx),
+                                Some(Row::Head(name, count)) => head_row(name, count, cx),
+                                None => div().into_any_element(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
                 }),
             )
             .track_scroll(self.scroll.clone())
@@ -105,6 +122,42 @@ impl Pane {
             None => div().truncate().child(e.name.clone()).into_any_element(),
         };
         let mark = self.mark_of(e);
+        // In the tree: a folder's arrow (or room for one), indented by its depth.
+        let twisty = self.tree_on().then(|| {
+            let depth = self.depth.get(i).copied().unwrap_or(0);
+            let open = self.kids.contains_key(&e.path);
+            let path = e.path.clone();
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .child(div().w(px(depth as f32 * 16.)))
+                .child(
+                    div()
+                        .id(("twisty", i))
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(crate::theme::size::r4())
+                        .when(e_dir, |d| {
+                            let label = if open { "Close" } else { "Open here" };
+                            d.child(crate::widgets::sized_icon(
+                                if open { Icon::ChevDown } else { Icon::Forward },
+                                12.,
+                                t.muted,
+                            ))
+                            .hover(|s| s.bg(t.hover_strong))
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_kids(path.clone(), cx)
+                                },
+                            ))
+                        }),
+                )
+        });
         let (kind, date, size) = (
             col_shown("kind", cx),
             col_shown("date", cx),
@@ -151,6 +204,7 @@ impl Pane {
                     .flex_1()
                     .min_w_0()
                     .px_2()
+                    .children(twisty)
                     .child(icon(
                         if e.dir { Icon::Folder } else { Icon::File },
                         if e.dir { t.accent } else { t.muted },
@@ -217,6 +271,8 @@ impl Pane {
         };
         if self.view == View::Columns {
             self.load(cx);
+        } else {
+            self.rearrange();
         }
         cx.emit(PaneEvent::Moved);
         cx.notify();

@@ -125,6 +125,7 @@ impl Pane {
             View::List if self.preview_on && self.preview.read(cx).showing_picture() => {
                 self.step_picture(by, cx)
             }
+            View::List if self.tree_on() => self.tree_key(by > 0, cx),
             View::Thumbs => self.step(by, false, cx),
             View::Columns if by < 0 => {
                 if self.path != "/" {
@@ -151,10 +152,15 @@ impl Pane {
 
     /// Brings item `i` into view: in thumbnails, its row.
     pub(super) fn scroll_to(&self, i: usize, how: ScrollStrategy) {
-        let item = if self.view == View::Thumbs {
-            i / self.per_row()
-        } else {
-            i
+        let item = match self.view {
+            View::Thumbs => i / self.per_row(),
+            // The list's row, past the headings before it.
+            View::List => self
+                .rows
+                .iter()
+                .position(|r| *r == Row::Item(i))
+                .unwrap_or(i),
+            View::Columns => i,
         };
         self.scroll.scroll_to_item(item, how);
     }
@@ -347,7 +353,6 @@ impl Pane {
     }
 
     pub(super) fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
-        let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
         self.sort = sort;
         // Only part of the folder is here: the server sorts it, from the start.
         if self.more() {
@@ -355,15 +360,13 @@ impl Pane {
             return;
         }
         folder::sort(&mut self.all, self.sort);
-        folder::sort(&mut self.entries, self.sort);
-        self.selected = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| chosen.contains(&e.path))
-            .map(|(i, _)| i)
-            .collect();
-        self.cursor = self.selected.iter().next().copied();
+        for es in self.kids.values_mut().flatten() {
+            folder::sort(es, self.sort);
+        }
+        if self.found.is_some() {
+            folder::sort(&mut self.entries, self.sort);
+        }
+        self.rearrange();
         cx.notify();
     }
 }

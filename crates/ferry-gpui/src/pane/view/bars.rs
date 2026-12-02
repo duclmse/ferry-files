@@ -238,15 +238,30 @@ impl Pane {
         let at = self.col_menu?;
         let t = theme(cx);
         let hidden = crate::settings::prefs(cx).hide_cols;
-        let mut m = menu_box(t).child(menu_item(
-            "c-name",
-            Icon::Check,
-            "Name",
-            "",
-            false,
-            t,
-            |_, _, _| {},
-        ));
+        let tree = self.tree;
+        let mut m = menu_box(t)
+            .child(menu_item(
+                "c-tree",
+                if tree { Icon::Check } else { Icon::Blank },
+                "Show as a tree",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.col_menu = None;
+                    this.set_tree(!tree, cx)
+                }),
+            ))
+            .child(separator(t))
+            .child(menu_item(
+                "c-name",
+                Icon::Check,
+                "Name",
+                "",
+                false,
+                t,
+                |_, _, _| {},
+            ));
         for (key, label) in LIST_COLS {
             let on = !hidden.contains(key);
             m = m.child(menu_item(

@@ -65,6 +65,10 @@ feature. The root `AGENTS.md` applies here too.
   phone's as names), and Paste pastes files copied in Finder since.
 - The list's columns: right-click the header to show or hide Kind, Modified
   and Size, or go back to the default; kept in settings.
+- The list as a tree (Show as a tree, in the header's menu): a folder's arrow
+  opens it in place, → and ← open, close and move between levels. Group by (the
+  folder's menu) puts headings with counts in the list by name, kind, date or
+  size; the other views keep the groups together. Both are kept for each tab.
 - Light and dark mode, following the system.
 
 Where it differs from the Tauri app:
@@ -93,8 +97,7 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Browsing**: the list as a tree, and Group by;
-  the sidebar's trees and managing its sections; dragging the list's columns to reorder or resize
+- **Browsing**: the sidebar's trees and managing its sections; dragging the list's columns to reorder or resize
   them (`views.rs`, `sidebar.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF

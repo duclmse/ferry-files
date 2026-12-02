@@ -322,18 +322,14 @@ impl Ferry {
                 Some(p) => p.path = path,
                 None => left.push(SavedPane {
                     path,
-                    thumbs: false,
-                    columns: false,
-                    preview: false,
+                    ..Default::default()
                 }),
             }
         }
         if left.is_empty() {
             left.push(SavedPane {
                 path: places::home(),
-                thumbs: false,
-                columns: false,
-                preview: false,
+                ..Default::default()
             });
         }
         left.truncate(2);
@@ -346,6 +342,7 @@ impl Ferry {
                     let mut p = Pane::new(st, sp.path.clone(), cx);
                     p.view = sp.view();
                     p.preview_on = sp.preview;
+                    (p.tree, p.group) = (sp.tree, sp.group);
                     p
                 })
             })

@@ -394,6 +394,32 @@ impl Pane {
                         .child(panel_label("Sort by", t)),
                 )
                 .children(sort_items(self.sort, &item, cx))
+                .child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .pb_0p5()
+                        .child(panel_label("Group by", t)),
+                )
+                .children(Group::ALL.map(|g| {
+                    menu_item(
+                        ("m-group", g as usize),
+                        if g == self.group {
+                            Icon::Check
+                        } else {
+                            Icon::Blank
+                        },
+                        g.label(),
+                        "",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.set_group(g, cx)
+                        }),
+                    )
+                    .into_any_element()
+                }))
                 .child(separator(t))
                 .child(item(
                     "m-dupes",

@@ -44,7 +44,165 @@ impl Pane {
         if let (true, Some((_, m))) = (self.diff_only, &self.cmp) {
             v.retain(|e| m.get(&e.name).is_none_or(|x| *x != "same"));
         }
-        self.entries = v;
+        self.place(v);
+    }
+
+    /// Whether the list shows as a tree now: in the list view, and not for what a search found.
+    pub(super) fn tree_on(&self) -> bool {
+        self.tree && self.view == View::List && self.found.is_none()
+    }
+
+    /// Shows `v`: with open folders' items under them in the tree, else grouped.
+    fn place(&mut self, mut v: Vec<Entry>) {
+        if self.tree_on() {
+            let (es, depth) = folder::tree(&v, &self.kids);
+            self.rows = (0..es.len()).map(Row::Item).collect();
+            self.entries = es;
+            self.depth = depth;
+        } else {
+            self.rows = folder::group_rows(&mut v, self.group, chrono::Local::now());
+            self.entries = v;
+            self.depth.clear();
+        }
+    }
+
+    /// Lays the items out again (a folder opened or closed, grouped, sorted), keeping the same
+    /// ones picked where they still are.
+    pub(super) fn rearrange(&mut self) {
+        let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
+        let at = self
+            .cursor
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.path.clone());
+        if self.found.is_some() {
+            let v = std::mem::take(&mut self.entries);
+            self.place(v);
+        } else {
+            self.refilter();
+        }
+        let index: HashMap<&str, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.path.as_str(), i))
+            .collect();
+        self.selected = chosen
+            .iter()
+            .filter_map(|p| index.get(p.as_str()).copied())
+            .collect();
+        self.cursor = at
+            .and_then(|p| index.get(p.as_str()).copied())
+            .or_else(|| self.selected.iter().next().copied());
+    }
+
+    /// Shows the list as a tree, or not.
+    pub(super) fn set_tree(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.tree = on;
+        if !on {
+            self.kids.clear();
+        }
+        self.rearrange();
+        cx.emit(PaneEvent::Moved);
+        cx.notify();
+    }
+
+    /// Groups the list by `g`.
+    pub(super) fn set_group(&mut self, g: Group, cx: &mut Context<Self>) {
+        self.group = g;
+        self.rearrange();
+        cx.emit(PaneEvent::Moved);
+        cx.notify();
+    }
+
+    /// Opens or closes folder `path` in the tree. Closing it closes the folders in it, and picks
+    /// it in place of what was picked in it.
+    pub(super) fn toggle_kids(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.kids.contains_key(&path) {
+            let under = format!("{}/", path.trim_end_matches('/'));
+            let inside = self.chosen().iter().any(|e| e.path.starts_with(&under));
+            folder::close_kids(&mut self.kids, &path);
+            self.rearrange();
+            if inside && self.selected.is_empty() {
+                if let Some(i) = self.entries.iter().position(|e| e.path == path) {
+                    self.select_only(i, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        self.kids.insert(path.clone(), None);
+        let (dev, hidden, sort, of) = (
+            self.dev.clone(),
+            self.hidden,
+            self.sort,
+            self.kids_of.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let read = {
+                let path = path.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        folder::read_with(&dev, &path, hidden).map(|mut es| {
+                            folder::sort(&mut es, sort);
+                            es
+                        })
+                    })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Closed, or the pane went elsewhere, meanwhile.
+                if this.kids_of != of || !matches!(this.kids.get(&path), Some(None)) {
+                    return;
+                }
+                match read {
+                    Ok(es) => {
+                        this.kids.insert(path, Some(es));
+                    }
+                    Err(e) => {
+                        this.kids.remove(&path);
+                        this.notice = Some(Notice::Error(e));
+                    }
+                }
+                this.rearrange();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// → and ← in the tree: open a folder, or go to its first item; close it, or go to the folder
+    /// the item is in.
+    pub(super) fn tree_key(&mut self, right: bool, cx: &mut Context<Self>) {
+        let Some((i, e)) = self
+            .cursor
+            .and_then(|i| self.entries.get(i).map(|e| (i, e.clone())))
+        else {
+            return;
+        };
+        let open = self.kids.contains_key(&e.path);
+        if right && e.dir {
+            if !open {
+                self.toggle_kids(e.path, cx);
+            } else if self
+                .entries
+                .get(i + 1)
+                .is_some_and(|n| dirname(&n.path) == e.path)
+            {
+                self.select_only(i + 1, cx);
+                self.scroll_to(i + 1, ScrollStrategy::Bottom);
+            }
+        } else if !right {
+            if e.dir && open {
+                self.toggle_kids(e.path, cx);
+            } else {
+                let up = dirname(&e.path);
+                if let Some(j) = self.entries.iter().position(|x| x.path == up) {
+                    self.select_only(j, cx);
+                    self.scroll_to(j, ScrollStrategy::Top);
+                }
+            }
+        }
     }
 
     /// Opens the filter box (or goes back to it), as ⌘F does in the Tauri app.
@@ -136,8 +294,8 @@ impl Pane {
                 match found {
                     Ok((mut entries, complete)) => {
                         folder::sort(&mut entries, this.sort);
-                        this.entries = entries;
                         this.found = Some((text, complete));
+                        this.place(entries);
                         this.selected.clear();
                         this.cursor = None;
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);

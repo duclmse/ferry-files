@@ -50,7 +50,7 @@ pub struct Workspace {
     pub on: Vec<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SavedPane {
     /// The folder on the computer, as an app path.
     pub path: String,
@@ -60,6 +60,11 @@ pub struct SavedPane {
     pub columns: bool,
     #[serde(default)]
     pub preview: bool,
+    /// The list shows as a tree, and what its headings go by.
+    #[serde(default)]
+    pub tree: bool,
+    #[serde(default)]
+    pub group: crate::folder::Group,
 }
 
 impl SavedPane {
@@ -117,6 +122,8 @@ mod tests {
                 thumbs: true,
                 columns: false,
                 preview: false,
+                tree: true,
+                group: crate::folder::Group::Date,
             }],
             prefs: Default::default(),
             pairs: vec![],

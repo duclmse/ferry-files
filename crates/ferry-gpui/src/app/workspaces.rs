@@ -17,6 +17,8 @@ impl Ferry {
                 thumbs: p.view == crate::pane::View::Thumbs,
                 columns: p.view == crate::pane::View::Columns,
                 preview: p.preview_on,
+                tree: p.tree,
+                group: p.group,
             }
         };
         Workspace {
@@ -49,6 +51,7 @@ impl Ferry {
                         let mut p = Pane::new(st, sp.path.clone(), cx);
                         p.view = sp.view();
                         p.preview_on = sp.preview;
+                        (p.tree, p.group) = (sp.tree, sp.group);
                         p
                     })
                 })
@@ -136,6 +139,8 @@ impl Ferry {
                 thumbs: p.view == crate::pane::View::Thumbs,
                 columns: p.view == crate::pane::View::Columns,
                 preview: p.preview_on,
+                tree: p.tree,
+                group: p.group,
             })
             .collect();
         let saved = Saved {

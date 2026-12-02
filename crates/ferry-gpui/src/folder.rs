@@ -212,6 +212,170 @@ pub fn date(mtime: i64) -> String {
         .unwrap_or_default()
 }
 
+/// What the list's headings go by: nothing, or a column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    #[default]
+    None,
+    Name,
+    Kind,
+    Date,
+    Size,
+}
+
+impl Group {
+    pub const ALL: [Group; 5] = [
+        Group::None,
+        Group::Name,
+        Group::Kind,
+        Group::Date,
+        Group::Size,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::None => "None",
+            Group::Name => "Name",
+            Group::Kind => "Kind",
+            Group::Date => "Modified",
+            Group::Size => "Size",
+        }
+    }
+
+    /// The group `e` is in, `now` being the time: its place among the groups, and its heading.
+    pub fn of(self, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
+        match self {
+            Group::None => (0, String::new()),
+            Group::Name => match e
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().next().unwrap_or(c))
+            {
+                Some(c) if c.is_alphabetic() => (c as u32 + 1, c.to_string()),
+                _ => (0, "0–9 and others".into()),
+            },
+            Group::Kind if e.dir => (0, "Folders".into()),
+            Group::Kind => (1, kind(e)),
+            Group::Date => date_group(e.mtime, now),
+            Group::Size if e.dir => (0, "Folders".into()),
+            Group::Size => {
+                const KB: u64 = 1024;
+                const BOUNDS: [(u64, &str); 6] = [
+                    (1, "Empty"),
+                    (16 * KB, "Tiny (under 16 KB)"),
+                    (KB * KB, "Small (under 1 MB)"),
+                    (128 * KB * KB, "Medium (under 128 MB)"),
+                    (KB * KB * KB, "Large (under 1 GB)"),
+                    (u64::MAX, "Huge (1 GB and over)"),
+                ];
+                let i = BOUNDS
+                    .iter()
+                    .position(|(b, _)| e.size < *b)
+                    .unwrap_or(BOUNDS.len() - 1);
+                (i as u32 + 1, BOUNDS[i].1.into())
+            }
+        }
+    }
+}
+
+/// The group of a file changed at `mtime` (seconds), `now` being the time: newest first.
+fn date_group(mtime: i64, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
+    use chrono::{Datelike, TimeZone};
+    const DAY: i64 = 86_400;
+    if mtime <= 0 {
+        return (9, "No date".into());
+    }
+    let secs = now.timestamp();
+    let midnight = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| chrono::Local.from_local_datetime(&t).earliest())
+        .map_or(secs, |t| t.timestamp());
+    let year_start = chrono::Local
+        .with_ymd_and_hms(now.year(), 1, 1, 0, 0, 0)
+        .earliest()
+        .map_or(0, |t| t.timestamp());
+    match mtime {
+        t if t > secs => (0, "Later than now".into()),
+        t if t >= midnight => (1, "Today".into()),
+        t if t >= midnight - DAY => (2, "Yesterday".into()),
+        t if t >= midnight - 6 * DAY => (3, "Last 7 days".into()),
+        t if t >= midnight - 29 * DAY => (4, "Last 30 days".into()),
+        t if t >= year_start => (5, "Earlier this year".into()),
+        t => {
+            let y = chrono::Local
+                .timestamp_opt(t, 0)
+                .earliest()
+                .map_or(1970, |d| d.year())
+                .clamp(0, 3000) as u32;
+            // Years newest first.
+            (6 + (3000 - y), y.to_string())
+        }
+    }
+}
+
+/// A row of the list: an item (its place among the items), or a group's heading and how many
+/// are in the group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Item(usize),
+    Head(String, usize),
+}
+
+/// Puts each group's items together, in the groups' order and sorted as they were within, and
+/// gives the list's rows: each group's heading, then its items. Not grouped, the items alone.
+pub fn group_rows(es: &mut [Entry], g: Group, now: chrono::DateTime<chrono::Local>) -> Vec<Row> {
+    if g == Group::None {
+        return (0..es.len()).map(Row::Item).collect();
+    }
+    // A stable sort: the order within a group stays. Kinds share a place, so their headings
+    // tell them apart.
+    es.sort_by_cached_key(|e| g.of(e, now));
+    let groups: Vec<(u32, String)> = es.iter().map(|e| g.of(e, now)).collect();
+    let mut rows = Vec::with_capacity(es.len() + 8);
+    for i in 0..es.len() {
+        if i == 0 || groups[i - 1] != groups[i] {
+            let n = groups[i..].iter().take_while(|x| **x == groups[i]).count();
+            rows.push(Row::Head(groups[i].1.clone(), n));
+        }
+        rows.push(Row::Item(i));
+    }
+    rows
+}
+
+/// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
+/// under it, and how deep each is.
+pub fn tree(
+    es: &[Entry],
+    kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
+) -> (Vec<Entry>, Vec<usize>) {
+    fn add(
+        out: &mut (Vec<Entry>, Vec<usize>),
+        es: &[Entry],
+        kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
+        depth: usize,
+    ) {
+        for e in es {
+            out.0.push(e.clone());
+            out.1.push(depth);
+            if let Some(Some(k)) = e.dir.then(|| kids.get(&e.path)).flatten() {
+                add(out, k, kids, depth + 1);
+            }
+        }
+    }
+    let mut out = (Vec::with_capacity(es.len()), Vec::with_capacity(es.len()));
+    add(&mut out, es, kids, 0);
+    out
+}
+
+/// The open folders left once `path` is closed: it and the folders in it.
+pub fn close_kids(kids: &mut std::collections::HashMap<String, Option<Vec<Entry>>>, path: &str) {
+    let under = format!("{}/", path.trim_end_matches('/'));
+    kids.retain(|x, _| x != path && !x.starts_with(&under));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +489,68 @@ mod tests {
         // The computer lists everything at once: all read, nothing more to load.
         assert_eq!((p.read, p.total), (3, 3));
         assert_eq!(p.entries.len(), 2);
+    }
+    #[test]
+    fn groups_keep_together_with_a_heading_each() {
+        let now = chrono::Local::now();
+        let mut es = vec![
+            file("b.txt", 0, 1),
+            file("a.jpg", 5 * 1024 * 1024, 1),
+            file("c.txt", 2, 1),
+        ];
+        let rows = group_rows(&mut es, Group::Size, now);
+        assert_eq!(names(&es), ["b.txt", "c.txt", "a.jpg"]);
+        assert_eq!(
+            rows,
+            [
+                Row::Head("Empty".into(), 1),
+                Row::Item(0),
+                Row::Head("Tiny (under 16 KB)".into(), 1),
+                Row::Item(1),
+                Row::Head("Medium (under 128 MB)".into(), 1),
+                Row::Item(2),
+            ]
+        );
+        let rows = group_rows(&mut es, Group::Kind, now);
+        assert_eq!(names(&es), ["a.jpg", "b.txt", "c.txt"]);
+        assert_eq!(rows[2], Row::Head("TXT".into(), 2));
+        assert_eq!(group_rows(&mut es, Group::None, now).len(), 3);
+    }
+
+    #[test]
+    fn dates_group_newest_first() {
+        let now = chrono::Local::now();
+        let t = now.timestamp();
+        assert_eq!(Group::Date.of(&file("a", 1, t), now).1, "Today");
+        assert_eq!(
+            Group::Date.of(&file("a", 1, t + 3600), now).1,
+            "Later than now"
+        );
+        assert_eq!(Group::Date.of(&file("a", 1, 0), now).1, "No date");
+        let old = Group::Date.of(&file("a", 1, 86_400 * 365), now);
+        let older = Group::Date.of(&file("a", 1, 86_400), now);
+        assert_eq!(old.1, "1971");
+        assert!(old.0 < older.0);
+    }
+
+    #[test]
+    fn open_folders_list_their_items_under_them() {
+        let dir = |p: &str| Entry {
+            name: p.rsplit('/').next().unwrap_or(p).into(),
+            path: p.into(),
+            dir: true,
+            size: 0,
+            mtime: 0,
+            hidden: false,
+        };
+        let top = vec![dir("/a"), file("z", 1, 1)];
+        let mut kids = std::collections::HashMap::new();
+        kids.insert("/a".to_string(), Some(vec![dir("/a/b"), file("y", 1, 1)]));
+        kids.insert("/a/b".to_string(), Some(vec![file("x", 1, 1)]));
+        let (es, depth) = tree(&top, &kids);
+        assert_eq!(names(&es), ["a", "b", "x", "y", "z"]);
+        assert_eq!(depth, [0, 1, 2, 1, 0]);
+        close_kids(&mut kids, "/a");
+        assert!(kids.is_empty());
     }
 }
