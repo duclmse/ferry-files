@@ -296,6 +296,9 @@ pub struct Ferry {
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     /// The sidebar headings' menu, for choosing the sections, where it was opened.
     side_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// The sidebar's folders opened, by (device, path), and the folders in each: None while
+    /// they're being listed.
+    side_open: SideOpen,
     _subs: Vec<Subscription>,
 }
 
@@ -342,6 +345,15 @@ pub fn moved_section(order: &[&'static str], from: &str, to: &str) -> Vec<&'stat
     let key = v.remove(a);
     v.insert(b, key);
     v
+}
+
+/// The sidebar's open folders: (device, path) to the (name, path) of each folder in it.
+type SideOpen = HashMap<(String, String), Option<Vec<(String, String)>>>;
+
+/// Whether `cwd` is inside the folder `dir` (not the folder itself).
+pub fn inside(dir: &str, cwd: &str) -> bool {
+    let dir = dir.trim_end_matches('/');
+    cwd.len() > dir.len() + 1 && cwd.starts_with(dir) && cwd.as_bytes()[dir.len()] == b'/'
 }
 
 /// A section's heading being dragged to another place in the sidebar.
@@ -463,6 +475,7 @@ impl Ferry {
             workspaces: saved.workspaces.clone(),
             ws_name: None,
             side_menu: None,
+            side_open: HashMap::new(),
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -789,6 +802,14 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inside_is_below_not_at() {
+        assert!(super::inside("/Users/a", "/Users/a/b"));
+        assert!(super::inside("/", "/Users"));
+        assert!(!super::inside("/Users/a", "/Users/a"));
+        assert!(!super::inside("/Users/a", "/Users/ab"));
+    }
+
     #[test]
     fn sections_keep_the_order_chosen() {
         let stored = vec![

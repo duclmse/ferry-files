@@ -43,6 +43,7 @@ impl Ferry {
                 } else if let Some(key) = self.last_key(&pane, &src) {
                     self.last.insert(key, path);
                 }
+                self.side_follow(cx);
                 self.remember(cx)
             }
             PaneEvent::Did(what, u) => self.undos.push((what.clone(), u.clone())),

@@ -38,46 +38,6 @@ impl Ferry {
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (here_src, here_path) = {
-            let p = self.active_pane();
-            let p = p.read(cx);
-            (p.src.clone(), p.path.clone())
-        };
-        let item = |id: SharedString,
-                    i: Icon,
-                    name: String,
-                    src: String,
-                    path: String,
-                    depth: usize,
-                    cx: &mut Context<Self>| {
-            let here = here_src == src && here_path == path;
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .mx_1p5()
-                .pl(px(8. + depth as f32 * 14.))
-                .pr_2()
-                .h(px(crate::theme::size::ROW))
-                .rounded(crate::theme::size::r8())
-                .when(here, |d| d.bg(t.selected))
-                .when(!here, |d| {
-                    d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
-                })
-                .child(icon(i, if here { t.accent } else { t.muted }))
-                .child(div().flex_1().truncate().child(name))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    // A phone or server: where this side was last in it.
-                    if depth == 0 && src != "mac" {
-                        this.go_device(&src, path.clone(), cx);
-                        this.active_pane().read(cx).focus(window);
-                    } else {
-                        this.go(src.clone(), path.clone(), window, cx)
-                    }
-                }))
-        };
         let mut side = div()
             .id("sidebar")
             .flex()
@@ -154,13 +114,14 @@ impl Ferry {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(item(
+                    .child(div().flex_1().min_w_0().child(self.side_item(
                         format!("fav-{i}").into(),
                         Icon::Star,
                         name,
                         "mac".into(),
                         path.clone(),
                         0,
+                        true,
                         cx,
                     )))
                     .child(icon_button(
@@ -176,6 +137,7 @@ impl Ferry {
                         }),
                     )),
             );
+            favs = favs.children(self.side_kids(&format!("fav-{i}"), "mac", path, 0, cx));
         }
         let mut ws = div().flex().flex_col();
         if let Some((f, _)) = &self.ws_name {
@@ -293,15 +255,17 @@ impl Ferry {
         }
         let mut mac = div().flex().flex_col();
         for (i, p) in self.places.iter().enumerate() {
-            mac = mac.child(item(
+            mac = mac.child(self.side_item(
                 format!("place-{i}").into(),
                 Icon::Folder,
                 p.name.clone(),
                 "mac".into(),
                 p.path.clone(),
                 0,
+                true,
                 cx,
             ));
+            mac = mac.children(self.side_kids(&format!("place-{i}"), "mac", &p.path, 0, cx));
         }
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
@@ -311,13 +275,14 @@ impl Ferry {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(item(
+                    .child(div().flex_1().min_w_0().child(self.side_item(
                         format!("drive-{i}").into(),
                         Icon::Drive,
                         name.clone(),
                         "mac".into(),
                         path.clone(),
                         0,
+                        true,
                         cx,
                     )))
                     .when(ejectable, |d| {
@@ -331,25 +296,67 @@ impl Ferry {
                         ))
                     }),
             );
+            mac = mac.children(self.side_kids(&format!("drive-{i}"), "mac", path, 0, cx));
         }
         let mut devs = div().flex().flex_col();
         let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
+        let follow = prefs(cx).follow_folder;
+        let (here_src, here_path) = {
+            let p = self.active_pane().read(cx);
+            (p.src.clone(), p.path.clone())
+        };
         for c in self.conns.iter().filter(phones) {
             let id = c.id.clone();
+            // Its folders fold away under its name, remembered for the device; showing the
+            // current folder, they show while the active pane is in one of them.
+            let fold = format!("dev:{}:{}", c.transport, c.label);
+            let in_one = here_src == c.id
+                && c.quick_dirs
+                    .iter()
+                    .any(|(_, p)| *p == here_path || inside(p, &here_path));
+            let folded = prefs(cx).side_folded.contains(&fold) && !(follow && in_one);
+            let fold_button = (!c.quick_dirs.is_empty()).then(|| {
+                icon_button(
+                    SharedString::from(format!("fold-{}", c.id)),
+                    if folded {
+                        Icon::Forward
+                    } else {
+                        Icon::ChevDown
+                    },
+                    if folded {
+                        "Show folders"
+                    } else {
+                        "Hide folders"
+                    },
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        let mut p = prefs(cx);
+                        if !p.side_folded.remove(&fold) {
+                            p.side_folded.insert(fold.clone());
+                        }
+                        cx.set_global(p);
+                        this.remember(cx);
+                        cx.notify();
+                    }),
+                )
+            });
             devs = devs.child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(item(
+                    .child(div().flex_1().min_w_0().child(self.side_item(
                         format!("dev-{}", c.id).into(),
                         Icon::Phone,
                         format!("{} ({})", c.label, c.transport),
                         c.id.clone(),
                         c.default_dir.clone(),
                         0,
+                        false,
                         cx,
                     )))
+                    .children(fold_button)
                     .child(icon_button(
                         SharedString::from(format!("disconnect-{}", c.id)),
                         Icon::Eject,
@@ -359,16 +366,19 @@ impl Ferry {
                         cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
                     )),
             );
-            for (j, (name, path)) in c.quick_dirs.iter().enumerate() {
-                devs = devs.child(item(
-                    format!("dev-{}-{j}", c.id).into(),
+            for (j, (name, path)) in c.quick_dirs.iter().enumerate().filter(|_| !folded) {
+                let id = format!("dev-{}-{j}", c.id);
+                devs = devs.child(self.side_item(
+                    id.clone().into(),
                     Icon::Folder,
                     name.clone(),
                     c.id.clone(),
                     path.clone(),
                     1,
+                    true,
                     cx,
                 ));
+                devs = devs.children(self.side_kids(&id, &c.id, path, 1, cx));
             }
         }
         for f in &self.devices.found {
@@ -464,27 +474,31 @@ impl Ferry {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(item(
+                        .child(div().flex_1().min_w_0().child(self.side_item(
                             format!("srv-{id}").into(),
                             Icon::Server,
                             name,
                             info.id.clone(),
                             info.default_dir.clone(),
                             0,
+                            false,
                             cx,
                         )))
                         .child(buttons),
                 );
                 for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
-                    srv = srv.child(item(
-                        format!("srv-{id}-{j}").into(),
+                    let row = format!("srv-{id}-{j}");
+                    srv = srv.child(self.side_item(
+                        row.clone().into(),
                         Icon::Folder,
                         qname.clone(),
                         info.id.clone(),
                         path.clone(),
                         1,
+                        true,
                         cx,
                     ));
+                    srv = srv.children(self.side_kids(&row, &info.id, path, 1, cx));
                 }
                 continue;
             }
@@ -495,13 +509,14 @@ impl Ferry {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(item(
+                        .child(div().flex_1().min_w_0().child(self.side_item(
                             format!("srv-{id}").into(),
                             Icon::Server,
                             name,
                             "mac".into(),
                             m.path.clone(),
                             0,
+                            false,
                             cx,
                         )))
                         .child(icon_button(
@@ -641,6 +656,198 @@ impl Ferry {
         side.children(self.side_menu(cx))
     }
 
+    /// A row of the sidebar that opens its folder in the active pane (a phone or server's at
+    /// `depth` 0: where that side was last in it). In a `tree`, an arrow before it shows the
+    /// folders in it.
+    #[allow(clippy::too_many_arguments)]
+    fn side_item(
+        &self,
+        id: SharedString,
+        i: Icon,
+        name: String,
+        src: String,
+        path: String,
+        depth: usize,
+        tree: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        let here = {
+            let p = self.active_pane().read(cx);
+            p.src == src && p.path == path
+        };
+        let twisty = tree.then(|| {
+            let state = self.side_open.get(&(src.clone(), path.clone()));
+            let open = state.is_some();
+            // Nothing to show under it once listed and empty.
+            let leaf = matches!(state, Some(Some(k)) if k.is_empty());
+            let tip = if open { "Hide folders" } else { "Show folders" };
+            let (s, p) = (src.clone(), path.clone());
+            div()
+                .id(SharedString::from(format!("{id}-fold")))
+                .size(px(16.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(crate::theme::size::r4())
+                .when(!leaf, |d| {
+                    d.child(crate::widgets::sized_icon(
+                        if open { Icon::ChevDown } else { Icon::Forward },
+                        12.,
+                        t.subtle,
+                    ))
+                    .hover(|s| s.bg(t.hover_strong))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.side_toggle(s.clone(), p.clone(), cx);
+                    }))
+                })
+        });
+        div()
+            .id(id)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .mx_1p5()
+            .pl(px(8. + depth as f32 * 14.))
+            .pr_2()
+            .h(px(crate::theme::size::ROW))
+            .rounded(crate::theme::size::r8())
+            .when(here, |d| d.bg(t.selected))
+            .when(!here, |d| {
+                d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
+            })
+            .when(tree, |d| d.ml(px(-6.)).gap_1())
+            .children(twisty)
+            .child(icon(i, if here { t.accent } else { t.muted }))
+            .child(div().flex_1().truncate().child(name))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // A phone or server: where this side was last in it.
+                if depth == 0 && src != "mac" {
+                    this.go_device(&src, path.clone(), cx);
+                    this.active_pane().read(cx).focus(window);
+                } else {
+                    this.go(src.clone(), path.clone(), window, cx)
+                }
+            }))
+    }
+
+    /// The rows under an open sidebar folder, and under those open in it, and so on down.
+    fn side_kids(
+        &self,
+        id: &str,
+        src: &str,
+        path: &str,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut out = vec![];
+        let Some(Some(kids)) = self.side_open.get(&(src.to_string(), path.to_string())) else {
+            return out;
+        };
+        for (name, p) in kids.clone() {
+            let row = format!("{id}/{name}");
+            out.push(
+                self.side_item(
+                    row.clone().into(),
+                    Icon::Folder,
+                    name,
+                    src.into(),
+                    p.clone(),
+                    depth + 1,
+                    true,
+                    cx,
+                )
+                .into_any_element(),
+            );
+            out.extend(self.side_kids(&row, src, &p, depth + 1, cx));
+        }
+        out
+    }
+
+    /// Opens a sidebar folder, listing the folders in it, or closes it.
+    fn side_toggle(&mut self, src: String, path: String, cx: &mut Context<Self>) {
+        if self
+            .side_open
+            .remove(&(src.clone(), path.clone()))
+            .is_none()
+        {
+            self.side_list(src, path, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lists the folders in a sidebar folder in the background, by name; one that can't be
+    /// listed shows nothing under it.
+    fn side_list(&mut self, src: String, path: String, cx: &mut Context<Self>) {
+        let Ok(dev) = self.st.source(Some(&src)) else {
+            return;
+        };
+        self.side_open.insert((src.clone(), path.clone()), None);
+        let hidden = prefs(cx).hidden;
+        cx.spawn(async move |this, cx| {
+            let read = {
+                let path = path.clone();
+                cx.background_executor()
+                    .spawn(async move { crate::folder::read_with(&dev, &path, hidden) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                let key = (src, path);
+                // Closed meanwhile.
+                if !matches!(this.side_open.get(&key), Some(None)) {
+                    return;
+                }
+                let mut dirs: Vec<(String, String)> = read
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|e| e.dir)
+                    .map(|e| (e.name, e.path))
+                    .collect();
+                dirs.sort_by_key(|(n, _)| n.to_lowercase());
+                this.side_open.insert(key, Some(dirs));
+                this.side_follow(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Showing the current folder: opens the sidebar's folders the active pane is inside (never
+    /// closing any for that), down to it as each is listed.
+    pub(super) fn side_follow(&mut self, cx: &mut Context<Self>) {
+        if !prefs(cx).follow_folder {
+            return;
+        }
+        let (src, cwd) = {
+            let p = self.active_pane().read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let mut shown: Vec<String> = self
+            .side_open
+            .iter()
+            .filter(|((s, _), _)| *s == src)
+            .flat_map(|(_, k)| k.iter().flatten().map(|(_, p)| p.clone()))
+            .collect();
+        if src == "mac" {
+            shown.extend(self.favs.iter().cloned());
+            shown.extend(self.places.iter().map(|p| p.path.clone()));
+            shown.extend(self.devices.drives.iter().map(|d| d.1.clone()));
+        } else {
+            for i in self.conns.iter().filter(|c| c.id == src) {
+                shown.extend(i.quick_dirs.iter().map(|d| d.1.clone()));
+            }
+        }
+        for p in shown {
+            if inside(&p, &cwd) && !self.side_open.contains_key(&(src.clone(), p.clone())) {
+                self.side_list(src.clone(), p, cx);
+            }
+        }
+    }
+
     /// A section's heading: its name, which folds the section away, and its buttons. Dragged
     /// onto another heading it goes there; right-clicked, it gives the sections' menu.
     fn section_head(
@@ -767,6 +974,26 @@ impl Ferry {
                 }),
             ));
         }
+        let follow = prefs(cx).follow_folder;
+        m = m
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "side-follow",
+                if follow { Icon::Check } else { Icon::Blank },
+                "Show the current folder",
+                "",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let mut p = prefs(cx);
+                    p.follow_folder = !p.follow_folder;
+                    cx.set_global(p);
+                    this.side_menu = None;
+                    this.remember(cx);
+                    this.side_follow(cx);
+                    cx.notify();
+                }),
+            ));
         m = m
             .child(crate::widgets::separator(t))
             .child(crate::widgets::menu_item(

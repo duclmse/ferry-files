@@ -72,6 +72,10 @@ feature. The root `AGENTS.md` applies here too.
 - The sidebar's sections: a heading folds its section away, dragged onto another
   heading it moves there, and right-clicked it shows or hides sections. Kept in
   settings.
+- The sidebar's folders (favourites, places, drives, a phone's or server's
+  folders) open with their arrow into the folders in them; a phone's folders fold
+  away under it. Show the current folder (the headings' menu) opens them down to
+  where the active tab is.
 - Light and dark mode, following the system.
 
 Where it differs from the Tauri app:
@@ -100,7 +104,7 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Browsing**: the sidebar's folder trees and Show the current folder; dragging the list's columns to reorder or resize
+- **Browsing**: dropping on the sidebar's folders and renaming them there; dragging the list's columns to reorder or resize
   them (`views.rs`, `sidebar.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF

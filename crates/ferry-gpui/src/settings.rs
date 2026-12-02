@@ -74,6 +74,9 @@ pub struct Prefs {
     pub side_hidden: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub side_folded: std::collections::BTreeSet<String>,
+    /// The sidebar opens the folders the active pane is in (Show the current folder).
+    #[serde(default)]
+    pub follow_folder: bool,
 }
 
 fn sidebar_w() -> f32 {
@@ -122,6 +125,7 @@ impl Default for Prefs {
             side_order: vec![],
             side_hidden: Default::default(),
             side_folded: Default::default(),
+            follow_folder: false,
         }
     }
 }
