@@ -11,7 +11,8 @@
 //! socket or pipe lets them all connect, and requests that would act as the
 //! daemon's own account on their behalf (`Open`, extension commands) are
 //! refused. Watch path changes are refused too, unless the client is an
-//! administrator (`client_is_admin`).
+//! administrator (`client_peer`). Searches and change notices leave out
+//! what is inside other users' home folders (`super::privacy`).
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -119,6 +120,7 @@ pub async fn run_ipc_server(
                                 watch_list: Arc::clone(&watch_list),
                                 shared,
                                 peer,
+                                hidden: Default::default(),
                             };
                             tokio::spawn(handle_connection(stream, ctx));
                         }
@@ -174,8 +176,10 @@ pub async fn run_ipc_server(
                 res = server.connect() => {
                     match res {
                         Ok(()) => {
-                            let peer = Peer::Windows {
-                                elevated: shared && client_is_admin(&server),
+                            let peer = if shared {
+                                client_peer(&server)
+                            } else {
+                                Peer::Windows { elevated: false, sid: None }
                             };
                             let ctx = ConnCtx {
                                 cfg:        Arc::clone(&cfg),
@@ -187,6 +191,7 @@ pub async fn run_ipc_server(
                                 watch_list: Arc::clone(&watch_list),
                                 shared,
                                 peer,
+                                hidden: Default::default(),
                             };
                             tokio::spawn(handle_connection(server, ctx));
                         }
@@ -216,11 +221,13 @@ struct ConnCtx {
     shared: bool,
     /// Who the client is, for `peer_is_admin`. Looked up only for `shared`.
     peer: Peer,
+    /// What the client isn't shown; worked out at its first search.
+    hidden: tokio::sync::OnceCell<Arc<super::privacy::Hidden>>,
 }
 
 /// Who is on the other end of a connection, as far as the administrator
-/// check needs.
-#[derive(Clone, Copy)]
+/// check and the privacy filter need.
+#[derive(Clone)]
 enum Peer {
     /// Unix peer credentials.
     #[cfg(unix)]
@@ -228,9 +235,9 @@ enum Peer {
     /// Unix: no credentials, or not a shared daemon.
     #[cfg(unix)]
     Unknown,
-    /// Windows: whether the client's token is elevated.
+    /// Windows: whether the client's token is elevated, and its user SID.
     #[cfg(windows)]
-    Windows { elevated: bool },
+    Windows { elevated: bool, sid: Option<String> },
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +330,7 @@ where
     S: AsyncReadExt + AsyncWriteExt + Unpin,
 {
     let mut rx = ctx.metrics.subscribe();
+    let hidden = hidden(ctx).await;
     let (mut rd, mut wr) = tokio::io::split(stream);
     let send = |message: IpcResponse| {
         encode_frame(&IpcEnvelope::new(request_id, IpcMessage::Response(message)))
@@ -343,6 +351,7 @@ where
             notice = crate::indexer::crawler::next_notice(&mut rx) => match notice {
                 None => return,
                 Some(n) if n.wanted(&kinds) => {
+                    let Some(n) = super::privacy::notice_for(n, &hidden) else { continue };
                     let Ok(frame) = send(IpcResponse::Notice(n)) else { continue };
                     if wr.write_all(&frame).await.is_err() {
                         return;
@@ -470,8 +479,52 @@ async fn peer_is_admin(ctx: &ConnCtx) -> bool {
         #[cfg(unix)]
         Peer::Unknown => false,
         #[cfg(windows)]
-        Peer::Windows { elevated } => elevated,
+        Peer::Windows { elevated, .. } => elevated,
     }
+}
+
+/// What this client isn't shown: nothing unless the daemon is shared, and
+/// then nothing for an administrator or the daemon's own account; for
+/// anyone else, the other users' home folders.
+async fn hidden(ctx: &ConnCtx) -> Arc<super::privacy::Hidden> {
+    use super::privacy::Hidden;
+    ctx.hidden
+        .get_or_init(|| async {
+            if !ctx.shared || peer_is_admin(ctx).await {
+                return Arc::new(Hidden::none());
+            }
+            let home = match &ctx.peer {
+                #[cfg(unix)]
+                &Peer::Unix { uid, .. } => {
+                    if super::privacy::is_own_uid(uid) {
+                        return Arc::new(Hidden::none());
+                    }
+                    // getpwuid may ask a directory service over the network.
+                    tokio::task::spawn_blocking(move || super::privacy::home_of_uid(uid))
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                #[cfg(unix)]
+                Peer::Unknown => None,
+                #[cfg(windows)]
+                Peer::Windows { sid, .. } => {
+                    let Some(sid) = sid.clone() else {
+                        return Arc::new(Hidden::for_home(None));
+                    };
+                    if super::privacy::win::own_sid().as_ref() == Some(&sid) {
+                        return Arc::new(Hidden::none());
+                    }
+                    tokio::task::spawn_blocking(move || super::privacy::win::profile_of(&sid))
+                        .await
+                        .ok()
+                        .flatten()
+                }
+            };
+            Arc::new(Hidden::for_home(home.as_deref()))
+        })
+        .await
+        .clone()
 }
 
 /// `uid` (primary group `gid`) belongs to `group`. Blocking.
@@ -488,10 +541,11 @@ fn in_group(uid: u32, gid: u32, group: &str) -> bool {
             .is_some_and(|u| group.mem.contains(&u.name))
 }
 
-/// An elevated token: an administrator who confirmed UAC, or SYSTEM. A
-/// filtered administrator token is not elevated.
+/// The client's user, and whether its token is elevated: an administrator
+/// who confirmed UAC, or SYSTEM. A filtered administrator token is not
+/// elevated. Neither is known when the token can't be read.
 #[cfg(windows)]
-fn client_is_admin(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> bool {
+fn client_peer(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> Peer {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
@@ -504,19 +558,23 @@ fn client_is_admin(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> b
     // SAFETY: the pipe handle is valid while `pipe` lives; the process and
     // token handles are closed before returning; `elevation` is the size
     // passed.
+    let unknown = Peer::Windows {
+        elevated: false,
+        sid: None,
+    };
     unsafe {
         let mut pid = 0u32;
         if GetNamedPipeClientProcessId(HANDLE(pipe.as_raw_handle()), &mut pid).is_err() {
-            return false;
+            return unknown;
         }
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
+            return unknown;
         };
         let mut token = HANDLE::default();
         let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
         let _ = CloseHandle(process);
         if opened.is_err() {
-            return false;
+            return unknown;
         }
         let mut elevation = TOKEN_ELEVATION::default();
         let mut len = 0u32;
@@ -527,8 +585,12 @@ fn client_is_admin(pipe: &tokio::net::windows::named_pipe::NamedPipeServer) -> b
             std::mem::size_of::<TOKEN_ELEVATION>() as u32,
             &mut len,
         );
+        let sid = super::privacy::win::token_sid(token);
         let _ = CloseHandle(token);
-        read.is_ok() && elevation.TokenIsElevated != 0
+        Peer::Windows {
+            elevated: read.is_ok() && elevation.TokenIsElevated != 0,
+            sid,
+        }
     }
 }
 
@@ -592,6 +654,7 @@ async fn search_handler(
     };
     plan.limit = Some(limit as usize);
     plan.offset = offset as usize;
+    plan.sql_conditions.extend(hidden(ctx).await.conditions());
 
     match evaluator::execute_plan(
         plan,
@@ -912,7 +975,7 @@ mod tests {
     }
 
     /// This test process, run from an elevated prompt or not, is told apart
-    /// the same way `whoami /groups` would.
+    /// the same way `whoami /groups` would, and its user is this process's.
     #[cfg(windows)]
     #[tokio::test]
     async fn a_pipe_client_is_an_administrator_only_when_elevated() {
@@ -925,7 +988,11 @@ mod tests {
             .arg("session")
             .output()
             .is_ok_and(|o| o.status.success());
-        assert_eq!(client_is_admin(&server), elevated);
+        let Peer::Windows { elevated: got, sid } = client_peer(&server);
+        assert_eq!(got, elevated);
+        // The client is this process, so it is the daemon's own account.
+        assert!(sid.is_some());
+        assert_eq!(sid, super::super::privacy::win::own_sid());
     }
 
     #[test]

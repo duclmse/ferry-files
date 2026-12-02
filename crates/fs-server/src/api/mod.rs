@@ -11,5 +11,7 @@ pub mod grpc;
 pub mod ipc_server;
 #[cfg(any(feature = "rest", feature = "ipc"))]
 pub mod open;
+#[cfg(any(feature = "rest", feature = "grpc", feature = "ipc"))]
+pub mod privacy;
 #[cfg(feature = "rest")]
 pub mod rest;

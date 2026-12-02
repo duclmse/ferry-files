@@ -125,8 +125,12 @@ fsd uninstall-service            # add --system for a system service
 ```
 
 A system service (every Windows service, and `--system` elsewhere) serves
-all local users: any of them can search its index over IPC, so watch only
-folders they may all see. It refuses `fs open` and extension commands from
+all local users: any of them can search its index over IPC. Searches and
+change notices leave out what is inside other users' home folders
+(`/home/*` and `/root` on Linux, `/Users/*` but `Shared` and `/var/root` on
+macOS, the profiles but `Public` and `Default` on Windows), except for an
+administrator or the service's own account. This hides names only; other
+folders show to everyone, so watch only folders they may all see. It refuses `fs open` and extension commands from
 clients, which would otherwise run as LocalSystem or root, and takes
 `fs watch add` / `remove` only from an administrator (an elevated prompt on
 Windows; root or `api.admin_group` elsewhere). A user service

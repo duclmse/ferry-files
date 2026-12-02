@@ -163,7 +163,8 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
   `ipc_server` refuses requests that act as the daemon's account (`Open`,
   extension commands). A new IPC request that does that must be refused too.
   Watch path changes are allowed from an administrator only
-  (`client_is_admin`, `may_change_watch_paths`).
+  (`client_peer`, `may_change_watch_paths`). Searches and notices leave out
+  other users' home folders for anyone else (`api/privacy.rs`).
 - fsd does not follow its config file. The APIs change it through
   `ConfigEditor` (`config_edit.rs`), which writes the file and swaps the
   shared config; a setting read only at startup goes in its `AT_STARTUP`
