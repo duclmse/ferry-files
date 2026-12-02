@@ -114,17 +114,49 @@ impl Pane {
             .collect();
         if let Some(i) = next_picture(&pics, self.cursor, by) {
             self.select_only(i, cx);
-            self.scroll.scroll_to_item(i, ScrollStrategy::Center);
+            self.scroll_to(i, ScrollStrategy::Center);
         }
     }
 
-    /// ← and → in the list, with a picture in the preview: the picture before or after it.
-    pub(super) fn arrow_picture(&mut self, by: isize, cx: &mut Context<Self>) {
-        if self.preview_on && self.view == View::List && self.preview.read(cx).showing_picture() {
-            self.step_picture(by, cx);
-        } else {
-            cx.propagate();
+    /// ← and →: in the list, with a picture in the preview, the picture before or after it; in
+    /// thumbnails, the tile before or after; in columns, up a folder or into the one picked.
+    pub(super) fn arrow(&mut self, by: isize, cx: &mut Context<Self>) {
+        match self.view {
+            View::List if self.preview_on && self.preview.read(cx).showing_picture() => {
+                self.step_picture(by, cx)
+            }
+            View::Thumbs => self.step(by, false, cx),
+            View::Columns if by < 0 => {
+                if self.path != "/" {
+                    let src = self.src.clone();
+                    self.go(&src, dirname(&self.path), cx);
+                }
+            }
+            View::Columns => {
+                match self
+                    .cursor
+                    .and_then(|i| self.entries.get(i))
+                    .filter(|e| e.dir)
+                {
+                    Some(e) => {
+                        let (src, path) = (self.src.clone(), e.path.clone());
+                        self.go(&src, path, cx);
+                    }
+                    None => cx.propagate(),
+                }
+            }
+            _ => cx.propagate(),
         }
+    }
+
+    /// Brings item `i` into view: in thumbnails, its row.
+    pub(super) fn scroll_to(&self, i: usize, how: ScrollStrategy) {
+        let item = if self.view == View::Thumbs {
+            i / self.per_row()
+        } else {
+            i
+        };
+        self.scroll.scroll_to_item(item, how);
     }
 
     pub(super) fn select_only(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -134,15 +166,11 @@ impl Pane {
         cx.notify();
     }
 
-    pub(super) fn step(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
-        if self.entries.is_empty() {
+    /// Moves the cursor `by` items (a row of tiles for ↑ ↓ in thumbnails), picking it, or with
+    /// `extend` adding it to what's picked.
+    fn step(&mut self, by: isize, extend: bool, cx: &mut Context<Self>) {
+        let Some(i) = stepped(self.cursor, by, self.entries.len()) else {
             return;
-        }
-        let last = self.entries.len() - 1;
-        let i = match (self.cursor, down) {
-            (None, _) => 0,
-            (Some(i), true) => (i + 1).min(last),
-            (Some(i), false) => i.saturating_sub(1),
         };
         if extend {
             self.selected.insert(i);
@@ -152,9 +180,9 @@ impl Pane {
         } else {
             self.select_only(i, cx);
         }
-        self.scroll.scroll_to_item(
+        self.scroll_to(
             i,
-            if down {
+            if by > 0 {
                 ScrollStrategy::Bottom
             } else {
                 ScrollStrategy::Top
@@ -162,20 +190,29 @@ impl Pane {
         );
     }
 
+    /// ↑ and ↓: an item, or in thumbnails a row of them.
+    fn line(&self) -> isize {
+        if self.view == View::Thumbs {
+            self.per_row() as isize
+        } else {
+            1
+        }
+    }
+
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(true, false, cx);
+        self.step(self.line(), false, cx);
     }
 
     pub(super) fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(false, false, cx);
+        self.step(-self.line(), false, cx);
     }
 
     pub(super) fn extend_next(&mut self, _: &ExtendNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(true, true, cx);
+        self.step(self.line(), true, cx);
     }
 
     pub(super) fn extend_prev(&mut self, _: &ExtendPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(false, true, cx);
+        self.step(-self.line(), true, cx);
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {

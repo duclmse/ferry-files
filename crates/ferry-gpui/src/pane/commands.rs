@@ -575,7 +575,7 @@ impl Pane {
         let names: Vec<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
         if let Some(i) = typed_match(&names, self.cursor, &self.typed) {
             self.select_only(i, cx);
-            self.scroll.scroll_to_item(i, ScrollStrategy::Center);
+            self.scroll_to(i, ScrollStrategy::Center);
         }
         cx.stop_propagation();
     }

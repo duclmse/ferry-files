@@ -79,8 +79,8 @@ actions!(
         SortAscending,
         SortDescending,
         ReplaceNames,
-        PrevPicture,
-        NextPicture,
+        ArrowLeft,
+        ArrowRight,
     ]
 );
 
@@ -209,8 +209,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-i", GetInfo, c),
         KeyBinding::new("escape", ClearSelection, c),
         KeyBinding::new("secondary-r", ReplaceNames, c),
-        KeyBinding::new("left", PrevPicture, c),
-        KeyBinding::new("right", NextPicture, c),
+        KeyBinding::new("left", ArrowLeft, c),
+        KeyBinding::new("right", ArrowRight, c),
         KeyBinding::new("alt-secondary-f", ReplaceNames, c),
     ]);
     // Keys that type a letter: not while a field (the filter, Go to page) has the keyboard.
@@ -598,7 +598,7 @@ impl Pane {
                     .collect();
                 this.cursor = this.selected.iter().next().copied();
                 match this.cursor {
-                    Some(i) => this.scroll.scroll_to_item(i, ScrollStrategy::Center),
+                    Some(i) => this.scroll_to(i, ScrollStrategy::Center),
                     None => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
                 }
                 this.show_preview(cx);
@@ -791,8 +791,8 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::get_info))
             .on_action(cx.listener(Self::replace_names))
-            .on_action(cx.listener(|this, _: &PrevPicture, _, cx| this.arrow_picture(-1, cx)))
-            .on_action(cx.listener(|this, _: &NextPicture, _, cx| this.arrow_picture(1, cx)))
+            .on_action(cx.listener(|this, _: &ArrowLeft, _, cx| this.arrow(-1, cx)))
+            .on_action(cx.listener(|this, _: &ArrowRight, _, cx| this.arrow(1, cx)))
             .on_action(cx.listener(|this, _: &SortByName, _, cx| {
                 this.set_sort(this.sort.by(SortKey::Name), cx)
             }))
@@ -1006,6 +1006,16 @@ fn sort_items(
     v
 }
 
+/// Where the cursor goes `by` items on, among `len`: the first item when there's none yet, and
+/// no further than either end.
+fn stepped(cursor: Option<usize>, by: isize, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match cursor {
+        None => 0,
+        Some(i) => i.saturating_add_signed(by).min(last),
+    })
+}
+
 /// The index of the picture `by` pictures on from `from` in a folder (`pics`: whether each item
 /// is a picture), or None past either end.
 pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usize> {
@@ -1046,6 +1056,16 @@ pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usi
 
 #[cfg(test)]
 mod typed_tests {
+    #[test]
+    fn steps_stop_at_the_ends() {
+        use super::stepped;
+        assert_eq!(stepped(None, 1, 5), Some(0));
+        assert_eq!(stepped(Some(1), 4, 10), Some(5));
+        assert_eq!(stepped(Some(1), -4, 10), Some(0));
+        assert_eq!(stepped(Some(8), 4, 10), Some(9));
+        assert_eq!(stepped(Some(0), 1, 0), None);
+    }
+
     #[test]
     fn arrows_step_over_what_isnt_a_picture() {
         // folder, a.jpg, notes.txt, b.png, c.gif
