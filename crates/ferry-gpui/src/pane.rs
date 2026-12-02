@@ -201,6 +201,12 @@ pub enum PaneEvent {
     OpenTab(String),
     /// An action that can be undone was done: what it was, and how.
     Did(String, Undo),
+    /// Compare the panes (again); with whether by content, when that changed.
+    Compare(Option<bool>),
+    /// Stop comparing.
+    CompareStop,
+    /// Write these newer files over the other pane's older ones (backed up first).
+    ReplaceOlder(Vec<String>),
 }
 
 enum Edit {
@@ -267,6 +273,12 @@ pub struct Pane {
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
     notice: Option<Notice>,
+    /// While comparing: the folder compared and its items' marks against the other pane's.
+    cmp: Option<(String, HashMap<String, &'static str>)>,
+    /// Files were compared by content too.
+    cmp_content: bool,
+    /// While comparing, the items that are the same aren't shown.
+    diff_only: bool,
     edit: Option<(Edit, Subscription)>,
     menu: Option<(Point<Pixels>, bool)>,
     pub active: bool,
@@ -321,6 +333,9 @@ impl Pane {
             focus_next: false,
             pending_select: None,
             notice: None,
+            cmp: None,
+            cmp_content: false,
+            diff_only: false,
             edit: None,
             menu: None,
             active: false,
@@ -392,6 +407,12 @@ impl Pane {
     /// Lists the folder again, away from the UI thread.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         cx.emit(PaneEvent::Moved);
+        // Gone to another folder: the marks were for the one before.
+        if self.cmp.as_ref().is_some_and(|c| c.0 != self.path) {
+            self.cmp = None;
+            self.diff_only = false;
+            cx.emit(PaneEvent::CompareStop);
+        }
         self.asked += 1;
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
@@ -435,7 +456,7 @@ impl Pane {
                         folder::sort(&mut entries, this.sort);
                         this.all = entries;
                         this.found = None;
-                        this.entries = filtered(&this.all, &this.filter_text);
+                        this.refilter();
                         if matches!(this.notice, Some(Notice::Error(_))) {
                             this.notice = None;
                         }
@@ -942,6 +963,183 @@ impl Pane {
         }
     }
 
+    /// Marks for this folder's items against the other pane's (`transfer::Marks`), or None to
+    /// stop comparing; `content` says whether files were compared by their bytes too.
+    pub fn set_marks(
+        &mut self,
+        marks: Option<HashMap<String, &'static str>>,
+        content: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.cmp = marks.map(|m| (self.path.clone(), m));
+        self.cmp_content = content;
+        if self.cmp.is_none() {
+            self.diff_only = false;
+        }
+        self.refilter();
+        cx.notify();
+    }
+
+    pub fn comparing(&self) -> bool {
+        self.cmp.is_some()
+    }
+
+    /// What's shown again: the filter's matches, without the same items when only differences
+    /// are wanted.
+    fn refilter(&mut self) {
+        let mut v = filtered(&self.all, &self.filter_text);
+        if let (true, Some((_, m))) = (self.diff_only, &self.cmp) {
+            v.retain(|e| m.get(&e.name).is_none_or(|x| *x != "same"));
+        }
+        self.entries = v;
+    }
+
+    /// The mark of an item of this folder, while comparing.
+    fn mark_of(&self, e: &Entry) -> Option<&'static str> {
+        let (dir, m) = self.cmp.as_ref()?;
+        if dirname(&e.path) != *dir {
+            return None;
+        }
+        m.get(&e.name).copied()
+    }
+
+    /// The paths of the items marked `mark` (files only, unless `folders`).
+    fn marked(&self, mark: &str, folders: bool) -> Vec<String> {
+        self.all
+            .iter()
+            .filter(|e| (folders || !e.dir) && self.mark_of(e) == Some(mark))
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// Above the files while comparing: counts, Differences only, By content, and copying across.
+    fn compare_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (_, m) = self.cmp.as_ref()?;
+        let t = theme(cx);
+        let count = |mark: &str| m.values().filter(|x| **x == mark).count();
+        let mut parts = vec![];
+        for (mark, what) in [
+            ("only", "only here"),
+            ("newer", "newer here"),
+            ("older", "older here"),
+            ("differs", "different"),
+            ("same", "the same"),
+        ] {
+            let n = count(mark);
+            if n > 0 {
+                parts.push(format!("{n} {what}"));
+            }
+        }
+        let summary = if parts.is_empty() {
+            "Both folders are empty.".to_string()
+        } else {
+            parts.join(" · ")
+        };
+        let only = self.marked("only", true);
+        let newer = self.marked("newer", false);
+        let toggle = |id: &'static str, on: bool, words: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(crate::widgets::check_box(on, t))
+                .child(words)
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(t.line)
+                .bg(t.side)
+                .text_sm()
+                .child(
+                    div()
+                        .id("cmp-summary")
+                        .text_color(t.muted)
+                        .child(summary)
+                        .tooltip(|_, cx| {
+                            crate::widgets::Tip::view(
+                                "Blue: only here. Green: newer here. Orange: older here. Red: \
+                                 different. Faded: the same."
+                                    .into(),
+                                cx,
+                            )
+                        }),
+                )
+                .child(
+                    toggle("cmp-diff", self.diff_only, "Differences only").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.diff_only = !this.diff_only;
+                            this.refilter();
+                            this.selected.clear();
+                            this.cursor = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    toggle("cmp-content", self.cmp_content, "By content").on_click(cx.listener(
+                        |this, _, _, cx| cx.emit(PaneEvent::Compare(Some(!this.cmp_content))),
+                    )),
+                )
+                .child(div().flex_1())
+                .when(!only.is_empty(), |d| {
+                    let n = only.len();
+                    d.child(word_button(
+                        "cmp-copy",
+                        Some(Icon::Copy),
+                        format!("Copy {n} only here across"),
+                        false,
+                        t,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(PaneEvent::ToOther {
+                                paths: only.clone(),
+                                moving: false,
+                            })
+                        }),
+                    ))
+                })
+                .when(!newer.is_empty(), |d| {
+                    let n = newer.len();
+                    d.child(word_button(
+                        "cmp-replace",
+                        Some(Icon::Copy),
+                        format!("Replace {n} older across"),
+                        false,
+                        t,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(PaneEvent::ReplaceOlder(newer.clone()))
+                        }),
+                    ))
+                })
+                .child(icon_button(
+                    "cmp-again",
+                    Icon::Refresh,
+                    "Compare again",
+                    true,
+                    t,
+                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Compare(None))),
+                ))
+                .child(icon_button(
+                    "cmp-done",
+                    Icon::Close,
+                    "Stop comparing",
+                    true,
+                    t,
+                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::CompareStop)),
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// Says something in the pane's notice line: a transfer's result, an error.
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
@@ -987,7 +1185,7 @@ impl Pane {
                 FieldEvent::Changed(text) => {
                     this.filter_text = text.clone();
                     this.found = None;
-                    this.entries = filtered(&this.all, text);
+                    this.refilter();
                     this.selected.clear();
                     this.cursor = None;
                     this.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -1010,7 +1208,7 @@ impl Pane {
         self.filter = None;
         self.filter_text.clear();
         self.found = None;
-        self.entries = self.all.clone();
+        self.refilter();
         self.selected.clear();
         self.cursor = None;
         cx.notify();
@@ -1786,6 +1984,8 @@ impl Pane {
                 "Nothing found."
             } else if !self.filter_text.is_empty() {
                 "No name here has that in it. Press Enter to search the subfolders too."
+            } else if self.diff_only && !self.all.is_empty() {
+                "No differences: everything here is the same in the other pane."
             } else {
                 "This folder is empty."
             };
@@ -1848,6 +2048,14 @@ impl Pane {
             Some(f) => div().flex_1().child(f).into_any_element(),
             None => div().truncate().child(e.name.clone()).into_any_element(),
         };
+        let mark = self.mark_of(e);
+        let stripe = match mark {
+            Some("only") => Some(t.accent),
+            Some("newer") => Some(t.ok),
+            Some("older") => Some(gpui::rgb(0xd98a1c)),
+            Some("differs") => Some(t.danger),
+            _ => None,
+        };
         div()
             .id(i)
             .w_full()
@@ -1855,6 +2063,16 @@ impl Pane {
             .flex_row()
             .items_center()
             .h(px(ROW_H))
+            .when(mark == Some("same"), |d| d.opacity(0.55))
+            .when(self.cmp.is_some(), |d| {
+                d.child(
+                    div()
+                        .w(px(3.))
+                        .h_full()
+                        .flex_none()
+                        .when_some(stripe, |d, c| d.bg(c)),
+                )
+            })
             .when(chosen && self.active, |d| d.bg(t.selected))
             .when(chosen && !self.active, |d| d.bg(t.hover))
             .when(!chosen && i % 2 == 1, |d| d.bg(t.stripe))
@@ -2224,6 +2442,24 @@ impl Pane {
                     cx,
                 ))
                 .child(item(
+                    "m-compare",
+                    Icon::Columns,
+                    "Compare with the other pane",
+                    "",
+                    true,
+                    Box::new(crate::app::CompareMarks),
+                    cx,
+                ))
+                .child(item(
+                    "m-sync",
+                    Icon::Copy,
+                    "Sync to the other pane…",
+                    "",
+                    true,
+                    Box::new(crate::app::SyncOther),
+                    cx,
+                ))
+                .child(item(
                     "m-import",
                     Icon::Down,
                     "Import photos from here…",
@@ -2369,6 +2605,7 @@ impl Render for Pane {
             .child(self.toolbar(cx))
             .children(self.filter_line(cx))
             .children(self.notice_line(cx))
+            .children(self.compare_bar(cx))
             .child(
                 div()
                     .flex_1()

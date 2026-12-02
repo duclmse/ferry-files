@@ -536,18 +536,18 @@ pub fn compare_dirs(
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct CompareReport {
     /// Files and folders to copy (counting everything in missing folders).
-    files: u32,
-    folders: u32,
-    bytes: u64,
-    differ: Vec<String>,
+    pub files: u32,
+    pub folders: u32,
+    pub bytes: u64,
+    pub differ: Vec<String>,
     /// Of `differ`, the files an update would replace, and their size.
-    changed: u32,
-    changed_bytes: u64,
-    extra: Vec<String>,
-    same: u32,
+    pub changed: u32,
+    pub changed_bytes: u64,
+    pub extra: Vec<String>,
+    pub same: u32,
 }
 
 /// How each item in one folder stands against the item of the same name in the other: "only"
@@ -555,8 +555,8 @@ pub struct CompareReport {
 /// or "differs" (different but just as new, or a file against a folder).
 #[derive(Serialize, Default)]
 pub struct Marks {
-    a: HashMap<String, &'static str>,
-    b: HashMap<String, &'static str>,
+    pub a: HashMap<String, &'static str>,
+    pub b: HashMap<String, &'static str>,
 }
 
 /// Whether two files of the same size hold the same bytes, read in parts.

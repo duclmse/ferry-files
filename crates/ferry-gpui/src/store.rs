@@ -20,6 +20,9 @@ pub struct Saved {
     /// The choices made in Settings.
     #[serde(default)]
     pub prefs: crate::settings::Prefs,
+    /// Syncs kept in the sidebar.
+    #[serde(default)]
+    pub pairs: Vec<crate::sync::Pair>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,6 +94,7 @@ mod tests {
                 preview: false,
             }],
             prefs: Default::default(),
+            pairs: vec![],
         };
         save(&at, &saved).unwrap();
         assert_eq!(load(&at), saved);

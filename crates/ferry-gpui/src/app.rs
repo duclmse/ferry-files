@@ -11,9 +11,10 @@ use crate::places::{self, Place};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, SettingsEvent, SettingsView};
 use crate::store::{self, Saved, SavedPane};
+use crate::sync::{Pair, SyncEvent, SyncView};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
-use ferry_core::device::dirname;
+use ferry_core::device::{basename, dirname};
 use ferry_core::devices::connect::{self, Devices, Info};
 use ferry_core::servers::conns::{self, Conn, Connected};
 use ferry_core::servers::secrets;
@@ -41,7 +42,9 @@ actions!(
         ToggleSidebar,
         UndoLast,
         FindDupes,
-        ImportPhotos
+        ImportPhotos,
+        CompareMarks,
+        SyncOther
     ]
 );
 
@@ -136,6 +139,10 @@ pub struct Ferry {
     undos: Vec<(String, Undo)>,
     /// The History panel is shown in place of the panes.
     history_on: bool,
+    /// Comparing the panes by the files' content too.
+    cmp_content: bool,
+    /// Syncs kept in the sidebar, to run again.
+    pairs: Vec<Pair>,
     _subs: Vec<Subscription>,
 }
 
@@ -221,6 +228,8 @@ impl Ferry {
             panel: None,
             undos: vec![],
             history_on: false,
+            cmp_content: false,
+            pairs: saved.pairs.clone(),
             _subs: vec![appearance, release],
         };
         for p in opened {
@@ -543,6 +552,25 @@ impl Ferry {
             }
             PaneEvent::Moved => self.remember(cx),
             PaneEvent::Did(what, u) => self.undos.push((what.clone(), u.clone())),
+            PaneEvent::Compare(content) => {
+                if let Some(c) = content {
+                    self.cmp_content = *c;
+                }
+                self.compare(cx);
+            }
+            PaneEvent::CompareStop => self.stop_compare(cx),
+            PaneEvent::ReplaceOlder(paths) => {
+                if let Some(other) = self
+                    .panes
+                    .iter()
+                    .enumerate()
+                    .find(|(j, _)| *j != i)
+                    .map(|(_, p)| p.clone())
+                {
+                    let src = pane.read(cx).src.clone();
+                    self.transfer_with(src, paths.clone(), other, false, true, cx);
+                }
+            }
             PaneEvent::OpenTab(path) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, path.clone()));
@@ -631,6 +659,19 @@ impl Ferry {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
+        self.transfer_with(src, paths, to, moving, false, cx)
+    }
+
+    /// A copy or move; with `replace`, files already there are written over (backed up first).
+    fn transfer_with(
+        &mut self,
+        src: String,
+        paths: Vec<String>,
+        to: Entity<Pane>,
+        moving: bool,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (to_src, to_dir, to_label) = {
             let t = to.read(cx);
             (t.src.clone(), t.path.clone(), t.label.clone())
@@ -667,6 +708,7 @@ impl Ferry {
         let from_dirs: Vec<String> = paths.iter().map(|p| dirname(p)).collect();
         let opts = Opts {
             moving,
+            replace,
             verify: prefs(cx).verify,
             ..Opts::default()
         };
@@ -727,6 +769,7 @@ impl Ferry {
                         }
                     });
                 }
+                this.recompare(cx);
                 cx.notify();
             });
         })
@@ -981,6 +1024,354 @@ impl Ferry {
         }
     }
 
+    /// The first two panes, when there are two.
+    fn pair_of_panes(&self) -> Option<(Entity<Pane>, Entity<Pane>)> {
+        match self.panes.as_slice() {
+            [a, b, ..] => Some((a.clone(), b.clone())),
+            _ => None,
+        }
+    }
+
+    /// Marks both panes' items against each other (again, if they were already).
+    fn compare(&mut self, cx: &mut Context<Self>) {
+        let Some((pa, pb)) = self.pair_of_panes() else {
+            let pane = self.active_pane();
+            pane.update(cx, |p, cx| {
+                p.tell(
+                    "Open a second pane first (the split button, top left), to compare with it."
+                        .into(),
+                    true,
+                    cx,
+                )
+            });
+            return;
+        };
+        let (a, b) = (Self::place_of(&pa, cx), Self::place_of(&pb, cx));
+        let devs = (self.st.source(Some(&a.0)), self.st.source(Some(&b.0)));
+        let (da, db) = match devs {
+            (Ok(x), Ok(y)) => (x, y),
+            (Err(e), _) | (_, Err(e)) => {
+                pa.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        if let Err(e) = transfer::refuse_nested(a.0 == b.0, &a.1, &b.1) {
+            self.active_pane().update(cx, |p, cx| p.tell(e, true, cx));
+            return;
+        }
+        let hidden = pa.read(cx).hidden();
+        let content = self.cmp_content;
+        cx.spawn(async move |_, cx| {
+            let (ad, bd) = (a.1.clone(), b.1.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move { transfer::mark_dirs(&da, &ad, &db, &bd, hidden, content) })
+                .await;
+            // Not if either pane went elsewhere meanwhile.
+            let here = |p: &Entity<Pane>, at: &(String, String, String), cx: &gpui::AsyncApp| {
+                p.read_with(cx, |p, _| p.src == at.0 && p.path == at.1)
+                    .unwrap_or(false)
+            };
+            if !here(&pa, &a, cx) || !here(&pb, &b, cx) {
+                return;
+            }
+            match done {
+                Ok(m) => {
+                    let _ = pa.update(cx, |p, cx| p.set_marks(Some(m.a), content, cx));
+                    let _ = pb.update(cx, |p, cx| p.set_marks(Some(m.b), content, cx));
+                }
+                Err(e) => {
+                    let _ = pa.update(cx, |p, cx| p.tell(e, true, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn stop_compare(&mut self, cx: &mut Context<Self>) {
+        for p in self.every() {
+            p.update(cx, |p, cx| {
+                if p.comparing() {
+                    p.set_marks(None, false, cx)
+                }
+            });
+        }
+    }
+
+    /// Compares again when the panes are being compared: after files went across.
+    fn recompare(&mut self, cx: &mut Context<Self>) {
+        if self.panes.iter().any(|p| p.read(cx).comparing()) {
+            self.compare(cx);
+        }
+    }
+
+    /// A device as a sync pair keeps it: "mac", or its kind and name.
+    fn place_key(&self, src: &str) -> String {
+        if src == "mac" {
+            return "mac".into();
+        }
+        self.st
+            .source(Some(src))
+            .map(|d| format!("{}:{}", d.kind(), d.label()))
+            .unwrap_or_default()
+    }
+
+    /// The connected device a sync pair names, by its id.
+    fn src_for(&self, key: &str) -> Option<(String, String)> {
+        if key == "mac" {
+            return Some(("mac".into(), self.st.mac.label()));
+        }
+        self.st
+            .devs()
+            .iter()
+            .find(|(_, c)| format!("{}:{}", c.dev.kind(), c.dev.label()) == key)
+            .map(|(id, c)| (id.clone(), c.dev.label()))
+    }
+
+    /// Sync the active pane's folder into the other pane's.
+    fn sync_to_other(&mut self, cx: &mut Context<Self>) {
+        let Some(other) = self
+            .panes
+            .iter()
+            .enumerate()
+            .find(|(j, _)| *j != self.active)
+            .map(|(_, p)| p.clone())
+        else {
+            let pane = self.active_pane();
+            pane.update(cx, |p, cx| {
+                p.tell(
+                    "Open a second pane first (the split button, top left), to sync into it."
+                        .into(),
+                    true,
+                    cx,
+                )
+            });
+            return;
+        };
+        let from = Self::place_of(&self.active_pane(), cx);
+        let to = Self::place_of(&other, cx);
+        self.preview_sync(from, to, "copy", cx);
+    }
+
+    /// Runs a saved pair's preview.
+    fn open_pair(&mut self, pair: Pair, cx: &mut Context<Self>) {
+        match (self.src_for(&pair.from), self.src_for(&pair.to)) {
+            (Some((a, al)), Some((b, bl))) => {
+                self.preview_sync((a, pair.from_dir, al), (b, pair.to_dir, bl), &pair.mode, cx)
+            }
+            _ => {
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| {
+                    p.tell(
+                        "Connect both devices of this sync pair first.".into(),
+                        true,
+                        cx,
+                    )
+                });
+            }
+        }
+    }
+
+    /// Compares `from` with `to` and shows what syncing would do, to confirm.
+    fn preview_sync(
+        &mut self,
+        from: (String, String, String),
+        to: (String, String, String),
+        mode: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let tell = self.active_pane();
+        let devs = (self.st.source(Some(&from.0)), self.st.source(Some(&to.0)));
+        let (a, b) = match devs {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                tell.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        if to.0 != "mac" && b.kind() == "everything" {
+            tell.update(cx, |p, cx| {
+                p.tell(
+                    "Files on an Everything server can only be read: sync the other way round."
+                        .into(),
+                    true,
+                    cx,
+                )
+            });
+            return;
+        }
+        if let Err(e) = transfer::refuse_nested(from.0 == to.0, &from.1, &to.1) {
+            tell.update(cx, |p, cx| p.tell(e, true, cx));
+            return;
+        }
+        tell.update(cx, |p, cx| {
+            p.tell("Comparing the two folders…".into(), false, cx)
+        });
+        let hidden = tell.read(cx).hidden();
+        let mode = mode.to_string();
+        cx.spawn(async move |this, cx| {
+            let (fd, td) = (from.1.clone(), to.1.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move { transfer::compare_report(&a, &fd, &b, &td, hidden) })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Err(e) => tell.update(cx, |p, cx| p.tell(e, true, cx)),
+                Ok(report) => {
+                    tell.update(cx, |p, cx| p.tell(String::new(), false, cx));
+                    let v = cx.new(|cx| SyncView::new(from, to, report, &mode, cx));
+                    let sub = cx.subscribe(&v, |this, _, ev: &SyncEvent, cx| match ev {
+                        SyncEvent::Close => {
+                            this.panel = None;
+                            cx.notify();
+                        }
+                        SyncEvent::Save { from, to, mode } => {
+                            let pair = Pair {
+                                from: this.place_key(&from.0),
+                                from_dir: from.1.clone(),
+                                to: this.place_key(&to.0),
+                                to_dir: to.1.clone(),
+                                mode: mode.to_string(),
+                            };
+                            this.pairs.retain(|x| {
+                                !(x.from == pair.from
+                                    && x.from_dir == pair.from_dir
+                                    && x.to == pair.to
+                                    && x.to_dir == pair.to_dir)
+                            });
+                            this.pairs.push(pair);
+                            this.remember(cx);
+                            let pane = this.active_pane();
+                            pane.update(cx, |p, cx| {
+                                p.tell("Saved under Sync pairs in the sidebar.".into(), false, cx)
+                            });
+                            cx.notify();
+                        }
+                        SyncEvent::Run {
+                            from,
+                            to,
+                            mode,
+                            remove,
+                        } => {
+                            this.panel = None;
+                            this.sync(from.clone(), to.clone(), mode, remove.clone(), cx);
+                        }
+                    });
+                    this.show_panel(v.into(), sub, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Runs a sync as a transfer, telling the active pane how it went.
+    fn sync(
+        &mut self,
+        from: (String, String, String),
+        to: (String, String, String),
+        mode: &'static str,
+        remove: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let tell = self.active_pane();
+        let devs = (self.st.source(Some(&from.0)), self.st.source(Some(&to.0)));
+        let (a, b) = match devs {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                tell.update(cx, |p, cx| p.tell(e, true, cx));
+                return;
+            }
+        };
+        let id = self.next_job;
+        self.next_job += 1;
+        let progress = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        self.jobs.push(Job {
+            id,
+            doing: format!("Syncing into {}", crate::pane::folder_name(&to.2, &to.1)),
+            progress: progress.clone(),
+            stop: stop.clone(),
+        });
+        let opts = Opts {
+            verify: prefs(cx).verify,
+            ..Opts::default()
+        };
+        let hidden = tell.read(cx).hidden();
+        cx.notify();
+        let ticking = self.jobs.len() == 1;
+        cx.spawn(async move |this, cx| {
+            let (f, t) = (from.1.clone(), to.1.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    transfer::run_sync(
+                        &a,
+                        &b,
+                        &f,
+                        &t,
+                        hidden,
+                        crate::sync::mode_of(mode),
+                        &remove,
+                        id,
+                        opts,
+                        &stop,
+                        |p| {
+                            if let Ok(mut slot) = progress.lock() {
+                                *slot = Some(p);
+                            }
+                        },
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.jobs.retain(|j| j.id != id);
+                let (words, error) = match &done {
+                    Err(e) => (e.clone(), true),
+                    Ok(r) => {
+                        let mut w = format!(
+                            "{}Synced {} into {}: copied {}",
+                            if r.cancelled { "Stopped. " } else { "" },
+                            basename(&from.1),
+                            to.1,
+                            r.copied
+                        );
+                        if r.removed > 0 {
+                            w += &format!(", removed {}", r.removed);
+                        }
+                        w += ".";
+                        if !r.backups.is_empty() || r.removed > 0 {
+                            w += &format!(
+                                " What was replaced or removed is in Backups on {}.",
+                                ferry_core::platform::COMPUTER
+                            );
+                        }
+                        if !r.skipped.is_empty() {
+                            w += &format!(" {} skipped.", r.skipped.len());
+                        }
+                        (w, !r.skipped.is_empty())
+                    }
+                };
+                tell.update(cx, |p, cx| p.tell(words, error, cx));
+                for p in &this.every() {
+                    p.update(cx, |p, cx| {
+                        let root = to.1.trim_end_matches('/');
+                        if p.src == to.0
+                            && (p.path == to.1 || p.path.starts_with(&format!("{root}/")))
+                        {
+                            p.load(cx);
+                        }
+                    });
+                }
+                this.recompare(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        if ticking {
+            Self::tick(cx);
+        }
+    }
+
     /// Looks for devices now and every few seconds while the window is open.
     fn keep_looking(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
@@ -1127,6 +1518,7 @@ impl Ferry {
             favs: self.favs.clone(),
             panes,
             prefs: prefs(cx),
+            pairs: self.pairs.clone(),
         };
         if let Err(e) = store::save(&store::file(), &saved) {
             eprintln!("{e}");
@@ -1692,6 +2084,64 @@ impl Ferry {
                     )),
             );
         }
+        if !self.pairs.is_empty() {
+            side = side.child(heading("Sync pairs"));
+        }
+        for (i, pair) in self.pairs.iter().enumerate() {
+            let (p1, p2) = (pair.clone(), pair.clone());
+            let how = crate::sync::MODES
+                .iter()
+                .find(|m| m.0 == pair.mode)
+                .map_or("Copy missing", |m| m.1);
+            let tip: SharedString = format!(
+                "{how}: {} into {}. Click to see what it would do.",
+                pair.from_dir, pair.to_dir
+            )
+            .into();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(("pair", i))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .mx_1()
+                            .px_2()
+                            .h(px(26.))
+                            .rounded_md()
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon(Icon::Copy, t.muted))
+                            .child(div().flex_1().truncate().child(format!(
+                                "{} → {}",
+                                ferry_core::device::basename(&pair.from_dir),
+                                ferry_core::device::basename(&pair.to_dir)
+                            )))
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_pair(p1.clone(), cx)),
+                            ),
+                    )
+                    .child(icon_button(
+                        ("unpair", i),
+                        Icon::Close,
+                        "Remove this sync pair",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.pairs.retain(|x| *x != p2);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
         side = side.child(heading(ferry_core::platform::COMPUTER));
         for (i, p) in self.places.iter().enumerate() {
             side = side.child(item(
@@ -2099,6 +2549,8 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::undo_last))
             .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
+            .on_action(cx.listener(|this, _: &CompareMarks, _, cx| this.compare(cx)))
+            .on_action(cx.listener(|this, _: &SyncOther, _, cx| this.sync_to_other(cx)))
             .relative()
             .size_full()
             .flex()

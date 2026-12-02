@@ -18,6 +18,7 @@ mod preview;
 mod servers;
 mod settings;
 mod store;
+mod sync;
 mod text_field;
 mod theme;
 mod widgets;
