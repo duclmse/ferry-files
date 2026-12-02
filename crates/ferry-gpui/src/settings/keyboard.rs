@@ -153,7 +153,7 @@ impl SettingsView {
 }
 
 /// Command `id`'s key now: the one given in Settings, else its own.
-fn current(p: &Prefs, id: &str) -> String {
+pub(super) fn current(p: &Prefs, id: &str) -> String {
     p.keys.get(id).cloned().unwrap_or_else(|| {
         COMMANDS
             .iter()

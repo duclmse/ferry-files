@@ -61,6 +61,10 @@ enum Msg {
 pub struct ScriptsView {
     target: Target,
     places: Vec<String>,
+    /// The scripts folder (an app path; empty: the app's own).
+    folder: String,
+    /// The script to run once the list is read (a script's shortcut).
+    pending: Option<String>,
     found: Option<Result<Vec<ScriptInfo>, String>>,
     name: Entity<TextField>,
     note: Option<(String, bool)>,
@@ -77,9 +81,11 @@ impl ScriptsView {
         dev: Arc<Device>,
         dir: String,
         items: Vec<String>,
-        places: Vec<String>,
+        pending: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let p = crate::settings::prefs(cx);
+        let (places, folder) = (p.script_places, p.script_folder);
         let name = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("New script's name");
@@ -100,6 +106,8 @@ impl ScriptsView {
                 label,
             },
             places,
+            folder,
+            pending,
             found: None,
             name,
             note: None,
@@ -112,13 +120,22 @@ impl ScriptsView {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let places = self.places.clone();
+        let (places, folder) = (self.places.clone(), self.folder.clone());
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { scripts::list(&places, None) })
+                .spawn(async move { scripts::list(&places, Some(&folder)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let (Some(want), Ok(list)) = (this.pending.take(), &found) {
+                    match list.iter().find(|s| s.path == want) {
+                        Some(s) => this.run(s.clone(), false, cx),
+                        None => {
+                            this.note =
+                                Some((format!("The script {want} isn't there any more."), true))
+                        }
+                    }
+                }
                 this.found = Some(found);
                 cx.notify();
             });
@@ -128,7 +145,7 @@ impl ScriptsView {
 
     fn new_script(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().to_string();
-        match scripts::new_script(&name, None) {
+        match scripts::new_script(&name, Some(&self.folder)) {
             Ok(path) => {
                 self.name.update(cx, |f, cx| f.set_text("", cx));
                 self.load(cx);

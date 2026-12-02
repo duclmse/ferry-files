@@ -140,6 +140,39 @@ enum Server {
     Failed(String),
 }
 
+impl Ferry {
+    /// A script's shortcut (Settings > Scripts) runs it on what's picked in the active pane,
+    /// shown in Run script. Not while Settings is open: its Keyboard and Scripts tabs take keys.
+    fn script_keys(cx: &mut Context<Self>) -> Subscription {
+        let me = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            let keys = &prefs(cx).script_keys;
+            if keys.is_empty() || crate::keys::only_modifiers(&ev.keystroke) {
+                return;
+            }
+            let key = crate::keys::as_binding(&ev.keystroke);
+            let Some(path) = keys
+                .iter()
+                .find(|(_, k)| **k == key)
+                .map(|(p, _)| p.clone())
+            else {
+                return;
+            };
+            let _ = me.update(cx, |this, cx| {
+                let settings = this
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| p.view.clone().downcast::<SettingsView>().is_ok());
+                if window.window_handle() != this.window || settings {
+                    return;
+                }
+                cx.stop_propagation();
+                this.open_scripts_running(Some(path), cx);
+            });
+        })
+    }
+}
+
 /// A panel shown in place of the panes: Backups, Settings and the rest.
 struct Panel {
     view: gpui::AnyView,
@@ -479,7 +512,7 @@ impl Ferry {
             side_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
-            _subs: vec![appearance, release],
+            _subs: vec![appearance, release, Self::script_keys(cx)],
         };
         for p in opened {
             this.add_pane(p, cx);

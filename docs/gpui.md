@@ -117,6 +117,9 @@ Where it differs from the Tauri app:
   the two don't share them.
 - **Saving fsd's results as `.efu`** is a button in the pane's line that says
   how many were found on the computer, not in the search line.
+- **A script's shortcut** opens Run script and runs it there, rather than in
+  the pane's notice, and needs ⌘, ⌃ or ⌥ (or is a function key), so typing in a
+  field is never taken. It does nothing while Settings is open.
 - **No screen reader names.** GPUI has no `aria-label` yet; buttons have
   tooltips only.
 
@@ -136,9 +139,8 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Settings**: the Connections, Scripts and Databases tabs; Video's
-  hold-to-play speed and turned controls;
-  shortcuts for scripts; the terminal's New and End shell.
+- **Settings**: the Connections and Databases tabs; Video's hold-to-play speed
+  and turned controls; the terminal's New and End shell.
 
 ## Build, run, test
 

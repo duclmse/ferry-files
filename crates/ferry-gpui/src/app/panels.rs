@@ -144,6 +144,11 @@ impl Ferry {
 
     /// Run script, on what's picked in the active pane.
     pub(super) fn open_scripts(&mut self, cx: &mut Context<Self>) {
+        self.open_scripts_running(None, cx)
+    }
+
+    /// Run script, running the script at `run` (a shortcut's) on what's picked straight away.
+    pub(super) fn open_scripts_running(&mut self, run: Option<String>, cx: &mut Context<Self>) {
         let act = self.active_pane();
         let (src, dir, items) = {
             let p = act.read(cx);
@@ -156,8 +161,7 @@ impl Ferry {
                 return;
             }
         };
-        let places = prefs(cx).script_places;
-        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, places, cx));
+        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, run, cx));
         let sub = cx.subscribe(&v, |this, _, ev: &ScriptsEvent, cx| match ev {
             ScriptsEvent::Close => {
                 this.panel = None;
@@ -329,6 +333,12 @@ impl Ferry {
                     });
                 });
                 this.remember(cx);
+            }
+            SettingsEvent::Edit(path) => {
+                this.panel = None;
+                let pane = this.active_pane();
+                pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                cx.notify();
             }
         });
         self.panel = Some(Panel {

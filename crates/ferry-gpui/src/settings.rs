@@ -11,6 +11,7 @@ use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString
 use serde::{Deserialize, Serialize};
 
 mod keyboard;
+mod scripts;
 mod search;
 mod sidebar;
 mod video;
@@ -97,6 +98,12 @@ pub struct Prefs {
     /// The languages of the subtitles the player shows first ("en, vi"; `subs::pref_langs`).
     #[serde(default)]
     pub sub_langs: String,
+    /// The scripts folder picked in Settings > Scripts (an app path); empty: the app's own.
+    #[serde(default)]
+    pub script_folder: String,
+    /// Scripts' shortcuts: a script's app path → its key, as `KeyBinding` takes it.
+    #[serde(default)]
+    pub script_keys: std::collections::BTreeMap<String, String>,
 }
 
 fn sidebar_w() -> f32 {
@@ -152,6 +159,8 @@ impl Default for Prefs {
             list_cols: vec![],
             list_w: Default::default(),
             sub_langs: String::new(),
+            script_folder: String::new(),
+            script_keys: Default::default(),
         }
     }
 }
@@ -214,12 +223,15 @@ enum Tab {
     Search,
     Video,
     Keys,
+    Scripts,
 }
 
 pub enum SettingsEvent {
     /// A choice changed: it's applied and kept.
     Changed(Box<Prefs>),
     Close,
+    /// Open this file of the computer's in the editor (a script, the guide).
+    Edit(String),
 }
 
 pub struct SettingsView {
@@ -233,6 +245,7 @@ pub struct SettingsView {
         gpui::Entity<crate::text_field::TextField>,
         gpui::Subscription,
     )>,
+    scripts: scripts::Scripts,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -246,6 +259,7 @@ impl SettingsView {
             search: Default::default(),
             keyboard: Default::default(),
             langs: None,
+            scripts: Default::default(),
         };
         this.load_folders(cx);
         this
@@ -517,6 +531,10 @@ impl Render for SettingsView {
                     if id == Tab::Video {
                         this.load_video(cx);
                     }
+                    this.stop_script_key();
+                    if id == Tab::Scripts {
+                        this.load_scripts(cx);
+                    }
                     cx.notify();
                 }))
         };
@@ -527,6 +545,7 @@ impl Render for SettingsView {
             Tab::Search => self.search_tab(cx),
             Tab::Video => self.video_tab(cx),
             Tab::Keys => self.keys(cx),
+            Tab::Scripts => self.scripts_tab(cx),
         };
         div()
             .size_full()
@@ -564,7 +583,8 @@ impl Render for SettingsView {
                     .child(tab(Tab::Files, "Files", cx))
                     .child(tab(Tab::Search, "Search", cx))
                     .child(tab(Tab::Video, "Video", cx))
-                    .child(tab(Tab::Keys, "Keyboard", cx)),
+                    .child(tab(Tab::Keys, "Keyboard", cx))
+                    .child(tab(Tab::Scripts, "Scripts", cx)),
             )
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
