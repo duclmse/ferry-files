@@ -65,6 +65,20 @@ impl Pane {
             return;
         }
         self.code_open.insert(path.clone(), None);
+        self.list_code_dir(path, cx);
+        cx.notify();
+    }
+
+    /// Reads the tree's folders open again, after a change; they show what they had meanwhile.
+    pub(super) fn relist_tree(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<String> = self.code_open.keys().cloned().collect();
+        for p in open {
+            self.list_code_dir(p, cx);
+        }
+    }
+
+    /// Reads what's in the tree's folder `path`, when it's still open by then.
+    fn list_code_dir(&mut self, path: String, cx: &mut Context<Self>) {
         let (dev, hidden) = (self.dev.clone(), self.hidden);
         cx.spawn(async move |this, cx| {
             let read = {
@@ -74,7 +88,7 @@ impl Pane {
                     .await
             };
             let _ = this.update(cx, |this, cx| {
-                if !matches!(this.code_open.get(&path), Some(None)) {
+                if !this.code_open.contains_key(&path) {
                     return;
                 }
                 // One that can't be read shows nothing in it.
@@ -84,7 +98,370 @@ impl Pane {
             });
         })
         .detach();
-        cx.notify();
+    }
+
+    /// After `old` was renamed `new`: the open files in it (or it) have their new paths, and
+    /// the tree's folder stays open.
+    pub(super) fn doc_moved(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        let inside = format!("{old}/");
+        for (ed, _) in &self.docs {
+            ed.update(cx, |e, cx| {
+                let moved = if e.path == old {
+                    Some(new.to_string())
+                } else {
+                    e.path.strip_prefix(&inside).map(|rest| join(new, rest))
+                };
+                if let Some(p) = moved {
+                    e.path = p;
+                    cx.notify();
+                }
+            });
+        }
+        let was_open = self.code_open.contains_key(old);
+        self.code_open
+            .retain(|p, _| p != old && !p.starts_with(&inside));
+        if was_open {
+            self.code_open.insert(new.to_string(), None);
+        }
+    }
+
+    /// `path` from the tree's top folder.
+    fn relative(&self, path: &str) -> String {
+        let root = self.path.trim_end_matches('/');
+        path.strip_prefix(root)
+            .map_or(path, |p| p.trim_start_matches('/'))
+            .to_string()
+    }
+
+    /// A line of the tree's menu, which closes it and runs `f`.
+    fn tree_item(
+        &self,
+        id: &'static str,
+        i: Icon,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        menu_item(
+            id,
+            i,
+            label,
+            "",
+            enabled,
+            theme(cx),
+            cx.listener(move |this, _, window, cx| {
+                this.tree_menu = None;
+                f(this, window, cx);
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+    }
+
+    /// The tree's menu (the Tauri app's `tree_items`): for an item, or for the tree's folder.
+    pub(super) fn tree_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, on) = self.tree_menu.clone()?;
+        let t = theme(cx);
+        let mac = self.src == "mac";
+        let show_in = format!("Show in {}", platform::FILE_MANAGER);
+        let mut m = menu_box(t);
+        match on {
+            Some(e) => {
+                let p = e.path.clone();
+                if e.dir {
+                    let open = self.code_open.contains_key(&p);
+                    m = m
+                        .child(self.tree_item(
+                            "t-root",
+                            Icon::Folder,
+                            "Set root here",
+                            true,
+                            {
+                                let p = p.clone();
+                                move |this, _, cx| {
+                                    let src = this.src.clone();
+                                    this.go(&src, p.clone(), cx)
+                                }
+                            },
+                            cx,
+                        ))
+                        .child(self.tree_item(
+                            "t-toggle",
+                            if open { Icon::ChevDown } else { Icon::Forward },
+                            if open { "Collapse" } else { "Expand" },
+                            true,
+                            {
+                                let p = p.clone();
+                                move |this, _, cx| this.toggle_code_dir(p.clone(), cx)
+                            },
+                            cx,
+                        ))
+                        .child(self.tree_item(
+                            "t-tab",
+                            Icon::Plus,
+                            "Open in new tab",
+                            true,
+                            {
+                                let p = p.clone();
+                                move |_, _, cx| cx.emit(PaneEvent::OpenTab(p.clone()))
+                            },
+                            cx,
+                        ));
+                } else {
+                    let text = Self::edits_as_text(&e.name);
+                    if text {
+                        m = m.child(self.tree_item(
+                            "t-open",
+                            Icon::FileText,
+                            "Open",
+                            true,
+                            {
+                                let p = p.clone();
+                                move |this, _, cx| this.open_editor(p.clone(), cx)
+                            },
+                            cx,
+                        ));
+                    }
+                    if !text || mac {
+                        m = m.child(self.tree_item(
+                            "t-app",
+                            Icon::OpenOut,
+                            "Open in default app",
+                            true,
+                            {
+                                let e = e.clone();
+                                move |this, _, cx| {
+                                    this.open_local(e.clone(), "open it", platform::open, cx)
+                                }
+                            },
+                            cx,
+                        ));
+                    }
+                }
+                m = m
+                    .child(separator(t))
+                    .child(self.tree_item(
+                        "t-rename",
+                        Icon::Rename,
+                        "Rename…",
+                        true,
+                        {
+                            let e = e.clone();
+                            move |this, window, cx| this.rename_entry(&e, window, cx)
+                        },
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-refresh",
+                        Icon::Refresh,
+                        "Refresh",
+                        true,
+                        |this, _, cx| this.changed(cx),
+                        cx,
+                    ));
+                if mac {
+                    m = m.child(self.tree_item(
+                        "t-reveal",
+                        Icon::OpenOut,
+                        show_in,
+                        true,
+                        {
+                            let p = p.clone();
+                            move |_, _, cx| cx.reveal_path(&platform::native(&p))
+                        },
+                        cx,
+                    ));
+                }
+                if e.dir {
+                    m = m.child(self.tree_item(
+                        "t-term",
+                        Icon::Terminal,
+                        "Open in terminal",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, window, cx| {
+                                let src = this.src.clone();
+                                this.terminal_at(&src, p.clone(), window, cx)
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                let rel = self.relative(&p);
+                m = m
+                    .child(separator(t))
+                    .child(self.tree_item(
+                        "t-copy-name",
+                        Icon::Copy,
+                        "Copy name",
+                        true,
+                        {
+                            let name = e.name.clone();
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()))
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-copy-path",
+                        Icon::Path,
+                        "Copy path",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
+                        },
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-copy-rel",
+                        Icon::Path,
+                        "Copy relative path",
+                        true,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(rel.clone()))
+                        },
+                        cx,
+                    ));
+                if mac {
+                    m = m.child(self.tree_item(
+                        "t-info",
+                        Icon::Info,
+                        PROPERTIES,
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, _, cx| this.show_info(p.clone(), cx)
+                        },
+                        cx,
+                    ));
+                    if e.dir {
+                        m = m.child(self.tree_item(
+                            "t-fav",
+                            Icon::Star,
+                            "Add to Favourites",
+                            true,
+                            move |_, _, cx| cx.emit(PaneEvent::AddFav(p.clone())),
+                            cx,
+                        ));
+                    }
+                }
+            }
+            None => {
+                let p = self.path.clone();
+                m = m
+                    .child(self.tree_item(
+                        "t-up",
+                        Icon::Up,
+                        "Set root to the folder above",
+                        p != "/",
+                        |this, _, cx| {
+                            let (src, up) = (this.src.clone(), dirname(&this.path));
+                            this.go(&src, up, cx)
+                        },
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-collapse",
+                        Icon::ChevDown,
+                        "Collapse all folders",
+                        !self.code_open.is_empty(),
+                        |this, _, _| this.code_open.clear(),
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-refresh",
+                        Icon::Refresh,
+                        "Refresh",
+                        true,
+                        |this, _, cx| this.changed(cx),
+                        cx,
+                    ))
+                    .child(separator(t))
+                    .child(self.tree_item(
+                        "t-new-file",
+                        Icon::FileText,
+                        "New text file…",
+                        true,
+                        |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-new-folder",
+                        Icon::FolderPlus,
+                        "New folder…",
+                        true,
+                        |this, window, cx| this.new_folder(&NewFolder, window, cx),
+                        cx,
+                    ))
+                    .child(separator(t));
+                if mac {
+                    m = m.child(self.tree_item(
+                        "t-reveal",
+                        Icon::OpenOut,
+                        show_in,
+                        true,
+                        {
+                            let p = p.clone();
+                            move |_, _, cx| cx.reveal_path(&platform::native(&p))
+                        },
+                        cx,
+                    ));
+                }
+                m = m
+                    .child(self.tree_item(
+                        "t-term",
+                        Icon::Terminal,
+                        "Open in terminal",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, window, cx| {
+                                let src = this.src.clone();
+                                this.terminal_at(&src, p.clone(), window, cx)
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(self.tree_item(
+                        "t-copy-path",
+                        Icon::Path,
+                        "Copy path",
+                        true,
+                        {
+                            let p = p.clone();
+                            move |this, _, cx| this.copy_paths(std::slice::from_ref(&p), cx)
+                        },
+                        cx,
+                    ));
+                if mac {
+                    m = m.child(self.tree_item(
+                        "t-info",
+                        Icon::Info,
+                        PROPERTIES,
+                        true,
+                        move |this, _, cx| this.show_info(p.clone(), cx),
+                        cx,
+                    ));
+                }
+            }
+        }
+        Some(
+            deferred(
+                anchored().position(at).snap_to_window().child(
+                    m.id("tree-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tree_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// The tree's rows, top to bottom: each item and how deep it is.
@@ -113,6 +490,14 @@ impl Pane {
         let root = match self.path.as_str() {
             "/" => self.label.clone(),
             p => basename(p).to_string(),
+        };
+        let renaming = match &self.edit {
+            Some((Edit::Rename(p, f), _)) => Some((p.clone(), f.clone())),
+            _ => None,
+        };
+        let adding = match &self.edit {
+            Some((Edit::NewFile(f) | Edit::NewFolder(f), _)) => Some(f.clone()),
+            _ => None,
         };
         let rows = self
             .code_rows()
@@ -148,8 +533,19 @@ impl Pane {
                             t.muted,
                         ))
                     }))
-                    .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
+                    .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
+                        Some((_, f)) => d.child(div().flex_1().min_w_0().child(f.clone())),
+                        None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
+                    })
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    .on_mouse_down(MouseButton::Right, {
+                        let e = e.clone();
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.tree_menu = Some((ev.position, Some(e.clone())));
+                            cx.notify();
+                        })
+                    })
                     .when(text, |d| {
                         let dir = e.dir;
                         d.on_click(cx.listener(move |this, _, _, cx| {
@@ -187,7 +583,16 @@ impl Pane {
                     .overflow_y_scroll()
                     .px_1()
                     .pb_2()
-                    .children(rows),
+                    // A new file's or folder's name, typed in the top folder.
+                    .children(adding.map(|f| div().pl(px(22.)).pr_2().py_0p5().child(f)))
+                    .children(rows)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.tree_menu = Some((ev.position, None));
+                            cx.notify();
+                        }),
+                    ),
             );
         let names: Vec<String> = self
             .docs

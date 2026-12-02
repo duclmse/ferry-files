@@ -51,7 +51,8 @@ feature. The root `AGENTS.md` applies here too.
   tab, selecting text to copy) when PDFium is there;
   an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
-  tabs; • marks unsaved changes, a middle click closes a tab) and the text editor (find and replace with match case, whole word, regular expressions
+  tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu, as
+  the Tauri app's, renames in place, and open files follow a rename) and the text editor (find and replace with match case, whole word, regular expressions
   with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
@@ -136,8 +137,7 @@ In about the order they matter, with where the Tauri app has them:
   chapters as text); WOFF fonts' samples; the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
-- **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
-  preview tab for files that aren't text (`pane/code.rs`).
+- **The Editor view**: dragging in the tree, its resizable width, and the preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it, and the reading view's own colours and scrolling on into the

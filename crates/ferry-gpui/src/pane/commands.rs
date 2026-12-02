@@ -24,6 +24,19 @@ impl Pane {
         select: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.work_after(doing, job, select, |_, _| {}, cx);
+    }
+
+    /// As `work_then`, then `after` runs here when the job worked.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn work_after(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,
+        select: Option<String>,
+        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = Some(Notice::Working(doing));
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -43,6 +56,9 @@ impl Pane {
                     this.selected.clear();
                     this.pending_select = Some(p);
                 }
+                if worked {
+                    after(this, cx);
+                }
                 this.changed(cx);
             });
         })
@@ -52,6 +68,7 @@ impl Pane {
     /// The folder changed: list it again, and tell the panes that show it.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
+        self.relist_tree(cx);
         cx.emit(PaneEvent::Changed {
             src: self.src.clone(),
             dir: self.path.clone(),
@@ -146,7 +163,13 @@ impl Pane {
         let [e] = chosen.as_slice() else {
             return;
         };
-        // The name without its extension is selected, to type a new one over it.
+        let e = e.clone();
+        self.rename_entry(&e, window, cx);
+    }
+
+    /// A field in place of `e`'s name, to type a new one: the name without its extension is
+    /// selected, to type over it.
+    pub(super) fn rename_entry(&mut self, e: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         let stem = match e.name.rfind('.') {
             Some(0) | None => e.name.len(),
             Some(i) if e.dir => e.name.len().max(i),
@@ -233,7 +256,8 @@ impl Pane {
                 }
                 let renamed = join(&dirname(&path), &name);
                 let src = self.src.clone();
-                self.work_then(
+                let (old, new) = (path.clone(), renamed.clone());
+                self.work_after(
                     format!("Renaming to {name}"),
                     move || {
                         let now = dev.rename(&path, &name).map_err(|e| e.to_string())?;
@@ -246,6 +270,7 @@ impl Pane {
                         Ok((None, Some((what, u))))
                     },
                     Some(renamed),
+                    move |this, cx| this.doc_moved(&old, &new, cx),
                     cx,
                 );
             }
@@ -416,14 +441,22 @@ impl Pane {
         run: fn(&std::path::Path) -> Result<(), String>,
         cx: &mut Context<Self>,
     ) {
-        let picked = self.chosen();
-        let [e] = picked.as_slice() else {
-            return;
-        };
+        if let [e] = self.chosen().as_slice() {
+            self.open_local(e.clone(), what, run, cx);
+        }
+    }
+
+    /// File `e`, on the computer or copied to it from a device, for the system's apps to open.
+    pub(super) fn open_local(
+        &mut self,
+        e: Entry,
+        what: &'static str,
+        run: fn(&std::path::Path) -> Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
         if e.dir {
             return;
         }
-        let e = e.clone();
         let (dev, mac) = (self.dev.clone(), self.src == "mac");
         if !mac {
             self.notice = Some(Notice::Working(format!("Copying {} to open it", e.name)));
@@ -474,6 +507,11 @@ impl Pane {
         if paths.is_empty() {
             paths.push(self.path.clone());
         }
+        self.copy_paths(&paths, cx);
+    }
+
+    /// `paths` on the system's clipboard, one to a line, as `copy_path` writes them.
+    pub(super) fn copy_paths(&self, paths: &[String], cx: &mut Context<Self>) {
         let mac = self.src == "mac";
         let shown: Vec<String> = paths
             .iter()
@@ -534,7 +572,10 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.menu.take().is_some() | self.col_menu.take().is_some() {
+        if self.menu.take().is_some()
+            | self.col_menu.take().is_some()
+            | self.tree_menu.take().is_some()
+        {
             cx.notify();
             return;
         }

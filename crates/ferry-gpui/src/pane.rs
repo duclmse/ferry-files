@@ -379,6 +379,8 @@ pub struct Pane {
     docs: Vec<(Entity<Editor>, Subscription)>,
     doc_at: usize,
     code_open: HashMap<String, Option<Vec<Entry>>>,
+    /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
+    tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
     /// A database file open, shown in place of the files.
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
@@ -491,6 +493,7 @@ impl Pane {
             docs: vec![],
             doc_at: 0,
             code_open: HashMap::new(),
+            tree_menu: None,
             term: None,
             term_on: false,
             player: None,
@@ -998,6 +1001,14 @@ impl Render for Pane {
                 )
                 .children(self.notice_line(cx))
                 .child(self.code_view(cx))
+                .when_some(
+                    self.term
+                        .as_ref()
+                        .filter(|_| self.term_on)
+                        .map(|t| t.0.clone()),
+                    |d, term| d.child(div().h(gpui::relative(0.4)).flex_none().child(term)),
+                )
+                .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
         let left = if self.view == View::Columns {
