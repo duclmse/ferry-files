@@ -100,6 +100,9 @@ pub struct Prefs {
     /// The languages of the subtitles the player shows first ("en, vi"; `subs::pref_langs`).
     #[serde(default)]
     pub sub_langs: String,
+    /// The speed the player plays at while held (`player::HOLD_SPEEDS`).
+    #[serde(default = "two")]
+    pub hold_speed: f64,
     /// The scripts folder picked in Settings > Scripts (an app path); empty: the app's own.
     #[serde(default)]
     pub script_folder: String,
@@ -128,6 +131,10 @@ pub fn preview_width(w: f32, room: f32) -> f32 {
 
 fn by_month() -> String {
     "y/m".into()
+}
+
+fn two() -> f64 {
+    2.0
 }
 
 fn yes() -> bool {
@@ -161,6 +168,7 @@ impl Default for Prefs {
             list_cols: vec![],
             list_w: Default::default(),
             sub_langs: String::new(),
+            hold_speed: two(),
             script_folder: String::new(),
             script_keys: Default::default(),
         }

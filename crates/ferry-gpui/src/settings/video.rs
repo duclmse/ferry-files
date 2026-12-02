@@ -31,11 +31,39 @@ impl SettingsView {
     pub(super) fn video_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
+        let speed = prefs(cx).hold_speed;
         div()
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(div().mr_2().child("Hold to play at"))
+                    .children(crate::player::HOLD_SPEEDS.iter().map(|&s| {
+                        crate::widgets::word_button(
+                            ("hold-speed", (s * 10.0) as usize),
+                            None,
+                            crate::player::speed_label(s),
+                            s == speed,
+                            t,
+                            cx.listener(move |this, _, _, cx| {
+                                this.set(move |p| p.hold_speed = s, cx)
+                            }),
+                        )
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .mb_2()
+                    .child("While the picture, → or L is held."),
+            )
             .child("Subtitle languages")
             .child(
                 div()

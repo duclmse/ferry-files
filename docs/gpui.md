@@ -56,7 +56,9 @@ feature. The root `AGENTS.md` applies here too.
   `Device::write`, CRLF files kept CRLF, and a status bar: saved or not, what's selected,
   line:column, line endings, encoding, language), the player (video and sound through ffmpeg; Space or K, ← or J, → or L and M play or
   pause, go back 5 s, on 10 s and turn the sound off; F full screen, C the subtitle files
-  beside the video; it goes on from where a file was stopped, and plays in a window of its
+  beside the video; click the picture to play or pause, hold it (or → or L) to play at the
+  speed in Settings > Video, double-click its sides to go back or on; turn the video by
+  quarters; it goes on from where a file was stopped, and plays in a window of its
   own), books (the
   Library, reading chapters as text, editing their XHTML, Check, Find and
   replace, Save), and the terminal under the pane.
@@ -105,6 +107,9 @@ Where it differs from the Tauri app:
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`) instead of feeding a `<video>`. It needs
   an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
+  Played faster, the sound is higher (rodio's speed), where the web view keeps
+  its pitch. Its controls stay level when the video is turned: GPUI can't turn
+  them, so Settings > Video has no "Turn the controls with the video".
 - **Databases open in a pane**: a SQLite file from the list, or a connection
   from the Databases button (Postgres, SQLite, the extension drivers that are
   on, optionally through an SSH server), with tables, rows a page at a time,
@@ -130,8 +135,7 @@ In about the order they matter, with where the Tauri app has them:
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
   chapters as text); WOFF fonts' samples; the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
-  picked in Settings > Video that the video has), playing faster while held and
-  turning the controls with the video.
+  picked in Settings > Video that the video has).
 - **The Editor view**: the tree's menu, renaming and dragging, its resizable width, and the
   preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
@@ -139,8 +143,6 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Settings**: Video's hold-to-play speed
-  and turned controls.
 
 ## Build, run, test
 
