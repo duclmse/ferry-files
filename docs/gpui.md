@@ -86,6 +86,7 @@ it back to the workspace.
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
 | `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |
 | `keys.rs`                        | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                       |
+| `search.rs`                      | Search (the activity bar): anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                    |
 | `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
@@ -98,6 +99,10 @@ it back to the workspace.
   `panes[side]` the one shown. It subscribes to each pane's `PaneEvent`s and does
   what needs both panes or the window: transfers, compare, the clipboard, undo,
   remembering.
+- **The activity bar** down the left edge (`Ferry::activity_bar`) switches
+  between the files (again: the sidebar shown or hidden), Search, Databases and
+  the palette, with Backups, History and Settings at the bottom. A panel it
+  opens is marked with `tool(..)`, so its button shows pressed.
 - **A panel** (Backups, Settings, Find duplicates…) replaces the panes:
   `show_panel(view, subscription)`. Each panel is its own view with its own
   event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`.

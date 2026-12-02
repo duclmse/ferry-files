@@ -63,7 +63,8 @@ actions!(
         LookAgain,
         SaveWorkspace,
         OpenLibrary,
-        OpenDatabases
+        OpenDatabases,
+        OpenSearch
     ]
 );
 
@@ -88,10 +89,14 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
         KeyBinding::new("secondary-z", UndoLast, c),
         KeyBinding::new("secondary-k", OpenPalette, c),
+        KeyBinding::new("secondary-shift-f", OpenSearch, c),
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
 }
+
+/// What an activity bar button does.
+type ToolClick = Box<dyn Fn(&mut Ferry, &mut Window, &mut Context<Ferry>)>;
 
 /// The computer's folders kept for the palette.
 const RECENT_MAX: usize = 20;
@@ -115,6 +120,8 @@ enum Server {
 /// A panel shown in place of the panes: Backups, Settings and the rest.
 struct Panel {
     view: gpui::AnyView,
+    /// Which of the activity bar's buttons it is, if one: shown pressed.
+    tool: &'static str,
     _sub: Subscription,
 }
 
@@ -498,7 +505,10 @@ impl Ferry {
                 .overflow_x_scroll()
                 .children(tabs.iter().enumerate().map(|(i, p)| {
                     let p = p.read(cx);
-                    let name = crate::pane::folder_name(&p.label, &p.path);
+                    let name: SharedString = match &p.global {
+                        Some(q) => format!("Search: {q}").into(),
+                        None => crate::pane::folder_name(&p.label, &p.path),
+                    };
                     let shown = i == on;
                     div()
                         .id(("tab", side * 1000 + i))
@@ -914,7 +924,11 @@ impl Ferry {
 
     fn show_panel(&mut self, view: gpui::AnyView, sub: Subscription, cx: &mut Context<Self>) {
         self.history_on = false;
-        self.panel = Some(Panel { view, _sub: sub });
+        self.panel = Some(Panel {
+            view,
+            tool: "",
+            _sub: sub,
+        });
         cx.notify();
     }
 
@@ -1186,6 +1200,12 @@ impl Ferry {
             act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
             act("App", "Look for devices again", "", Box::new(LookAgain)),
             act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
+            act(
+                "App",
+                "Search this computer (fsd)",
+                k("⇧⌘F", "Ctrl+Shift+F"),
+                Box::new(OpenSearch),
+            ),
             act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),
             act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
             act(
@@ -1364,6 +1384,196 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
+    /// Marks the panel just opened as the activity bar's `tool`.
+    fn tool(&mut self, tool: &'static str) {
+        if let Some(p) = &mut self.panel {
+            p.tool = tool;
+        }
+    }
+
+    /// The activity bar's tool shown now: a panel's, History, or the files.
+    fn tool_on(&self) -> &'static str {
+        match (&self.panel, self.history_on) {
+            (Some(p), _) => p.tool,
+            (None, true) => "history",
+            (None, false) => "files",
+        }
+    }
+
+    /// Search: anywhere on the computer, with fsd.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let v = cx.new(crate::search::SearchView::new);
+        let sub = cx.subscribe_in(
+            &v,
+            window,
+            |this, _, ev: &crate::search::SearchEvent, window, cx| {
+                use crate::search::SearchEvent as E;
+                match ev {
+                    E::Close => {
+                        this.panel = None;
+                        this.active_pane().read(cx).focus(window);
+                        cx.notify();
+                    }
+                    E::Show { path, dir } => {
+                        this.panel = None;
+                        let pane = this.active_pane();
+                        let (path, dir) = (path.clone(), *dir);
+                        pane.update(cx, |p, cx| {
+                            if dir {
+                                p.go("mac", path, cx)
+                            } else {
+                                p.show_file("mac", path, cx)
+                            }
+                        });
+                        pane.read(cx).focus(window);
+                        cx.notify();
+                    }
+                    E::OpenTab {
+                        query,
+                        found,
+                        complete,
+                    } => {
+                        this.panel = None;
+                        this.open_tab(Some(("mac".into(), places::home())), window, cx);
+                        let pane = this.active_pane();
+                        let (q, f, c) = (query.clone(), found.clone(), *complete);
+                        pane.update(cx, |p, cx| p.show_found(q, f, c, cx));
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        self.show_panel(v.into(), sub, cx);
+        self.tool("search");
+    }
+
+    /// The bar down the window's left edge, as in the Tauri app (and VS Code): the files (again
+    /// to show or hide the sidebar), Search, Databases and the commands at the top; backups,
+    /// history and settings at the bottom.
+    fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let on = self.tool_on();
+        let button = |id: &'static str,
+                      i: Icon,
+                      tip: String,
+                      pressed: bool,
+                      f: ToolClick,
+                      cx: &mut Context<Self>| {
+            let tip: SharedString = tip.into();
+            div()
+                .id(id)
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .when(pressed, |d| d.bg(t.selected))
+                .hover(|s| s.bg(t.hover))
+                .border_l_2()
+                .border_color(if pressed { t.accent } else { t.side })
+                .child(
+                    gpui::svg()
+                        .path(i.path())
+                        .size(px(18.))
+                        .text_color(if pressed { t.text } else { t.muted }),
+                )
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+        };
+        let k = crate::pane::keys;
+        div()
+            .w(px(44.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .py_2()
+            .bg(t.side)
+            .border_r_1()
+            .border_color(t.line)
+            .child(button(
+                "act-files",
+                Icon::Folder,
+                if on == "files" {
+                    format!(
+                        "{} the sidebar ({})",
+                        if self.sidebar_on { "Hide" } else { "Show" },
+                        k("⌥⌘S", "Ctrl+Alt+S")
+                    )
+                } else {
+                    "Files".into()
+                },
+                on == "files",
+                Box::new(|this, _, cx| {
+                    if this.tool_on() == "files" {
+                        this.sidebar_on = !this.sidebar_on;
+                    }
+                    this.panel = None;
+                    this.history_on = false;
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(button(
+                "act-search",
+                Icon::Search,
+                format!(
+                    "Search this computer with fsd ({})",
+                    k("⇧⌘F", "Ctrl+Shift+F")
+                ),
+                on == "search",
+                Box::new(|this, window, cx| this.open_search(window, cx)),
+                cx,
+            ))
+            .child(button(
+                "act-db",
+                Icon::Database,
+                "Databases: connect to a database".into(),
+                on == "databases",
+                Box::new(|this, _, cx| this.open_databases(cx)),
+                cx,
+            ))
+            .child(button(
+                "act-palette",
+                Icon::Terminal,
+                format!("Commands and places ({})", k("⌘K", "Ctrl+K")),
+                false,
+                Box::new(|this, window, cx| this.open_palette(window, cx)),
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(button(
+                "act-backups",
+                Icon::Restore,
+                "Backups: files kept before they were replaced or deleted".into(),
+                on == "backups",
+                Box::new(|this, _, cx| this.open_backups(cx)),
+                cx,
+            ))
+            .child(button(
+                "act-history",
+                Icon::History,
+                "History: undo a rename, new folder, delete, copy or move".into(),
+                on == "history",
+                Box::new(|this, _, cx| {
+                    this.panel = None;
+                    this.history_on = !this.history_on;
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(button(
+                "act-settings",
+                Icon::Settings,
+                format!("Settings ({})", k("⌘,", "Ctrl+,")),
+                on == "settings",
+                Box::new(|this, _, cx| this.open_settings(cx)),
+                cx,
+            ))
+    }
+
     /// Connect to a database server; what's opened shows in the active pane.
     fn open_databases(&mut self, cx: &mut Context<Self>) {
         let saved = prefs(cx).db_conns;
@@ -1396,6 +1606,7 @@ impl Ferry {
             }
         });
         self.show_panel(v.into(), sub, cx);
+        self.tool("databases");
     }
 
     /// The Library: the books under the active pane's folder.
@@ -2467,9 +2678,11 @@ impl Ferry {
         });
         self.panel = Some(Panel {
             view: v.into(),
+            tool: "",
             _sub: sub,
         });
         cx.notify();
+        self.tool("backups");
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -2493,9 +2706,11 @@ impl Ferry {
         });
         self.panel = Some(Panel {
             view: v.into(),
+            tool: "",
             _sub: sub,
         });
         cx.notify();
+        self.tool("settings");
     }
 
     /// The actions that can be undone, newest first, each with Undo: the History panel.
@@ -2565,55 +2780,6 @@ impl Ferry {
                         cx.listener(move |this, _, _, cx| this.undo_at(i, cx)),
                     ))
             }))
-    }
-
-    /// The buttons at the sidebar's foot, each opening a panel in place of the panes.
-    fn panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_1()
-            .p_2()
-            .border_t_1()
-            .border_color(t.line)
-            .child(icon_button(
-                "open-settings",
-                Icon::Settings,
-                "Settings",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.open_settings(cx)),
-            ))
-            .child(icon_button(
-                "open-databases",
-                Icon::Database,
-                "Databases: connect to a database server",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.open_databases(cx)),
-            ))
-            .child(icon_button(
-                "open-history",
-                Icon::History,
-                "History: undo a rename, new folder, delete, copy or move",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    this.panel = None;
-                    this.history_on = !this.history_on;
-                    cx.notify();
-                }),
-            ))
-            .child(icon_button(
-                "open-backups",
-                Icon::Restore,
-                "Backups: files kept before they were replaced or deleted",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.open_backups(cx)),
-            ))
     }
 
     /// Ejects the disk at `path`, once no copy is running; panes on it go home first.
@@ -3409,6 +3575,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
             .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(cx)))
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
             }))
@@ -3429,14 +3596,14 @@ impl Render for Ferry {
             .bg(t.bg)
             .text_color(t.text)
             .text_sm()
+            .child(self.activity_bar(cx))
             .when(self.sidebar_on, |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_col()
                         .h_full()
-                        .child(div().flex_1().min_h_0().child(self.sidebar(cx)))
-                        .child(self.panel_buttons(cx)),
+                        .child(div().flex_1().min_h_0().child(self.sidebar(cx))),
                 )
             })
             .child(

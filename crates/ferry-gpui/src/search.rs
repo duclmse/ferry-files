@@ -1,0 +1,276 @@
+//! Search (the activity bar's magnifier): files and folders anywhere on the computer, from fsd's
+//! index, in fsd's search syntax (`ext:pdf`, `size:>10mb`, `dm:thisweek`, `path:`, `|`, `!`…).
+//! A result shows in the active pane; Open in a new tab puts them all in a tab of their own.
+
+use crate::icons::Icon;
+use crate::text_field::{FieldEvent, TextField};
+use crate::theme::theme;
+use crate::widgets::{icon, icon_button, word_button};
+use ferry_core::device::{dirname, Entry};
+use gpui::{
+    div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, Focusable, SharedString,
+    Subscription, Window,
+};
+
+/// Files fsd is asked for at a time.
+const PAGE: u32 = 200;
+
+pub enum SearchEvent {
+    Close,
+    /// Show this file of the computer's (selected, in its folder), or this folder.
+    Show {
+        path: String,
+        dir: bool,
+    },
+    /// Open what was found in a new tab: the search, the results, and whether they're all.
+    OpenTab {
+        query: String,
+        found: Vec<Entry>,
+        complete: bool,
+    },
+}
+
+pub struct SearchView {
+    field: Entity<TextField>,
+    query: String,
+    found: Vec<Entry>,
+    /// Where fsd's next page starts; None when there's no more.
+    next: Option<u32>,
+    note: Option<(String, bool)>,
+    asked: u64,
+    busy: bool,
+    focus_first: bool,
+    _sub: Subscription,
+}
+
+impl EventEmitter<SearchEvent> for SearchView {}
+
+impl SearchView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let field = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("Find on this computer with fsd: words in the name, ext:pdf, size:>10mb…");
+            f
+        });
+        let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Changed(t) | FieldEvent::Submit(t) => {
+                let t = t.trim().to_string();
+                this.find(t, cx)
+            }
+            FieldEvent::Cancel => cx.emit(SearchEvent::Close),
+        });
+        SearchView {
+            field,
+            query: String::new(),
+            found: vec![],
+            next: None,
+            note: None,
+            asked: 0,
+            busy: false,
+            focus_first: true,
+            _sub: sub,
+        }
+    }
+
+    /// Asks fsd for `q` from the start; only the newest answer is shown.
+    fn find(&mut self, q: String, cx: &mut Context<Self>) {
+        if q == self.query && !self.found.is_empty() {
+            return;
+        }
+        self.query = q.clone();
+        self.found.clear();
+        self.next = None;
+        self.note = None;
+        if q.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.page(0, cx);
+    }
+
+    fn page(&mut self, offset: u32, cx: &mut Context<Self>) {
+        self.asked += 1;
+        let asked = self.asked;
+        self.busy = true;
+        cx.notify();
+        let q = self.query.clone();
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { find(&q, offset) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.busy = false;
+                match got {
+                    Ok((entries, next)) => {
+                        this.found.extend(entries);
+                        this.next = next;
+                        if this.found.is_empty() {
+                            this.note = Some(("Nothing found.".into(), false));
+                        }
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn more(&mut self, cx: &mut Context<Self>) {
+        if let (Some(at), false) = (self.next, self.busy) {
+            self.page(at, cx);
+        }
+    }
+}
+
+#[cfg(feature = "fsd")]
+fn find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+    let f = ferry_core::fsd::find(q, offset, PAGE)?;
+    Ok((f.entries, f.next))
+}
+
+#[cfg(not(feature = "fsd"))]
+fn find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+    let _ = PAGE;
+    Err("This build can't search with fsd: build it with --features fsd.".into())
+}
+
+impl Render for SearchView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        if std::mem::take(&mut self.focus_first) {
+            window.focus(&self.field.focus_handle(cx));
+        }
+        let found = self.found.clone();
+        let n = found.len();
+        let count = match (n, self.next.is_some(), self.busy) {
+            (_, _, true) => "Finding…".to_string(),
+            (0, _, false) => String::new(),
+            (n, true, false) => format!("The first {n} found"),
+            (n, false, false) => format!("{n} found"),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(40.))
+                    .bg(t.side)
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(icon(Icon::Search, t.muted))
+                    .child(div().text_base().child("Search"))
+                    .child(div().text_xs().text_color(t.muted).child(count))
+                    .child(div().flex_1())
+                    .child(word_button(
+                        "search-tab",
+                        Some(Icon::Plus),
+                        "Open in a new tab",
+                        n > 0,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            if !this.found.is_empty() {
+                                cx.emit(SearchEvent::OpenTab {
+                                    query: this.query.clone(),
+                                    found: this.found.clone(),
+                                    complete: this.next.is_none(),
+                                })
+                            }
+                        }),
+                    ))
+                    .child(icon_button(
+                        "search-close",
+                        Icon::Close,
+                        "Close",
+                        true,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close)),
+                    )),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .flex()
+                    .flex_col()
+                    .child(self.field.clone()),
+            )
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.muted })
+                        .child(w),
+                )
+            })
+            .child(
+                uniform_list(
+                    "search-found",
+                    n,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        let t = theme(cx);
+                        if range.end + 20 >= n {
+                            this.more(cx);
+                        }
+                        range
+                            .map(|i| {
+                                let e = &found[i];
+                                let (path, dir) = (e.path.clone(), e.dir);
+                                div()
+                                    .id(("found", i))
+                                    .w_full()
+                                    .h(px(26.))
+                                    .px_3()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .when(i % 2 == 1, |d| d.bg(t.stripe))
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(icon(
+                                        if dir { Icon::Folder } else { Icon::File },
+                                        if dir { t.accent } else { t.muted },
+                                    ))
+                                    .child(
+                                        div()
+                                            .w(px(260.))
+                                            .flex_none()
+                                            .truncate()
+                                            .child(SharedString::from(e.name.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(t.muted)
+                                            .child(SharedString::from(dirname(&e.path))),
+                                    )
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(SearchEvent::Show {
+                                            path: path.clone(),
+                                            dir,
+                                        })
+                                    }))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1(),
+            )
+    }
+}

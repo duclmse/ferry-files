@@ -22,6 +22,7 @@ mod places;
 mod player;
 mod preview;
 mod scripts;
+mod search;
 mod servers;
 mod settings;
 mod store;

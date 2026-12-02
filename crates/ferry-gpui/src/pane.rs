@@ -320,6 +320,11 @@ pub struct Pane {
     asked: u64,
     /// Give the keyboard to the editor (or back to the list) when next drawn.
     focus_next: bool,
+    /// What fsd found anywhere on the computer, shown in place of the folder (a Search tab):
+    /// the search. Going to a folder ends it.
+    pub global: Option<String>,
+    /// Results waiting for the folder being listed, to be shown in its place.
+    pending_found: Option<(String, Vec<Entry>, bool)>,
     /// Selected once the folder is listed again: what was just made or renamed.
     pending_select: Option<String>,
     notice: Option<Notice>,
@@ -388,6 +393,8 @@ impl Pane {
             asked: 0,
             focus_next: false,
             pending_select: None,
+            global: None,
+            pending_found: None,
             notice: None,
             cmp: None,
             cmp_content: false,
@@ -512,7 +519,11 @@ impl Pane {
                         folder::sort(&mut entries, this.sort);
                         this.all = entries;
                         this.found = None;
+                        this.global = None;
                         this.refilter();
+                        if let Some((q, found, complete)) = this.pending_found.take() {
+                            this.put_found(q, found, complete);
+                        }
                         if matches!(this.notice, Some(Notice::Error(_))) {
                             this.notice = None;
                         }
@@ -1146,6 +1157,36 @@ impl Pane {
         });
         self.book = Some((v, sub));
         cx.notify();
+    }
+
+    /// Shows what fsd found for `query` (anywhere on the computer) in place of the folder, once
+    /// the folder being listed is in.
+    pub fn show_found(
+        &mut self,
+        query: String,
+        found: Vec<Entry>,
+        complete: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading {
+            self.pending_found = Some((query, found, complete));
+        } else {
+            self.put_found(query, found, complete);
+        }
+        cx.notify();
+    }
+
+    fn put_found(&mut self, query: String, found: Vec<Entry>, complete: bool) {
+        let n = found.len();
+        self.entries = found;
+        self.found = Some((query.clone(), complete));
+        self.selected.clear();
+        self.cursor = None;
+        self.notice = Some(Notice::Done(format!(
+            "{n} found on this computer for {query}{}.",
+            if complete { "" } else { " (the first ones)" }
+        )));
+        self.global = Some(query);
     }
 
     /// Whether hidden files are shown.
