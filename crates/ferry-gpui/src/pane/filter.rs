@@ -33,6 +33,45 @@ impl Pane {
         self.global = Some(query);
     }
 
+    /// Writes everything fsd finds for the search shown (not only the first ones listed) to an
+    /// Everything file list (.efu), where the user picks.
+    #[cfg(feature = "fsd")]
+    pub(super) fn save_found(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.global.clone() else {
+            return;
+        };
+        let home = dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let to = cx.prompt_for_new_path(&home, Some("Found.efu"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(file))) = to.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some(Notice::Working("Saving the file list".into()));
+                cx.notify();
+            });
+            let f = file.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move { ferry_core::fsd::save_efu(&text, &f) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = Some(match done {
+                    Ok(n) => Notice::Done(format!(
+                        "Saved {} files and folders to {}.",
+                        grouped(n),
+                        file.display()
+                    )),
+                    Err(e) => Notice::Error(e),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// What's shown again: the filter's matches, without the same items when only differences
     /// are wanted.
     pub(super) fn refilter(&mut self) {
@@ -204,6 +243,11 @@ impl Pane {
                 }
             }
         }
+    }
+
+    /// Opens the filter box, for the sidebar's Search all of an Everything or fsd server.
+    pub fn open_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(&Find, window, cx);
     }
 
     /// Opens the filter box (or goes back to it), as ⌘F does in the Tauri app.

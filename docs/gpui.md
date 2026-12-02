@@ -115,6 +115,8 @@ Where it differs from the Tauri app:
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`. The Tauri app keeps its own in the web view's storage, so
   the two don't share them.
+- **Saving fsd's results as `.efu`** is a button in the pane's line that says
+  how many were found on the computer, not in the search line.
 - **No screen reader names.** GPUI has no `aria-label` yet; buttons have
   tooltips only.
 
@@ -132,8 +134,6 @@ In about the order they matter, with where the Tauri app has them:
   picked in it, and the reading view's own colours and scrolling on into the
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
-- **Search and the palette**: saving results as `.efu`; Everything's
-  Search all (`search.rs`, `palette.rs`).
 - **Settings**: the Sidebar, Connections, Video, Scripts and Databases tabs;
   shortcuts for scripts; the terminal's New and End shell.
 

@@ -463,6 +463,19 @@ impl Pane {
                 .into_any_element(),
             Notice::Done(m) => line(t.ok)
                 .child(div().flex_1().child(m.clone()))
+                .when(cfg!(feature = "fsd") && self.global.is_some(), |d| {
+                    d.child(icon_button(
+                        "save-found",
+                        Icon::Save,
+                        "Save everything found as an Everything file list (.efu)…",
+                        true,
+                        t,
+                        cx.listener(|_this, _, _, _cx| {
+                            #[cfg(feature = "fsd")]
+                            _this.save_found(_cx)
+                        }),
+                    ))
+                })
                 .child(icon_button(
                     "dismiss",
                     Icon::Close,

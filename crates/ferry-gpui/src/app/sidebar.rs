@@ -469,6 +469,29 @@ impl Ferry {
                 ));
             let name = format!("{} ({})", c.name(), c.kind.label());
             if let Some(info) = self.server_info(c) {
+                // An index of all its drives: searched from the top, as the Tauri app does.
+                let buttons = if matches!(info.transport, "everything" | "fsd") {
+                    let src = info.id.clone();
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .child(icon_button(
+                            SharedString::from(format!("search-{id}")),
+                            Icon::Search,
+                            format!("Search all of {}", c.name()),
+                            true,
+                            t,
+                            cx.listener(move |this, _, window, cx| {
+                                this.go(src.clone(), "/".into(), window, cx);
+                                this.active_pane()
+                                    .update(cx, |p, cx| p.open_filter(window, cx));
+                            }),
+                        ))
+                        .child(buttons)
+                } else {
+                    buttons
+                };
                 srv = srv.child(
                     div()
                         .flex()
