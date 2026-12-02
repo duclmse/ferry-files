@@ -129,7 +129,8 @@ In about the order they matter, with where the Tauri app has them:
   preview tab for files that aren't text (`pane/code.rs`).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
-  picked in it; the reading view; and the Library's batch actions
+  picked in it, and the reading view's own colours and scrolling on into the
+  next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
 - **Search and the palette**: case, whole word and regex in the filter; the
   palette's `:` options and paging; saving results as `.efu`; Everything's
