@@ -10,6 +10,7 @@ use ferry_core::settings::{self, Folder};
 use gpui::{div, prelude::*, px, App, Context, EventEmitter, Global, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
+mod connections;
 mod keyboard;
 mod scripts;
 mod search;
@@ -219,6 +220,7 @@ const KEYS: &[(&str, &str, &str)] = &[
 enum Tab {
     General,
     Sidebar,
+    Connections,
     Files,
     Search,
     Video,
@@ -232,7 +234,22 @@ pub enum SettingsEvent {
     Close,
     /// Open this file of the computer's in the editor (a script, the guide).
     Edit(String),
+    /// Settings > Connections asks for the form: for connection `id`, or a new one from what's
+    /// typed (`Conn::from_address`).
+    EditServer(Option<String>, Option<String>),
+    RemoveServer(String),
 }
+
+/// A connection as Settings > Connections lists it: the app's server list and how each is.
+pub struct ServerRow {
+    pub conn: ferry_core::servers::conns::Conn,
+    pub on: bool,
+    pub status: String,
+    pub bad: bool,
+}
+
+/// Where Settings reads the connections from: the app's own list.
+pub type Servers = std::rc::Rc<dyn Fn(&App) -> Vec<ServerRow>>;
 
 pub struct SettingsView {
     tab: Tab,
@@ -246,6 +263,8 @@ pub struct SettingsView {
         gpui::Subscription,
     )>,
     scripts: scripts::Scripts,
+    servers: Servers,
+    conns: connections::Conns,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -260,9 +279,16 @@ impl SettingsView {
             keyboard: Default::default(),
             langs: None,
             scripts: Default::default(),
+            servers: std::rc::Rc::new(|_| vec![]),
+            conns: Default::default(),
         };
         this.load_folders(cx);
         this
+    }
+
+    /// Gives Settings > Connections the app's connections.
+    pub fn with_servers(&mut self, f: Servers) {
+        self.servers = f;
     }
 
     /// Opens at the Keyboard tab (?).
@@ -522,7 +548,7 @@ impl Render for SettingsView {
                     d.text_color(t.muted).hover(|s| s.text_color(t.text))
                 })
                 .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.tab = id;
                     this.note = None;
                     if id == Tab::Search {
@@ -532,6 +558,9 @@ impl Render for SettingsView {
                         this.load_video(cx);
                     }
                     this.stop_script_key();
+                    if id == Tab::Connections {
+                        this.load_conns(window, cx);
+                    }
                     if id == Tab::Scripts {
                         this.load_scripts(cx);
                     }
@@ -545,6 +574,7 @@ impl Render for SettingsView {
             Tab::Search => self.search_tab(cx),
             Tab::Video => self.video_tab(cx),
             Tab::Keys => self.keys(cx),
+            Tab::Connections => self.conns_tab(cx),
             Tab::Scripts => self.scripts_tab(cx),
         };
         div()
@@ -580,6 +610,7 @@ impl Render for SettingsView {
                     .border_color(t.line)
                     .child(tab(Tab::General, "General", cx))
                     .child(tab(Tab::Sidebar, "Sidebar", cx))
+                    .child(tab(Tab::Connections, "Connections", cx))
                     .child(tab(Tab::Files, "Files", cx))
                     .child(tab(Tab::Search, "Search", cx))
                     .child(tab(Tab::Video, "Video", cx))

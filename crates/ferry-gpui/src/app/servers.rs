@@ -70,10 +70,12 @@ impl Ferry {
         .detach();
     }
 
-    /// Opens the form for a new connection, or for changing connection `id`.
+    /// Opens the form for a new connection (from `address`, when one was typed), or for
+    /// changing connection `id`.
     pub(super) fn open_form(
         &mut self,
         id: Option<String>,
+        address: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -81,7 +83,10 @@ impl Ferry {
             .as_ref()
             .and_then(|id| self.servers.iter().find(|c| c.id == *id).cloned());
         let is_new = conn.is_none();
-        let conn = conn.unwrap_or_else(|| Conn::new(conns::ConnKind::Sftp));
+        let conn = conn.unwrap_or_else(|| match address {
+            Some(a) => Conn::from_address(&a),
+            None => Conn::new(conns::ConnKind::Sftp),
+        });
         let form = cx.new(|cx| ServerForm::new(conn, is_new, window, cx));
         let sub = cx.subscribe(&form, |this, form, ev: &FormEvent, cx| match ev {
             FormEvent::Cancel => {
@@ -160,6 +165,37 @@ impl Ferry {
             });
         })
         .detach();
+    }
+
+    /// The connections as Settings > Connections lists them, each with how it is.
+    pub(super) fn server_rows(&self) -> Vec<ServerRow> {
+        self.servers
+            .iter()
+            .map(|c| {
+                let (on, status, bad) = if self.server_info(c).is_some() {
+                    (true, "Connected".to_string(), false)
+                } else if let Some(m) = self.mount_of(c) {
+                    let at = ferry_core::platform::native(&m.path).display().to_string();
+                    (true, format!("Connected at {at}"), false)
+                } else {
+                    match self.server_state.get(&c.id) {
+                        Some(Server::Connecting) => (false, "Connecting…".to_string(), false),
+                        Some(Server::Failed(e)) => (false, e.clone(), true),
+                        None => (
+                            false,
+                            "Not connected. Click it in the sidebar to connect.".to_string(),
+                            false,
+                        ),
+                    }
+                };
+                ServerRow {
+                    conn: c.clone(),
+                    on,
+                    status,
+                    bad,
+                }
+            })
+            .collect()
     }
 
     /// Takes connection `id` out of the list: disconnects it and forgets its password. A mounted

@@ -12,7 +12,7 @@ use crate::pane::{Pane, PaneEvent};
 use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
-use crate::settings::{prefs, Look, Prefs, SettingsEvent, SettingsView};
+use crate::settings::{prefs, Look, Prefs, ServerRow, SettingsEvent, SettingsView};
 use crate::store::{self, Saved, SavedPane, Workspace};
 use crate::sync::{Pair, SyncEvent, SyncView};
 use crate::theme::{theme, Theme};

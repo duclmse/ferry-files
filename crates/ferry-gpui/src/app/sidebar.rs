@@ -456,7 +456,7 @@ impl Ferry {
                     true,
                     t,
                     cx.listener(move |this, _, window, cx| {
-                        this.open_form(Some(edit_id.clone()), window, cx)
+                        this.open_form(Some(edit_id.clone()), None, window, cx)
                     }),
                 ))
                 .child(icon_button(
@@ -646,7 +646,7 @@ impl Ferry {
                     "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
                     true,
                     t,
-                    cx.listener(|this, _, window, cx| this.open_form(None, window, cx)),
+                    cx.listener(|this, _, window, cx| this.open_form(None, None, window, cx)),
                 )
                 .into_any_element(),
             ),

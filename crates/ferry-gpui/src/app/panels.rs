@@ -311,8 +311,14 @@ impl Ferry {
 
     /// Settings, at the Keyboard tab with `keys` (?).
     pub(super) fn open_settings_at(&mut self, keys: bool, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
         let v = cx.new(|cx| {
             let mut s = SettingsView::new(cx);
+            s.with_servers(std::rc::Rc::new(move |cx| {
+                me.upgrade()
+                    .map(|f| f.read(cx).server_rows())
+                    .unwrap_or_default()
+            }));
             if keys {
                 s.show_keys();
             }
@@ -334,6 +340,16 @@ impl Ferry {
                 });
                 this.remember(cx);
             }
+            SettingsEvent::EditServer(id, address) => {
+                let (id, address) = (id.clone(), address.clone());
+                let (handle, me) = (this.window, cx.entity().downgrade());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = me.update(cx, |this, cx| this.open_form(id, address, window, cx));
+                    });
+                });
+            }
+            SettingsEvent::RemoveServer(id) => this.remove_server(id.clone(), cx),
             SettingsEvent::Edit(path) => {
                 this.panel = None;
                 let pane = this.active_pane();

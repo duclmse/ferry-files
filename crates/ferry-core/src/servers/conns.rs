@@ -271,6 +271,55 @@ impl Conn {
         None
     }
 
+    /// A new connection from an address typed in Settings > Connections ("me@box:2222",
+    /// "smb://nas/Photos", "https://cloud/remote.php/dav", "nas:/export/photos"): its type
+    /// guessed from it, and its parts filled in (the Tauri app's `start` in `connections.rs`).
+    pub fn from_address(text: &str) -> Conn {
+        let (kind, tls) = kind_and_tls(text);
+        let mut c = Conn::new(kind);
+        let (user, host, port, share) = split_address(text);
+        (c.user, c.host, c.port, c.share) = (user, host, port, share);
+        match kind {
+            ConnKind::WebDav => (c.tls, c.share) = (tls, split_path(text)),
+            ConnKind::Ftp => c.tls = tls,
+            _ => {}
+        }
+        if kind == ConnKind::Ftp && !c.user.is_empty() {
+            c.auth = Auth::Password;
+        }
+        c
+    }
+
+    /// Whether `text` is in its host, user name or share, or its name (ignoring case).
+    pub fn matches(&self, text: &str) -> bool {
+        let t = text.trim().to_lowercase();
+        t.is_empty()
+            || [&self.host, &self.user, &self.share]
+                .iter()
+                .any(|f| f.to_lowercase().contains(&t))
+            || self.name().to_lowercase().contains(&t)
+    }
+
+    /// What it logs in with, as Settings > Connections shows it.
+    pub fn auth_label(&self) -> &'static str {
+        match (self.kind, self.auth) {
+            (ConnKind::Everything, Auth::System) => "No login",
+            (ConnKind::Fsd, Auth::System) => "No token",
+            (ConnKind::Fsd, _) if self.saved => "Token saved",
+            (ConnKind::Fsd, _) => "Token not saved",
+            (ConnKind::Sftp, Auth::System) => "ssh keys",
+            (ConnKind::Smb, Auth::System) => "System asks",
+            (ConnKind::Nfs, _) => "No login",
+            (ConnKind::WebDav, Auth::System) => "No login",
+            (ConnKind::Ftp, Auth::System) => "Anonymous",
+            (ConnKind::S3, _) if self.saved => "Key saved",
+            (ConnKind::S3, _) => "Key not saved",
+            (_, Auth::Password) if self.saved => "Password saved",
+            (_, Auth::Password) => "Password not saved",
+            (_, Auth::Key) => "Key file",
+        }
+    }
+
     /// Whether the connected device `info` is this connection.
     pub fn is(&self, info: &Info) -> bool {
         info.transport == self.kind.key()
@@ -280,6 +329,72 @@ impl Conn {
                 .and_then(|u| u.split_once(':'))
                 .is_some_and(|(_, addr)| addr == self.addr())
     }
+}
+
+/// "user@host:port" split up, from an address typed in Settings > Connections.
+fn split_address(text: &str) -> (String, String, Option<u16>, String) {
+    let t = text.trim().replace('\\', "/");
+    let t = match t.split_once("://") {
+        Some((_, rest)) => rest.to_string(),
+        None => t.trim_start_matches('/').to_string(),
+    };
+    let (hostpart, share) = t.split_once('/').unwrap_or((&t, ""));
+    let (user, hostport) = hostpart.rsplit_once('@').unwrap_or(("", hostpart));
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().ok()),
+        None => (hostport, None),
+    };
+    (
+        user.to_string(),
+        host.to_string(),
+        port,
+        share.split('/').next().unwrap_or_default().to_string(),
+    )
+}
+
+/// The path after the server in a typed address ("https://cloud/remote.php/dav" → "remote.php/dav").
+fn split_path(text: &str) -> String {
+    let t = text.trim().replace('\\', "/");
+    let t = t
+        .split_once("://")
+        .map_or(t.as_str(), |(_, rest)| rest)
+        .trim_start_matches('/');
+    t.split_once('/')
+        .map(|(_, path)| path.trim_matches('/').to_string())
+        .unwrap_or_default()
+}
+
+/// The type a typed address suggests, and whether it says https or FTPS.
+fn kind_and_tls(text: &str) -> (ConnKind, bool) {
+    let t = text.trim().to_lowercase();
+    let scheme = t.split_once("://").map_or("", |(s, _)| s);
+    match scheme {
+        "webdav" | "dav" => return (ConnKind::WebDav, false),
+        "webdavs" | "davs" | "https" => return (ConnKind::WebDav, true),
+        "ftp" => return (ConnKind::Ftp, false),
+        "ftps" | "ftpes" => return (ConnKind::Ftp, true),
+        "s3" => return (ConnKind::S3, true),
+        "nfs" => return (ConnKind::Nfs, false),
+        _ => {}
+    }
+    // "nas:/export/photos", as NFS writes it.
+    if scheme.is_empty() && t.contains(":/") {
+        return (ConnKind::Nfs, false);
+    }
+    let kind = if t.starts_with("smb:")
+        || t.starts_with("\\\\")
+        || (t.contains('/')
+            && !t.starts_with("sftp:")
+            && !t.starts_with("ssh:")
+            && !t.starts_with("http"))
+    {
+        ConnKind::Smb
+    } else if t.starts_with("http") {
+        ConnKind::Everything
+    } else {
+        ConnKind::Sftp
+    };
+    (kind, false)
 }
 
 /// Connects `c` (mounts an SMB share or NFS export). Slow: on a background thread.
@@ -367,6 +482,39 @@ mod tests {
         c.port = port;
         c.share = share.into();
         c
+    }
+
+    #[test]
+    fn typed_addresses_fill_in_a_connection() {
+        let c = Conn::from_address("me@box:2222");
+        assert_eq!(
+            (c.kind, c.user.as_str(), c.host.as_str(), c.port),
+            (ConnKind::Sftp, "me", "box", Some(2222))
+        );
+        let c = Conn::from_address("smb://nas/Photos/2024");
+        assert_eq!(
+            (c.kind, c.host.as_str(), c.share.as_str()),
+            (ConnKind::Smb, "nas", "Photos")
+        );
+        let c = Conn::from_address("\\\\nas\\Photos");
+        assert_eq!((c.kind, c.share.as_str()), (ConnKind::Smb, "Photos"));
+        let c = Conn::from_address("https://cloud/remote.php/dav/");
+        assert_eq!(
+            (c.kind, c.tls, c.share.as_str()),
+            (ConnKind::WebDav, true, "remote.php/dav")
+        );
+        let c = Conn::from_address("ftps://me@ftp.host");
+        assert_eq!(
+            (c.kind, c.tls, c.auth),
+            (ConnKind::Ftp, true, Auth::Password)
+        );
+        assert_eq!(Conn::from_address("nas:/export/photos").kind, ConnKind::Nfs);
+        assert_eq!(
+            Conn::from_address("http://pc:8080").kind,
+            ConnKind::Everything
+        );
+        assert!(Conn::from_address("me@box").matches("BOX"));
+        assert!(!Conn::from_address("me@box").matches("nas"));
     }
 
     #[test]
