@@ -46,6 +46,29 @@ pub fn chapter(dev: &Device, path: &str, size: u64, chapter: &str) -> Result<Vec
     archive::unpack(size, &mut read, chapter, UNPACK_MAX)
 }
 
+/// Files read from a book: each one's path and bytes.
+pub type Files = Vec<(String, Vec<u8>)>;
+
+/// The chapter at `chapter`, and those of the files `more` names from it (its pictures) that can
+/// be read, by path; the ZIP's directory is read once.
+pub fn chapter_with(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    chapter: &str,
+    more: impl FnOnce(&[u8]) -> Vec<String>,
+) -> Result<(Vec<u8>, Files), String> {
+    let mut read = |at: u64, len: u64| dev.read_range(path, at, len).map_err(|e| e.to_string());
+    archive::unpack_each(size, &mut read, UNPACK_MAX, |get| {
+        let ch = get(chapter)?;
+        let files = more(&ch)
+            .into_iter()
+            .filter_map(|p| get(&p).ok().map(|d| (p, d)))
+            .collect();
+        Ok((ch, files))
+    })?
+}
+
 /// Finds `query` in the book's chapters, reading only their text, by range.
 pub fn find(dev: &Device, path: &str, size: u64, query: &Query) -> Result<Found, String> {
     let mut read = |at: u64, len: u64| dev.read_range(path, at, len).map_err(|e| e.to_string());

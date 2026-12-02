@@ -49,7 +49,7 @@ feature. The root `AGENTS.md` applies here too.
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
-  an EPUB's cover, contents and chapters (as text, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents; any file's bytes; and what's known about the rest.
+  an EPUB's cover, contents and chapters (as text and pictures, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
   tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu, as
   the Tauri app's, renames in place, and open files follow a rename; its right edge drags to resize it, one width
@@ -104,7 +104,8 @@ feature. The root `AGENTS.md` applies here too.
 Where it differs from the Tauri app:
 
 - **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
-  each chapter's headings and paragraphs (`books::blocks`), and editing is of
+  each chapter's headings, paragraphs and pictures (`books::blocks`), without
+  the book's styles, and editing is of
   the chapter's XHTML in the editor. The Tauri app's visual chapter view has no
   counterpart. The Contents tab acts on the row picked with the buttons above
   the list (move, a level in or out, take out, rename) instead of a menu.
@@ -136,8 +137,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: the EPUB preview's book styles and pictures (it shows chapters
-  as text); the player's second subtitles at once
+- **Preview**: the EPUB preview's book styles (it shows chapters as text and
+  pictures); the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI

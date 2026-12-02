@@ -15,6 +15,7 @@ use gpui::{
     div, img, prelude::*, px, Context, Entity, EventEmitter, Focusable, HighlightStyle, Image,
     ImageFormat, ObjectFit, ScrollHandle, StyledText, Subscription, Window,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,8 +42,10 @@ pub struct EpubPeek {
     error: Option<String>,
     /// The chapter shown; None: the cover and contents.
     at: Option<usize>,
-    /// The chapter's text, block by block (`books::blocks`), or why it couldn't be read.
+    /// The chapter's text, block by block (`books::blocks`), or why it couldn't be read; and its
+    /// pictures, by path.
     text: Option<Result<Vec<(u8, String)>, String>>,
+    pictures: HashMap<String, Arc<Image>>,
     asked: u64,
     zoom: u32,
     scroll: ScrollHandle,
@@ -154,6 +157,7 @@ impl EpubPeek {
             error: None,
             at: None,
             text: None,
+            pictures: HashMap::new(),
             asked: 0,
             zoom: 100,
             scroll: ScrollHandle::new(),
@@ -245,7 +249,10 @@ impl EpubPeek {
         match (&self.query, self.finding) {
             (Some(q), true) => blocks
                 .iter()
-                .map(|(_, w)| find_all(w, &q.find, q.match_case, q.whole_word))
+                .map(|(h, w)| match *h {
+                    crate::books::PICTURE => vec![],
+                    _ => find_all(w, &q.find, q.match_case, q.whole_word),
+                })
                 .collect(),
             _ => vec![],
         }
@@ -270,6 +277,7 @@ impl EpubPeek {
     fn show(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
         self.at = i;
         self.text = None;
+        self.pictures.clear();
         self.asked += 1;
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
@@ -287,12 +295,28 @@ impl EpubPeek {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    peek::chapter(&dev, &path, size, &chapter)
-                        .map(|b| crate::books::blocks(&String::from_utf8_lossy(&b)))
+                    let mut blocks = vec![];
+                    let (_, files) = peek::chapter_with(&dev, &path, size, &chapter, |b| {
+                        let (b, paths) = crate::books::picture_paths(
+                            &chapter,
+                            crate::books::blocks(&String::from_utf8_lossy(b)),
+                        );
+                        blocks = b;
+                        paths
+                    })?;
+                    let pictures = files
+                        .into_iter()
+                        .filter_map(|(p, d)| Some((p.clone(), crate::books::picture_of(&p, d)?)))
+                        .collect::<HashMap<_, _>>();
+                    Ok::<_, String>((blocks, pictures))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
+                    let got = got.map(|(blocks, pictures)| {
+                        this.pictures = pictures;
+                        blocks
+                    });
                     this.text = Some(got);
                     if std::mem::take(&mut this.to_hit) {
                         this.scroll_to_hit();
@@ -661,6 +685,9 @@ impl Render for EpubPeek {
                     d.child(div().text_color(t.muted).child("No text in this chapter."))
                 })
                 .children(blocks.iter().enumerate().map(|(b, (h, words))| {
+                    if *h == crate::books::PICTURE {
+                        return crate::books::picture_block(self.pictures.get(words));
+                    }
                     let lit = marks.get(b).map_or(vec![], |m| {
                         m.iter()
                             .map(|&(x, y)| {
@@ -680,6 +707,7 @@ impl Render for EpubPeek {
                                 }))
                         })
                         .child(StyledText::new(words.clone()).with_highlights(lit))
+                        .into_any_element()
                 }))
                 .when_some(self.chapters.get(i + 1).cloned(), |d, next| {
                     d.child(

@@ -59,8 +59,10 @@ pub struct BookView {
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
     renaming: Option<(Entity<TextField>, Subscription)>,
-    /// The chapter as text: (heading level, 0 for a paragraph; its words).
+    /// The chapter as text: (heading level, 0 for a paragraph; its words), and its pictures by
+    /// path (`PICTURE` blocks).
     text: Vec<(u8, String)>,
+    pictures: HashMap<String, Arc<gpui::Image>>,
     editor: Option<(Entity<Editor>, Subscription)>,
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
@@ -120,6 +122,7 @@ impl BookView {
             row: None,
             renaming: None,
             text: vec![],
+            pictures: HashMap::new(),
             editor: None,
             meta: vec![],
             cover: None,
@@ -215,10 +218,20 @@ impl BookView {
             return;
         };
         self.at = i;
-        self.text = match book.borrow().body_inner(&ch.path) {
-            Ok(html) => blocks(&html),
-            Err(e) => vec![(0, e.to_string())],
+        let b = book.borrow();
+        let (text, paths) = match b.body_inner(&ch.path) {
+            Ok(html) => picture_paths(&ch.path, blocks(&html)),
+            Err(e) => (vec![(0, e.to_string())], vec![]),
         };
+        self.text = text;
+        self.pictures = paths
+            .into_iter()
+            .filter_map(|p| {
+                let i = picture_of(&p, b.file(&p)?.to_vec())?;
+                Some((p, i))
+            })
+            .collect();
+        drop(b);
         self.editor = None;
         if self.mode == Mode::Source {
             self.open_source(cx);
@@ -637,6 +650,9 @@ impl BookView {
                 .gap_3()
                 .max_w(px(760.))
                 .children(self.text.iter().map(|(h, words)| {
+                    if *h == PICTURE {
+                        return picture_block(self.pictures.get(words));
+                    }
                     div()
                         .when(*h > 0, |d| {
                             d.font_weight(gpui::FontWeight::BOLD).text_size(px(match h {
@@ -646,6 +662,7 @@ impl BookView {
                             }))
                         })
                         .child(words.clone())
+                        .into_any_element()
                 }))
                 .into_any_element(),
             Mode::Info => div()
@@ -1070,8 +1087,11 @@ impl Render for BookView {
     }
 }
 
-/// A chapter's body as text, block by block: (heading level, 0 for others; its words). Tags are
-/// dropped, the usual entities written out.
+/// The level `blocks` gives a picture; its words are the picture's address, as written.
+pub const PICTURE: u8 = u8::MAX;
+
+/// A chapter's body as text, block by block: (heading level, 0 for others; its words), and its
+/// pictures (`PICTURE`). Other tags are dropped, the usual entities written out.
 pub fn blocks(html: &str) -> Vec<(u8, String)> {
     const BLOCKS: &[&str] = &[
         "p",
@@ -1119,7 +1139,12 @@ pub fn blocks(html: &str) -> Vec<(u8, String)> {
             .take_while(|c| c.is_ascii_alphanumeric())
             .collect::<String>()
             .to_lowercase();
-        if BLOCKS.contains(&name.as_str()) {
+        if !closing && (name == "img" || name == "image") {
+            flush(&mut cur, level, &mut out);
+            if let Some(src) = attr(tag, &["src", "xlink:href", "href"]) {
+                out.push((PICTURE, entities(src)));
+            }
+        } else if BLOCKS.contains(&name.as_str()) {
             flush(&mut cur, level, &mut out);
             level = match (closing, name.as_bytes()) {
                 (false, [b'h', d]) if d.is_ascii_digit() => d - b'0',
@@ -1131,6 +1156,65 @@ pub fn blocks(html: &str) -> Vec<(u8, String)> {
     cur.push_str(&entities(rest));
     flush(&mut cur, level, &mut out);
     out
+}
+
+/// The value of the first of `names` the tag (what's between < and >) has.
+fn attr<'a>(tag: &'a str, names: &[&str]) -> Option<&'a str> {
+    for n in names {
+        let mut from = 0;
+        while let Some(k) = tag[from..].find(n) {
+            let at = from + k;
+            from = at + n.len();
+            if !tag[..at].ends_with(char::is_whitespace) {
+                continue;
+            }
+            let Some(rest) = tag[from..].trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            if let Some(q) = rest.chars().next().filter(|q| *q == '"' || *q == '\'') {
+                let v = &rest[1..];
+                return v.find(q).map(|e| &v[..e]);
+            }
+        }
+    }
+    None
+}
+
+/// `blocks`' pictures in the chapter at `chapter`, with their addresses turned into paths in the
+/// book (those outside it dropped); and those paths.
+pub fn picture_paths(chapter: &str, blocks: Vec<(u8, String)>) -> (Vec<(u8, String)>, Vec<String>) {
+    let mut paths = vec![];
+    let blocks = blocks
+        .into_iter()
+        .filter_map(|(h, w)| {
+            if h != PICTURE {
+                return Some((h, w));
+            }
+            let p = ferry_core::books::epub::resolve(chapter, &w)?;
+            paths.push(p.clone());
+            Some((h, p))
+        })
+        .collect();
+    (blocks, paths)
+}
+
+/// A picture of a chapter, read: as wide as the text at most.
+pub fn picture_block(image: Option<&Arc<gpui::Image>>) -> gpui::AnyElement {
+    match image {
+        Some(i) => div()
+            .flex()
+            .justify_center()
+            .child(gpui::img(i.clone()).max_w_full())
+            .into_any_element(),
+        None => div().into_any_element(),
+    }
+}
+
+/// A picture's bytes, read as its type (by its name) says, if GPUI can show it.
+pub fn picture_of(path: &str, bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
+    let f = crate::epub_peek::picture_format(media_guess(path))?;
+    Some(Arc::new(gpui::Image::from_bytes(f, bytes)))
 }
 
 fn entities(s: &str) -> String {
@@ -1175,6 +1259,25 @@ fn entities(s: &str) -> String {
 mod tests {
     #[test]
     fn a_chapter_becomes_blocks_of_text() {
+        let b = super::blocks(
+            "<p>a</p><img alt=\"x\" src=\"../i/one.png\"/><svg><image width=\"2\" xlink:href='two.jpg'/></svg><p>b</p>",
+        );
+        let pic = super::PICTURE;
+        assert_eq!(
+            b,
+            vec![
+                (0, "a".into()),
+                (pic, "../i/one.png".into()),
+                (pic, "two.jpg".into()),
+                (0, "b".into())
+            ]
+        );
+        let (b, paths) = super::picture_paths("t/ch.xhtml", b);
+        assert_eq!(
+            paths,
+            vec!["i/one.png".to_string(), "t/two.jpg".to_string()]
+        );
+        assert_eq!(b[1], (pic, "i/one.png".into()));
         let b = super::blocks(
             "<h1 class=\"t\">One &amp; only</h1>\n<p>First  <em>line</em>.</p><p>Second&#x2014;more&nbsp;x</p>",
         );
