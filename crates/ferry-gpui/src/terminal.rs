@@ -6,7 +6,7 @@
 
 use crate::icons::Icon;
 use crate::theme::{theme, Theme, MONO};
-use crate::widgets::icon_button;
+use crate::widgets::{icon_button, word_button};
 use ferry_core::device::Device;
 use ferry_core::terminal;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
@@ -100,6 +100,8 @@ pub enum TermEvent {
     Hide,
     /// Go to the pane's folder.
     CdHere,
+    /// Start a new shell in the pane's folder (`new_shell`).
+    New,
 }
 
 pub struct TermView {
@@ -242,6 +244,26 @@ impl TermView {
                 });
             })
             .detach();
+    }
+
+    /// Ends the shell; a key, or New shell, starts another.
+    fn end_shell(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.id.take() {
+            cx.background_executor()
+                .spawn(async move { terminal::close(id) })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Starts a new shell in `dir`, when none runs.
+    pub fn new_shell(&mut self, dir: &str, cx: &mut Context<Self>) {
+        if self.id.is_some() || self.starting {
+            return;
+        }
+        self.dir = dir.to_string();
+        self.start(cx);
+        cx.notify();
     }
 
     /// Sends the shell an answer to what it asked of the terminal.
@@ -615,6 +637,27 @@ impl Render for TermView {
                         t,
                         cx.listener(|this, _, _, cx| this.clear(cx)),
                     ))
+                    .map(|d| {
+                        if self.id.is_some() || self.starting {
+                            d.child(icon_button(
+                                "term-end",
+                                Icon::Stop,
+                                "End the shell",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.end_shell(cx)),
+                            ))
+                        } else {
+                            d.child(word_button(
+                                "term-new",
+                                None,
+                                "New shell",
+                                false,
+                                t,
+                                cx.listener(|_, _, _, cx| cx.emit(TermEvent::New)),
+                            ))
+                        }
+                    })
                     .child(icon_button(
                         "term-hide",
                         Icon::Close,

@@ -140,7 +140,7 @@ In about the order they matter, with where the Tauri app has them:
   next chapter
   (`epub.rs`, `src/epub/`, `books.rs`).
 - **Settings**: Video's hold-to-play speed
-  and turned controls; the terminal's New and End shell.
+  and turned controls.
 
 ## Build, run, test
 

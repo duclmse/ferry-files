@@ -75,6 +75,12 @@ impl Pane {
                     this.focus(window);
                     cx.notify();
                 }
+                TermEvent::New => {
+                    let path = this.path.clone();
+                    if let Some((t, _, _)) = &this.term {
+                        t.update(cx, |t, cx| t.new_shell(&path, cx));
+                    }
+                }
                 TermEvent::CdHere => {
                     let path = this.path.clone();
                     if let Some((t, _, _)) = &this.term {
