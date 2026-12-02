@@ -36,6 +36,8 @@ futures = "0.3"
 arboard = { version = "3.7", default-features = false }
 # A font file's family name, to draw the preview's samples in it.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+# WOFF and WOFF2 fonts made plain OpenType again, which GPUI can load (pure Rust).
+wuff = "0.2.10"
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]

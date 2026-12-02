@@ -94,7 +94,7 @@ feature. The root `AGENTS.md` applies here too.
   terminal, copies its path, joins or leaves Favourites, or ejects. One that isn't
   a device's top, a disk or a folder the device names is renamed or deleted in
   the list, picked in its parent folder.
-- A font file (TTF, OTF, TTC) in the preview: its letters, and a line at a few
+- A font file (TTF, OTF, TTC, and WOFF and WOFF2, unpacked with `wuff`) in the preview: its letters, and a line at a few
   sizes, drawn in it.
 - A text file in the preview is read a piece at a time as it's scrolled, up to
   8 MB, its lines wrapped and numbered or not (the buttons beside its name, kept
@@ -137,7 +137,7 @@ Where it differs from the Tauri app:
 In about the order they matter, with where the Tauri app has them:
 
 - **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
-  chapters as text); WOFF fonts' samples; the player's second subtitles at once
+  chapters as text); the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI

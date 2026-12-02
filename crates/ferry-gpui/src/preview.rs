@@ -99,8 +99,18 @@ enum Shown {
 }
 
 /// Font files the preview draws samples of, and the biggest it reads.
-const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc"];
+const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc", "woff", "woff2"];
 const FONT_MAX: u64 = 32 * 1024 * 1024;
+
+/// A font file's data as GPUI loads it: a web font (WOFF, WOFF2) made plain OpenType again.
+fn font_data(name: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let plain = match ext(name).as_str() {
+        "woff" => wuff::decompress_woff1(&bytes),
+        "woff2" => wuff::decompress_woff2(&bytes),
+        _ => return Ok(bytes),
+    };
+    plain.map_err(|e| format!("Couldn't read the web font: {e}"))
+}
 
 /// A font file's family names, the typographic one first: the one the system lists it under is
 /// one of these.
@@ -398,7 +408,10 @@ fn read(key: &str, dev: Arc<Device>, e: Entry, colour: bool, forced: Option<As>)
     }
     if FONT_EXTS.contains(&ext(&e.name).as_str()) && e.size <= FONT_MAX {
         return match dev.read_range(&e.path, 0, e.size) {
-            Ok(b) => Shown::FontBytes(e, b),
+            Ok(b) => match font_data(&e.name, b) {
+                Ok(b) => Shown::FontBytes(e, b),
+                Err(why) => Shown::Failed(why),
+            },
             Err(why) => Shown::Failed(why.to_string()),
         };
     }
@@ -1589,6 +1602,15 @@ mod picture_tests {
     #[test]
     fn a_file_that_isnt_a_font_has_no_family() {
         assert!(font_families(b"not a font").is_empty());
+    }
+
+    #[test]
+    fn web_fonts_are_unpacked_and_others_kept() {
+        assert_eq!(font_data("a.ttf", b"abc".to_vec()).unwrap(), b"abc");
+        for name in ["a.woff", "a.WOFF2"] {
+            let e = font_data(name, b"not a font".to_vec()).unwrap_err();
+            assert!(e.starts_with("Couldn't read the web font"), "{e}");
+        }
     }
 
     #[test]
