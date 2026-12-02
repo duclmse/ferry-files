@@ -94,6 +94,10 @@ const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 const TILE_W: f32 = 132.0;
 /// Folders shown to the left in the column view, and how wide each column is.
 const COLUMNS: usize = 3;
+/// A page of a folder listed a page at a time, as the Tauri app reads it.
+const PAGE: u64 = 1000;
+/// How near the end of what's listed the next page is read.
+const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
 const TILE_H: f32 = 150.0;
 const PICTURE: f32 = 112.0;
@@ -317,6 +321,11 @@ pub struct Pane {
     forward: Vec<(String, String)>,
     /// Where to go if the folder being listed can't be (`go_or`).
     fallback: Option<String>,
+    /// A folder listed a page at a time (on an Everything or fsd server): how many of its items
+    /// were read, and how many it has. Equal when all are here.
+    got: u64,
+    total: u64,
+    loading_more: bool,
     /// What's shown: the folder's files, those the filter lets through, or what a search found.
     entries: Vec<Entry>,
     /// The folder's files, all of them.
@@ -417,6 +426,9 @@ impl Pane {
             st,
             src: "mac".into(),
             path,
+            got: 0,
+            total: 0,
+            loading_more: false,
             fallback: None,
             back: vec![],
             forward: vec![],
@@ -547,8 +559,10 @@ impl Pane {
         let (dev, path) = (self.dev.clone(), self.path.clone());
         let columns = self.view == View::Columns;
         let hidden = self.hidden;
+        let sort = self.sort;
         self.want_space(cx);
         self.loading = true;
+        self.loading_more = false;
         self.menu = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -567,7 +581,7 @@ impl Pane {
                         }
                         left.reverse();
                     }
-                    (folder::read_with(&dev, &path, hidden), left)
+                    (folder::read_page(&dev, &path, hidden, 0, PAGE, sort), left)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -582,7 +596,9 @@ impl Pane {
                 };
                 let fell_back = this.fallback.take();
                 match read {
-                    Ok(mut entries) => {
+                    Ok(page) => {
+                        let mut entries = page.entries;
+                        (this.got, this.total) = (page.read, page.total);
                         folder::sort(&mut entries, this.sort);
                         this.all = entries;
                         this.found = None;
@@ -602,6 +618,7 @@ impl Pane {
                         return;
                     }
                     Err(e) => {
+                        (this.got, this.total) = (0, 0);
                         this.all.clear();
                         this.entries.clear();
                         this.notice = Some(Notice::Error(e));
@@ -771,7 +788,8 @@ impl Render for Pane {
             .flex()
             .flex_col()
             .children((self.view != View::Thumbs).then(|| self.header(cx)))
-            .child(self.list(cx));
+            .child(self.list(cx))
+            .children(self.more_bar(cx));
         div()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
@@ -1025,6 +1043,19 @@ fn sort_items(
     v
 }
 
+/// A count with its thousands set apart: 12,345.
+fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Where the cursor goes `by` items on, among `len`: the first item when there's none yet, and
 /// no further than either end.
 fn stepped(cursor: Option<usize>, by: isize, len: usize) -> Option<usize> {
@@ -1075,6 +1106,15 @@ pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usi
 
 #[cfg(test)]
 mod typed_tests {
+    #[test]
+    fn counts_are_grouped() {
+        use super::grouped;
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1234567), "1,234,567");
+    }
+
     #[test]
     fn steps_stop_at_the_ends() {
         use super::stepped;

@@ -42,7 +42,11 @@ impl Pane {
             uniform_list(
                 "files",
                 self.entries.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                    // Scrolled to the end of what's here: the next page.
+                    if range.end + MORE_NEAR >= this.entries.len() && this.more() {
+                        cx.defer_in(window, |this, _, cx| this.load_more(cx));
+                    }
                     range.map(|i| this.row(i, cx)).collect::<Vec<_>>()
                 }),
             )

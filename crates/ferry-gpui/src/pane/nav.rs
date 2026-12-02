@@ -252,9 +252,108 @@ impl Pane {
     }
 
     /// Sorts the list by `sort`, keeping the same files picked.
+    /// Whether the folder has items not read yet (`got`).
+    pub(super) fn more(&self) -> bool {
+        self.got < self.total
+    }
+
+    /// Reads the folder's next page and adds it to the list.
+    pub(super) fn load_more(&mut self, cx: &mut Context<Self>) {
+        if !self.more() || self.loading || self.loading_more || self.found.is_some() {
+            return;
+        }
+        self.loading_more = true;
+        cx.notify();
+        let (dev, path, hidden, sort) =
+            (self.dev.clone(), self.path.clone(), self.hidden, self.sort);
+        let (asked, offset) = (self.asked, self.got);
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { folder::read_page(&dev, &path, hidden, offset, PAGE, sort) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Went somewhere else meanwhile.
+                if this.asked != asked {
+                    return;
+                }
+                this.loading_more = false;
+                match read {
+                    Ok(page) => {
+                        this.got = if page.read == 0 {
+                            this.total
+                        } else {
+                            offset + page.read
+                        };
+                        this.total = page.total;
+                        let chosen: Vec<String> =
+                            this.chosen().into_iter().map(|e| e.path).collect();
+                        this.all.extend(page.entries);
+                        folder::sort(&mut this.all, this.sort);
+                        this.refilter();
+                        this.selected = this
+                            .entries
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| chosen.contains(&e.path))
+                            .map(|(i, _)| i)
+                            .collect();
+                        this.cursor = this.selected.iter().next().copied();
+                    }
+                    Err(e) => this.notice = Some(Notice::Error(e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Under a folder listed a page at a time: how many are here, and Load more.
+    pub(super) fn more_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.more() || self.found.is_some() {
+            return None;
+        }
+        let t = theme(cx);
+        let words = if self.loading_more {
+            "Loading more…".to_string()
+        } else {
+            format!("{} of {}", grouped(self.got), grouped(self.total))
+        };
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_1p5()
+                .border_t_1()
+                .border_color(t.line)
+                .text_xs()
+                .text_color(t.muted)
+                .child(div().flex_1().child(words))
+                .when(!self.loading_more, |d| {
+                    d.child(word_button(
+                        "load-more",
+                        None,
+                        format!("Load {} more", grouped(PAGE)),
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| this.load_more(cx)),
+                    ))
+                }),
+        )
+    }
+
     pub(super) fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
         let chosen: Vec<String> = self.chosen().into_iter().map(|e| e.path).collect();
         self.sort = sort;
+        // Only part of the folder is here: the server sorts it, from the start.
+        if self.more() {
+            self.load(cx);
+            return;
+        }
         folder::sort(&mut self.all, self.sort);
         folder::sort(&mut self.entries, self.sort);
         self.selected = self

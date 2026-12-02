@@ -70,6 +70,43 @@ pub fn read_with(dev: &Device, path: &str, hidden: bool) -> Result<Vec<Entry>, S
     Ok(list)
 }
 
+/// Up to `count` of the folder's items from `offset`, and how many it has in all, sorted as
+/// `sort` where the device can sort (an Everything or fsd server); other devices give the whole
+/// folder at offset 0. The hidden files are dropped after, so a page can come back shorter.
+pub fn read_page(
+    dev: &Device,
+    path: &str,
+    hidden: bool,
+    offset: u64,
+    count: u64,
+    sort: Sort,
+) -> Result<Page, String> {
+    let key = match sort.key {
+        SortKey::Name => "name",
+        SortKey::Kind => "kind",
+        SortKey::Date => "date",
+        SortKey::Size => "size",
+    };
+    let (mut list, total) = dev
+        .listdir_page(path, offset, count, (key, !sort.down))
+        .map_err(|e| e.to_string())?;
+    let read = list.len() as u64;
+    list.retain(|e| hidden || !e.is_hidden());
+    Ok(Page {
+        entries: list,
+        read,
+        total: total.max(offset + read),
+    })
+}
+
+/// A page of a folder (`read_page`): its items, how many were read (hidden ones too, so the next
+/// page starts after them), and how many the folder has.
+pub struct Page {
+    pub entries: Vec<Entry>,
+    pub read: u64,
+    pub total: u64,
+}
+
 /// Sorts folders first, then by `sort`, with names (ignoring case, numbers by value) breaking ties.
 pub fn sort(entries: &mut [Entry], sort: Sort) {
     entries.sort_by(|a, b| {
@@ -272,5 +309,21 @@ mod tests {
         assert_eq!(es[1].size, 5);
         assert_eq!(es[1].path, format!("{at}/a.txt"));
         assert!(read(&dev, &at).is_err());
+    }
+
+    #[test]
+    fn a_folder_that_cant_page_comes_whole() {
+        let dir = std::env::temp_dir().join(format!("ferry-gpui-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["a", "b", ".c"] {
+            std::fs::write(dir.join(n), b"").unwrap();
+        }
+        let dev = Device::new(Box::new(ferry_core::local::Local));
+        let at = ferry_core::platform::app_path(&dir);
+        let p = read_page(&dev, &at, false, 0, 2, Sort::default()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The computer lists everything at once: all read, nothing more to load.
+        assert_eq!((p.read, p.total), (3, 3));
+        assert_eq!(p.entries.len(), 2);
     }
 }
