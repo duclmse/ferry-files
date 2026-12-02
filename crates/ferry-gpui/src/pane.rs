@@ -440,7 +440,7 @@ impl Focusable for Pane {
 impl Pane {
     pub fn new(st: Arc<AppState>, path: String, cx: &mut Context<Self>) -> Self {
         let dev = st.mac.clone();
-        let preview = cx.new(|_| Preview::new());
+        let preview = cx.new(Preview::new);
         // The preview widened or narrowed is drawn again with the pane.
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
         cx.subscribe(

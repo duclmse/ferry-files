@@ -204,11 +204,22 @@ pub struct Preview {
     wrapped: ListState,
     /// Font files loaded for their samples (path and time changed), and their family.
     fonts: std::collections::HashMap<(String, i64), SharedString>,
+    /// The picture shown full screen; whether the window was made full screen for it, and what
+    /// had the keys before.
+    full: bool,
+    full_os: bool,
+    back_focus: Option<gpui::FocusHandle>,
+    /// The keys, while the picture is full screen.
+    focus: gpui::FocusHandle,
 }
 
 impl Preview {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Preview {
+            full: false,
+            full_os: false,
+            back_focus: None,
+            focus: cx.focus_handle(),
             wide: false,
             shown: Shown::Nothing,
             asked: 0,
@@ -643,6 +654,11 @@ impl Render for Preview {
                     .map(|r| (self.turns, Arc::new(r)));
             }
         }
+        // Full screen only while a picture is shown.
+        if self.full && !matches!(self.shown, Shown::Picture(..)) {
+            self.set_full(false, window, cx);
+        }
+        let full = self.full;
         let base = div()
             .size_full()
             .flex()
@@ -767,40 +783,66 @@ impl Render for Preview {
                         .object_fit(ObjectFit::Contain)
                         .into_any_element(),
                 };
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
+                // The picture on a card, so its edges show on any background; full screen, on
+                // black.
+                let card = div()
+                    .relative()
+                    .size_full()
+                    .when(!full, |d| {
+                        d.p_2().rounded(crate::theme::size::r8()).bg(t.hover)
+                    })
                     .child(
-                        div().flex_1().min_h_0().p_3().child(
-                            // The picture on a card, so its edges show on any background.
-                            div()
-                                .relative()
-                                .size_full()
-                                .p_2()
-                                .rounded(crate::theme::size::r8())
-                                .bg(t.hover)
-                                .child(
-                                    gpui::canvas(
-                                        move |b, _, _| {
-                                            stage.set((
-                                                f32::from(b.size.width),
-                                                f32::from(b.size.height),
-                                            ))
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full(),
-                                )
-                                .child(picture),
-                        ),
+                        gpui::canvas(
+                            move |b, _, _| {
+                                stage.set((f32::from(b.size.width), f32::from(b.size.height)))
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
                     )
-                    .child(self.picture_bar(natural, t, cx))
-                    .into_any_element()
+                    .child(picture);
+                let bar = self.picture_bar(natural, t, cx);
+                if full {
+                    let vp = window.viewport_size();
+                    let shown = div()
+                        .id("picture-full")
+                        .track_focus(&self.focus)
+                        .on_key_down(cx.listener(Self::full_keys))
+                        .w(vp.width)
+                        .h(vp.height)
+                        .flex()
+                        .flex_col()
+                        .bg(gpui::black())
+                        .child(div().flex_1().min_h_0().child(card))
+                        .child(div().flex_none().bg(t.overlay).child(bar));
+                    div()
+                        .flex_1()
+                        .child(note(
+                            "Shown full screen (F or Esc to leave).".into(),
+                            t.muted,
+                        ))
+                        .child(
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .position(gpui::point(px(0.), px(0.)))
+                                    .child(shown),
+                            )
+                            .with_priority(2),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().flex_1().min_h_0().p_3().child(card))
+                        .child(bar)
+                        .into_any_element()
+                }
             }
             Shown::Font(_, family) => {
                 let sample = |size: f32| {
@@ -1032,6 +1074,45 @@ impl Render for Preview {
 }
 
 impl Preview {
+    /// Shows the picture full screen (the window too, unless it is already), or stops.
+    fn set_full(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on == self.full {
+            return;
+        }
+        self.full = on;
+        if on {
+            self.back_focus = window.focused(cx);
+            self.full_os = !window.is_fullscreen();
+            if self.full_os {
+                window.toggle_fullscreen();
+            }
+            window.focus(&self.focus);
+        } else {
+            if std::mem::take(&mut self.full_os) && window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            if let Some(f) = self.back_focus.take() {
+                window.focus(&f);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Keys while the picture is full screen: ← → for the one before or after, F or Esc to stop.
+    fn full_keys(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if k.modifiers.modified() {
+            return;
+        }
+        match k.key.as_str() {
+            "escape" | "f" => self.set_full(false, window, cx),
+            "left" => cx.emit(PreviewEvent::Step(-1)),
+            "right" => cx.emit(PreviewEvent::Step(1)),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     /// Loads a font file into the text system (once for each file), to draw its samples.
     fn load_font(&mut self, e: Entry, bytes: Vec<u8>, cx: &mut Context<Self>) -> Shown {
         let id = (e.path.clone(), e.mtime);
@@ -1352,6 +1433,22 @@ impl Preview {
                 cx.listener(|this, _, _, cx| {
                     this.turns = (this.turns + 1) % 4;
                     cx.notify();
+                }),
+            ))
+            .child(div().w(px(8.)))
+            .child(icon_button(
+                "pic-full",
+                Icon::FullScreen,
+                if self.full {
+                    "Leave full screen (F or Esc)"
+                } else {
+                    "Full screen"
+                },
+                true,
+                t,
+                cx.listener(|this, _, window, cx| {
+                    let on = !this.full;
+                    this.set_full(on, window, cx);
                 }),
             ))
     }
