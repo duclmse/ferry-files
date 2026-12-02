@@ -212,6 +212,39 @@ pub enum PaneEvent {
     ReplaceOlder(Vec<String>),
     /// Rename these, several at once; the names in the folder are the second.
     RenameMany(Vec<Entry>, Vec<String>),
+    /// Items dropped here: copy (or move) `paths` on `src` into `to_dir` on this pane's device.
+    Drop {
+        src: String,
+        paths: Vec<String>,
+        to_dir: String,
+        moving: bool,
+    },
+}
+
+/// Items dragged from a pane: what's on the move, and its picture under the pointer.
+#[derive(Clone)]
+pub struct Dragged {
+    pub src: String,
+    pub paths: Vec<String>,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let words = match self.paths.as_slice() {
+            [one] => basename(one).to_string(),
+            many => format!("{} items", many.len()),
+        };
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(t.side)
+            .border_1()
+            .border_color(t.accent)
+            .text_color(t.text)
+            .child(words)
+    }
 }
 
 enum Edit {
@@ -974,6 +1007,67 @@ impl Pane {
             self.go("mac", dir, cx);
         }
         self.open_editor(path, cx);
+    }
+
+    /// What dragging item `i` takes: the items picked, when it's one of them, else it alone.
+    fn dragged(&self, i: usize) -> Dragged {
+        let paths = if self.selected.contains(&i) {
+            self.chosen_paths()
+        } else {
+            self.entries
+                .get(i)
+                .map(|e| vec![e.path.clone()])
+                .unwrap_or_default()
+        };
+        Dragged {
+            src: self.src.clone(),
+            paths,
+        }
+    }
+
+    /// Items dropped into `dir` (here, or a folder in it): moved on the same device, else copied.
+    /// On the Mac ⌥ copies and ⌘ moves; elsewhere Ctrl copies and Shift moves, as in File
+    /// Explorer.
+    fn dropped(&mut self, d: &Dragged, dir: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Not into one of the dragged folders, nor into the folder they're already in.
+        if d.src == self.src
+            && d.paths
+                .iter()
+                .any(|p| dir == *p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
+        {
+            return;
+        }
+        let m = window.modifiers();
+        let (copy, mv) = if cfg!(target_os = "macos") {
+            (m.alt, m.platform)
+        } else {
+            (m.control, m.shift)
+        };
+        let moving = !copy && (mv || d.src == self.src);
+        cx.emit(PaneEvent::Drop {
+            src: d.src.clone(),
+            paths: d.paths.clone(),
+            to_dir: dir,
+            moving,
+        });
+    }
+
+    /// Files dropped from the system's file manager: copied here.
+    fn dropped_outside(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        let paths: Vec<String> = paths
+            .paths()
+            .iter()
+            .map(|p| ferry_core::platform::app_path(p))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        cx.emit(PaneEvent::Drop {
+            src: "mac".into(),
+            paths,
+            to_dir: self.path.clone(),
+            moving: false,
+        });
     }
 
     /// Whether hidden files are shown.
@@ -1779,6 +1873,7 @@ impl Pane {
     fn tile(&mut self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let e = self.entries[i].clone();
+        let (e_dir, e_path) = (e.dir, e.path.clone());
         self.want_thumb(&e, cx);
         let chosen = self.selected.contains(&i);
         let picture: gpui::AnyElement = match self.thumbs.get(&e.path) {
@@ -1821,6 +1916,17 @@ impl Pane {
                     .child(e.name.clone()),
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
+            .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
+                cx.new(|_| d.clone())
+            })
+            .when(e_dir, |d| {
+                let target = e_path.clone();
+                d.drag_over::<Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
+                    .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped(d, target.clone(), window, cx)
+                    }))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -2109,6 +2215,14 @@ impl Pane {
                 )
             })
             .child(body)
+            .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
+            .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
+                let here = this.path.clone();
+                this.dropped(d, here, window, cx)
+            }))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.dropped_outside(paths, cx)
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, ev, _, cx| this.right_click(None, ev, cx)),
@@ -2118,6 +2232,7 @@ impl Pane {
     fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let e = &self.entries[i];
+        let (e_dir, e_path) = (e.dir, e.path.clone());
         let chosen = self.selected.contains(&i);
         let renaming = match &self.edit {
             Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
@@ -2193,6 +2308,17 @@ impl Pane {
                 t,
             ))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
+            .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
+                cx.new(|_| d.clone())
+            })
+            .when(e_dir, |d| {
+                let target = e_path.clone();
+                d.drag_over::<Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
+                    .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                        cx.stop_propagation();
+                        this.dropped(d, target.clone(), window, cx)
+                    }))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {

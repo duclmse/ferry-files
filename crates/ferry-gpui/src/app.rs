@@ -607,6 +607,22 @@ impl Ferry {
                 self.compare(cx);
             }
             PaneEvent::CompareStop => self.stop_compare(cx),
+            PaneEvent::Drop {
+                src,
+                paths,
+                to_dir,
+                moving,
+            } => {
+                self.transfer_with(
+                    src.clone(),
+                    paths.clone(),
+                    pane.clone(),
+                    Some(to_dir.clone()),
+                    *moving,
+                    false,
+                    cx,
+                );
+            }
             PaneEvent::RenameMany(items, names) => {
                 let src = pane.read(cx).src.clone();
                 self.open_batch(src, items.clone(), names.clone(), cx);
@@ -620,7 +636,7 @@ impl Ferry {
                     .map(|(_, p)| p.clone())
                 {
                     let src = pane.read(cx).src.clone();
-                    self.transfer_with(src, paths.clone(), other, false, true, cx);
+                    self.transfer_with(src, paths.clone(), other, None, false, true, cx);
                 }
             }
             PaneEvent::OpenTab(path) => {
@@ -711,22 +727,28 @@ impl Ferry {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
-        self.transfer_with(src, paths, to, moving, false, cx)
+        self.transfer_with(src, paths, to, None, moving, false, cx)
     }
 
     /// A copy or move; with `replace`, files already there are written over (backed up first).
+    #[allow(clippy::too_many_arguments)]
     fn transfer_with(
         &mut self,
         src: String,
         paths: Vec<String>,
         to: Entity<Pane>,
+        into: Option<String>,
         moving: bool,
         replace: bool,
         cx: &mut Context<Self>,
     ) {
         let (to_src, to_dir, to_label) = {
             let t = to.read(cx);
-            (t.src.clone(), t.path.clone(), t.label.clone())
+            (
+                t.src.clone(),
+                into.unwrap_or(t.path.clone()),
+                t.label.clone(),
+            )
         };
         let devs = (self.st.source(Some(&src)), self.st.source(Some(&to_src)));
         let (a, b) = match devs {
