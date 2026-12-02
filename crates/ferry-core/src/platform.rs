@@ -17,6 +17,15 @@ pub const COMPUTER: &str = if cfg!(target_os = "macos") {
     "computer"
 };
 
+/// The system's file manager, by name ("Show in Finder").
+pub const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
+    "Finder"
+} else if cfg!(windows) {
+    "File Explorer"
+} else {
+    "Files"
+};
+
 /// Where the web view reaches the app's `ferry` scheme: Windows' web view (WebView2) only loads
 /// it over http, at `http://ferry.localhost/`. The page's `os::served` does the same.
 pub const SCHEME_ORIGIN: &str = if cfg!(windows) {

@@ -299,6 +299,8 @@ pub struct Ferry {
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
     /// they're being listed.
     side_open: SideOpen,
+    /// A sidebar folder's menu: where it was opened, and the folder (device, path).
+    place_menu: Option<(gpui::Point<gpui::Pixels>, String, String)>,
     _subs: Vec<Subscription>,
 }
 
@@ -476,6 +478,7 @@ impl Ferry {
             ws_name: None,
             side_menu: None,
             side_open: HashMap::new(),
+            place_menu: None,
             _subs: vec![appearance, release],
         };
         for p in opened {

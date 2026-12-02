@@ -654,6 +654,154 @@ impl Ferry {
             }
         }
         side.children(self.side_menu(cx))
+            .children(self.place_menu(cx))
+    }
+
+    /// A sidebar folder's menu: ways to open it, where else to see it, its path, Favourites,
+    /// and Eject for a disk that can be taken out.
+    fn place_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, src, path) = self.place_menu.clone()?;
+        let t = theme(cx);
+        let mac = src == "mac";
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.place_menu = None;
+            cx.notify();
+        };
+        let mut m = crate::widgets::menu_box(t);
+        let (s, p) = (src.clone(), path.clone());
+        m = m.child(crate::widgets::menu_item(
+            "place-open",
+            Icon::Folder,
+            "Open",
+            "",
+            true,
+            t,
+            cx.listener(move |this, _, window, cx| {
+                close(this, cx);
+                this.go(s.clone(), p.clone(), window, cx);
+            }),
+        ));
+        let (s, p) = (src.clone(), path.clone());
+        m = m.child(crate::widgets::menu_item(
+            "place-tab",
+            Icon::Plus,
+            "Open in new tab",
+            "",
+            true,
+            t,
+            cx.listener(move |this, _, window, cx| {
+                close(this, cx);
+                this.open_tab(Some((s.clone(), p.clone())), window, cx);
+            }),
+        ));
+        if self.panes.len() > 1 {
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                "place-other",
+                Icon::Split,
+                "Open in the other pane",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    let other = (this.active + 1) % this.panes.len();
+                    this.activate(other, window, cx);
+                    this.go(s.clone(), p.clone(), window, cx);
+                }),
+            ));
+        }
+        m = m.child(crate::widgets::separator(t));
+        if mac {
+            let p = path.clone();
+            m = m.child(crate::widgets::menu_item(
+                "place-reveal",
+                Icon::OpenOut,
+                format!("Show in {}", ferry_core::platform::FILE_MANAGER),
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    cx.reveal_path(&ferry_core::platform::native(&p));
+                }),
+            ));
+        }
+        let p = path.clone();
+        m = m.child(crate::widgets::menu_item(
+            "place-path",
+            Icon::Path,
+            "Copy path",
+            "",
+            true,
+            t,
+            cx.listener(move |this, _, _, cx| {
+                close(this, cx);
+                let shown = if mac {
+                    ferry_core::platform::native(&p).display().to_string()
+                } else {
+                    p.clone()
+                };
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown));
+            }),
+        ));
+        if mac {
+            let fav = self.favs.contains(&path);
+            let p = path.clone();
+            m = m
+                .child(crate::widgets::separator(t))
+                .child(crate::widgets::menu_item(
+                    "place-fav",
+                    Icon::Star,
+                    if fav {
+                        "Remove from Favourites"
+                    } else {
+                        "Add to Favourites"
+                    },
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        if this.favs.contains(&p) {
+                            this.favs.retain(|f| *f != p);
+                        } else {
+                            this.favs.push(p.clone());
+                        }
+                        this.remember(cx);
+                    }),
+                ));
+        }
+        if mac && self.devices.ejectable.contains(&path) {
+            let p = path.clone();
+            m = m
+                .child(crate::widgets::separator(t))
+                .child(crate::widgets::menu_item(
+                    "place-eject",
+                    Icon::Eject,
+                    format!("Eject {}", ferry_core::device::basename(&path)),
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        this.eject(p.clone(), cx);
+                    }),
+                ));
+        }
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("place-menu").occlude().on_mouse_down_out(cx.listener(
+                        |this, _, _, cx| {
+                            this.place_menu = None;
+                            cx.notify();
+                        },
+                    )),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// A row of the sidebar that opens its folder in the active pane (a phone or server's at
@@ -724,6 +872,15 @@ impl Ferry {
             .children(twisty)
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(div().flex_1().truncate().child(name))
+            .on_mouse_down(gpui::MouseButton::Right, {
+                let (src, path) = (src.clone(), path.clone());
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.side_menu = None;
+                    this.place_menu = Some((ev.position, src.clone(), path.clone()));
+                    cx.notify();
+                })
+            })
             // Items dragged from a list drop into it.
             .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
             .on_drop({
