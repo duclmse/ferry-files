@@ -6,7 +6,6 @@ use crate::folder;
 use crate::icons::Icon;
 use crate::pdf::{OpenedPdf, PdfView};
 use crate::theme::{theme, Theme, MONO};
-use crate::widgets::icon;
 use ferry_core::device::{Device, Entry};
 use ferry_core::preview::{highlight, thumbs};
 use gpui::{
@@ -286,7 +285,6 @@ impl Render for Preview {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .border_l_1()
             .border_color(t.line);
         let note = |words: String, color| {
@@ -297,17 +295,31 @@ impl Render for Preview {
                 .into_any_element()
         };
         let body = match &self.shown {
-            Shown::Nothing => note("Select a file to see it here.".into(), t.muted),
+            Shown::Nothing => crate::widgets::empty_state(
+                Icon::Eye,
+                "No preview",
+                Some("Select one file to see it here.".into()),
+                t,
+            )
+            .into_any_element(),
             Shown::Loading(name) => note(format!("Reading {name}…"), t.muted),
             Shown::Failed(why) => note(why.clone(), t.danger),
             Shown::Picture(_, image) => div()
                 .flex_1()
                 .min_h_0()
-                .p_2()
+                .p_3()
                 .child(
-                    img(image.clone())
+                    // The picture on a card, so its edges show on any background.
+                    div()
                         .size_full()
-                        .object_fit(ObjectFit::Contain),
+                        .p_2()
+                        .rounded(crate::theme::size::r8())
+                        .bg(t.hover)
+                        .child(
+                            img(image.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 )
                 .into_any_element(),
             Shown::About(e) => about(e, t).into_any_element(),
@@ -353,7 +365,7 @@ impl Render for Preview {
                                         .flex_none()
                                         .pr_2()
                                         .text_right()
-                                        .text_color(t.line)
+                                        .text_color(t.subtle)
                                         .child((i + 1).to_string()),
                                 )
                                 .child(styled)
@@ -380,14 +392,14 @@ impl Render for Preview {
         base.when_some(title, |d, title| {
             d.child(
                 div()
-                    .h(px(28.))
-                    .px_2()
+                    .h(px(44.))
+                    .flex_none()
+                    .pl_3()
+                    .pr_2()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .text_color(t.muted)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(div().flex_1().truncate().child(title))
                     .child(crate::widgets::icon_button(
                         "preview-wide",
@@ -412,29 +424,39 @@ impl Render for Preview {
 
 /// What's known about a file the preview doesn't show, or a folder.
 fn about(e: &Entry, t: Theme) -> impl IntoElement {
+    // The Info table: a label in the quiet colour, the value beside it, a hairline between.
     let row = |k: &'static str, v: String| {
         div()
             .flex()
             .flex_row()
-            .gap_2()
-            .child(div().w(px(70.)).text_color(t.muted).child(k))
-            .child(v)
+            .gap_3()
+            .py_1p5()
+            .border_t_1()
+            .border_color(t.line)
+            .child(div().w(px(80.)).flex_none().text_color(t.muted).child(k))
+            .child(div().flex_1().min_w_0().child(v))
     };
     div()
-        .p_4()
+        .px_4()
+        .pb_4()
         .flex()
         .flex_col()
-        .gap_1()
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap_2()
-                .pb_2()
-                .child(icon(if e.dir { Icon::Folder } else { Icon::File }, t.muted))
-                .child(e.name.clone()),
+                .justify_center()
+                .h(px(140.))
+                .mb_4()
+                .rounded(crate::theme::size::r8())
+                .bg(t.hover)
+                .child(crate::widgets::sized_icon(
+                    if e.dir { Icon::Folder } else { Icon::File },
+                    32.,
+                    if e.dir { t.accent } else { t.subtle },
+                )),
         )
+        .child(div().pb_2().child(crate::widgets::panel_label("Info", t)))
         .child(row("Kind", folder::kind(e)))
         .when(!e.dir, |d| {
             d.child(row(

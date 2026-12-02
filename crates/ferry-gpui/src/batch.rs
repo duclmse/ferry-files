@@ -226,7 +226,7 @@ impl Render for BatchView {
                     .items_center()
                     .rounded_md()
                     .border_1()
-                    .border_color(if on { t.accent } else { t.line })
+                    .border_color(if on { t.accent } else { t.line_strong })
                     .when(on, |d| d.bg(t.selected))
                     .child(*words)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -254,7 +254,6 @@ impl Render for BatchView {
                     .gap_2()
                     .px_3()
                     .h(px(40.))
-                    .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::Rename, t.muted))

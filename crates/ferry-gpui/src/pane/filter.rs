@@ -178,7 +178,6 @@ impl Pane {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .bg(t.side)
                 .child(icon(Icon::Search, t.muted))
                 .child(div().flex_1().child(field.clone()))
                 .when_some(words, |d, w| {
@@ -214,7 +213,7 @@ impl Pane {
                             .items_center()
                             .rounded_md()
                             .border_1()
-                            .border_color(if on { t.accent } else { t.line })
+                            .border_color(if on { t.accent } else { t.line_strong })
                             .when(on, |d| d.bg(t.selected))
                             .text_xs()
                             .child(names[at])

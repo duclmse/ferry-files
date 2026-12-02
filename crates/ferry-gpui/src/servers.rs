@@ -252,7 +252,7 @@ fn choice(
         .items_center()
         .rounded_md()
         .border_1()
-        .border_color(if chosen { t.accent } else { t.line })
+        .border_color(if chosen { t.accent } else { t.line_strong })
         .when(chosen, |d| d.bg(t.selected))
         .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
         .child(words)
@@ -298,30 +298,24 @@ impl Render for ServerForm {
             (ConnKind::Fsd, _) => "Token",
             _ => "Password",
         };
-        let mut form = div()
+        let mut form = crate::widgets::dialog_box(t, 520.)
             .id("server-form")
-            .w(px(440.))
             .max_h(px(620.))
             .overflow_y_scroll()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .bg(t.bg)
-            .border_1()
-            .border_color(t.line)
-            .rounded_lg()
-            .shadow_lg()
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .child(div().flex_1().text_base().child(if self.is_new {
-                        "New connection"
-                    } else {
-                        "Change connection"
-                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(crate::widgets::dialog_title(if self.is_new {
+                                "New connection"
+                            } else {
+                                "Change connection"
+                            })),
+                    )
                     .child(icon_button(
                         "form-close",
                         Icon::Close,

@@ -257,7 +257,6 @@ impl Render for WifiView {
                     .gap_2()
                     .px_3()
                     .h(px(40.))
-                    .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::Phone, t.muted))

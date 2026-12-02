@@ -9,12 +9,10 @@ impl Pane {
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .px_1()
-            .h(px(34.))
-            .border_b_1()
-            .border_color(t.line)
-            .bg(t.side)
+            .gap_0p5()
+            .px_2()
+            .h(px(44.))
+            .flex_none()
             .child(icon_button(
                 "back",
                 Icon::Back,
@@ -152,17 +150,20 @@ impl Pane {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .when(i > 0, |d| {
-                        d.child(div().px_1().text_color(t.line).child("/"))
-                    })
+                    .when(i > 0, |d| d.child(icon(Icon::Forward, t.disabled)))
                     .child(
                         div()
                             .id(("crumb", i))
-                            .px_1()
-                            .rounded_sm()
-                            .when(last, |d| d.text_color(t.text))
+                            .px_1p5()
+                            .h(px(crate::theme::size::CTL_XS))
+                            .flex()
+                            .items_center()
+                            .rounded(crate::theme::size::r4())
+                            .when(last, |d| {
+                                d.text_color(t.text).font_weight(gpui::FontWeight::MEDIUM)
+                            })
                             .when(!last, |d| d.text_color(t.muted))
-                            .hover(|s| s.bg(t.hover))
+                            .hover(|s| s.bg(t.hover_strong).text_color(t.text))
                             .child(name)
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.go(&src, path.clone(), cx)),
@@ -190,12 +191,12 @@ impl Pane {
         div()
             .flex()
             .flex_row()
-            .h(px(ROW_H + 2.))
+            .h(px(ROW_H - 4.))
+            .flex_none()
+            .px_1p5()
             .items_center()
             .text_xs()
-            .text_color(t.muted)
-            .border_b_1()
-            .border_color(t.line)
+            .text_color(t.subtle)
             .child(column(SortKey::Name, "Name", cx).flex_1().pl(px(32.)))
             .when(self.view == View::Columns, |d| {
                 d.child(column(SortKey::Size, "Size", cx).w(px(SIZE_W)))
@@ -237,15 +238,15 @@ impl Pane {
         }
         div()
             .px_3()
-            .h(px(22.))
+            .h(px(28.))
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
             .text_xs()
-            .text_color(t.muted)
+            .text_color(t.subtle)
             .border_t_1()
             .border_color(t.line)
-            .bg(t.side)
             .child(div().flex_1().child(words))
             .when_some(self.free_text(), |d, f| d.child(div().pr_3().child(f)))
             .child(self.label.clone())
@@ -259,10 +260,11 @@ impl Pane {
                 .flex_row()
                 .items_center()
                 .gap_2()
+                .mx_2()
+                .mb_1()
                 .px_3()
-                .py_1()
-                .border_b_1()
-                .border_color(t.line)
+                .py_1p5()
+                .rounded(crate::theme::size::r8())
                 .text_color(color)
         };
         let dismiss = cx.listener(|this, _, _, cx| {
@@ -272,6 +274,7 @@ impl Pane {
         Some(match self.notice.as_ref()? {
             Notice::Working(w) => line(t.muted).child(format!("{w}…")).into_any_element(),
             Notice::Error(e) => line(t.danger)
+                .bg(t.danger_wash)
                 .child(div().flex_1().child(e.clone()))
                 .child(icon_button(
                     "dismiss",

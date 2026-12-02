@@ -521,8 +521,8 @@ impl ScriptsView {
                 .font_family(MONO)
                 .text_sm()
                 .p_2()
-                .bg(t.side)
-                .rounded_md(),
+                .bg(t.hover)
+                .rounded(crate::theme::size::r8()),
             )
             .into_any_element()
     }
@@ -607,7 +607,6 @@ impl Render for ScriptsView {
                     .gap_2()
                     .px_3()
                     .h(px(40.))
-                    .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::FileText, t.muted))

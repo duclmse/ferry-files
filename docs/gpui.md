@@ -57,9 +57,13 @@ PDFium and ffmpeg are found as the Tauri app finds them: a debug build looks in
 `src-tauri/libs/pdfium` and `src-tauri/libs/ffmpeg` (the `scripts/fetch-*.sh`
 scripts), a release build beside the program. ffmpeg on the PATH works too.
 
-On Windows the window draws with DirectX, on macOS with Metal (Xcode's
-command-line tools needed), on Linux with Vulkan under Wayland or X11 (Zed's
-Linux build instructions list the packages). Only Windows has been tried.
+On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
+Xcode's command-line tools with the Metal toolchain
+(`xcodebuild -downloadComponent MetalToolchain`); without it, build with
+`--features gpui/runtime_shaders` and the shaders are compiled when the app
+starts. On Linux it uses Vulkan under Wayland or X11, and needs their development
+packages: Zed's Linux build instructions list them. Windows and macOS have been
+tried.
 
 `cargo build` warns that `proc-macro-error2`, a dependency of GPUI's, has code a
 future Rust will reject. That's GPUI's to fix.
@@ -227,10 +231,23 @@ ferry-core with the same rules, as `rename` is.
   `on_mouse_down_out`. **Drag and drop**: `.on_drag(value, preview)` and
   `.on_drop::<T>(..)`; files from the system arrive as `ExternalPaths`.
 - **Traits for methods**: `focus_handle` needs `gpui::Focusable` in scope.
-- **Light and dark**: the `Theme` global (`theme(cx)`). Use its colours, never
-  fixed ones (the player's black backdrop is the exception).
-- **Icons**: `icon(Icon::Back, colour)`; add a 16×16 line drawing to `icons.rs`
-  when none fits.
+- **Light and dark**: the `Theme` global (`theme(cx)`), set again from
+  `cx.observe_window_appearance`. Use the theme's colours, never fixed ones.
+- **The look**: the window is a frame (`side`: the sidebar, tabs and the space
+  around) with each pane on a raised sheet of paper (`bg`, 12 px corners,
+  `t.raised()`). Colours are named by role: the text in `text`, `muted`,
+  `subtle` and `disabled`; `line` for hairlines and `line_strong` for a
+  control's edge; `hover` and `hover_strong` washes; `selected` (the accent,
+  lightly) and `selected_idle` for the pane that isn't active; `overlay` with
+  `t.floating()` for menus and tooltips and `t.dialog()` for dialogs, over
+  `veil`. A state is its own colour, never an opacity. Sizes are in
+  `theme::size`: rows 32 px (`ROW`), menu rows 30, icon buttons 26; corners
+  4 px for controls up to 24 px tall, 8 for rows, menu rows and cards, 12 for
+  the paper, menus and dialogs. `widgets.rs` has the pieces built to these
+  rules (buttons, menus, `dialog_box`, `empty_state`, `panel_label`): use them
+  before drawing a new one.
+- **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's
+  text colour. To add one, add its drawing and name to `icons.rs`.
 
 GPUI is before 1.0 and pinned (`=0.2.2`). Updating it is a change of its own,
 made with the crate's source and examples

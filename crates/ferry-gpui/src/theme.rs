@@ -1,81 +1,188 @@
-//! Colours for light and dark mode, following the system's setting: the web view's tokens
-//! (`styles/base.css`), so both UIs look alike.
+//! The look of the window: colours by role for light and dark mode (following the system's
+//! setting), and the sizes, corners and shadows every view shares.
+//!
+//! The window is a darker frame (the sidebar and the bars around the panes) with the panes on a
+//! raised sheet of paper. Only a few colours are picked by hand: the frame, the paper, the
+//! overlay (menus, tooltips, dialogs), the ink and the accent. The rest are ink or accent laid
+//! over them at a set strength, so text, lines and hover washes look right on any surface. A
+//! state (hovered, pressed, off) is always its own colour, never the element made see-through.
 
-use gpui::{rgb, App, Global, Rgba, WindowAppearance};
+use gpui::{point, px, rgb, App, BoxShadow, Global, Hsla, Pixels, Rgba, WindowAppearance};
 
 #[derive(Clone, Copy)]
 pub struct Theme {
-    /// The list's background (`--panel`).
+    /// The paper the panes sit on: lists, previews, editors.
     pub bg: Rgba,
-    /// The sidebar, bars and menus (`--bg`).
+    /// The frame around the paper: the sidebar and the window's bars.
     pub side: Rgba,
+    /// Menus, tooltips, dialogs and other surfaces that float over the window.
+    pub overlay: Rgba,
+    /// The main text.
     pub text: Rgba,
+    /// Secondary text: details, labels, inactive icons.
     pub muted: Rgba,
+    /// Captions, column headings, key hints.
+    pub subtle: Rgba,
+    /// Text and icons of something that can't be used now.
+    pub disabled: Rgba,
+    /// Hairlines between parts.
     pub line: Rgba,
-    pub stripe: Rgba,
+    /// The edge of a control: buttons, fields, check boxes.
+    pub line_strong: Rgba,
+    /// The wash under a row or button the pointer is on.
     pub hover: Rgba,
+    /// A stronger wash: an icon button under the pointer, a pressed row.
+    pub hover_strong: Rgba,
+    /// A selected row: the accent, lightly.
     pub selected: Rgba,
+    /// A selected row in a pane that isn't the active one.
+    pub selected_idle: Rgba,
     pub accent: Rgba,
+    pub accent_hover: Rgba,
+    pub accent_pressed: Rgba,
     /// Text on `accent`.
     pub on_accent: Rgba,
     pub danger: Rgba,
+    /// The wash behind a danger notice.
+    pub danger_wash: Rgba,
     pub ok: Rgba,
+    pub warn: Rgba,
+    /// Behind a dialog: the window, dimmed.
+    pub veil: Rgba,
+    /// Behind the command palette: lighter than `veil`.
+    pub scrim: Rgba,
+    /// Whether this is the dark palette, for shadows.
+    pub dark: bool,
     /// Code: comment, string, number, keyword, type, function, tag, attribute.
     pub tok: [Rgba; 8],
+}
+
+/// `c` at strength `a` (0 to 1), to lay over a surface.
+fn at(c: u32, a: f32) -> Rgba {
+    let mut r = rgb(c);
+    r.a = a;
+    r
 }
 
 impl Theme {
     pub fn for_appearance(a: WindowAppearance) -> Theme {
         match a {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme {
-                bg: rgb(0x1c1f26),
-                side: rgb(0x14161b),
-                text: rgb(0xe8eaf0),
-                muted: rgb(0x9aa3b2),
-                line: rgb(0x2c313b),
-                stripe: rgb(0x1f222a),
-                hover: rgb(0x252a33),
-                selected: rgb(0x263352),
-                accent: rgb(0x5b8cff),
-                on_accent: rgb(0x0d1117),
-                danger: rgb(0xff6b5e),
-                ok: rgb(0x4cc38a),
-                tok: [
-                    rgb(0x8b949e),
-                    rgb(0xa5d6ff),
-                    rgb(0x79c0ff),
-                    rgb(0xff7b72),
-                    rgb(0xffa657),
-                    rgb(0xd2a8ff),
-                    rgb(0x7ee787),
-                    rgb(0x79c0ff),
-                ],
-            },
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Theme {
-                bg: rgb(0xffffff),
-                side: rgb(0xf6f7f9),
-                text: rgb(0x1b1f27),
-                muted: rgb(0x667085),
-                line: rgb(0xe3e6eb),
-                stripe: rgb(0xfafbfc),
-                hover: rgb(0xeef2f8),
-                selected: rgb(0xe2eafc),
-                accent: rgb(0x2f6fed),
-                on_accent: rgb(0xffffff),
-                danger: rgb(0xc4372b),
-                ok: rgb(0x1f8a4c),
-                tok: [
-                    rgb(0x6e7781),
-                    rgb(0x0a3069),
-                    rgb(0x0550ae),
-                    rgb(0xcf222e),
-                    rgb(0x953800),
-                    rgb(0x8250df),
-                    rgb(0x116329),
-                    rgb(0x0550ae),
-                ],
-            },
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => {
+                let ink = 0xe4e6eb;
+                let accent = 0x5b8cff;
+                Theme {
+                    bg: rgb(0x1a1c21),
+                    side: rgb(0x111317),
+                    overlay: rgb(0x24272d),
+                    text: rgb(ink),
+                    muted: at(ink, 0.72),
+                    subtle: at(ink, 0.52),
+                    disabled: at(ink, 0.30),
+                    line: at(ink, 0.09),
+                    line_strong: at(ink, 0.18),
+                    hover: at(ink, 0.05),
+                    hover_strong: at(ink, 0.09),
+                    selected: at(accent, 0.20),
+                    selected_idle: at(ink, 0.08),
+                    accent: rgb(accent),
+                    accent_hover: rgb(0x7099ff),
+                    accent_pressed: rgb(0x4a78e6),
+                    on_accent: rgb(0x0b0f17),
+                    danger: rgb(0xff6b5e),
+                    danger_wash: at(0xff6b5e, 0.12),
+                    ok: rgb(0x4cc38a),
+                    warn: rgb(0xe0a040),
+                    veil: at(0x000000, 0.55),
+                    scrim: at(0x000000, 0.30),
+                    dark: true,
+                    tok: [
+                        rgb(0x8b949e),
+                        rgb(0xa5d6ff),
+                        rgb(0x79c0ff),
+                        rgb(0xff7b72),
+                        rgb(0xffa657),
+                        rgb(0xd2a8ff),
+                        rgb(0x7ee787),
+                        rgb(0x79c0ff),
+                    ],
+                }
+            }
+            WindowAppearance::Light | WindowAppearance::VibrantLight => {
+                let ink = 0x1a1d23;
+                let accent = 0x2f6fed;
+                Theme {
+                    bg: rgb(0xfcfcfd),
+                    side: rgb(0xeef0f3),
+                    overlay: rgb(0xffffff),
+                    text: rgb(ink),
+                    muted: at(ink, 0.72),
+                    subtle: at(ink, 0.54),
+                    disabled: at(ink, 0.32),
+                    line: at(ink, 0.09),
+                    line_strong: at(ink, 0.18),
+                    hover: at(ink, 0.045),
+                    hover_strong: at(ink, 0.08),
+                    selected: at(accent, 0.13),
+                    selected_idle: at(ink, 0.07),
+                    accent: rgb(accent),
+                    accent_hover: rgb(0x2560d6),
+                    accent_pressed: rgb(0x1f53bb),
+                    on_accent: rgb(0xffffff),
+                    danger: rgb(0xc4372b),
+                    danger_wash: at(0xc4372b, 0.10),
+                    ok: rgb(0x1f8a4c),
+                    warn: rgb(0xb36b00),
+                    veil: at(0x000000, 0.32),
+                    scrim: at(0x000000, 0.16),
+                    dark: false,
+                    tok: [
+                        rgb(0x6e7781),
+                        rgb(0x0a3069),
+                        rgb(0x0550ae),
+                        rgb(0xcf222e),
+                        rgb(0x953800),
+                        rgb(0x8250df),
+                        rgb(0x116329),
+                        rgb(0x0550ae),
+                    ],
+                }
+            }
         }
+    }
+
+    fn shade(&self, a_dark: f32, a_light: f32, y: f32, blur: f32) -> BoxShadow {
+        let mut c: Hsla = gpui::black();
+        c.a = if self.dark { a_dark } else { a_light };
+        BoxShadow {
+            color: c,
+            offset: point(px(0.), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+        }
+    }
+
+    /// The paper sheet's lift off the frame.
+    pub fn raised(&self) -> Vec<BoxShadow> {
+        vec![
+            self.shade(0.35, 0.06, 1., 3.),
+            self.shade(0.20, 0.04, 2., 8.),
+        ]
+    }
+
+    /// A menu or tooltip.
+    pub fn floating(&self) -> Vec<BoxShadow> {
+        vec![
+            self.shade(0.40, 0.10, 2., 6.),
+            self.shade(0.30, 0.10, 8., 24.),
+        ]
+    }
+
+    /// A dialog, the furthest up.
+    pub fn dialog(&self) -> Vec<BoxShadow> {
+        vec![
+            self.shade(0.45, 0.12, 4., 12.),
+            self.shade(0.40, 0.16, 16., 48.),
+        ]
     }
 }
 
@@ -85,6 +192,37 @@ impl Global for Theme {}
 
 pub fn theme(cx: &App) -> Theme {
     *cx.global::<Theme>()
+}
+
+/// Sizes, in multiples of 4 where they can be.
+pub mod size {
+    use super::*;
+
+    /// A list row, a sidebar item, a standard control.
+    pub const ROW: f32 = 32.;
+    /// A menu row, a segmented control.
+    pub const CTL_MD: f32 = 30.;
+    /// An icon button, a small control.
+    pub const CTL_SM: f32 = 26.;
+    /// A compact word button.
+    pub const CTL_XS: f32 = 24.;
+    /// The sidebar's width.
+    pub const SIDEBAR: f32 = 232.;
+    /// The gap between the frame's edge and the paper.
+    pub const INSET: f32 = 8.;
+
+    /// Corners: controls up to 24 px tall.
+    pub fn r4() -> Pixels {
+        px(4.)
+    }
+    /// Corners: controls of 26 to 32 px, rows, menu rows, cards.
+    pub fn r8() -> Pixels {
+        px(8.)
+    }
+    /// Corners: the paper, menus, dialogs.
+    pub fn r12() -> Pixels {
+        px(12.)
+    }
 }
 
 /// A monospaced font that's there on each system, for code.

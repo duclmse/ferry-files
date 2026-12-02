@@ -455,7 +455,6 @@ impl Render for PlayerView {
                     .gap_2()
                     .px_3()
                     .h(px(36.))
-                    .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::Eye, t.muted))
@@ -489,7 +488,6 @@ impl Render for PlayerView {
                     .gap_2()
                     .px_3()
                     .h(px(40.))
-                    .bg(t.side)
                     .child(word_button(
                         "player-play",
                         None,

@@ -188,7 +188,6 @@ impl Ferry {
                 .h(px(30.))
                 .border_t_1()
                 .border_color(t.line)
-                .bg(t.side)
                 .child(div().flex_1().truncate().child(words))
                 .when(more > 0, |d| {
                     d.child(div().text_color(t.muted).child(format!("and {more} more")))

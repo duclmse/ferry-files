@@ -394,6 +394,20 @@ impl Render for Ferry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.panes.len();
+        let inset = crate::theme::size::INSET;
+        // A raised sheet of paper on the frame, for the panes and the panels.
+        let paper = |lit: bool| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .bg(t.bg)
+                .rounded(crate::theme::size::r12())
+                .border_1()
+                .border_color(if lit { t.accent } else { t.line })
+                .shadow(t.raised())
+                .overflow_hidden()
+        };
         let bars: Vec<Option<gpui::AnyElement>> = (0..n)
             .map(|i| self.tab_bar(i, cx).map(|b| b.into_any_element()))
             .collect();
@@ -444,7 +458,7 @@ impl Render for Ferry {
             .size_full()
             .flex()
             .flex_row()
-            .bg(t.bg)
+            .bg(t.side)
             .text_color(t.text)
             .text_sm()
             .child(self.activity_bar(cx))
@@ -476,33 +490,40 @@ impl Render for Ferry {
                     .h_full()
                     .flex()
                     .flex_col()
+                    .gap(px(inset))
+                    .pt(px(inset))
+                    .pr(px(inset))
+                    .pb(px(inset))
+                    .when(!self.sidebar_on, |d| d.pl(px(inset)))
                     .when_some(self.panel.as_ref().map(Panel::view), |d, v| {
-                        d.child(div().flex_1().min_h_0().child(v))
+                        d.child(paper(false).child(v))
                     })
                     .when(self.panel.is_none() && self.history_on, |d| {
-                        d.child(div().flex_1().min_h_0().child(self.history(cx)))
+                        d.child(paper(false).child(self.history(cx)))
                     })
                     .when(self.panel.is_none() && !self.history_on, |d| {
                         d.child(
-                            div().flex_1().min_h_0().flex().flex_row().children(
-                                self.panes
-                                    .iter()
-                                    .zip(bars)
-                                    .enumerate()
-                                    .map(|(i, (p, bar))| {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_row()
+                                .gap(px(inset))
+                                .children(self.panes.iter().zip(bars).enumerate().map(
+                                    |(i, (p, bar))| {
+                                        // With two panes, the active one's sheet is edged
+                                        // with the accent.
+                                        let lit = n > 1 && i == self.active;
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .h_full()
                                             .flex()
                                             .flex_col()
-                                            .when(i + 1 < n, |d| {
-                                                d.border_r_1().border_color(t.line)
-                                            })
                                             .children(bar)
-                                            .child(div().flex_1().min_h_0().child(p.clone()))
-                                    }),
-                            ),
+                                            .child(paper(lit).child(p.clone()))
+                                    },
+                                )),
                         )
                     })
                     .children(self.progress(cx)),
@@ -519,7 +540,7 @@ impl Render for Ferry {
                         .items_center()
                         .pt(px(60.))
                         .px_4()
-                        .bg(gpui::rgba(0x00000033))
+                        .bg(t.scrim)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
@@ -548,7 +569,7 @@ impl Render for Ferry {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(gpui::rgba(0x00000066))
+                        .bg(t.veil)
                         .child(form),
                 )
             })

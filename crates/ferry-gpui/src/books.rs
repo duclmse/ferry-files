@@ -527,7 +527,7 @@ impl Render for BookView {
                 .items_center()
                 .rounded_md()
                 .border_1()
-                .border_color(if on { t.accent } else { t.line })
+                .border_color(if on { t.accent } else { t.line_strong })
                 .when(on, |d| d.bg(t.selected))
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_mode(m, cx)))
@@ -560,7 +560,6 @@ impl Render for BookView {
                     .gap_2()
                     .px_3()
                     .py_1()
-                    .bg(t.side)
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::FileText, t.muted))
@@ -616,7 +615,6 @@ impl Render for BookView {
                             .overflow_y_scroll()
                             .border_r_1()
                             .border_color(t.line)
-                            .bg(t.side)
                             .children(self.chapters.iter().enumerate().map(|(i, c)| {
                                 let on = i == self.at;
                                 div()

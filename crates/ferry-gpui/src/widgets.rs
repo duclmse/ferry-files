@@ -1,16 +1,22 @@
-//! Small pieces every view uses: icons, icon buttons with a tooltip, word buttons and menus.
+//! Small pieces every view uses: icons, icon buttons with a tooltip, word buttons, menus,
+//! dialogs and empty states, drawn to the rules in `theme.rs`.
 
 use crate::icons::Icon;
-use crate::theme::{theme, Theme};
+use crate::theme::{size, theme, Theme};
 use gpui::{
-    div, prelude::*, px, svg, AnyView, App, ClickEvent, Context, ElementId, Rgba, SharedString,
-    Window,
+    div, prelude::*, px, svg, AnyView, App, ClickEvent, Context, ElementId, FontWeight, Rgba,
+    SharedString, Window,
 };
 
 pub fn icon(i: Icon, color: Rgba) -> impl IntoElement {
+    sized_icon(i, 16., color)
+}
+
+/// An icon at one of the sizes the design uses: 12, 16, 20 or 32.
+pub fn sized_icon(i: Icon, s: f32, color: Rgba) -> gpui::Svg {
     svg()
         .path(i.path())
-        .size(px(16.))
+        .size(px(s))
         .flex_none()
         .text_color(color)
 }
@@ -31,14 +37,19 @@ pub fn icon_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(26.))
-        .rounded_md()
-        .child(icon(i, if enabled { t.text } else { t.line }))
+        .size(px(size::CTL_SM))
+        .rounded(size::r8())
+        .child(icon(i, if enabled { t.muted } else { t.disabled }))
         .tooltip(move |_, cx| Tip::view(label.clone(), cx))
-        .when(enabled, |d| d.hover(|s| s.bg(t.hover)).on_click(on_click))
+        .when(enabled, |d| {
+            d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                .active(|s| s.bg(t.line_strong))
+                .on_click(on_click)
+        })
 }
 
-/// A button with words (and an icon, if given): a notice's answer, Connect.
+/// A button with words (and an icon, if given): a notice's answer, Connect. A `strong` one is
+/// filled with the accent (the action a dialog is for); the others are outlined.
 pub fn word_button(
     id: impl Into<ElementId>,
     i: Option<Icon>,
@@ -47,25 +58,29 @@ pub fn word_button(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let (bg, fg) = if strong {
-        (t.accent, t.on_accent)
-    } else {
-        (t.side, t.text)
-    };
+    let fg = if strong { t.on_accent } else { t.text };
     div()
         .id(id)
         .flex()
         .flex_none()
         .items_center()
-        .gap_1()
-        .px_2()
-        .h(px(24.))
-        .rounded_md()
-        .border_1()
-        .border_color(t.line)
-        .bg(bg)
+        .gap_1p5()
+        .px_3()
+        .h(px(size::CTL_SM))
+        .rounded(size::r8())
         .text_color(fg)
-        .hover(|s| s.opacity(0.85))
+        .when(strong, |d| {
+            d.bg(t.accent)
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|s| s.bg(t.accent_hover))
+                .active(|s| s.bg(t.accent_pressed))
+        })
+        .when(!strong, |d| {
+            d.border_1()
+                .border_color(t.line_strong)
+                .hover(|s| s.bg(t.hover))
+                .active(|s| s.bg(t.hover_strong))
+        })
         .when_some(i, |d, i| d.child(icon(i, fg)))
         .child(label.into())
         .on_click(on_click)
@@ -79,10 +94,12 @@ pub fn check_box(on: bool, t: Theme) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded_sm()
+        .rounded(size::r4())
         .border_1()
-        .border_color(if on { t.accent } else { t.line })
-        .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓"))
+        .border_color(if on { t.accent } else { t.line_strong })
+        .when(on, |d| {
+            d.bg(t.accent).text_color(t.on_accent).text_xs().child("✓")
+        })
 }
 
 pub struct Tip {
@@ -101,12 +118,11 @@ impl Render for Tip {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(size::r8())
             .text_xs()
-            .bg(t.side)
+            .bg(t.overlay)
             .text_color(t.text)
-            .border_1()
-            .border_color(t.line)
+            .shadow(t.floating())
             .child(self.text.clone())
     }
 }
@@ -121,37 +137,107 @@ pub fn menu_item(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let color = if enabled { t.text } else { t.line };
+    let (color, ic) = if enabled {
+        (t.text, t.muted)
+    } else {
+        (t.disabled, t.disabled)
+    };
     div()
         .id(id)
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_2p5()
         .px_2()
-        .h(px(26.))
-        .rounded_sm()
+        .h(px(size::CTL_MD))
+        .rounded(size::r8())
         .text_color(color)
-        .child(icon(i, color))
+        .child(icon(i, ic))
         .child(div().flex_1().child(label.into()))
-        .child(div().text_xs().text_color(t.muted).child(keys))
-        .when(enabled, |d| d.hover(|s| s.bg(t.hover)).on_click(on_click))
+        .child(div().text_xs().text_color(t.subtle).child(keys))
+        .when(enabled, |d| {
+            d.hover(|s| s.bg(t.hover_strong))
+                .active(|s| s.bg(t.line_strong))
+                .on_click(on_click)
+        })
 }
 
-/// A context menu's box.
+/// A context menu's box: it floats over the window, so it has a shadow and no edge.
 pub fn menu_box(t: Theme) -> gpui::Div {
     div()
         .min_w(px(220.))
-        .p_1()
+        .p_1p5()
         .flex()
         .flex_col()
-        .bg(t.side)
-        .border_1()
-        .border_color(t.line)
-        .rounded_md()
-        .shadow_md()
+        .bg(t.overlay)
+        .rounded(size::r12())
+        .shadow(t.floating())
 }
 
 pub fn separator(t: Theme) -> impl IntoElement {
-    div().my_1().h(px(1.)).bg(t.line)
+    div().mx_1().my_1().h(px(1.)).bg(t.line)
+}
+
+/// A dialog's panel, `w` wide (420 for a question, 520 for a form): the title is 15 semibold,
+/// then the content, then the buttons, Cancel first and the action last.
+pub fn dialog_box(t: Theme, w: f32) -> gpui::Div {
+    div()
+        .w(px(w))
+        .max_w_full()
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .bg(t.overlay)
+        .text_color(t.text)
+        .rounded(size::r12())
+        .shadow(t.dialog())
+}
+
+pub fn dialog_title(text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+/// What a view shows when it has nothing to list: a quiet icon, what's missing, what to do.
+pub fn empty_state(
+    i: Icon,
+    title: impl Into<SharedString>,
+    hint: Option<SharedString>,
+    t: Theme,
+) -> impl IntoElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .p_6()
+        .child(sized_icon(i, 32., t.subtle))
+        .child(
+            div()
+                .text_size(px(15.))
+                .text_color(t.muted)
+                .child(title.into()),
+        )
+        .children(hint.map(|h| {
+            div()
+                .max_w(px(320.))
+                .text_xs()
+                .text_center()
+                .text_color(t.subtle)
+                .child(h)
+        }))
+}
+
+/// A label over a panel's part (Info, Tags): 12 semibold, quiet.
+pub fn panel_label(text: impl Into<SharedString>, t: Theme) -> impl IntoElement {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.muted)
+        .child(text.into())
 }

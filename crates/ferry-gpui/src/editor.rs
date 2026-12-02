@@ -428,7 +428,7 @@ impl Editor {
             .relative()
             .flex()
             .flex_row()
-            .when(current, |d| d.bg(t.stripe))
+            .when(current, |d| d.bg(t.hover))
             .child(
                 canvas(
                     move |b, _, _| {
@@ -447,7 +447,7 @@ impl Editor {
                     .flex_none()
                     .pr_3()
                     .text_right()
-                    .text_color(if current { t.muted } else { t.line })
+                    .text_color(if current { t.muted } else { t.subtle })
                     .child((i + 1).to_string()),
             )
             .child(
@@ -622,7 +622,6 @@ impl Render for Editor {
             .h(px(34.))
             .border_b_1()
             .border_color(t.line)
-            .bg(t.side)
             .child(icon_button(
                 "editor-close",
                 Icon::Back,
@@ -670,7 +669,6 @@ impl Render for Editor {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .bg(t.side)
                 .child(div().flex_1().child(f.clone()))
                 .child(
                     div()

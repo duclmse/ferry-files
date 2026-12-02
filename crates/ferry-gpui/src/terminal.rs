@@ -590,7 +590,6 @@ impl Render for TermView {
                     .gap_1()
                     .px_2()
                     .h(px(28.))
-                    .bg(t.side)
                     .child(div().flex_1().text_xs().text_color(t.muted).child(title))
                     .child(icon_button(
                         "term-cd",

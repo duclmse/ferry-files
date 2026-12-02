@@ -455,11 +455,12 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cancel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .w_full()
-            .px_1()
+            .px_2()
+            .py_1()
             .bg(t.bg)
             .border_1()
-            .border_color(if focused { t.accent } else { t.line })
-            .rounded_sm()
+            .border_color(if focused { t.accent } else { t.line_strong })
+            .rounded(crate::theme::size::r8())
             .child(Line { field: cx.entity() })
     }
 }

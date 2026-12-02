@@ -88,7 +88,6 @@ impl Pane {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .bg(t.side)
                 .text_sm()
                 .child(
                     div()

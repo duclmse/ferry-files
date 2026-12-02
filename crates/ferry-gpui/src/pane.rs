@@ -150,7 +150,7 @@ enum Thumb {
     Got(Arc<gpui::Image>),
     None,
 }
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = crate::theme::size::ROW;
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
 const SIZE_W: f32 = 80.0;
@@ -247,8 +247,9 @@ impl Render for Dragged {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
-            .bg(t.side)
+            .rounded(crate::theme::size::r8())
+            .bg(t.overlay)
+            .shadow(t.floating())
             .border_1()
             .border_color(t.accent)
             .text_color(t.text)
@@ -651,8 +652,6 @@ impl Render for Pane {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .when(self.active, |d| d.border_t_2().border_color(t.accent))
-                .when(!self.active, |d| d.border_t_2().border_color(t.side))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -670,8 +669,6 @@ impl Render for Pane {
                 .flex_col()
                 .bg(t.bg)
                 .text_color(t.text)
-                .when(self.active, |d| d.border_t_2().border_color(t.accent))
-                .when(!self.active, |d| d.border_t_2().border_color(t.side))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -738,10 +735,7 @@ impl Render for Pane {
             .min_w_0()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .text_color(t.text)
-            .when(self.active, |d| d.border_t_2().border_color(t.accent))
-            .when(!self.active, |d| d.border_t_2().border_color(t.side))
             .child(self.toolbar(cx))
             .children(self.filter_line(cx))
             .children(self.notice_line(cx))

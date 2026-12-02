@@ -97,16 +97,18 @@ impl Pane {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .mx_1p5()
                             .px_2()
                             .h(px(ROW_H))
-                            .when(on_way, |d| d.bg(t.hover))
+                            .rounded(crate::theme::size::r8())
+                            .when(on_way, |d| d.bg(t.selected_idle))
                             .when(!on_way, |d| d.hover(|s| s.bg(t.hover)))
                             .child(icon(
                                 if e.dir { Icon::Folder } else { Icon::File },
                                 if e.dir { t.accent } else { t.muted },
                             ))
                             .child(div().flex_1().truncate().child(e.name.clone()))
-                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.line)))
+                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.subtle)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let to = if to_dir { path.clone() } else { dir.clone() };
                                 this.go(&src, to, cx)
@@ -190,7 +192,7 @@ impl Pane {
             _ => gpui::svg()
                 .path(if e.dir { Icon::Folder } else { Icon::File }.path())
                 .size(px(48.))
-                .text_color(if e.dir { t.accent } else { t.line })
+                .text_color(if e.dir { t.accent } else { t.subtle })
                 .into_any_element(),
         };
         div()

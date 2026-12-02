@@ -22,13 +22,15 @@ impl Ferry {
             let p = p.read(cx);
             (p.src.clone(), p.path.clone())
         };
+        // A group's name: 14 semibold, with room above to set the groups apart.
         let heading = |words: &'static str| {
             div()
                 .px_3()
-                .pt_3()
+                .pt_4()
                 .pb_1()
-                .text_xs()
-                .text_color(t.muted)
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.text)
                 .child(words)
         };
         let item = |id: SharedString,
@@ -45,14 +47,16 @@ impl Ferry {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .mx_1()
+                .mx_1p5()
                 .pl(px(8. + depth as f32 * 14.))
                 .pr_2()
-                .h(px(26.))
-                .rounded_md()
+                .h(px(crate::theme::size::ROW))
+                .rounded(crate::theme::size::r8())
                 .when(here, |d| d.bg(t.selected))
-                .when(!here, |d| d.hover(|s| s.bg(t.hover)))
-                .child(icon(i, t.muted))
+                .when(!here, |d| {
+                    d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
+                })
+                .child(icon(i, if here { t.accent } else { t.muted }))
                 .child(div().flex_1().truncate().child(name))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.go(src.clone(), path.clone(), window, cx)
@@ -62,12 +66,11 @@ impl Ferry {
             .id("sidebar")
             .flex()
             .flex_col()
-            .w(px(220.))
+            .w(px(crate::theme::size::SIDEBAR))
             .flex_none()
             .h_full()
             .bg(t.side)
-            .border_r_1()
-            .border_color(t.line)
+            .pb_2()
             .overflow_y_scroll()
             .child(
                 div()
@@ -426,7 +429,7 @@ impl Ferry {
                     .px_3()
                     .py_1()
                     .text_xs()
-                    .text_color(t.muted)
+                    .text_color(t.subtle)
                     .child("Plug in a phone with a USB cable to see it here."),
             );
         }
@@ -601,7 +604,7 @@ impl Ferry {
                     .px_3()
                     .py_1()
                     .text_xs()
-                    .text_color(t.muted)
+                    .text_color(t.subtle)
                     .child("No servers yet: add one with +."),
             );
         }

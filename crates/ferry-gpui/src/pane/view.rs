@@ -26,11 +26,14 @@ impl Pane {
             } else {
                 "This folder is empty."
             };
+            let i = if self.found.is_some() || !self.filter_text.is_empty() {
+                Icon::Search
+            } else {
+                Icon::Folder
+            };
             div()
                 .flex_1()
-                .p_4()
-                .text_color(t.muted)
-                .child(words)
+                .child(crate::widgets::empty_state(i, words, None, t))
                 .into_any_element()
         } else if self.view == View::Thumbs {
             self.tiles(cx)
@@ -59,8 +62,10 @@ impl Pane {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .h(px(ROW_H + 4.))
+                        .h(px(ROW_H))
+                        .mx_1p5()
                         .px_2()
+                        .rounded(crate::theme::size::r8())
                         .bg(t.selected)
                         .child(icon(Icon::Folder, t.accent))
                         .child(f),
@@ -98,31 +103,35 @@ impl Pane {
         let stripe = match mark {
             Some("only") => Some(t.accent),
             Some("newer") => Some(t.ok),
-            Some("older") => Some(gpui::rgb(0xd98a1c)),
+            Some("older") => Some(t.warn),
             Some("differs") => Some(t.danger),
             _ => None,
         };
-        div()
+        // Each row is inset from the list's sides, with round corners for its wash.
+        let inner = div()
             .id(i)
-            .w_full()
+            .size_full()
             .flex()
             .flex_row()
             .items_center()
-            .h(px(ROW_H))
-            .when(mark == Some("same"), |d| d.opacity(0.55))
+            .rounded(crate::theme::size::r8())
+            .when(mark == Some("same"), |d| d.text_color(t.subtle))
             .when(self.cmp.is_some(), |d| {
                 d.child(
                     div()
                         .w(px(3.))
-                        .h_full()
+                        .h(px(16.))
+                        .ml_1()
+                        .rounded_full()
                         .flex_none()
                         .when_some(stripe, |d, c| d.bg(c)),
                 )
             })
             .when(chosen && self.active, |d| d.bg(t.selected))
-            .when(chosen && !self.active, |d| d.bg(t.hover))
-            .when(!chosen && i % 2 == 1, |d| d.bg(t.stripe))
-            .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))
+            .when(chosen && !self.active, |d| d.bg(t.selected_idle))
+            .when(!chosen, |d| {
+                d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
+            })
             .child(
                 div()
                     .flex()
@@ -177,7 +186,12 @@ impl Pane {
                     cx.stop_propagation();
                     this.right_click(Some(i), ev, cx)
                 }),
-            )
+            );
+        div()
+            .w_full()
+            .h(px(ROW_H))
+            .px_1p5()
+            .child(inner)
             .into_any_element()
     }
 
