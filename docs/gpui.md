@@ -49,7 +49,7 @@ feature. The root `AGENTS.md` applies here too.
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
-  an EPUB's cover, contents and chapters (as text, a chapter at a time); a ZIP's contents; any file's bytes; and what's known about the rest.
+  an EPUB's cover, contents and chapters (as text, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
   tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu, as
   the Tauri app's, renames in place, and open files follow a rename; its right edge drags to resize it, one width
@@ -136,8 +136,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Preview**: the EPUB preview's search, its book styles and pictures, and Edit (it shows
-  chapters as text); the player's second subtitles at once
+- **Preview**: the EPUB preview's book styles and pictures (it shows chapters
+  as text), and ⌘F to open its Find; the player's second subtitles at once
   (`video/subtitles.rs`: it shows one file at a time, in the first language
   picked in Settings > Video that the video has).
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI

@@ -1,18 +1,22 @@
 //! An EPUB in the preview (the Tauri app's `src/app/preview/epub.rs`): its cover and contents,
 //! or its chapters one at a time, as text. Only the book's contents list, its cover and the
 //! chapter shown are read (`ferry_core::preview::peek`), not the whole book; opening it in a pane
-//! (`books.rs`) is for editing.
+//! (`books.rs`) is for editing. Find searches every chapter's text, read by range from the book,
+//! and lists the matches beside the page; the chapter shown marks them.
 
 use crate::icons::Icon;
-use crate::theme::theme;
+use crate::text_field::{FieldEvent, TextField};
+use crate::theme::{theme, Theme};
 use crate::widgets::icon_button;
-use ferry_core::books::epub::ChapterRef;
+use ferry_core::books::epub::{find_all, ChapterRef, Found, Query};
 use ferry_core::device::Device;
 use ferry_core::preview::peek;
 use gpui::{
-    div, img, prelude::*, px, Context, Image, ImageFormat, ObjectFit, ScrollHandle, Window,
+    div, img, prelude::*, px, Context, Entity, EventEmitter, Focusable, HighlightStyle, Image,
+    ImageFormat, ObjectFit, ScrollHandle, StyledText, Subscription, Window,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The text size, in percent of 15 px, and its bounds.
 const ZOOMS: (u32, u32) = (60, 250);
@@ -34,6 +38,39 @@ pub struct EpubPeek {
     asked: u64,
     zoom: u32,
     scroll: ScrollHandle,
+    /// The Find panel is showing.
+    finding: bool,
+    find: Entity<TextField>,
+    /// The search whose results show, and them (or why it failed).
+    query: Option<Query>,
+    found: Option<Result<Found, String>>,
+    searching: bool,
+    asked_find: u64,
+    /// The match picked in the results: its chapter's path and which match in that chapter.
+    hit: Option<(String, usize)>,
+    /// Scroll to the picked match once its chapter has been read.
+    to_hit: bool,
+    _sub: Subscription,
+}
+
+/// What the preview of a book asks of the pane.
+pub enum EpubPeekEvent {
+    /// Open the book at this path to edit it.
+    Edit(String),
+}
+
+impl EventEmitter<EpubPeekEvent> for EpubPeek {}
+
+/// A plain search for `find`: not case-sensitive, any part of a word.
+fn plain(find: String) -> Query {
+    Query {
+        find,
+        replace: String::new(),
+        match_case: false,
+        whole_word: false,
+        regex: false,
+        preserve_case: false,
+    }
 }
 
 pub fn picture_format(mime: &str) -> Option<ImageFormat> {
@@ -71,6 +108,31 @@ impl EpubPeek {
             });
         })
         .detach();
+        let find = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("Find in the book");
+            f
+        });
+        let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(text) => this.search(text.clone(), cx),
+            // Searched once typing has stopped for a moment.
+            FieldEvent::Changed(text) => {
+                this.asked_find += 1;
+                let (n, text) = (this.asked_find, text.clone());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.asked_find == n {
+                            this.search(text, cx)
+                        }
+                    });
+                })
+                .detach();
+            }
+            FieldEvent::Cancel => this.close_find(cx),
+        });
         EpubPeek {
             dev,
             path,
@@ -85,6 +147,111 @@ impl EpubPeek {
             asked: 0,
             zoom: 100,
             scroll: ScrollHandle::new(),
+            finding: false,
+            find,
+            query: None,
+            found: None,
+            searching: false,
+            asked_find: 0,
+            hit: None,
+            to_hit: false,
+            _sub: sub,
+        }
+    }
+
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = true;
+        window.focus(&self.find.focus_handle(cx));
+        cx.notify();
+    }
+
+    /// Hides the Find panel, and the marks with it.
+    fn close_find(&mut self, cx: &mut Context<Self>) {
+        self.finding = false;
+        self.hit = None;
+        cx.notify();
+    }
+
+    /// Searches the book for `text`. A search still running when another starts is let go:
+    /// only the last one's results show.
+    fn search(&mut self, text: String, cx: &mut Context<Self>) {
+        self.asked_find += 1;
+        let n = self.asked_find;
+        self.hit = None;
+        if text.trim().is_empty() {
+            self.query = None;
+            self.found = None;
+            self.searching = false;
+            cx.notify();
+            return;
+        }
+        self.searching = true;
+        cx.notify();
+        let (dev, path, size, q) = (self.dev.clone(), self.path.clone(), self.size, plain(text));
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move { peek::find(&dev, &path, size, &q).map(|f| (q, f)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked_find != n {
+                    return;
+                }
+                this.searching = false;
+                match got {
+                    Ok((q, f)) => {
+                        this.query = Some(q);
+                        this.found = Some(Ok(f));
+                    }
+                    Err(e) => {
+                        this.query = None;
+                        this.found = Some(Err(e));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shows match `k` of the chapter at `path`, reading that chapter first if need be.
+    fn pick(&mut self, path: String, k: usize, cx: &mut Context<Self>) {
+        let Some(i) = self.chapters.iter().position(|c| c.path == path) else {
+            return;
+        };
+        self.hit = Some((path, k));
+        if self.at == Some(i) && matches!(self.text, Some(Ok(_))) {
+            self.scroll_to_hit();
+            cx.notify();
+        } else {
+            self.to_hit = true;
+            self.show(Some(i), cx);
+        }
+    }
+
+    /// The marks in each block of the chapter shown: the byte ranges of the matches.
+    fn marks(&self, blocks: &[(u8, String)]) -> Vec<Vec<(usize, usize)>> {
+        match (&self.query, self.finding) {
+            (Some(q), true) => blocks
+                .iter()
+                .map(|(_, w)| find_all(w, &q.find, q.match_case, q.whole_word))
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Scrolls the chapter shown to the block holding the picked match.
+    fn scroll_to_hit(&self) {
+        let (Some((_, k)), Some(Ok(blocks))) = (&self.hit, &self.text) else {
+            return;
+        };
+        let mut seen = 0;
+        for (i, m) in self.marks(blocks).iter().enumerate() {
+            seen += m.len();
+            if seen > *k {
+                self.scroll.scroll_to_item(i);
+                return;
+            }
         }
     }
 
@@ -116,6 +283,9 @@ impl EpubPeek {
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
                     this.text = Some(got);
+                    if std::mem::take(&mut this.to_hit) {
+                        this.scroll_to_hit();
+                    }
                     cx.notify();
                 }
             });
@@ -141,6 +311,154 @@ impl EpubPeek {
     fn set_zoom(&mut self, z: u32, cx: &mut Context<Self>) {
         self.zoom = z.clamp(ZOOMS.0, ZOOMS.1);
         cx.notify();
+    }
+
+    /// The Find panel: the box, what was found, and the matches by chapter.
+    fn find_panel(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = match (&self.found, self.searching) {
+            (_, true) => Some(("Searching…".to_string(), false)),
+            (None, false) => None,
+            (Some(Err(e)), false) => Some((e.clone(), true)),
+            (Some(Ok(f)), false) if f.total == 0 => Some(("No matches.".to_string(), false)),
+            (Some(Ok(f)), false) => Some((
+                format!(
+                    "{} {} in {} {}",
+                    f.total,
+                    if f.total == 1 { "match" } else { "matches" },
+                    f.hits.len(),
+                    if f.hits.len() == 1 {
+                        "chapter"
+                    } else {
+                        "chapters"
+                    }
+                ),
+                false,
+            )),
+        };
+        let skipped = match &self.found {
+            Some(Ok(f)) if !f.skipped.is_empty() => Some(format!(
+                "Couldn't search {}: its text is broken.",
+                f.skipped.join(", ")
+            )),
+            _ => None,
+        };
+        let bold = HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            color: Some(t.text.into()),
+            ..Default::default()
+        };
+        let mut n = 0usize;
+        let hits = match &self.found {
+            Some(Ok(f)) => f.hits.clone(),
+            _ => vec![],
+        };
+        let list = div()
+            .id("epub-hits")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_1()
+            .pb_2()
+            .children(hits.into_iter().map(|h| {
+                let more = h.count.saturating_sub(h.snippets.len());
+                let label = if h.label.is_empty() {
+                    h.path.clone()
+                } else {
+                    h.label.clone()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .px_2()
+                            .pt_2()
+                            .pb_0p5()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(label),
+                            )
+                            .child(div().text_color(t.muted).child(h.count.to_string())),
+                    )
+                    .children(h.snippets.iter().enumerate().map(|(k, sn)| {
+                        n += 1;
+                        let on = self
+                            .hit
+                            .as_ref()
+                            .is_some_and(|(p, j)| *p == h.path && *j == k);
+                        let text = format!("{}{}{}", sn.before, sn.text, sn.after);
+                        let at = sn.before.len()..sn.before.len() + sn.text.len();
+                        let path = h.path.clone();
+                        div()
+                            .id(("epub-hit", n))
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .when(on, |d| d.bg(t.selected))
+                            .hover(|s| s.bg(t.hover))
+                            .child(StyledText::new(text).with_highlights([(at, bold)]))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.pick(path.clone(), k, cx)),
+                            )
+                    }))
+                    .when(more > 0, |d| {
+                        d.child(
+                            div()
+                                .px_2()
+                                .text_xs()
+                                .text_color(t.subtle)
+                                .child(format!("and {more} more")),
+                        )
+                    })
+            }));
+        div()
+            .flex_none()
+            .w(px(260.))
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .pb_1()
+                    .child(div().flex_1().min_w_0().child(self.find.clone()))
+                    .child(icon_button(
+                        "epub-find-close",
+                        Icon::Close,
+                        "Close Find",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.close_find(cx)),
+                    )),
+            )
+            .when_some(status, |d, (s, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .text_xs()
+                        .text_color(if bad { t.danger } else { t.muted })
+                        .child(s),
+                )
+            })
+            .when_some(skipped, |d, s| {
+                d.child(div().px_3().text_xs().text_color(t.warn).child(s))
+            })
+            .child(list)
     }
 }
 
@@ -199,6 +517,32 @@ impl Render for EpubPeek {
                     .text_color(t.muted)
                     .child(place),
             )
+            .child(icon_button(
+                "epub-find",
+                Icon::Search,
+                if self.finding {
+                    "Close Find"
+                } else {
+                    "Find in the book"
+                },
+                !self.opening && self.error.is_none(),
+                t,
+                cx.listener(|this, _, window, cx| {
+                    if this.finding {
+                        this.close_find(cx)
+                    } else {
+                        this.open_find(window, cx)
+                    }
+                }),
+            ))
+            .child(icon_button(
+                "epub-edit",
+                Icon::Edit,
+                "Edit the book",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| cx.emit(EpubPeekEvent::Edit(this.path.clone()))),
+            ))
             .child(icon_button(
                 "epub-zoom-out",
                 Icon::ZoomOut,
@@ -284,11 +628,37 @@ impl Render for EpubPeek {
                     .text_color(t.danger)
                     .child(format!("Couldn't read the chapter: {e}")),
             ),
-            (None, Some(i), Some(Ok(blocks))) => body
-                .when(blocks.is_empty(), |d| {
+            (None, Some(i), Some(Ok(blocks))) => {
+                let marks = self.marks(blocks);
+                // The picked match, counted through the chapter's matches.
+                let current = self
+                    .hit
+                    .as_ref()
+                    .filter(|(p, _)| self.chapters.get(i).is_some_and(|c| c.path == *p))
+                    .map(|(_, k)| *k);
+                let mark = HighlightStyle {
+                    background_color: Some(t.selected.into()),
+                    ..Default::default()
+                };
+                let picked = HighlightStyle {
+                    background_color: Some(t.accent.into()),
+                    color: Some(t.on_accent.into()),
+                    ..Default::default()
+                };
+                let mut seen = 0;
+                body.when(blocks.is_empty(), |d| {
                     d.child(div().text_color(t.muted).child("No text in this chapter."))
                 })
-                .children(blocks.iter().map(|(h, words)| {
+                .children(blocks.iter().enumerate().map(|(b, (h, words))| {
+                    let lit = marks.get(b).map_or(vec![], |m| {
+                        m.iter()
+                            .map(|&(x, y)| {
+                                let style = if current == Some(seen) { picked } else { mark };
+                                seen += 1;
+                                (x..y, style)
+                            })
+                            .collect()
+                    });
                     div()
                         .when(*h > 0, |d| {
                             d.font_weight(gpui::FontWeight::BOLD).text_size(px(base
@@ -298,7 +668,7 @@ impl Render for EpubPeek {
                                     _ => 1.1,
                                 }))
                         })
-                        .child(words.clone())
+                        .child(StyledText::new(words.clone()).with_highlights(lit))
                 }))
                 .when_some(self.chapters.get(i + 1).cloned(), |d, next| {
                     d.child(
@@ -311,14 +681,18 @@ impl Render for EpubPeek {
                             .child(format!("Next: {}", next.label))
                             .on_click(cx.listener(|this, _, _, cx| this.go(1, cx))),
                     )
-                }),
+                })
+            }
         };
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(bar)
-            .child(body)
+        let find = self.finding.then(|| self.find_panel(t, cx));
+        div().flex_1().min_h_0().flex().flex_col().child(bar).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .children(find)
+                .child(div().flex_1().min_w_0().flex().flex_col().child(body)),
+        )
     }
 }

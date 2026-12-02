@@ -101,7 +101,17 @@ impl Pane {
         }
         let pv = match &self.peek {
             Some((_, pv)) => pv.clone(),
-            None => cx.new(Preview::new),
+            None => {
+                let pv = cx.new(Preview::new);
+                // Edit in a book's preview opens it, as from the files.
+                cx.subscribe(&pv, |this, _, ev: &crate::preview::PreviewEvent, cx| {
+                    if let crate::preview::PreviewEvent::EditBook(p) = ev {
+                        this.open_book(p.clone(), cx)
+                    }
+                })
+                .detach();
+                pv
+            }
         };
         let (key, dev) = (self.cache_key(), self.dev.clone());
         pv.update(cx, |p, cx| p.show(key, dev, Some(e.clone()), cx));

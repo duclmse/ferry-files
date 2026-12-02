@@ -2,7 +2,7 @@
 //! ferry-core's `preview::highlight`), or what's known about it. Read in the background through
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
-use crate::epub_peek::EpubPeek;
+use crate::epub_peek::{EpubPeek, EpubPeekEvent};
 use crate::folder;
 use crate::hex::HexView;
 use crate::icons::Icon;
@@ -138,6 +138,8 @@ pub enum PreviewEvent {
     Step(isize),
     /// The settings changed here (wrapping, line numbers): to be saved.
     Prefs,
+    /// Open the book at this path, on the device shown, to edit it.
+    EditBook(String),
 }
 
 impl gpui::EventEmitter<PreviewEvent> for Preview {}
@@ -225,8 +227,8 @@ pub struct Preview {
     back_focus: Option<gpui::FocusHandle>,
     /// The keys, while the picture is full screen.
     focus: gpui::FocusHandle,
-    /// The PDF reader's night turned on or off, passed on to be saved.
-    pdf_sub: Option<gpui::Subscription>,
+    /// What the PDF reader (its night turned on or off) or the book (Edit) asks, passed on.
+    view_sub: Option<gpui::Subscription>,
 }
 
 impl Preview {
@@ -236,7 +238,7 @@ impl Preview {
             full_os: false,
             back_focus: None,
             focus: cx.focus_handle(),
-            pdf_sub: None,
+            view_sub: None,
             wide: false,
             shown: Shown::Nothing,
             asked: 0,
@@ -329,7 +331,7 @@ impl Preview {
                         Shown::Opened(name, opened) => {
                             let (o, sizes, outline) = *opened;
                             let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
-                            this.pdf_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
+                            this.view_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
                                 cx.emit(PreviewEvent::Prefs)
                             }));
                             Shown::Pdf(name, view)
@@ -345,10 +347,18 @@ impl Preview {
                             }
                         }
                         Shown::ToEpub(e) => match this.last.as_ref().map(|l| l.1.clone()) {
-                            Some(dev) => Shown::Epub(
-                                e.name.clone(),
-                                cx.new(|cx| EpubPeek::new(dev, e.path, e.size, cx)),
-                            ),
+                            Some(dev) => {
+                                let view = cx.new(|cx| EpubPeek::new(dev, e.path, e.size, cx));
+                                this.view_sub = Some(cx.subscribe(
+                                    &view,
+                                    |_, _, ev: &EpubPeekEvent, cx| match ev {
+                                        EpubPeekEvent::Edit(p) => {
+                                            cx.emit(PreviewEvent::EditBook(p.clone()))
+                                        }
+                                    },
+                                ));
+                                Shown::Epub(e.name.clone(), view)
+                            }
                             None => Shown::Nothing,
                         },
                         Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),

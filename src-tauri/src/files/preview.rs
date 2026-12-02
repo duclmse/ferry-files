@@ -441,14 +441,5 @@ pub(crate) async fn epub_peek_find(
     query: crate::books::epub::Query,
 ) -> Result<crate::books::epub::Found, String> {
     let dev = state.source(Some(&src))?;
-    blocking(move || {
-        let book = crate::preview::archive::unpack_each(
-            size,
-            &mut |at, len| dev.read_range(&path, at, len).map_err(msg),
-            UNPACK_MAX,
-            |get| crate::books::epub::Book::with_chapters(get),
-        )??;
-        book.find(&query)
-    })
-    .await
+    blocking(move || crate::preview::peek::find(&dev, &path, size, &query)).await
 }

@@ -2,7 +2,7 @@
 //! cover, then one chapter at a time. Only those files are unpacked, read by range from the ZIP,
 //! not the whole book.
 
-use crate::books::epub::{Book, ChapterRef};
+use crate::books::epub::{Book, ChapterRef, Found, Query};
 use crate::device::Device;
 use crate::preview::archive;
 use crate::preview::media::Read;
@@ -44,6 +44,17 @@ pub fn contents_in(size: u64, read: &mut Read, cover: bool) -> Result<Contents, 
 pub fn chapter(dev: &Device, path: &str, size: u64, chapter: &str) -> Result<Vec<u8>, String> {
     let mut read = |at: u64, len: u64| dev.read_range(path, at, len).map_err(|e| e.to_string());
     archive::unpack(size, &mut read, chapter, UNPACK_MAX)
+}
+
+/// Finds `query` in the book's chapters, reading only their text, by range.
+pub fn find(dev: &Device, path: &str, size: u64, query: &Query) -> Result<Found, String> {
+    let mut read = |at: u64, len: u64| dev.read_range(path, at, len).map_err(|e| e.to_string());
+    find_in(size, &mut read, query)
+}
+
+/// `find` in a book `size` bytes long, read with `read`.
+pub fn find_in(size: u64, read: &mut Read, query: &Query) -> Result<Found, String> {
+    archive::unpack_each(size, read, UNPACK_MAX, |get| Book::with_chapters(get))??.find(query)
 }
 
 #[cfg(test)]
@@ -88,5 +99,24 @@ mod tests {
         assert_eq!(c.cover, Some((b"PNG".to_vec(), "image/png".to_string())));
         let c = contents_in(data.len() as u64, &mut read, false).unwrap();
         assert!(c.cover.is_none());
+    }
+
+    #[test]
+    fn a_book_is_searched_without_opening_it() {
+        let data = book();
+        let mut read = |at: u64, len: u64| {
+            Ok(data[at as usize..(at + len).min(data.len() as u64) as usize].to_vec())
+        };
+        let q = Query {
+            find: "hi".into(),
+            replace: String::new(),
+            match_case: false,
+            whole_word: false,
+            regex: false,
+            preserve_case: false,
+        };
+        let f = find_in(data.len() as u64, &mut read, &q).unwrap();
+        assert_eq!(f.total, 1);
+        assert_eq!(f.hits[0].path, "a.xhtml");
     }
 }

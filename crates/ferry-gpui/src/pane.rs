@@ -472,6 +472,7 @@ impl Pane {
             |this, _, ev: &crate::preview::PreviewEvent, cx| match ev {
                 crate::preview::PreviewEvent::Step(by) => this.step_picture(*by, cx),
                 crate::preview::PreviewEvent::Prefs => cx.emit(PaneEvent::Moved),
+                crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
             },
         )
         .detach();
