@@ -17,6 +17,10 @@ use gpui::{
 use std::sync::Arc;
 
 pub mod connect;
+mod more;
+
+use ferry_core::db::export::Format;
+use more::Tab;
 
 /// The file kinds opened as SQLite databases.
 pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
@@ -56,6 +60,15 @@ pub struct DbView {
     busy: bool,
     /// A server's session, not a file's.
     server: bool,
+    tab: Tab,
+    structure: Option<Result<ferry_core::db::Structure, String>>,
+    diagram: Option<Result<ferry_core::db::Diagram, String>>,
+    /// The cell being changed: row, column, and where it's typed.
+    editing: Option<(usize, usize, Entity<TextField>, Subscription)>,
+    /// The row asked to be deleted, once more to delete it.
+    deleting: Option<usize>,
+    /// The SQL last run, to export what it gave.
+    last_sql: Option<String>,
     _sub: Subscription,
 }
 
@@ -115,6 +128,12 @@ impl DbView {
             note: None,
             busy: false,
             server: false,
+            tab: Tab::Rows,
+            structure: None,
+            diagram: None,
+            editing: None,
+            deleting: None,
+            last_sql: None,
             _sub: sub,
         }
     }
@@ -263,6 +282,12 @@ impl DbView {
 
     fn open_table(&mut self, t: TableRef, cx: &mut Context<Self>) {
         self.table = Some(t.clone());
+        self.editing = None;
+        self.deleting = None;
+        self.structure = None;
+        if self.tab == Tab::Structure {
+            self.load_structure(cx);
+        }
         self.open_query(
             Query::Table {
                 table: t,
@@ -285,6 +310,8 @@ impl DbView {
         }
         self.confirm = None;
         self.table = None;
+        self.last_sql = Some(sql.clone());
+        self.tab = Tab::Rows;
         self.open_query(Query::Sql { sql, confirmed }, cx);
     }
 
@@ -373,7 +400,7 @@ impl Render for DbView {
                     .text_color(t.muted)
                     .child(c.clone())
             }));
-        let grid_w = (ncols as f32 * COL_W).max(200.);
+        let grid_w = (ncols as f32 * COL_W + 40.).max(200.);
         div()
             .size_full()
             .flex()
@@ -475,6 +502,7 @@ impl Render for DbView {
                         )),
                 )
             })
+            .child(self.tabs_bar(cx))
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
                     div()
@@ -520,7 +548,16 @@ impl Render for DbView {
                                     }))
                             })),
                     )
-                    .child(
+                    .when(self.tab != Tab::Rows, |d| {
+                        d.child(div().flex_1().min_w_0().h_full().child(
+                            if self.tab == Tab::Structure {
+                                self.structure_view(cx)
+                            } else {
+                                self.diagram_view(cx)
+                            },
+                        ))
+                    })
+                    .when(self.tab == Tab::Rows, |d| d.child(
                         div()
                             .id("db-grid")
                             .flex_1()
@@ -552,8 +589,14 @@ impl Render for DbView {
                                                             .flex()
                                                             .flex_row()
                                                             .when(i % 2 == 1, |d| d.bg(t.stripe))
-                                                            .children(rows[i].iter().map(|v| {
+                                                            .children(rows[i].iter().enumerate().map(|(c, v)| {
+                                                                let field = this
+                                                                    .editing
+                                                                    .as_ref()
+                                                                    .filter(|e| e.0 == i && e.1 == c)
+                                                                    .map(|e| e.2.clone());
                                                                 div()
+                                                                    .id(("cell", i * 10_000 + c))
                                                                     .w(px(COL_W))
                                                                     .flex_none()
                                                                     .px_2()
@@ -561,10 +604,24 @@ impl Render for DbView {
                                                                     .when(v == "NULL", |d| {
                                                                         d.text_color(t.muted)
                                                                     })
-                                                                    .child(SharedString::from(
-                                                                        v.clone(),
-                                                                    ))
+                                                                    .map(|d| match field {
+                                                                        Some(f) => d.child(f),
+                                                                        None => d.child(SharedString::from(v.clone())),
+                                                                    })
+                                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                                        this.edit_cell(i, c, window, cx)
+                                                                    }))
                                                             }))
+                                                            .when(this.can_edit(), |d| {
+                                                                d.child(icon_button(
+                                                                    ("del-row", i),
+                                                                    Icon::Trash,
+                                                                    "Delete this row",
+                                                                    true,
+                                                                    t,
+                                                                    cx.listener(move |this, _, _, cx| this.delete_row(i, cx)),
+                                                                ))
+                                                            })
                                                     })
                                                     .collect::<Vec<_>>()
                                             }),
@@ -572,7 +629,7 @@ impl Render for DbView {
                                         .flex_1(),
                                     ),
                             ),
-                    ),
+                    )),
             )
             .child(
                 div()
@@ -592,6 +649,89 @@ impl Render for DbView {
                         )
                     }),
             )
+    }
+}
+
+impl DbView {
+    /// Rows, Structure and Diagram; exporting; a new row and NULL while changing a cell.
+    fn tabs_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let tab = |id: &'static str, which: Tab, words: &'static str, cx: &mut Context<Self>| {
+            let on = self.tab == which;
+            div()
+                .id(id)
+                .px_2()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .when(on, |d| d.bg(t.selected))
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_tab(which, cx)))
+        };
+        let shown = self.table.is_some() || self.last_sql.is_some();
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(t.line)
+            .child(tab("db-tab-rows", Tab::Rows, "Rows", cx))
+            .child(tab("db-tab-structure", Tab::Structure, "Structure", cx))
+            .child(tab("db-tab-diagram", Tab::Diagram, "Diagram", cx))
+            .child(div().flex_1())
+            .when(self.editing.is_some(), |d| {
+                d.child(word_button(
+                    "db-null",
+                    None,
+                    "Make it NULL",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.set_null(cx)),
+                ))
+            })
+            .when(self.can_edit(), |d| {
+                d.child(word_button(
+                    "db-add",
+                    Some(Icon::Plus),
+                    "New row",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.add_row(cx)),
+                ))
+            })
+            .when(shown, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child("Export to Downloads:"),
+                )
+                .children(
+                    [
+                        ("CSV", Format::Csv),
+                        ("JSON", Format::Json),
+                        ("SQL", Format::Sql),
+                    ]
+                    .into_iter()
+                    .map(|(words, f)| {
+                        word_button(
+                            words,
+                            None,
+                            words,
+                            false,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.export(f, cx)),
+                        )
+                    }),
+                )
+            })
     }
 }
 

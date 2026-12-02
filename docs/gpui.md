@@ -22,9 +22,10 @@ Everything the Tauri app has, drawn natively, with these differences:
   an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
 - **Databases open in a pane**: a SQLite file from the list, or a connection
   from the Databases button (Postgres, SQLite, the extension drivers that are
-  on, optionally through an SSH server), with tables, rows a page at a time and
-  SQL. The Tauri app's diagram of foreign keys, cell editing and exports aren't
-  here.
+  on, optionally through an SSH server), with tables, rows a page at a time,
+  SQL, a table's structure, the diagram of tables and foreign keys, exports to
+  Downloads (CSV, JSON, SQL), and, where changes are allowed, changing a cell,
+  adding and deleting rows.
 - **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`. The Tauri app keeps its own in the web view's storage, so
