@@ -29,6 +29,22 @@ pub struct Saved {
     /// The computer's folders shown lately, newest first, for the palette.
     #[serde(default)]
     pub recent: Vec<String>,
+    /// Every tab as it was left, brought back at launch (with Settings' "Bring back the panes").
+    #[serde(default)]
+    pub session: Option<Workspace>,
+    /// Named workspaces, opened from the sidebar.
+    #[serde(default)]
+    pub workspaces: Vec<Workspace>,
+}
+
+/// The panes' tabs and which one each shows: the session, or a named workspace.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub name: String,
+    /// Each side's tabs, left to right.
+    pub sides: Vec<Vec<SavedPane>>,
+    /// The tab each side shows.
+    pub on: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,6 +119,8 @@ mod tests {
             pairs: vec![],
             wifi: vec![],
             recent: vec![],
+            session: None,
+            workspaces: vec![],
         };
         save(&at, &saved).unwrap();
         assert_eq!(load(&at), saved);

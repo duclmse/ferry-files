@@ -13,7 +13,7 @@ use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, SettingsEvent, SettingsView};
-use crate::store::{self, Saved, SavedPane};
+use crate::store::{self, Saved, SavedPane, Workspace};
 use crate::sync::{Pair, SyncEvent, SyncView};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
@@ -60,9 +60,15 @@ actions!(
         OpenBackups,
         OpenHistory,
         OpenWifi,
-        LookAgain
+        LookAgain,
+        SaveWorkspace
     ]
 );
+
+/// Opens named workspace `.0` (from the palette).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct OpenWorkspace(pub usize);
 
 const CONTEXT: &str = "Ferry";
 
@@ -173,6 +179,10 @@ pub struct Ferry {
     palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The computer's folders shown lately, newest first.
     recent: Vec<String>,
+    /// Named workspaces: the panes' tabs, to open again.
+    workspaces: Vec<Workspace>,
+    /// The name being typed for a new workspace, in the sidebar.
+    ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
@@ -195,6 +205,7 @@ impl Ferry {
         } else {
             vec![]
         };
+        let start_none = start.is_none();
         if let Some(path) = start {
             match left.first_mut() {
                 Some(p) => p.path = path,
@@ -264,10 +275,20 @@ impl Ferry {
             wifi_view: None,
             palette: None,
             recent: saved.recent.clone(),
+            workspaces: saved.workspaces.clone(),
+            ws_name: None,
             _subs: vec![appearance, release],
         };
         for p in opened {
             this.add_pane(p, cx);
+        }
+        // Every tab, when they were kept and no folder was asked for.
+        if let Some(w) = saved
+            .session
+            .clone()
+            .filter(|w| saved.prefs.restore && start_none && w.sides.iter().any(|s| s.len() > 1))
+        {
+            this.apply(w, window, cx);
         }
         this.activate(0, window, cx);
         this.keep_looking(cx);
@@ -923,6 +944,118 @@ impl Ferry {
         .detach();
     }
 
+    /// The panes' tabs now, as a workspace called `name`. Only the computer's folders are kept
+    /// (a phone or server gets a new id each time): others become the home folder.
+    fn snapshot(&self, name: String, cx: &gpui::App) -> Workspace {
+        let saved = |p: &Entity<Pane>| {
+            let p = p.read(cx);
+            SavedPane {
+                path: if p.src == "mac" {
+                    p.path.clone()
+                } else {
+                    places::home()
+                },
+                thumbs: p.view == crate::pane::View::Thumbs,
+                columns: p.view == crate::pane::View::Columns,
+                preview: p.preview_on,
+            }
+        };
+        Workspace {
+            name,
+            sides: self
+                .tabs
+                .iter()
+                .map(|t| t.iter().map(saved).collect())
+                .collect(),
+            on: self.tab_on.clone(),
+        }
+    }
+
+    /// Opens workspace `w`: its tabs in place of these. Folders gone since are left out.
+    fn apply(&mut self, w: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
+        let mut sides = vec![];
+        let mut on = vec![];
+        for (i, side) in w.sides.iter().take(2).enumerate() {
+            let tabs: Vec<Entity<Pane>> = side
+                .iter()
+                .filter(|p| there(p))
+                .map(|sp| {
+                    let (sp, st) = (sp.clone(), self.st.clone());
+                    cx.new(move |cx| {
+                        let mut p = Pane::new(st, sp.path.clone(), cx);
+                        p.view = sp.view();
+                        p.preview_on = sp.preview;
+                        p
+                    })
+                })
+                .collect();
+            if !tabs.is_empty() {
+                let at = w.on.get(i).copied().unwrap_or(0).min(tabs.len() - 1);
+                on.push(at);
+                sides.push(tabs);
+            }
+        }
+        if sides.is_empty() {
+            self.active_pane().update(cx, |p, cx| {
+                p.tell(
+                    "None of that workspace's folders are there any more.".into(),
+                    true,
+                    cx,
+                )
+            });
+            return;
+        }
+        for t in sides.iter().flatten() {
+            self.watch(t, cx);
+        }
+        self.panes = sides.iter().zip(&on).map(|(t, &i)| t[i].clone()).collect();
+        self.tabs = sides;
+        self.tab_on = on;
+        self.panel = None;
+        self.history_on = false;
+        self.activate(0, window, cx);
+        self.remember(cx);
+        cx.notify();
+    }
+
+    /// The field in the sidebar for the new workspace's name.
+    fn ask_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let f = cx.new(|cx| {
+            let mut f = crate::text_field::TextField::new("", 0..0, cx);
+            f.set_hint("The workspace's name");
+            f
+        });
+        let sub = cx.subscribe_in(
+            &f,
+            window,
+            |this, _, ev: &crate::text_field::FieldEvent, window, cx| match ev {
+                crate::text_field::FieldEvent::Submit(name) => {
+                    let name = name.trim().to_string();
+                    this.ws_name = None;
+                    if !name.is_empty() {
+                        let w = this.snapshot(name.clone(), cx);
+                        this.workspaces.retain(|x| x.name != name);
+                        this.workspaces.push(w);
+                        this.remember(cx);
+                    }
+                    this.active_pane().read(cx).focus(window);
+                    cx.notify();
+                }
+                crate::text_field::FieldEvent::Cancel => {
+                    this.ws_name = None;
+                    this.active_pane().read(cx).focus(window);
+                    cx.notify();
+                }
+                crate::text_field::FieldEvent::Changed(_) => {}
+            },
+        );
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        self.sidebar_on = true;
+        self.ws_name = Some((f, sub));
+        cx.notify();
+    }
+
     /// Looks for devices and disks again now.
     fn look_again(&mut self, cx: &mut Context<Self>) {
         let st = self.st.clone();
@@ -1130,6 +1263,20 @@ impl Ferry {
         for r in &self.recent {
             go(&mut out, "Recent", "mac", r, format!("{} ({r})", name(r)));
         }
+        for (i, w) in self.workspaces.iter().enumerate() {
+            out.push(Choice {
+                group: "Workspace",
+                label: w.name.clone(),
+                keys: "",
+                cmd: Cmd::Act(Box::new(OpenWorkspace(i))),
+            });
+        }
+        out.push(Choice {
+            group: "App",
+            label: "Save these tabs as a workspace…".into(),
+            keys: "",
+            cmd: Cmd::Act(Box::new(SaveWorkspace)),
+        });
         for (i, pair) in self.pairs.iter().enumerate() {
             out.push(Choice {
                 group: "Sync pair",
@@ -2030,6 +2177,8 @@ impl Ferry {
             pairs: self.pairs.clone(),
             wifi: self.wifi.clone(),
             recent: self.recent.clone(),
+            session: Some(self.snapshot(String::new(), cx)),
+            workspaces: self.workspaces.clone(),
         };
         if let Err(e) = store::save(&store::file(), &saved) {
             eprintln!("{e}");
@@ -2606,6 +2755,79 @@ impl Ferry {
                     )),
             );
         }
+        side = side.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_1()
+                .child(div().flex_1().child(heading("Workspaces")))
+                .child(icon_button(
+                    "ws-save",
+                    Icon::Plus,
+                    "Save these tabs as a workspace",
+                    true,
+                    t,
+                    cx.listener(|this, _, window, cx| this.ask_workspace_name(window, cx)),
+                )),
+        );
+        if let Some((f, _)) = &self.ws_name {
+            side = side.child(div().px_2().py_1().flex().flex_col().child(f.clone()));
+        }
+        for (i, w) in self.workspaces.iter().enumerate() {
+            let tip: SharedString = format!(
+                "Open: {}",
+                w.sides
+                    .iter()
+                    .flatten()
+                    .map(|p| ferry_core::device::basename(&p.path).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .into();
+            let gone = w.name.clone();
+            side = side.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(("ws", i))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .mx_1()
+                            .px_2()
+                            .h(px(26.))
+                            .rounded_md()
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon(Icon::Columns, t.muted))
+                            .child(div().flex_1().truncate().child(w.name.clone()))
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(w) = this.workspaces.get(i).cloned() {
+                                    this.apply(w, window, cx);
+                                }
+                            })),
+                    )
+                    .child(icon_button(
+                        ("ws-remove", i),
+                        Icon::Close,
+                        "Remove this workspace",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.workspaces.retain(|x| x.name != gone);
+                            this.remember(cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
         if !self.pairs.is_empty() {
             side = side.child(heading("Sync pairs"));
         }
@@ -3101,6 +3323,14 @@ impl Render for Ferry {
             }))
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
+            .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
+                this.ask_workspace_name(window, cx)
+            }))
+            .on_action(cx.listener(|this, a: &OpenWorkspace, window, cx| {
+                if let Some(w) = this.workspaces.get(a.0).cloned() {
+                    this.apply(w, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, a: &RunPair, _, cx| {
                 if let Some(pair) = this.pairs.get(a.0).cloned() {
                     this.open_pair(pair, cx)
