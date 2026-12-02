@@ -151,6 +151,20 @@ pub const COMMANDS: &[Command] = &[
         "secondary-k",
     ),
     c(
+        "search",
+        "Search the computer (fsd)",
+        "ferry::OpenSearch",
+        "Ferry",
+        "secondary-shift-f",
+    ),
+    c(
+        "help",
+        "Keyboard shortcuts",
+        "ferry::ShowShortcuts",
+        "Ferry && !TextField",
+        "?",
+    ),
+    c(
         "settings",
         "Settings",
         "ferry::OpenSettings",
@@ -357,5 +371,14 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn every_command_binds() {
+        for c in COMMANDS {
+            let p: Rc<KeyBindingContextPredicate> =
+                KeyBindingContextPredicate::parse(c.context).unwrap().into();
+            assert!(load(c.key, Box::new(NoAction), &p).is_ok(), "{}", c.id);
+        }
     }
 }

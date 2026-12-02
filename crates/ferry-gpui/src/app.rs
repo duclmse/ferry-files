@@ -70,6 +70,7 @@ actions!(
         RunScript,
         OpenPalette,
         OpenSettings,
+        ShowShortcuts,
         OpenBackups,
         OpenHistory,
         OpenWifi,
@@ -109,6 +110,12 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
+    // ? types itself into a field.
+    cx.bind_keys([KeyBinding::new(
+        "?",
+        ShowShortcuts,
+        Some("Ferry && !TextField"),
+    )]);
 }
 
 /// What an activity bar button does.
@@ -440,6 +447,9 @@ impl Render for Ferry {
                 cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
             )
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
+            .on_action(
+                cx.listener(|this, _: &ShowShortcuts, _, cx| this.open_settings_at(true, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenBackups, _, cx| this.open_backups(cx)))
             .on_action(cx.listener(|this, _: &OpenHistory, _, cx| {
                 this.panel = None;

@@ -98,6 +98,12 @@ impl PaletteView {
         this
     }
 
+    /// Starts with `text` typed, as ⇧⌘F starts with ":".
+    pub fn start_with(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.field.update(cx, |f, cx| f.set_text(text, cx));
+        self.filter(text, cx);
+    }
+
     fn searching(&self, cx: &App) -> bool {
         self.field.read(cx).text().starts_with(':')
     }

@@ -198,6 +198,11 @@ impl SettingsView {
         this
     }
 
+    /// Opens at the Keyboard tab (?).
+    pub fn show_keys(&mut self) {
+        self.tab = Tab::Keys;
+    }
+
     fn load_folders(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let f = cx

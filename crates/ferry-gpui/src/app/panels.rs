@@ -302,7 +302,18 @@ impl Ferry {
     }
 
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        let v = cx.new(SettingsView::new);
+        self.open_settings_at(false, cx);
+    }
+
+    /// Settings, at the Keyboard tab with `keys` (?).
+    pub(super) fn open_settings_at(&mut self, keys: bool, cx: &mut Context<Self>) {
+        let v = cx.new(|cx| {
+            let mut s = SettingsView::new(cx);
+            if keys {
+                s.show_keys();
+            }
+            s
+        });
         let sub = cx.subscribe(&v, |this, _, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Close => {
                 this.panel = None;

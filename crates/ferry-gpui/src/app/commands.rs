@@ -151,6 +151,7 @@ impl Ferry {
             act("App", "History", "", Box::new(OpenHistory)),
             act("App", "Backups", "", Box::new(OpenBackups)),
             act("App", "Settings", k("⌘,", "Ctrl+,"), Box::new(OpenSettings)),
+            act("App", "Keyboard shortcuts", "?", Box::new(ShowShortcuts)),
             act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
             act("App", "Look for devices again", "", Box::new(LookAgain)),
             act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
@@ -267,8 +268,19 @@ impl Ferry {
 
     /// ⌘K: the command palette, over the window.
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with("", window, cx);
+    }
+
+    /// The palette with `text` typed in it already: ":" (⇧⌘F) to find files with fsd.
+    fn open_palette_with(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.choices(cx);
-        let v = cx.new(|cx| PaletteView::new(all, window, cx));
+        let v = cx.new(|cx| {
+            let mut p = PaletteView::new(all, window, cx);
+            if !text.is_empty() {
+                p.start_with(text, cx);
+            }
+            p
+        });
         let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
             let pane = this.active_pane();
