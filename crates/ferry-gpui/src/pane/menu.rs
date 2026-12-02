@@ -3,6 +3,16 @@
 use super::*;
 
 impl Pane {
+    pub(super) fn with_player(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut crate::player::PlayerView, &mut Context<crate::player::PlayerView>),
+    ) {
+        if let Some((p, _)) = &self.player {
+            p.update(cx, f);
+        }
+    }
+
     pub(super) fn right_click(
         &mut self,
         i: Option<usize>,

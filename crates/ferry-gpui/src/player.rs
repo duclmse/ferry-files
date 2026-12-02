@@ -9,8 +9,8 @@ use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::device::Device;
 use ferry_core::preview::ffmpeg::decode::{self, Info, CHANNELS, FPS, RATE};
 use gpui::{
-    canvas, div, img, prelude::*, px, Bounds, Context, EventEmitter, MouseButton, MouseDownEvent,
-    ObjectFit, Pixels, RenderImage, Window,
+    actions, canvas, div, img, prelude::*, px, App, Bounds, Context, EventEmitter, KeyBinding,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
 };
 use std::cell::Cell;
 use std::io::Read;
@@ -31,6 +31,26 @@ pub const VIDEO: &[&str] = &[
 pub const AUDIO: &[&str] = &[
     "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "amr", "wma", "aiff", "aif",
 ];
+
+actions!(player, [PlayPause, Back, Forward, Mute]);
+
+/// The key context the pane has while it shows the player.
+pub const CONTEXT: &str = "Player";
+
+/// The Tauri app's media keys (`keymap.rs`): K, J, L and M, as in video sites.
+pub fn bind_keys(cx: &mut App) {
+    let at = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("k", PlayPause, at),
+        KeyBinding::new("j", Back, at),
+        KeyBinding::new("l", Forward, at),
+        KeyBinding::new("m", Mute, at),
+    ]);
+}
+
+/// How far J goes back and L forward, in seconds.
+pub const BACK_S: f64 = 5.0;
+pub const FORWARD_S: f64 = 10.0;
 
 pub fn plays(name: &str) -> bool {
     let x = name
@@ -82,6 +102,8 @@ pub struct PlayerView {
     frame: Option<Arc<RenderImage>>,
     run: Option<Run>,
     volume: f32,
+    /// The volume before M turned the sound off.
+    unmuted: Option<f32>,
     /// Where the seek bar was drawn, for clicks on it.
     bar: Rc<Cell<Option<Bounds<Pixels>>>>,
     ticking: bool,
@@ -140,6 +162,7 @@ impl PlayerView {
             frame: None,
             run: None,
             volume: 1.0,
+            unmuted: None,
             bar: Rc::new(Cell::new(None)),
             ticking: false,
         }
@@ -277,7 +300,7 @@ impl PlayerView {
         }
     }
 
-    fn toggle(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.since.is_some() {
             self.pause();
         } else if self.run.is_none() || self.at() >= self.duration() - 0.2 {
@@ -300,8 +323,36 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Sound off, or back on at the volume it had.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let v = match self.unmuted.take() {
+            Some(v) => v,
+            None if self.volume > 0.0 => {
+                self.unmuted = Some(self.volume);
+                0.0
+            }
+            None => 1.0,
+        };
+        self.set_volume(v, cx);
+    }
+
+    /// Goes `by` seconds on (back when below 0), playing or paused as it was.
+    pub fn skip(&mut self, by: f64, cx: &mut Context<Self>) {
+        if self.run.is_none() {
+            return;
+        }
+        let playing = self.since.is_some();
+        self.start(self.at() + by, cx);
+        if !playing {
+            self.pause();
+        }
+    }
+
     fn set_volume(&mut self, v: f32, cx: &mut Context<Self>) {
         self.volume = v.clamp(0.0, 1.0);
+        if self.volume > 0.0 {
+            self.unmuted = None;
+        }
         if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
             let _ = s.send(SoundCtl::Volume(self.volume));
         }

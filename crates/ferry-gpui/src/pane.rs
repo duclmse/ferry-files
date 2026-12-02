@@ -765,8 +765,26 @@ impl Render for Pane {
             .or_else(|| self.player.as_ref().map(|p| p.0.clone().into()))
             .or_else(|| self.dbv.as_ref().map(|d| d.0.clone().into()));
         if let Some(pl) = shown {
+            let playing = self.book.is_none();
             return div()
                 .track_focus(&self.focus)
+                // The media keys, while the player is up.
+                .when(playing, |d| {
+                    use crate::player::{Back, Forward, Mute, PlayPause, BACK_S, FORWARD_S};
+                    d.key_context(crate::player::CONTEXT)
+                        .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+                            this.with_player(cx, |p, cx| p.toggle(cx))
+                        }))
+                        .on_action(cx.listener(|this, _: &Back, _, cx| {
+                            this.with_player(cx, |p, cx| p.skip(-BACK_S, cx))
+                        }))
+                        .on_action(cx.listener(|this, _: &Forward, _, cx| {
+                            this.with_player(cx, |p, cx| p.skip(FORWARD_S, cx))
+                        }))
+                        .on_action(cx.listener(|this, _: &Mute, _, cx| {
+                            this.with_player(cx, |p, cx| p.toggle_mute(cx))
+                        }))
+                })
                 .size_full()
                 .min_w_0()
                 .flex()

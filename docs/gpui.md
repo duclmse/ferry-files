@@ -50,7 +50,8 @@ feature. The root `AGENTS.md` applies here too.
   PDF reader (every page, zoom, the outline, find, links) when PDFium is there;
   a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the text editor (find and replace, undo, Save through
-  `Device::write`), the player (video and sound through ffmpeg), books (the
+  `Device::write`), the player (video and sound through ffmpeg; K, J, L and M play or pause, go back
+  5 s, on 10 s and turn the sound off), books (the
   Library, reading chapters as text, editing their XHTML, Check, Find and
   replace, Save), and the terminal under the pane.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
@@ -89,7 +90,7 @@ In about the order they matter, with where the Tauri app has them:
 - **Browsing**: the Finder's clipboard; the list as a tree, and Group by;
   the sidebar's trees and managing its sections; dragging tabs between the
   sides; Upload and Download; dragging the list's columns to reorder or resize
-  them; media keys (`views.rs`, `sidebar.rs`, `keymap.rs`).
+  them (`views.rs`, `sidebar.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
   reader's text selection, Info tab, turns, night mode and go to page

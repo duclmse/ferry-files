@@ -139,6 +139,34 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-i",
     ),
+    c(
+        "media_play",
+        "Play or pause the video or sound",
+        "player::PlayPause",
+        "Player",
+        "k",
+    ),
+    c(
+        "media_back",
+        "Back 5 seconds in the video or sound",
+        "player::Back",
+        "Player",
+        "j",
+    ),
+    c(
+        "media_forward",
+        "Forward 10 seconds in the video or sound",
+        "player::Forward",
+        "Player",
+        "l",
+    ),
+    c(
+        "media_mute",
+        "Sound on or off for the video or sound",
+        "player::Mute",
+        "Player",
+        "m",
+    ),
     c("up", "Go up a folder", "pane::Up", "Pane", "alt-up"),
     c("back", "Back", "pane::Back", "Pane", "alt-left"),
     c("forward", "Forward", "pane::Forward", "Pane", "alt-right"),
@@ -218,6 +246,7 @@ pub fn bind_all(changed: &BTreeMap<String, String>, cx: &mut App) {
     crate::text_field::bind_keys(cx);
     crate::editor::bind_keys(cx);
     crate::terminal::bind_keys(cx);
+    crate::player::bind_keys(cx);
     let mut extra = vec![];
     for cmd in COMMANDS {
         let Some(key) = changed.get(cmd.id) else {
