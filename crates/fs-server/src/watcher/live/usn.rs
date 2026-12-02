@@ -4,7 +4,8 @@
 //! The journal is on disk and read from a position, so a burst cannot
 //! overflow it: the reader falls behind and catches up. Changes are lost
 //! only when the journal wraps past the position or is deleted, which the
-//! read reports.
+//! read reports. Caught up, the reader leaves a read waiting for the next
+//! record on a second handle, so an idle volume costs no reads.
 //!
 //! A record names a file by its parent folder's file reference number
 //! (FRN) and its own name. Folders are resolved to paths with
@@ -143,20 +144,154 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use tokio::sync::mpsc::UnboundedSender;
+    use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{
-        ERROR_JOURNAL_DELETE_IN_PROGRESS, ERROR_JOURNAL_ENTRY_DELETED, ERROR_JOURNAL_NOT_ACTIVE,
+        ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_JOURNAL_DELETE_IN_PROGRESS,
+        ERROR_JOURNAL_ENTRY_DELETED, ERROR_JOURNAL_NOT_ACTIVE, WAIT_TIMEOUT,
     };
     use windows::Win32::System::Ioctl::{FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1};
-    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
+    use windows::Win32::System::IO::{
+        CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+    };
 
     use super::super::super::journal::usn::{
-        by_volume, map_to_root, open_volume, parse, path_of, query, request, strip_verbatim,
-        volume_of, Handle, Record,
+        by_volume, map_to_root, open_volume, open_volume_overlapped, parse, path_of, query,
+        request, strip_verbatim, volume_of, Handle, Record,
     };
     use super::super::{pause, unix_now, wait_for, Batch, Msg, RETRY};
     use super::Tracker;
 
     const READ_BUF: usize = 1 << 20;
+
+    /// The longest wait for a record with nothing due, so a stop is seen
+    /// within it.
+    const IDLE_WAIT: Duration = Duration::from_millis(500);
+
+    /// A journal read left waiting for the next record, so a caught-up
+    /// reader sleeps until something changes instead of asking every 50 ms.
+    /// It reads into a small buffer of its own; the records are then read as
+    /// before.
+    struct Waiter {
+        vol: Handle,
+        event: Handle,
+        // Boxed: the kernel uses all three while the read is in flight, so
+        // none may move.
+        ov: Box<OVERLAPPED>,
+        req: Box<READ_USN_JOURNAL_DATA_V1>,
+        // A whole record of the longest name fits.
+        buf: Box<[u64; 512]>,
+        /// The position the read in flight started at.
+        pending: Option<i64>,
+    }
+
+    impl Waiter {
+        fn open(volume: &str) -> Result<Self, String> {
+            let vol = open_volume_overlapped(volume)?;
+            // SAFETY: plain manual-reset event with no name or attributes.
+            let event = Handle(
+                unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+                    .map_err(|e| format!("event: {e}"))?,
+            );
+            let ov = Box::new(OVERLAPPED {
+                hEvent: event.0,
+                ..Default::default()
+            });
+            Ok(Self {
+                vol,
+                event,
+                ov,
+                req: Box::new(request(0, 0)),
+                buf: Box::new([0; 512]),
+                pending: None,
+            })
+        }
+
+        /// Waits up to `timeout` for a record at or after `vol.next`. An
+        /// error means waiting doesn't work here; a lost journal returns at
+        /// once, for the read to report.
+        fn wait(&mut self, vol: &Volume, timeout: Duration) -> Result<(), String> {
+            if self.pending.is_some_and(|at| at != vol.next) {
+                self.cancel();
+            }
+            if self.pending.is_none() {
+                *self.req = request(vol.journal, vol.next);
+                self.req.BytesToWaitFor = 1;
+                // SAFETY: the event is ours; `req`, `buf` and `ov` are boxed
+                // and stay put until the read completes or `cancel` ends it.
+                let res = unsafe {
+                    ResetEvent(self.event.0).map_err(|e| format!("event: {e}"))?;
+                    DeviceIoControl(
+                        self.vol.0,
+                        FSCTL_READ_USN_JOURNAL,
+                        Some((&raw const *self.req).cast()),
+                        size_of::<READ_USN_JOURNAL_DATA_V1>() as u32,
+                        Some(self.buf.as_mut_ptr().cast()),
+                        size_of::<[u64; 512]>() as u32,
+                        None,
+                        Some(&raw mut *self.ov),
+                    )
+                };
+                match res {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+                        self.pending = Some(vol.next);
+                    }
+                    Err(e) if journal_lost(&e) => return Ok(()),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            let mut n = 0u32;
+            // SAFETY: `ov` belongs to the read in flight on `vol`.
+            let res = unsafe {
+                GetOverlappedResultEx(
+                    self.vol.0,
+                    &*self.ov,
+                    &mut n,
+                    timeout.as_millis().try_into().unwrap_or(u32::MAX),
+                    false,
+                )
+            };
+            match res {
+                Err(e)
+                    if e.code() == HRESULT::from_win32(WAIT_TIMEOUT.0)
+                        || e.code() == ERROR_IO_INCOMPLETE.to_hresult() =>
+                {
+                    Ok(())
+                }
+                Ok(()) => {
+                    self.pending = None;
+                    Ok(())
+                }
+                Err(e) => {
+                    self.pending = None;
+                    if journal_lost(&e) {
+                        Ok(())
+                    } else {
+                        Err(e.to_string())
+                    }
+                }
+            }
+        }
+
+        fn cancel(&mut self) {
+            if self.pending.take().is_some() {
+                let mut n = 0u32;
+                // SAFETY: cancels the read in flight and waits for it to
+                // finish, so the kernel is done with the boxed buffers.
+                unsafe {
+                    let _ = CancelIoEx(self.vol.0, Some(&*self.ov));
+                    let _ = GetOverlappedResult(self.vol.0, &*self.ov, &mut n, true);
+                }
+            }
+        }
+    }
+
+    impl Drop for Waiter {
+        fn drop(&mut self) {
+            self.cancel();
+        }
+    }
 
     enum ReadError {
         /// The journal no longer reaches the position: changes were lost.
@@ -235,6 +370,17 @@ mod imp {
         (covered, threads)
     }
 
+    /// The journal no longer reaches the position asked for.
+    fn journal_lost(e: &windows::core::Error) -> bool {
+        [
+            ERROR_JOURNAL_ENTRY_DELETED,
+            ERROR_JOURNAL_DELETE_IN_PROGRESS,
+            ERROR_JOURNAL_NOT_ACTIVE,
+        ]
+        .iter()
+        .any(|c| e.code() == c.to_hresult())
+    }
+
     fn read(vol: &Volume, buf: &mut [u8], out: &mut Vec<Record>) -> Result<i64, ReadError> {
         let req = request(vol.journal, vol.next);
         let mut got = 0u32;
@@ -253,13 +399,7 @@ mod imp {
             )
         };
         if let Err(e) = res {
-            let lost = [
-                ERROR_JOURNAL_ENTRY_DELETED,
-                ERROR_JOURNAL_DELETE_IN_PROGRESS,
-                ERROR_JOURNAL_NOT_ACTIVE,
-            ]
-            .iter()
-            .any(|c| e.code() == c.to_hresult());
+            let lost = journal_lost(&e);
             let msg = format!("read USN journal of {}: {e}", vol.name);
             return Err(if lost {
                 ReadError::Lost(msg)
@@ -271,7 +411,41 @@ mod imp {
             .ok_or_else(|| ReadError::Other("unexpected USN record format".into()))
     }
 
+    /// Waits until a record arrives, `batch` is due or a stop is asked for;
+    /// without a `waiter`, in steps of 50 ms. False on stop.
+    fn idle(
+        vol: &Volume,
+        waiter: &mut Option<Waiter>,
+        batch: &Batch,
+        window: Duration,
+        stop: &AtomicBool,
+    ) -> bool {
+        let Some(w) = waiter else {
+            return pause(wait_for(batch, window), stop);
+        };
+        let timeout = batch.deadline(window).map_or(IDLE_WAIT, |d| {
+            d.saturating_duration_since(Instant::now()).min(IDLE_WAIT)
+        });
+        if let Err(e) = w.wait(vol, timeout) {
+            tracing::warn!(
+                "watcher: waiting on the USN journal of {} failed ({e}); \
+                 asking it for changes every 50 ms",
+                vol.name
+            );
+            *waiter = None;
+        }
+        !stop.load(Ordering::Relaxed)
+    }
+
     fn run(mut vol: Volume, window: Duration, tx: &UnboundedSender<Msg>, stop: &AtomicBool) {
+        let mut waiter = Waiter::open(&vol.name)
+            .inspect_err(|e| {
+                tracing::warn!(
+                    "watcher: {e}; asking the USN journal of {} for changes every 50 ms",
+                    vol.name
+                );
+            })
+            .ok();
         let mut buf = vec![0u8; READ_BUF];
         let mut records = Vec::new();
         let mut tracker = Tracker::default();
@@ -295,7 +469,7 @@ mod imp {
                     }
                     let caught_up = next <= vol.next || records.is_empty();
                     vol.next = next;
-                    if caught_up && !pause(wait_for(&batch, window), stop) {
+                    if caught_up && !idle(&vol, &mut waiter, &batch, window, stop) {
                         return;
                     }
                 }

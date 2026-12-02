@@ -239,7 +239,9 @@ pub(in crate::watcher) fn by_volume(
 #[cfg(windows)]
 pub(super) use imp::{current, replay};
 #[cfg(windows)]
-pub(in crate::watcher) use imp::{open_volume, path_of, query, request, volume_of, Handle};
+pub(in crate::watcher) use imp::{
+    open_volume, open_volume_overlapped, path_of, query, request, volume_of, Handle,
+};
 
 #[cfg(windows)]
 mod imp {
@@ -253,10 +255,10 @@ mod imp {
     };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, ExtendedFileIdType, FileIdType, GetFinalPathNameByHandleW, GetVolumePathNameW,
-        OpenFileById, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_128,
-        FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, OPEN_EXISTING,
-        VOLUME_NAME_DOS,
+        OpenFileById, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+        FILE_ID_128, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_NAME_NORMALIZED,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
+        OPEN_EXISTING, VOLUME_NAME_DOS,
     };
     use windows::Win32::System::Ioctl::{
         FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V1,
@@ -304,6 +306,15 @@ mod imp {
     }
 
     pub(in crate::watcher) fn open_volume(volume: &str) -> Result<Handle, String> {
+        open_volume_with(volume, FILE_FLAGS_AND_ATTRIBUTES(0))
+    }
+
+    /// A second handle to `volume` for reads that complete later.
+    pub(in crate::watcher) fn open_volume_overlapped(volume: &str) -> Result<Handle, String> {
+        open_volume_with(volume, FILE_FLAG_OVERLAPPED)
+    }
+
+    fn open_volume_with(volume: &str, flags: FILE_FLAGS_AND_ATTRIBUTES) -> Result<Handle, String> {
         // `C:\` -> `\\.\C:`; a volume mounted on a folder is opened by its
         // mount path without the trailing separator in the same way.
         let device = format!(r"\\.\{}", volume.trim_end_matches('\\'));
@@ -316,7 +327,7 @@ mod imp {
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAGS_AND_ATTRIBUTES(0),
+                flags,
                 None,
             )
         }
