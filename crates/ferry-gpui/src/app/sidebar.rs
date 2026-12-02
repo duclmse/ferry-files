@@ -724,6 +724,14 @@ impl Ferry {
             .children(twisty)
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(div().flex_1().truncate().child(name))
+            // Items dragged from a list drop into it.
+            .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
+            .on_drop({
+                let (src, path) = (src.clone(), path.clone());
+                cx.listener(move |this, d: &crate::pane::Dragged, window, cx| {
+                    this.side_drop(d, src.clone(), path.clone(), window, cx)
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // A phone or server: where this side was last in it.
                 if depth == 0 && src != "mac" {
@@ -733,6 +741,43 @@ impl Ferry {
                     this.go(src.clone(), path.clone(), window, cx)
                 }
             }))
+    }
+
+    /// Items dropped on a sidebar folder: moved on the same device, else copied, with the
+    /// list's keys for copying or moving instead.
+    fn side_drop(
+        &mut self,
+        d: &crate::pane::Dragged,
+        src: String,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Not into one of the dragged folders, nor into the folder they're already in.
+        if d.src == src
+            && d.paths
+                .iter()
+                .any(|p| dir == *p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
+        {
+            return;
+        }
+        let m = window.modifiers();
+        let (copy, mv) = if cfg!(target_os = "macos") {
+            (m.alt, m.platform)
+        } else {
+            (m.control, m.shift)
+        };
+        let moving = !copy && (mv || d.src == src);
+        let to = self.active_pane();
+        self.transfer_with(
+            d.src.clone(),
+            d.paths.clone(),
+            to,
+            Some((src, dir)),
+            moving,
+            false,
+            cx,
+        );
     }
 
     /// The rows under an open sidebar folder, and under those open in it, and so on down.
@@ -782,7 +827,7 @@ impl Ferry {
 
     /// Lists the folders in a sidebar folder in the background, by name; one that can't be
     /// listed shows nothing under it.
-    fn side_list(&mut self, src: String, path: String, cx: &mut Context<Self>) {
+    pub(super) fn side_list(&mut self, src: String, path: String, cx: &mut Context<Self>) {
         let Ok(dev) = self.st.source(Some(&src)) else {
             return;
         };

@@ -76,7 +76,7 @@ feature. The root `AGENTS.md` applies here too.
 - The sidebar's folders (favourites, places, drives, a phone's or server's
   folders) open with their arrow into the folders in them; a phone's folders fold
   away under it. Show the current folder (the headings' menu) opens them down to
-  where the active tab is.
+  where the active tab is. Items dragged from a list drop into them.
 - Light and dark mode, following the system.
 
 Where it differs from the Tauri app:
@@ -105,8 +105,8 @@ Where it differs from the Tauri app:
 
 In about the order they matter, with where the Tauri app has them:
 
-- **Browsing**: dropping on the sidebar's folders and renaming them there
-  (`sidebar.rs`).
+- **Browsing**: the sidebar folders' menu, and renaming them there
+  (`sidebar.rs`, `menu/places.rs`).
 - **Preview**: subtitles and resuming in the player, its keys, full screen and
   pop-out (`video.rs`); a picture full screen; the EPUB preview; the PDF
   reader's text selection, Info tab, turns, night mode and go to page

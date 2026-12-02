@@ -60,11 +60,12 @@ impl Ferry {
                 to_dir,
                 moving,
             } => {
+                let to_src = pane.read(cx).src.clone();
                 self.transfer_with(
                     src.clone(),
                     paths.clone(),
                     pane.clone(),
-                    Some(to_dir.clone()),
+                    Some((to_src, to_dir.clone())),
                     *moving,
                     false,
                     cx,

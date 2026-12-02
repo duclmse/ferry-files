@@ -23,18 +23,28 @@ impl Ferry {
         src: String,
         paths: Vec<String>,
         to: Entity<Pane>,
-        into: Option<String>,
+        into: Option<(String, String)>,
         moving: bool,
         replace: bool,
         cx: &mut Context<Self>,
     ) {
         let (to_src, to_dir, to_label) = {
             let t = to.read(cx);
-            (
-                t.src.clone(),
-                into.unwrap_or(t.path.clone()),
-                t.label.clone(),
-            )
+            match into {
+                // Into a folder on another device (dropped on the sidebar): its name.
+                Some((s, d)) if s != t.src => {
+                    let label = self
+                        .conns
+                        .iter()
+                        .find(|c| c.id == s)
+                        .map_or(ferry_core::platform::COMPUTER.to_string(), |c| {
+                            c.label.clone()
+                        });
+                    (s, d, label)
+                }
+                Some((_, d)) => (t.src.clone(), d, t.label.clone()),
+                None => (t.src.clone(), t.path.clone(), t.label.clone()),
+            }
         };
         let devs = (self.st.source(Some(&src)), self.st.source(Some(&to_src)));
         let (a, b) = match devs {
@@ -128,6 +138,16 @@ impl Ferry {
                             p.load(cx);
                         }
                     });
+                }
+                // And the sidebar's folders open there, listed again.
+                let mut open: Vec<(String, String)> = vec![(to_src.clone(), to_dir.clone())];
+                if moving {
+                    open.extend(from_dirs.iter().map(|d| (src.clone(), d.clone())));
+                }
+                for (s, d) in open {
+                    if this.side_open.contains_key(&(s.clone(), d.clone())) {
+                        this.side_list(s, d, cx);
+                    }
                 }
                 this.recompare(cx);
                 cx.notify();
