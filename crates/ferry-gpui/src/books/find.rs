@@ -172,7 +172,7 @@ impl BookView {
         let at = self.at;
         self.show(at, cx);
         // The count of what's left must not hide what was replaced.
-        let failed = self.note.as_ref().is_some_and(|n| n.1);
-        self.search_with(failed, cx);
+        // (`say` false: neither "Replaced N" nor a failure is overwritten by the count.)
+        self.search_with(false, cx);
     }
 }

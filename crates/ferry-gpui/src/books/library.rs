@@ -553,7 +553,9 @@ impl LibraryView {
         cx.spawn(async move |this, cx| {
             // Each read doesn't redraw the list: at most every `INFO_REDRAW`, and once at the end.
             let mut last = Instant::now();
-            let mut waiting = false;
+            // A redraw skipped is made by a timer a moment later, not at the next read (which
+            // can take seconds); one timer at a time.
+            let trailing = std::rc::Rc::new(std::cell::Cell::new(false));
             for e in books {
                 let (s, d) = (src.clone(), dev.clone());
                 let p = e.path.clone();
@@ -576,6 +578,14 @@ impl LibraryView {
                         this.view_gen += 1;
                         if due {
                             cx.notify();
+                        } else if !trailing.replace(true) {
+                            let trailing = trailing.clone();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(INFO_REDRAW).await;
+                                trailing.set(false);
+                                let _ = this.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
                         }
                         true
                     } else {
@@ -587,15 +597,9 @@ impl LibraryView {
                     Ok(changed) => {
                         if changed && due {
                             last = Instant::now();
-                            waiting = false;
-                        } else if changed {
-                            waiting = true;
                         }
                     }
                 }
-            }
-            if waiting {
-                let _ = this.update(cx, |_, cx| cx.notify());
             }
         })
         .detach();

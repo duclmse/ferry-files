@@ -303,8 +303,9 @@ impl EpubPeek {
             self.scroll_to_hit();
             cx.notify();
         } else {
-            self.to_hit = true;
             self.show(Some(i), cx);
+            // After `show`, which clears it: the chapter asked for is the one it's for.
+            self.to_hit = true;
         }
     }
 
@@ -358,6 +359,7 @@ impl EpubPeek {
     fn show(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
         self.at = i;
         self.text = None;
+        self.to_hit = false;
         self.retired.extend(self.pictures.values().cloned());
         self.pictures = Rc::new(HashMap::new());
         self.asked += 1;
@@ -439,7 +441,7 @@ impl EpubPeek {
         self.zoom = z.clamp(ZOOMS.0, ZOOMS.1);
         // The blocks are measured again at the new size, the page staying where it is.
         let n = self.list.item_count();
-        self.list.splice(0..n, n);
+        crate::books::resplice(&self.list, n);
         cx.notify();
     }
 

@@ -134,9 +134,41 @@ impl Picture {
     pub fn free(self, window: &mut Window, cx: &mut App) {
         match self {
             Picture::Raster(r) => cx.drop_image(r, Some(window)),
-            Picture::Vector(i) => gpui::ImageSource::Image(i).remove_asset(cx),
+            Picture::Vector(i) => {
+                // The decode GPUI cached is the one on the atlas: take it (it's there already
+                // when the picture was drawn), free its texture, then drop the asset.
+                if let Some(r) = i.clone().get_render_image(window, cx) {
+                    cx.drop_image(r, Some(window));
+                }
+                i.remove_asset(cx);
+            }
         }
     }
+}
+
+/// Splices a whole list after its items changed (so each is measured again) and puts it back
+/// where it was: `ListState::splice` over the item scrolled to sends the list to the range's
+/// start.
+pub fn resplice(list: &gpui::ListState, count: usize) {
+    let (was, top) = (list.item_count(), list.logical_scroll_top());
+    list.splice(0..was, count);
+    if let Some(top) = clamp_top(top, count) {
+        list.scroll_to(top);
+    }
+}
+
+/// A scroll position kept for a list of `count` items: past the end, the last item's top;
+/// None when there are no items.
+pub fn clamp_top(top: gpui::ListOffset, count: usize) -> Option<gpui::ListOffset> {
+    let last = count.checked_sub(1)?;
+    Some(if top.item_ix > last {
+        gpui::ListOffset {
+            item_ix: last,
+            offset_in_item: gpui::px(0.),
+        }
+    } else {
+        top
+    })
 }
 
 /// Pictures dropped from a view, freed at its next render (which has a window to free them in).
@@ -284,5 +316,24 @@ mod tests {
                 (0, "Second\u{2014}more x".to_string())
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod resplice_tests {
+    use super::*;
+    use gpui::{px, ListOffset};
+
+    #[test]
+    fn scroll_top_is_kept_or_clamped() {
+        let at = |i, o| ListOffset {
+            item_ix: i,
+            offset_in_item: px(o),
+        };
+        let k = clamp_top(at(3, 12.), 10).unwrap();
+        assert_eq!((k.item_ix, k.offset_in_item), (3, px(12.)));
+        let k = clamp_top(at(30, 12.), 10).unwrap();
+        assert_eq!((k.item_ix, k.offset_in_item), (9, px(0.)));
+        assert!(clamp_top(at(0, 0.), 0).is_none());
     }
 }

@@ -3,7 +3,7 @@
 //! into the next (or previous) one. ← and → turn the chapter too; Page Down and Space scroll a
 //! page, and turn at the end.
 
-use super::{picture_block, BookView, PICTURE};
+use super::{picture_block, resplice, BookView, PICTURE};
 use gpui::{
     div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
 };
@@ -72,11 +72,10 @@ impl BookView {
 
     /// Puts a chapter's blocks in the list: from its top, or (`keep`) where it was scrolled.
     pub(super) fn set_text(&mut self, text: Vec<(u8, String)>, keep: bool) {
-        let old = self.list.item_count();
         self.text = Rc::new(text.into_iter().map(|(h, w)| (h, w.into())).collect());
         let n = self.rows();
         if keep {
-            self.list.splice(0..old, n);
+            resplice(&self.list, n);
         } else {
             self.list.reset(n);
         }

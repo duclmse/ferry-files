@@ -35,6 +35,8 @@ impl Editor {
         self.marked = None;
         self.reveal();
         if self.find.is_some() {
+            // The text changed: a jump to a match asked for was for the old text.
+            self.want_hit = None;
             self.find_soon(cx);
         }
         self.recolour(cx);
@@ -217,6 +219,8 @@ impl Editor {
         self.marked = None;
         self.reveal();
         if self.find.is_some() {
+            // The text changed: a jump to a match asked for was for the old text.
+            self.want_hit = None;
             self.find_soon(cx);
         }
         self.recolour(cx);

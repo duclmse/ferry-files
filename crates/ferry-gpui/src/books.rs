@@ -36,8 +36,8 @@ mod text;
 pub use library::{LibraryEvent, LibraryView};
 pub use reading::bind_keys;
 pub use text::{
-    blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, Picture, COVER_PX,
-    PICTURE, PICTURE_PX,
+    blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, resplice, Picture,
+    COVER_PX, PICTURE, PICTURE_PX,
 };
 
 /// Each chapter and its text (None: not readable as text).
@@ -305,7 +305,7 @@ impl BookView {
                 this.pictures = Rc::new(pictures);
                 // The blocks are measured again, with their pictures in.
                 let n = this.list.item_count();
-                this.list.splice(0..n, n);
+                resplice(&this.list, n);
                 cx.notify();
             });
         })
