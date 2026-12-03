@@ -19,7 +19,7 @@ impl Editor {
             .map_or(self.cursor.0, |(l, _)| *l)
             .min(self.lines.len() - 1);
         let x: f32 = (p.x - origin.x).into();
-        let col = (x / self.char_w.get()).round().max(0.0) as usize;
+        let col = (x / self.char_w.get()).round().max(0.0) as usize + self.hcol.get();
         (l, byte_at_column(&self.lines[l], col))
     }
 
@@ -65,6 +65,8 @@ impl Editor {
     ) {
         if self.selecting && ev.pressed_button == Some(MouseButton::Left) {
             self.cursor = self.pos_at(ev.position);
+            // Dragging past either side scrolls the lines that way.
+            self.reveal_x();
             cx.notify();
         } else {
             self.selecting = false;

@@ -77,11 +77,14 @@ impl Editor {
 
     pub(super) fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        // A very long line is drawn only as far as it can be seen; and the map of where each byte
-        // is shown is made only for a line with tabs.
-        let line = window_of(&self.lines[i]);
+        // Only the columns in view are drawn, so a line of megabytes costs no more than a short
+        // one; and the map of where each byte is shown is made only for a part with tabs.
+        let full = self.lines[i].as_str();
+        let from = self.hcol.get();
+        let (vis, first_col) = visible(full, from, self.cols.get().max(1));
+        let line = &full[vis.clone()];
         let (text, map) = if line.contains('\t') {
-            let (t, m) = shown(line);
+            let (t, m) = shown(line, first_col);
             (t, Some(m))
         } else {
             (line.to_string(), None)
@@ -95,43 +98,52 @@ impl Editor {
                 spans
                     .iter()
                     .filter(|(r, _)| {
-                        r.end <= line.len()
-                            && line.is_char_boundary(r.start)
-                            && line.is_char_boundary(r.end)
+                        r.end <= full.len()
+                            && full.is_char_boundary(r.start)
+                            && full.is_char_boundary(r.end)
                     })
-                    .map(|(r, k)| (at(r.start)..at(r.end), crate::preview::style_of(*k, &t)))
+                    .filter_map(|(r, k)| {
+                        let (a, b) = (r.start.max(vis.start), r.end.min(vis.end));
+                        (a < b).then(|| {
+                            let r = at(a - vis.start)..at(b - vis.start);
+                            (r, crate::preview::style_of(*k, &t))
+                        })
+                    })
                     .collect()
             })
             .unwrap_or_default();
         highlights.retain(|(r, _)| r.start < r.end);
-        let x_of = |b: usize| column(line, b) as f32 * cw;
+        // The text starts at its first whole character; marks and the caret go by column.
+        let pad = first_col.saturating_sub(from) as f32 * cw;
+        let x_of = |b: usize| (column(full, b) as f32 - from as f32) * cw;
         let mut marks: Vec<(f32, f32, gpui::Rgba)> = self
             .hits
             .iter()
             .filter(|((l0, _), (l1, _))| *l0 <= i && i <= *l1)
             .map(|((l0, b0), (l1, b1))| {
-                let a = if *l0 == i { x_of(*b0) } else { 0.0 };
+                let a = if *l0 == i { x_of(*b0) } else { x_of(0) };
                 let b = if *l1 == i {
                     x_of(*b1)
                 } else {
-                    x_of(line.len()) + cw
+                    x_of(full.len()) + cw
                 };
                 (a, b, gpui::rgba(0xffd40055))
             })
             .collect();
         if let Some(((l0, b0), (l1, b1))) = self.selection() {
             if i >= l0 && i <= l1 {
-                let a = if i == l0 { x_of(b0) } else { 0.0 };
+                let a = if i == l0 { x_of(b0) } else { x_of(0) };
                 let b = if i == l1 {
                     x_of(b1)
                 } else {
-                    x_of(line.len()) + cw
+                    x_of(full.len()) + cw
                 };
                 marks.push((a, b, t.selected));
             }
         }
-        let caret =
-            (self.cursor.0 == i && self.cursor.1 <= line.len()).then(|| x_of(self.cursor.1));
+        // Marks wholly out of view aren't drawn; the text area clips the rest.
+        marks.retain(|(_, b, _)| *b > 0.0);
+        let caret = (self.cursor.0 == i).then(|| x_of(self.cursor.1));
         let current = self.cursor.0 == i;
         let drawn = self.drawn.clone();
         div()
@@ -166,6 +178,9 @@ impl Editor {
                 div()
                     .relative()
                     .flex_1()
+                    .min_w_0()
+                    .h(px(LINE_H))
+                    .overflow_hidden()
                     .whitespace_nowrap()
                     .children(marks.into_iter().map(|(a, b, c)| {
                         div()
@@ -176,7 +191,11 @@ impl Editor {
                             .h(px(LINE_H))
                             .bg(c)
                     }))
-                    .child(StyledText::new(text).with_highlights(highlights))
+                    .child(
+                        div()
+                            .pl(px(pad))
+                            .child(StyledText::new(text).with_highlights(highlights)),
+                    )
                     .when_some(caret, |d, x| {
                         d.child(
                             div()

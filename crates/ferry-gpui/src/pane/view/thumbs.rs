@@ -16,17 +16,11 @@ fn free_images(imgs: Vec<Arc<gpui::RenderImage>>, cx: &mut App) {
     });
 }
 
-/// Whether a call of a uniform list's closure is its measuring of the rows: GPUI draws the
-/// one row `item_to_measure_index` (0 here) alone each layout (gpui 0.2.2, `measure_item`). With
-/// more than one row that's `0..1`; a list of one row is drawn in full by it either way.
-fn is_measure(range: &std::ops::Range<usize>, rows: usize) -> bool {
-    rows > 1 && *range == (0..1)
-}
-
 impl Pane {
     /// Forgets the thumbnails (another folder or device), freeing the pictures.
     pub(in crate::pane) fn clear_thumbs(&mut self, cx: &mut Context<Self>) {
         self.thumbs_hold = true;
+        self.tiles_seen = None;
         let imgs = self.thumbs.clear();
         free_images(imgs, cx);
     }
@@ -243,19 +237,21 @@ impl Pane {
                     "tiles",
                     rows,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        // The list draws row 0 alone to measure its rows: not a frame of the
-                        // tiles in view, so it counts for nothing (see `is_measure`).
-                        let live = !is_measure(&range, rows);
-                        if live {
-                            // The tiles in view are the ones whose thumbnails are still wanted.
-                            this.thumbs.new_frame();
+                        // The list also draws a row alone to measure them all, before the rows
+                        // in view: so the tiles are only drawn here, and the last rows asked for
+                        // in a frame (the ones in view) ask for their thumbnails once it's drawn.
+                        if this.tiles_seen.replace(range.clone()).is_none() {
+                            let me = cx.entity().downgrade();
+                            cx.defer(move |cx| {
+                                let _ = me.update(cx, |this, cx| this.tiles_drawn(per, cx));
+                            });
                         }
-                        let rows = range
+                        range
                             .map(|r| {
                                 let from = r * per;
                                 let to = (from + per).min(this.entries.len());
                                 let tiles: Vec<gpui::AnyElement> =
-                                    (from..to).map(|i| this.tile(i, live, cx)).collect();
+                                    (from..to).map(|i| this.tile(i, cx)).collect();
                                 div()
                                     .id(("tile-row", r))
                                     .h(px(TILE_H))
@@ -263,11 +259,7 @@ impl Pane {
                                     .flex_row()
                                     .children(tiles)
                             })
-                            .collect::<Vec<_>>();
-                        if live {
-                            this.pump_thumbs(cx);
-                        }
-                        rows
+                            .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(self.scroll.clone())
@@ -276,24 +268,28 @@ impl Pane {
             .into_any_element()
     }
 
-    /// `live`: the tile is in view (not drawn only to measure), so its thumbnail is asked for.
-    pub(in crate::pane) fn tile(
-        &mut self,
-        i: usize,
-        live: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    /// The tiles of the rows drawn last (`tiles_seen`) are the ones in view: their thumbnails
+    /// count as used, and those not made yet are asked for.
+    fn tiles_drawn(&mut self, per: usize, cx: &mut Context<Self>) {
+        let Some(rows) = self.tiles_seen.take() else {
+            return;
+        };
+        self.thumbs.new_frame();
+        let n = self.entries.len();
+        for i in (rows.start * per).min(n)..(rows.end * per).min(n) {
+            if self.thumbs.touch(&self.entries[i].path).is_none() {
+                let e = self.entries[i].clone();
+                self.want_thumb(&e, cx);
+            }
+        }
+        self.pump_thumbs(cx);
+    }
+
+    pub(in crate::pane) fn tile(&mut self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let e = self.entries[i].clone();
         let (e_dir, e_path) = (e.dir, e.path.clone());
-        let got = if live {
-            self.thumbs.touch(&e.path).cloned()
-        } else {
-            self.thumbs.peek(&e.path).cloned()
-        };
-        if live && got.is_none() {
-            self.want_thumb(&e, cx);
-        }
+        let got = self.thumbs.peek(&e.path).cloned();
         let chosen = self.selected.contains(&i);
         let picture: gpui::AnyElement = match got {
             Some(img) => gpui::img(gpui::ImageSource::Render(img))
@@ -354,19 +350,5 @@ impl Pane {
                 }),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_measure;
-
-    #[test]
-    fn the_measuring_of_row_0_is_told_from_a_real_range() {
-        assert!(is_measure(&(0..1), 10));
-        assert!(!is_measure(&(0..6), 10));
-        assert!(!is_measure(&(3..4), 10));
-        // One row: the measuring is the whole list.
-        assert!(!is_measure(&(0..1), 1));
     }
 }

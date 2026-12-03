@@ -74,8 +74,8 @@ impl<T> Cache<T> {
         }
     }
 
-    /// The picture made for `path`, without noting that its tile is drawn (a tile drawn only to
-    /// be measured isn't in view).
+    /// The picture made for `path`, without noting that its tile is drawn (a tile may be drawn
+    /// only to be measured; the ones in view are touched once the frame is drawn).
     pub fn peek(&self, path: &str) -> Option<&T> {
         match self.slots.get(path)? {
             Slot::Got { img, .. } => Some(img),

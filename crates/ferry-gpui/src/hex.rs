@@ -231,9 +231,13 @@ impl Render for HexView {
                         let bytes = this.bytes_of(row).unwrap_or(&[]);
                         let (off, hex, text) = row_text(at, bytes, digits);
                         let marked = this.mark.filter(|m| m / 16 == row);
+                        // The font is on each row: `uniform_list` lays its rows out
+                        // without its own text style.
                         div()
                             .id(i)
                             .h(px(ROW_H))
+                            .font_family(MONO)
+                            .text_xs()
                             .px_3()
                             .flex()
                             .flex_row()
@@ -251,9 +255,7 @@ impl Render for HexView {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(self.scroll.clone())
         .flex_1()
-        .py_1()
-        .font_family(MONO)
-        .text_xs();
+        .py_1();
         div()
             .size_full()
             .flex()

@@ -539,17 +539,19 @@ impl ScriptsView {
                 uniform_list("script-out", n, move |range, _, _| {
                     range
                         .map(|i| {
+                            // The font is on each row: `uniform_list` lays its rows out
+                            // without its own text style.
                             div()
                                 .h(px(20.))
                                 .whitespace_nowrap()
+                                .font_family(MONO)
+                                .text_sm()
                                 .child(SharedString::from(lines[i].clone()))
                         })
                         .collect::<Vec<_>>()
                 })
                 .track_scroll(self.scroll.clone())
                 .flex_1()
-                .font_family(MONO)
-                .text_sm()
                 .p_2()
                 .bg(t.hover)
                 .rounded(crate::theme::size::r8()),

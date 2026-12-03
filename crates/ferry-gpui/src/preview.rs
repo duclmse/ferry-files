@@ -341,6 +341,7 @@ impl Render for Preview {
             .size_full()
             .flex()
             .flex_col()
+            .bg(t.bg)
             .border_l_1()
             .border_color(t.line);
         let note = |words: String, color| {
@@ -669,8 +670,6 @@ impl Render for Preview {
                         gpui::ListHorizontalSizingBehavior::Unconstrained,
                     )
                     .flex_1()
-                    .font_family(MONO)
-                    .text_xs()
                     .py_1()
                     .into_any_element()
                 }

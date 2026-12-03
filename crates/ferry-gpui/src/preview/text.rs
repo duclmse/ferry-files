@@ -240,7 +240,7 @@ impl Preview {
             return div().into_any_element();
         };
         let num_w = (lines.len().max(1).to_string().len() as f32 * 7.5 + 14.).max(40.);
-        let row = div().id(i).flex().flex_row().w_full();
+        let row = div().id(i).flex().flex_row().w_full().text_xs();
         let row = if wrap {
             row.min_h(px(LINE_H))
         } else {
@@ -288,6 +288,9 @@ impl Preview {
                 })
                 .into_any_element();
         };
+        // On the row, not the list: `uniform_list` lays its rows out without its own text
+        // style, so a font set there is lost.
+        let row = row.font_family(MONO);
         let styled = StyledText::new(text.clone())
             .with_highlights(spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t))));
         row.when(numbers, |d| {

@@ -33,7 +33,7 @@ mod text;
 
 use self::history::{bytes_of, History};
 use self::text::{
-    byte_at_column, chunk_lines, column, selection_counts, shown, window_of, Eol, PIECE,
+    byte_at_column, chunk_lines, column, selection_counts, shown, visible, Eol, PIECE,
 };
 pub use self::text::{language, to_lf};
 
@@ -205,6 +205,11 @@ pub struct Editor {
     text_at: Rc<Cell<Point<Pixels>>>,
     /// How many lines are in view, for Page Up and Down.
     rows: Rc<Cell<usize>>,
+    /// The first column in view (lines scroll sideways together), how many columns fit, and the
+    /// part of a column the wheel has moved that isn't a whole one yet.
+    hcol: Cell<usize>,
+    cols: Rc<Cell<usize>>,
+    hrem: f32,
     /// The lines drawn last, and where each one's top is on the screen.
     drawn: Rc<RefCell<Vec<(usize, f32)>>>,
     selecting: bool,
@@ -296,6 +301,9 @@ impl Editor {
             char_w: Rc::new(Cell::new(8.0)),
             text_at: Rc::new(Cell::new(Point::default())),
             rows: Rc::new(Cell::new(30)),
+            hcol: Cell::new(0),
+            cols: Rc::new(Cell::new(0)),
+            hrem: 0.0,
             drawn: Rc::new(RefCell::new(vec![])),
             selecting: false,
             find: None,
@@ -398,6 +406,59 @@ impl Editor {
     fn reveal(&self) {
         self.scroll
             .scroll_to_item(self.cursor.0, ScrollStrategy::Center);
+        self.reveal_x();
+    }
+
+    /// Scrolls sideways, if need be, so the caret is in view with a little room past it.
+    fn reveal_x(&self) {
+        let cols = self.cols.get();
+        if cols == 0 {
+            return;
+        }
+        let (l, b) = self.cursor;
+        let Some(line) = self.lines.get(l) else {
+            return;
+        };
+        let c = column(line, b);
+        let (h, room) = (self.hcol.get(), (cols / 4).min(8));
+        if c < h {
+            self.hcol.set(c.saturating_sub(room));
+        } else if c + 1 > h + cols {
+            self.hcol.set(c + 1 + room - cols);
+        }
+    }
+
+    /// Lines move sideways with the wheel or trackpad, as far as the widest line in view goes.
+    fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let dx: f32 = ev.delta.pixel_delta(window.line_height()).x.into();
+        if dx == 0.0 {
+            return;
+        }
+        self.hrem -= dx / self.char_w.get();
+        let step = self.hrem.trunc();
+        if step == 0.0 {
+            return;
+        }
+        self.hrem -= step;
+        let h = self.hcol.get();
+        let new = if step < 0.0 {
+            h.saturating_sub(-step as usize)
+        } else {
+            let widest = self
+                .drawn
+                .borrow()
+                .iter()
+                .filter_map(|(l, _)| self.lines.get(*l))
+                .map(|s| column(s, s.len()))
+                .max()
+                .unwrap_or(0);
+            let end = (widest + 2).saturating_sub(self.cols.get());
+            (h + step as usize).min(end.max(h))
+        };
+        if new != h {
+            self.hcol.set(new);
+            cx.notify();
+        }
     }
 }
 
@@ -426,7 +487,12 @@ impl Render for Editor {
         let n = self.lines.len();
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();
-        let (text_at, rows) = (self.text_at.clone(), self.rows.clone());
+        let (text_at, rows, cols, char_w) = (
+            self.text_at.clone(),
+            self.rows.clone(),
+            self.cols.clone(),
+            self.char_w.clone(),
+        );
         let bar = div()
             .flex()
             .flex_row()
@@ -589,12 +655,15 @@ impl Render for Editor {
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_scroll_wheel(cx.listener(Self::wheel))
             .child(
                 canvas(
                     move |b, _, _| {
                         text_at.set(gpui::point(b.origin.x + px(GUTTER), b.origin.y));
                         let h: f32 = b.size.height.into();
                         rows.set((h / LINE_H) as usize);
+                        let w: f32 = b.size.width.into();
+                        cols.set(((w - GUTTER) / char_w.get()).max(1.0) as usize);
                     },
                     |_, _, _, _| {},
                 )
@@ -622,7 +691,12 @@ impl Render for Editor {
                     }),
                 )
                 .track_scroll(self.scroll.clone())
-                .size_full(),
+                .size_full()
+                // A sideways swipe moves the lines sideways (`wheel`), not up and down.
+                .map(|mut l| {
+                    l.style().restrict_scroll_to_axis = Some(true);
+                    l
+                }),
             );
         div()
             .key_context(CONTEXT)
@@ -778,14 +852,18 @@ mod tests {
     }
 
     #[test]
-    fn long_lines_are_drawn_in_part_and_cut_at_a_character() {
-        assert_eq!(window_of("abc"), "abc");
-        let long = "é".repeat(text::LONG_LINE);
-        let w = window_of(&long);
-        assert!(w.len() <= text::WINDOW && w.len() > text::WINDOW - 2);
-        assert!(long.starts_with(w));
-        let exact = "a".repeat(text::LONG_LINE);
-        assert_eq!(window_of(&exact).len(), text::LONG_LINE);
+    fn only_the_columns_in_view_are_drawn() {
+        assert_eq!(visible("abc", 0, 80), (0..3, 0));
+        // From column 2, 3 wide: columns 2 to 5 (one past the edge, so a cut character shows).
+        assert_eq!(visible("abcdefgh", 2, 3), (2..6, 2));
+        // Characters of two bytes are cut at their edges.
+        let long = "é".repeat(100_000);
+        let (r, c) = visible(&long, 50_000, 100);
+        assert_eq!((r.start, r.end, c), (100_000, 100_202, 50_000));
+        // A tab across the left edge is left out; the text after it starts at its stop.
+        assert_eq!(visible("a\tb", 2, 10), (2..3, 4));
+        // Scrolled past a short line's end, nothing of it is drawn.
+        assert_eq!(visible("ab", 5, 10), (2..2, 2));
     }
 
     #[test]
@@ -828,7 +906,8 @@ mod tests {
 
     #[test]
     fn tabs_are_shown_as_spaces_to_the_next_stop() {
-        let (s, map) = shown("\tab\tc");
+        let (s, map) = shown("\tab\tc", 0);
+        assert_eq!(shown("\tc", 6).0, "  c");
         assert_eq!(s, "    ab  c");
         assert_eq!(map[1], 4);
         assert_eq!(map[4], 8);

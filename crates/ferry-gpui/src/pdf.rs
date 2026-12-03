@@ -597,23 +597,39 @@ impl Render for PdfView {
                     self.outline.len(),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
+                        let width = crate::split::size(OUTLINE.key, 200., cx);
                         range
                             .filter_map(|k| {
                                 let h = this.outline.get(k)?;
                                 let page = h.page;
+                                let indent = 8.0 + (h.level.saturating_sub(1)) as f32 * 12.0;
+                                // A title that may not fit ends in an ellipsis and shows whole on
+                                // hover (by a rough width: 6 px a character at this size).
+                                let long =
+                                    h.title.chars().count() as f32 * 6.0 > width - indent - 12.0;
+                                let title = gpui::SharedString::from(h.title.clone());
                                 Some(
                                     div()
                                         .id(("heading", k))
                                         .h(px(HEADING_H))
                                         .flex()
                                         .items_center()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .pl(px(8.0 + (h.level.saturating_sub(1)) as f32 * 12.0))
+                                        .pl(px(indent))
                                         .pr_2()
                                         .text_xs()
                                         .hover(|s| s.bg(t.hover))
-                                        .child(h.title.clone())
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(title.clone()),
+                                        )
+                                        .when(long, |d| {
+                                            d.tooltip(move |_, cx| {
+                                                crate::widgets::Tip::view(title.clone(), cx)
+                                            })
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.go_page(page, cx)
                                         })),

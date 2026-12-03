@@ -88,7 +88,7 @@ impl EntityInputHandler for Editor {
     ) -> Option<Bounds<Pixels>> {
         let (l, b) = self.pos_of_utf16(range.start);
         let origin = self.text_at.get();
-        let x = column(&self.lines[l], b) as f32 * self.char_w.get();
+        let x = (column(&self.lines[l], b) as f32 - self.hcol.get() as f32) * self.char_w.get();
         let y = self.top_of(l).unwrap_or(origin.y.into());
         Some(Bounds::new(
             gpui::point(origin.x + px(x), px(y)),

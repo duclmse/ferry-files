@@ -257,6 +257,8 @@ pub struct Pane {
     /// The thumbnails were let go for another folder that isn't listed yet: the old tiles still
     /// shown ask for none, as they'd be for the folder before.
     thumbs_hold: bool,
+    /// The rows of tiles drawn last in this frame, until their thumbnails are asked for.
+    tiles_seen: Option<std::ops::Range<usize>>,
     /// The folder shown may have changed (or was never listed) while the tab was out of sight.
     stale: bool,
     /// The device and folder `all` was listed from, to keep the scroll when the same one is
@@ -416,6 +418,7 @@ impl Pane {
             cursor: None,
             loading: false,
             thumbs_hold: false,
+            tiles_seen: None,
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,
@@ -670,9 +673,12 @@ impl Render for Pane {
         } else {
             vec![]
         };
+        // Clipped: the header's columns keep their widths, so in a pane narrowed by the preview
+        // they would run on under it.
         let files = div()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .children((self.view != View::Thumbs).then(|| self.header(cx)))
