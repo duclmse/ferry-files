@@ -103,6 +103,7 @@ impl Ferry {
                 }
                 self.activate(side, window, cx);
                 tab.update(cx, |p, cx| {
+                    p.show_unsaved(cx);
                     p.tell(
                         format!(
                             "{what} has changes that aren't saved: save them, or close it first."

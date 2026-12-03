@@ -88,12 +88,19 @@ pub(super) fn common_prefix(names: &[String]) -> String {
 /// Which of a path's folders show, with `budget` characters to spare: the top, then `None`
 /// ("…") when some in the middle are left out, then as many of the last ones as fit. The
 /// folder itself is always there, and a single folder left out shows rather than "…".
+#[cfg(test)]
 pub(super) fn collapse(names: &[String], budget: usize) -> Vec<Option<usize>> {
-    let n = names.len();
+    let costs: Vec<usize> = names.iter().map(|n| n.chars().count() + 3).collect();
+    collapse_costs(&costs, budget)
+}
+
+/// `collapse`, with what each folder takes up (its button) given in `costs`.
+pub(super) fn collapse_costs(costs: &[usize], budget: usize) -> Vec<Option<usize>> {
+    let n = costs.len();
     if n == 0 {
         return vec![];
     }
-    let cost = |i: usize| names[i].chars().count() + 3;
+    let cost = |i: usize| costs[i];
     let mut left = budget.saturating_sub(cost(0));
     let mut from = n;
     while from > 1 {
@@ -114,6 +121,9 @@ pub(super) fn collapse(names: &[String], budget: usize) -> Vec<Option<usize>> {
     out.extend((from.max(1)..n).map(Some));
     out
 }
+
+/// A path button's padding and the arrow before it, besides its name.
+const CRUMB_EXTRA: f32 = 12. + 16. + 2.;
 
 impl Pane {
     /// A folder of the pane as the field shows it: native on the computer.
@@ -333,8 +343,13 @@ impl Pane {
     }
 
     /// The folder's path, a button per folder in it, from the left; a press on the space after
-    /// them types a path. When they don't all fit, the ones in the middle are left out.
-    pub(in crate::pane) fn crumbs(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// them types a path. When they don't all fit in the room they had when last drawn, the ones
+    /// in the middle are left out.
+    pub(in crate::pane) fn crumbs(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = theme(cx);
         let top = if self.src == "mac" {
             platform::COMPUTER.to_string()
@@ -348,10 +363,37 @@ impl Pane {
             at = format!("{at}/{name}");
             folders.push((name.to_string(), at.clone()));
         }
-        let names: Vec<String> = folders.iter().map(|f| f.0.clone()).collect();
-        // About 7 px a letter, with the buttons and arrows between.
-        let budget = (room / 7.).max(16.) as usize;
-        let shown = collapse(&names, budget);
+        // Each button takes its name's width as drawn (text_sm), its padding and the arrow before
+        // it, and room is kept for a "…".
+        let size = window.rem_size() * 0.875;
+        let font = window.text_style().font();
+        let costs: Vec<usize> = folders
+            .iter()
+            .map(|(name, _)| {
+                let run = gpui::TextRun {
+                    len: name.len(),
+                    font: font.clone(),
+                    color: t.text.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let w = f32::from(
+                    window
+                        .text_system()
+                        .shape_line(name.clone().into(), size, &[run], None)
+                        .width,
+                );
+                (w + CRUMB_EXTRA).ceil() as usize
+            })
+            .collect();
+        let room = match self.crumb_room.get() {
+            r if r > 0. => r,
+            _ => self.bar_room,
+        };
+        let shown = collapse_costs(&costs, (room - CRUMB_EXTRA - 12.).max(0.) as usize);
+        let measured = self.crumb_room.clone();
+        let me = cx.entity().downgrade();
         let all: Vec<(String, String)> = shown
             .iter()
             .enumerate()
@@ -367,6 +409,7 @@ impl Pane {
         let n = all.len();
         div()
             .id("crumbs")
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -375,6 +418,25 @@ impl Pane {
             .items_center()
             .justify_start()
             .overflow_hidden()
+            .text_sm()
+            // The room the buttons have: drawn again when it changes, with as many as now fit.
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        let w = f32::from(bounds.size.width);
+                        if (w - measured.get()).abs() > 1. {
+                            measured.set(w);
+                            let me = me.clone();
+                            cx.defer(move |cx| {
+                                let _ = me.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .cursor(gpui::CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,

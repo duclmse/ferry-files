@@ -73,7 +73,7 @@ const TILE_H: f32 = 172.0;
 const PICTURE: f32 = 112.0;
 
 /// How the files are shown.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     List,
     Thumbs,
@@ -222,6 +222,8 @@ pub struct Pane {
     path_ui: pathbar::PathUi,
     /// About how wide the folder's path may be, set as the pane is drawn.
     bar_room: f32,
+    /// The path buttons' width when last drawn (0 before they are).
+    crumb_room: Rc<Cell<f32>>,
     /// The Editor view, shown in place of the files while a text file is open: the files open in
     /// its tabs, the one shown, and the folders open in its tree, by path, with their items
     /// (`None` while being read).
@@ -292,9 +294,8 @@ pub struct Pane {
     asked: u64,
     /// Give the keyboard to the editor (or back to the list) when next drawn.
     focus_next: bool,
-    /// The view a file opened from the files left: the Editor goes back to it when its last tab
-    /// closes. None when the Editor was picked itself, which then stays.
-    before_code: Option<View>,
+    /// The view the Editor goes back to when its last tab closes.
+    from_view: code::Return,
     /// What fsd found anywhere on the computer, shown in place of the folder (a Search tab):
     /// the search. Going to a folder ends it.
     pub global: Option<String>,
@@ -436,6 +437,7 @@ impl Pane {
             typing: None,
             path_ui: Default::default(),
             bar_room: 400.,
+            crumb_room: Default::default(),
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),
             thumb_notify: false,
             columns: vec![],
@@ -460,7 +462,7 @@ impl Pane {
             listed_of: (String::new(), String::new()),
             asked: 0,
             focus_next: false,
-            before_code: None,
+            from_view: Default::default(),
             pending_select: None,
             global: None,
             pending_found: None,
@@ -702,6 +704,11 @@ impl Render for Pane {
                 .on_action(cx.listener(Self::type_path))
                 .on_action(cx.listener(Self::toggle_terminal))
                 .on_action(cx.listener(Self::toggle_hidden))
+                .on_action(cx.listener(Self::new_folder))
+                .on_action(cx.listener(Self::new_text_file))
+                .on_action(
+                    cx.listener(|this, _: &crate::app::CloseTab, _, cx| this.close_shown_doc(cx)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
@@ -720,7 +727,7 @@ impl Render for Pane {
                 .flex_col()
                 .bg(t.bg)
                 .text_color(t.text)
-                .child(self.toolbar(cx))
+                .child(self.toolbar(window, cx))
                 .children(self.notice_line(cx))
                 .children(self.compare_bar(cx))
                 .child(
@@ -841,7 +848,7 @@ impl Render for Pane {
             .flex()
             .flex_col()
             .text_color(t.text)
-            .child(self.toolbar(cx))
+            .child(self.toolbar(window, cx))
             .children(self.filter_line(cx))
             .children(self.notice_line(cx))
             .children(self.compare_bar(cx))

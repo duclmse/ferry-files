@@ -272,8 +272,7 @@ impl Pane {
 
     /// Shows the folder as `view`: the status bar's view buttons.
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
-        // Picked, a view stays: the Editor doesn't go back to another one by itself.
-        self.before_code = None;
+        self.from_view.picked();
         if self.view == view {
             return;
         }

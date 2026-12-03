@@ -3,7 +3,11 @@
 use super::*;
 
 impl Pane {
-    pub(in crate::pane) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(in crate::pane) fn toolbar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = theme(cx);
         div()
             .flex()
@@ -39,7 +43,7 @@ impl Pane {
             ))
             .child(match &self.typing {
                 Some((f, _)) => self.path_field(f, cx).into_any_element(),
-                None => self.crumbs(self.bar_room, cx).into_any_element(),
+                None => self.crumbs(window, cx).into_any_element(),
             })
             // The Editor's tree isn't filtered.
             .when(self.view != View::Code, |d| {

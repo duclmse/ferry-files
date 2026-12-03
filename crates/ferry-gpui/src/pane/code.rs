@@ -7,6 +7,30 @@ use super::*;
 /// The tree's right edge, dragged to make it wider or narrower.
 struct TreeEdge;
 
+/// The view the Editor goes back to when its last tab closes: the one a file was opened from.
+/// A view picked stays, the Editor too.
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Return(Option<View>);
+
+impl Return {
+    /// A file was opened while `now` was shown.
+    pub(super) fn opened(&mut self, now: View) {
+        if now != View::Code {
+            self.0 = Some(now);
+        }
+    }
+
+    /// A view was picked.
+    pub(super) fn picked(&mut self) {
+        self.0 = None;
+    }
+
+    /// The last tab closed: the view to show instead, if any.
+    pub(super) fn emptied(&mut self) -> Option<View> {
+        self.0.take()
+    }
+}
+
 /// Folders first, then by name.
 fn tree_order(es: &[Entry]) -> Vec<Entry> {
     let mut es = es.to_vec();
@@ -95,9 +119,46 @@ impl Pane {
     /// it stays, empty.
     fn leave_code(&mut self, cx: &mut Context<Self>) {
         if self.docs.is_empty() && self.peek.is_none() {
-            if let Some(v) = self.before_code.take() {
+            if let Some(v) = self.from_view.emptied() {
                 self.set_view(v, cx);
             }
+        }
+    }
+
+    /// Shows the Editor for a file being opened, to go back to the view shown now when its last
+    /// tab closes.
+    pub(super) fn show_editor(&mut self, cx: &mut Context<Self>) {
+        let now = self.view;
+        if now != View::Code {
+            self.set_view(View::Code, cx);
+            self.from_view.opened(now);
+        }
+    }
+
+    /// Shows the first file with changes not saved, in the Editor, when there is one: closing
+    /// the pane or quitting was refused because of it.
+    pub fn show_unsaved(&mut self, cx: &mut Context<Self>) {
+        let dirty = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty()));
+        if let Some(i) = dirty {
+            if self.view != View::Code {
+                self.show_editor(cx);
+            }
+            self.show_doc(i, cx);
+        }
+    }
+
+    /// ⌘W in the Editor: closes the tab shown, the preview tab included. With none, the pane's
+    /// tab closes, as elsewhere.
+    pub(super) fn close_shown_doc(&mut self, cx: &mut Context<Self>) {
+        if self.peek_on && self.peek.is_some() {
+            self.close_peek(cx);
+        } else if self.doc_at < self.docs.len() {
+            self.close_doc(self.doc_at, cx);
+        } else {
+            cx.propagate();
         }
     }
 
@@ -920,5 +981,35 @@ impl Pane {
                     .when(self.doc().is_none(), |d| d.child(self.code_status(cx))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_opened_from_another_view_goes_back_to_it() {
+        let mut r = Return::default();
+        r.opened(View::Thumbs);
+        // Another file opened from the tree meanwhile doesn't change where it goes back to.
+        r.opened(View::Code);
+        assert_eq!(r.emptied(), Some(View::Thumbs));
+        assert_eq!(r.emptied(), None);
+    }
+
+    #[test]
+    fn the_editor_picked_stays() {
+        let mut r = Return::default();
+        r.opened(View::Code);
+        assert_eq!(r.emptied(), None);
+    }
+
+    #[test]
+    fn a_view_picked_stays() {
+        let mut r = Return::default();
+        r.opened(View::List);
+        r.picked();
+        assert_eq!(r.emptied(), None);
     }
 }
