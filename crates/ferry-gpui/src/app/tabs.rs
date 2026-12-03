@@ -40,7 +40,9 @@ impl Ferry {
             return;
         };
         self.tab_on[side] = tab;
-        self.panes[side] = p;
+        self.panes[side] = p.clone();
+        // A tab opened behind lists its folder only now.
+        p.update(cx, |p, cx| p.wake(cx));
         self.activate(side, window, cx);
         self.remember(cx);
     }
@@ -397,6 +399,7 @@ impl Ferry {
         for (j, p) in self.panes.iter().enumerate() {
             p.update(cx, |p, cx| {
                 p.active = i == j;
+                p.wake(cx);
                 cx.notify();
             });
         }

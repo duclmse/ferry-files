@@ -107,60 +107,127 @@ pub struct Page {
     pub total: u64,
 }
 
-/// Sorts folders first, then by `sort`, with names (ignoring case, numbers by value) breaking ties.
-pub fn sort(entries: &mut [Entry], sort: Sort) {
-    entries.sort_by(|a, b| {
-        b.dir.cmp(&a.dir).then_with(|| {
-            let by = match sort.key {
-                SortKey::Name => Ordering::Equal,
-                SortKey::Kind => kind(a).cmp(&kind(b)),
-                SortKey::Date => a.mtime.cmp(&b.mtime),
-                SortKey::Size => a.size.cmp(&b.size),
-            }
-            .then_with(|| natural(&a.name, &b.name));
-            if sort.down {
-                by.reverse()
-            } else {
-                by
-            }
-        })
-    });
+/// The places in `entries` of the files whose paths are in `chosen`: what stays selected when
+/// the list is made again. One pass over the list, whatever the number picked.
+pub fn restore_selection(
+    entries: &[Entry],
+    chosen: &std::collections::HashSet<String>,
+) -> std::collections::BTreeSet<usize> {
+    if chosen.is_empty() {
+        return Default::default();
+    }
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| chosen.contains(&e.path))
+        .map(|(i, _)| i)
+        .collect()
 }
 
-/// Compares names as people read them: case aside, and "file 9" before "file 10".
-pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+/// What one file is compared by, worked out once: sorting compares each file many times, and
+/// lowercasing the name or writing out the kind each time was most of its cost.
+struct SortKeyed {
+    dir: bool,
+    lower: String,
+    /// The kind in words; only for a sort by kind.
+    kind: String,
+}
+
+impl SortKeyed {
+    fn of(e: &Entry, key: SortKey) -> Self {
+        SortKeyed {
+            dir: e.dir,
+            lower: e.name.to_lowercase(),
+            kind: if key == SortKey::Kind {
+                kind(e)
+            } else {
+                String::new()
+            },
+        }
+    }
+}
+
+fn compare_keyed(a: (&SortKeyed, &Entry), b: (&SortKeyed, &Entry), sort: Sort) -> Ordering {
+    b.0.dir.cmp(&a.0.dir).then_with(|| {
+        let by = match sort.key {
+            SortKey::Name => Ordering::Equal,
+            SortKey::Kind => a.0.kind.cmp(&b.0.kind),
+            SortKey::Date => a.1.mtime.cmp(&b.1.mtime),
+            SortKey::Size => a.1.size.cmp(&b.1.size),
+        }
+        .then_with(|| natural_lower(&a.0.lower, &b.0.lower))
+        .then_with(|| a.1.name.cmp(&b.1.name));
+        if sort.down {
+            by.reverse()
+        } else {
+            by
+        }
+    })
+}
+
+/// How `a` and `b` stand in a list sorted by `sort` (folders first, then by `sort`, with names
+/// breaking ties). For one pair; `sort` is for many.
+pub fn compare(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
+    let (ka, kb) = (SortKeyed::of(a, sort.key), SortKeyed::of(b, sort.key));
+    compare_keyed((&ka, a), (&kb, b), sort)
+}
+
+/// Sorts folders first, then by `sort`, with names (ignoring case, numbers by value) breaking ties.
+pub fn sort(entries: &mut [Entry], sort: Sort) {
+    if entries.len() < 2 {
+        return;
+    }
+    let keys: Vec<SortKeyed> = entries.iter().map(|e| SortKeyed::of(e, sort.key)).collect();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&i, &j| compare_keyed((&keys[i], &entries[i]), (&keys[j], &entries[j]), sort));
+    // Put the files in that order, moving each once.
+    let mut taken: Vec<Option<Entry>> = entries
+        .iter_mut()
+        .map(|e| Some(std::mem::take(e)))
+        .collect();
+    for (slot, i) in entries.iter_mut().zip(order) {
+        *slot = taken[i].take().unwrap_or_default();
+    }
+}
+
+/// Compares names as people read them, for names already lowercased: "file 9" before "file 10".
+/// Equal when they only differ in case (or not at all).
+fn natural_lower(a: &str, b: &str) -> Ordering {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
+        match (x.get(i), y.get(j)) {
+            (None, None) => return Ordering::Equal,
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.peek().filter(|c| c.is_ascii_digit()) {
-                        s.push(*c);
-                        it.next();
-                    }
-                    s
+                let end = |s: &[u8], from: usize| {
+                    from + s[from..].iter().take_while(|c| c.is_ascii_digit()).count()
                 };
-                let (m, n) = (take(&mut x), take(&mut y));
-                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                let (ei, ej) = (end(x, i), end(y, j));
+                let (m, n) = (strip_zeros(&x[i..ei]), strip_zeros(&y[j..ej]));
                 let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
                 if o != Ordering::Equal {
                     return o;
                 }
+                (i, j) = (ei, ej);
             }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
+            _ => {
+                let (c, d) = (a[i..].chars().next(), b[j..].chars().next());
+                let o = c.cmp(&d);
                 if o != Ordering::Equal {
                     return o;
                 }
-                x.next();
-                y.next();
+                i += c.map_or(1, char::len_utf8);
+                j += d.map_or(1, char::len_utf8);
             }
         }
     }
+}
+
+fn strip_zeros(s: &[u8]) -> &[u8] {
+    let z = s.iter().take_while(|c| **c == b'0').count();
+    &s[z..]
 }
 
 fn ext(name: &str) -> &str {
@@ -552,5 +619,89 @@ mod tests {
         assert_eq!(depth, [0, 1, 2, 1, 0]);
         close_kids(&mut kids, "/a");
         assert!(kids.is_empty());
+    }
+
+    /// The comparison the sort had before keys were kept: per char, lowercased on the way.
+    fn old_natural(a: &str, b: &str) -> Ordering {
+        let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+        loop {
+            match (x.peek().copied(), y.peek().copied()) {
+                (None, None) => return a.cmp(b),
+                (None, _) => return Ordering::Less,
+                (_, None) => return Ordering::Greater,
+                (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                    let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                        let mut s = String::new();
+                        while let Some(c) = it.peek().filter(|c| c.is_ascii_digit()) {
+                            s.push(*c);
+                            it.next();
+                        }
+                        s
+                    };
+                    let (m, n) = (take(&mut x), take(&mut y));
+                    let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                    let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                (Some(c), Some(d)) => {
+                    let o = c.to_lowercase().cmp(d.to_lowercase());
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                    x.next();
+                    y.next();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kept_keys_sort_as_the_names_did() {
+        let words = [
+            "a", "A", "a1", "a01", "a10", "a2", "B", "b", "file 9", "file 10", "File 10", "é", "E",
+            "z9z", "z09z", "", "10", "9", "a.b", "A.B",
+        ];
+        for a in words {
+            for b in words {
+                let new =
+                    natural_lower(&a.to_lowercase(), &b.to_lowercase()).then_with(|| a.cmp(b));
+                assert_eq!(new, old_natural(a, b), "{a:?} against {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sorting_by_kind_keeps_names_in_order_within_a_kind() {
+        let mut es = vec![
+            file("b.txt", 1, 1),
+            file("a.png", 1, 1),
+            file("a.txt", 1, 1),
+            file("B.png", 1, 1),
+        ];
+        let s = Sort {
+            key: SortKey::Kind,
+            down: false,
+        };
+        sort(&mut es, s);
+        assert_eq!(names(&es), ["a.png", "B.png", "a.txt", "b.txt"]);
+        sort(&mut es, Sort { down: true, ..s });
+        assert_eq!(names(&es), ["b.txt", "a.txt", "B.png", "a.png"]);
+        // One pair agrees with the whole.
+        assert_eq!(
+            compare(&es[0], &es[1], Sort { down: true, ..s }),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn selection_comes_back_by_path() {
+        let es: Vec<Entry> = (0..6).map(|i| file(&format!("f{i}"), 1, 1)).collect();
+        let chosen: std::collections::HashSet<String> =
+            ["/f1", "/f4", "/gone"].map(String::from).into();
+        let got = restore_selection(&es, &chosen);
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), [1, 4]);
+        assert!(restore_selection(&es, &Default::default()).is_empty());
     }
 }

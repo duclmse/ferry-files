@@ -125,14 +125,29 @@ pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usi
     usize::try_from(at).ok().and_then(|k| pics.get(k).copied())
 }
 
+#[cfg(test)]
 pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
+    typed_match_by(names.len(), |i| names[i], at, typed)
+}
+
+/// `typed_match` for `n` names given by `name`, so a list of files needn't be copied into one.
+pub fn typed_match_by<'a>(
+    n: usize,
+    name: impl Fn(usize) -> &'a str,
+    at: Option<usize>,
+    typed: &str,
+) -> Option<usize> {
     let typed = typed.to_lowercase();
     let first = typed.chars().next()?;
-    let n = names.len();
+    // Whether the name starts with `prefix` (lowercase), ignoring case, without a copy of it.
+    let starts = |name: &str, prefix: &str| {
+        let mut it = name.chars().flat_map(char::to_lowercase);
+        prefix.chars().all(|p| it.next() == Some(p))
+    };
     let find = |prefix: &str, from: usize| {
         (0..n)
             .map(|k| (from + k) % n)
-            .find(|&i| names[i].to_lowercase().starts_with(prefix))
+            .find(|&i| starts(name(i), prefix))
     };
     let next = at.map_or(0, |i| i + 1);
     if typed.chars().count() == 1 {

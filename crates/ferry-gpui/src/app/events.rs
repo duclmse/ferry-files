@@ -105,10 +105,11 @@ impl Ferry {
                 }
                 for p in self.every() {
                     if p != pane {
+                        let shown = self.panes.contains(&p);
                         let (src, dir) = (src.clone(), dir.clone());
                         p.update(cx, |p, cx| {
                             if p.src == src && p.path == dir {
-                                p.load(cx);
+                                p.reload(shown, cx);
                             }
                         });
                     }

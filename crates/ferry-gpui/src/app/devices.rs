@@ -12,13 +12,51 @@ impl Ferry {
             let _ = tx.unbounded_send(dirs);
         });
         cx.spawn(async move |this, cx| {
-            use futures::StreamExt;
-            while let Some(dirs) = rx.next().await {
+            use super::debounce::{Changed, Debounce};
+            use futures::{FutureExt, StreamExt};
+            use std::time::Instant;
+            // A burst of messages is listed once: after a quiet moment, or a longest wait.
+            let mut gathered = Debounce::new(
+                Duration::from_millis(400),
+                Duration::from_secs(3),
+                Instant::now(),
+            );
+            loop {
+                let due = match gathered.wait(Instant::now()) {
+                    None => match rx.next().await {
+                        Some(dirs) => {
+                            gathered.push(dirs, Instant::now());
+                            None
+                        }
+                        None => break,
+                    },
+                    Some(wait) => {
+                        futures::select! {
+                            more = rx.next().fuse() => match more {
+                                Some(dirs) => {
+                                    gathered.push(dirs, Instant::now());
+                                    None
+                                }
+                                None => break,
+                            },
+                            _ = cx.background_executor().timer(wait).fuse() => {
+                                gathered.take(Instant::now())
+                            }
+                        }
+                    }
+                };
+                let Some(changed) = due else { continue };
                 let alive = this.update(cx, |this, cx| {
+                    let shown = this.panes.clone();
                     for p in this.every() {
+                        let shown = shown.contains(&p);
                         p.update(cx, |p, cx| {
-                            if p.src == "mac" && (dirs.is_empty() || dirs.contains(&p.path)) {
-                                p.load(cx);
+                            let hit = match &changed {
+                                Changed::All => true,
+                                Changed::Some(dirs) => dirs.contains(&p.path),
+                            };
+                            if p.src == "mac" && hit {
+                                p.reload(shown, cx);
                             }
                         });
                     }
@@ -33,6 +71,7 @@ impl Ferry {
 
     /// Looks for devices now and every few seconds while the window is open.
     pub(super) fn keep_looking(&mut self, cx: &mut Context<Self>) {
+        let mut last = String::new();
         cx.spawn(async move |this, cx| loop {
             let Ok(st) = this.update(cx, |this, _| this.st.clone()) else {
                 break;
@@ -47,20 +86,30 @@ impl Ferry {
             let Ok(shares) = this.update(cx, |this, _| this.share_addrs()) else {
                 break;
             };
-            let mounts = cx
-                .background_executor()
-                .spawn(async move { smb::mounts(&shares) })
-                .await;
-            if this
-                .update(cx, |this, cx| {
+            // The mount table is read only when there are shares to match it against.
+            let mounts = if shares.is_empty() {
+                vec![]
+            } else {
+                cx.background_executor()
+                    .spawn(async move { smb::mounts(&shares) })
+                    .await
+            };
+            // Nothing is drawn again when nothing changed (a disconnection is always acted on).
+            let now = format!("{:?}", (&found.0, &found.1, &mounts));
+            let changed = now != last || !found.0.gone.is_empty();
+            last = now;
+            let Ok(active) = this.update(cx, |this, cx| {
+                if changed {
                     this.mounts = mounts;
-                    this.found(found.0, found.1, cx)
-                })
-                .is_err()
-            {
+                    this.found(found.0, found.1, cx);
+                }
+                this.window
+                    .update(cx, |_, window, _| window.is_window_active())
+                    .unwrap_or(true)
+            }) else {
                 break;
-            }
-            cx.background_executor().timer(LOOK_EVERY).await;
+            };
+            cx.background_executor().timer(look_every(active)).await;
         })
         .detach();
     }

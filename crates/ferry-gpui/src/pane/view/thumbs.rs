@@ -2,11 +2,33 @@
 
 use super::*;
 
+/// Lets go of pictures GPUI drew: out of its atlas, so the memory goes back. Deferred, as
+/// `drop_image` only reaches the windows not being updated, and this may be called in an
+/// update of the one that has them.
+fn free_images(imgs: Vec<Arc<gpui::RenderImage>>, cx: &mut App) {
+    if imgs.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        for i in imgs {
+            cx.drop_image(i, None);
+        }
+    });
+}
+
 impl Pane {
-    /// Asks for `e`'s thumbnail, once, when its tile is drawn: the cached one, or one made from
-    /// the file (ferry-core's `preview::thumbs`, as the Tauri app's thumbnails are). A phone's are
-    /// made one at a time (`AppState::thumb_lock`), so they don't crowd out its other work.
+    /// Forgets the thumbnails (another folder or device), freeing the pictures.
+    pub(in crate::pane) fn clear_thumbs(&mut self, cx: &mut Context<Self>) {
+        let imgs = self.thumbs.clear();
+        free_images(imgs, cx);
+    }
+
+    /// Asks for `e`'s thumbnail, once, when its tile is drawn. Asked, they wait their turn
+    /// (`pump_thumbs`).
     pub(in crate::pane) fn want_thumb(&mut self, e: &Entry, cx: &mut Context<Self>) {
+        if self.thumbs.contains(&e.path) {
+            return;
+        }
         let system = self.src == "mac" && platform::SYSTEM_THUMBS;
         let ext = e
             .name
@@ -17,54 +39,87 @@ impl Pane {
             && (system
                 || (e.size <= ferry_core::preview::thumbs::MAX_SOURCE
                     && THUMB_EXTS.contains(&ext.as_str())));
-        let allowed = self.src == "mac" || crate::settings::prefs(cx).phone_thumbs;
-        if !wanted || !allowed || self.thumbs.contains_key(&e.path) {
+        let allowed = self.src == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
+        if !wanted || !allowed {
             return;
         }
-        // Kept to a few screens' worth; what's dropped is asked for again (and read from the disk
-        // cache) when its tile comes back.
-        if self.thumbs.len() >= THUMBS_KEPT {
-            self.thumbs.clear();
-        }
-        self.thumbs.insert(e.path.clone(), Thumb::Asked);
-        let (st, dev, key, phone) = (
-            self.st.clone(),
-            self.dev.clone(),
-            self.cache_key(),
-            self.src != "mac",
-        );
-        let (path, size, mtime) = (e.path.clone(), e.size, e.mtime);
-        let asked_key = key.clone();
-        cx.spawn(async move |this, cx| {
-            let p = path.clone();
-            let made = cx
-                .background_executor()
-                .spawn(async move {
-                    use ferry_core::preview::thumbs;
-                    if let Some(t) = thumbs::cached(&key, &p, size, mtime) {
-                        return t;
+        self.thumbs.ask(e.path.clone(), e.size, e.mtime);
+    }
+
+    /// Starts thumbnails for the tiles waiting that are still in view, a few at a time: the
+    /// cached one, or one made from the file (ferry-core's `preview::thumbs`, as the Tauri app's
+    /// thumbnails are), decoded away from the UI thread. A phone's are made one at a time
+    /// (`AppState::thumb_lock`), so they don't crowd out its other work.
+    pub(in crate::pane) fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
+        while self.thumbs.active < THUMB_WORKERS {
+            let Some(req) = self.thumbs.next() else {
+                break;
+            };
+            self.thumbs.active += 1;
+            let generation = self.thumbs.generation;
+            let (st, dev, key, phone) = (
+                self.st.clone(),
+                self.dev.clone(),
+                self.cache_key(),
+                self.src != "mac",
+            );
+            let svg = cx.svg_renderer();
+            cx.spawn(async move |this, cx| {
+                let (p, size, mtime) = (req.path.clone(), req.size, req.mtime);
+                let made = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use ferry_core::preview::thumbs;
+                        let t = match thumbs::cached(&key, &p, size, mtime) {
+                            Some(t) => t,
+                            None => {
+                                let _one = phone.then(|| st.thumb_lock.lock());
+                                thumbs::make(&key, &dev, &p, size, mtime)
+                                    .unwrap_or(thumbs::Thumb::None)
+                            }
+                        };
+                        match t {
+                            thumbs::Thumb::Image(bytes, mime) => {
+                                let format = if mime == "image/png" {
+                                    gpui::ImageFormat::Png
+                                } else {
+                                    gpui::ImageFormat::Jpeg
+                                };
+                                gpui::Image::from_bytes(format, bytes)
+                                    .to_image_data(svg)
+                                    .ok()
+                            }
+                            thumbs::Thumb::None => None,
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.thumbs.active = this.thumbs.active.saturating_sub(1);
+                    // The pane went to another folder or device meanwhile: this was for the
+                    // one before.
+                    if this.thumbs.generation == generation {
+                        let freed = this.thumbs.put(req.path, made);
+                        free_images(freed, cx);
+                        this.thumbs_arrived(cx);
                     }
-                    let _one = phone.then(|| st.thumb_lock.lock());
-                    thumbs::make(&key, &dev, &p, size, mtime).unwrap_or(thumbs::Thumb::None)
-                })
+                    this.pump_thumbs(cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Thumbnails came in: the tiles are drawn again, once for a few that come together.
+    fn thumbs_arrived(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.thumb_notify, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(60))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // The pane went to another device meanwhile: the picture is for its path there.
-                if this.cache_key() != asked_key {
-                    return;
-                }
-                let got = match made {
-                    ferry_core::preview::thumbs::Thumb::Image(bytes, mime) => {
-                        let format = if mime == "image/png" {
-                            gpui::ImageFormat::Png
-                        } else {
-                            gpui::ImageFormat::Jpeg
-                        };
-                        Thumb::Got(Arc::new(gpui::Image::from_bytes(format, bytes)))
-                    }
-                    ferry_core::preview::thumbs::Thumb::None => Thumb::None,
-                };
-                this.thumbs.insert(path, got);
+                this.thumb_notify = false;
                 cx.notify();
             });
         })
@@ -73,60 +128,74 @@ impl Pane {
 
     /// The column view's columns to the left of the files: each folder the shown one is in,
     /// with the one on the way here marked. A click on a folder goes there; on a file, to its
-    /// folder.
+    /// folder. Each is a list drawing only the rows in view.
     pub(in crate::pane) fn left_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let t = theme(cx);
-        let src = self.src.clone();
-        let n = self.columns.len();
-        self.columns
-            .iter()
-            .enumerate()
-            .map(|(c, (dir, es))| {
-                // The folder on the way to the one shown.
-                let next = match self.columns.get(c + 1) {
-                    Some((d, _)) => d.clone(),
-                    None => self.path.clone(),
-                };
-                let mut col = div()
-                    .id(("column", c))
+        (0..self.columns.len())
+            .map(|c| {
+                let n = self.columns[c].1.len();
+                div()
                     .w(px(COLUMN_W))
                     .flex_none()
                     .h_full()
-                    .overflow_y_scroll()
                     .border_r_1()
                     .border_color(t.line)
-                    .py_1();
-                for (i, e) in es.iter().enumerate() {
-                    let on_way = e.path == next;
-                    let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
-                    let dir = dir.clone();
-                    col = col.child(
-                        div()
-                            .id(("col-item", c * 100_000 + i))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .mx_1p5()
-                            .px_2()
-                            .h(px(ROW_H))
-                            .rounded(crate::theme::size::r8())
-                            .when(on_way, |d| d.bg(t.selected_idle))
-                            .when(!on_way, |d| d.hover(|s| s.bg(t.hover)))
-                            .child(icon(
-                                if e.dir { Icon::Folder } else { Icon::File },
-                                if e.dir { t.accent } else { t.muted },
-                            ))
-                            .child(div().flex_1().truncate().child(e.name.clone()))
-                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.subtle)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let to = if to_dir { path.clone() } else { dir.clone() };
-                                this.go(&src, to, cx)
-                            })),
-                    );
-                }
-                let _ = n;
-                col.into_any_element()
+                    .py_1()
+                    .child(
+                        uniform_list(
+                            ("column", c),
+                            n,
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                                let t = theme(cx);
+                                let Some((dir, es)) = this.columns.get(c) else {
+                                    return vec![];
+                                };
+                                // The folder on the way to the one shown.
+                                let next = match this.columns.get(c + 1) {
+                                    Some((d, _)) => d.clone(),
+                                    None => this.path.clone(),
+                                };
+                                let shown: Vec<(usize, Entry)> = range
+                                    .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
+                                    .collect();
+                                let (src, dir) = (this.src.clone(), dir.clone());
+                                shown
+                                    .into_iter()
+                                    .map(|(i, e)| {
+                                        let on_way = e.path == next;
+                                        let (src, path, to_dir) =
+                                            (src.clone(), e.path.clone(), e.dir);
+                                        let dir = dir.clone();
+                                        div()
+                                            .id(("col-item", c * 100_000 + i))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .mx_1p5()
+                                            .px_2()
+                                            .h(px(ROW_H))
+                                            .rounded(crate::theme::size::r8())
+                                            .when(on_way, |d| d.bg(t.selected_idle))
+                                            .when(!on_way, |d| d.hover(|s| s.bg(t.hover)))
+                                            .child(icon(
+                                                if e.dir { Icon::Folder } else { Icon::File },
+                                                if e.dir { t.accent } else { t.muted },
+                                            ))
+                                            .child(div().flex_1().truncate().child(e.name.clone()))
+                                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.subtle)))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let to =
+                                                    if to_dir { path.clone() } else { dir.clone() };
+                                                this.go(&src, to, cx)
+                                            }))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element()
             })
             .collect()
     }
@@ -166,7 +235,9 @@ impl Pane {
                     "tiles",
                     rows,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
+                        // The tiles in view are the ones whose thumbnails are still wanted.
+                        this.thumbs.new_frame();
+                        let rows = range
                             .map(|r| {
                                 let from = r * per;
                                 let to = (from + per).min(this.entries.len());
@@ -179,7 +250,9 @@ impl Pane {
                                     .flex_row()
                                     .children(tiles)
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>();
+                        this.pump_thumbs(cx);
+                        rows
                     }),
                 )
                 .track_scroll(self.scroll.clone())
@@ -192,10 +265,13 @@ impl Pane {
         let t = theme(cx);
         let e = self.entries[i].clone();
         let (e_dir, e_path) = (e.dir, e.path.clone());
-        self.want_thumb(&e, cx);
+        let got = self.thumbs.touch(&e.path).cloned();
+        if got.is_none() {
+            self.want_thumb(&e, cx);
+        }
         let chosen = self.selected.contains(&i);
-        let picture: gpui::AnyElement = match self.thumbs.get(&e.path) {
-            Some(Thumb::Got(img)) => gpui::img(img.clone())
+        let picture: gpui::AnyElement = match got {
+            Some(img) => gpui::img(gpui::ImageSource::Render(img))
                 .size(px(PICTURE))
                 .object_fit(gpui::ObjectFit::Contain)
                 .into_any_element(),

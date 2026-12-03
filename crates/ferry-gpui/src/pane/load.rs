@@ -13,6 +13,7 @@ impl Pane {
             cx.emit(PaneEvent::CompareStop);
         }
         self.asked += 1;
+        self.stale = false;
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
         let columns = self.view == View::Columns;
@@ -23,7 +24,7 @@ impl Pane {
         if self.kids_of != self.path {
             self.kids.clear();
             self.kids_of = self.path.clone();
-            self.thumbs.clear();
+            self.clear_thumbs(cx);
         }
         let open: Vec<String> = self.kids.keys().cloned().collect();
         self.relist_tree(cx);
@@ -61,11 +62,13 @@ impl Pane {
                             (k, es)
                         })
                         .collect();
-                    (
-                        folder::read_page(&dev, &path, hidden, 0, PAGE, sort),
-                        left,
-                        kids,
-                    )
+                    // Sorted here, not on the UI thread: 100,000 names take a while.
+                    let page =
+                        folder::read_page(&dev, &path, hidden, 0, PAGE, sort).map(|mut p| {
+                            folder::sort(&mut p.entries, sort);
+                            p
+                        });
+                    (page, left, kids)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -84,19 +87,25 @@ impl Pane {
                         None => folder::close_kids(&mut this.kids, &k),
                     }
                 }
-                let chosen: Vec<String> = match this.pending_select.take() {
+                let pending = this.pending_select.is_some();
+                let chosen: std::collections::HashSet<String> = match this.pending_select.take() {
                     Some(p) => {
                         this.act_now = this.pending_act.take();
-                        vec![p]
+                        [p].into()
                     }
-                    None => this.chosen().into_iter().map(|e| e.path).collect(),
+                    None => this.chosen_set(),
                 };
+                let listed_of = (this.src.clone(), this.path.clone());
+                let same_folder = this.listed_of == listed_of;
                 let fell_back = this.fallback.take();
                 match read {
                     Ok(page) => {
                         let mut entries = page.entries;
                         (this.got, this.total) = (page.read, page.total);
-                        folder::sort(&mut entries, this.sort);
+                        // The sort was changed while it was read: sorted again, as it's rare.
+                        if this.sort != sort {
+                            folder::sort(&mut entries, this.sort);
+                        }
                         this.all = entries;
                         this.code_rows = None;
                         this.found = None;
@@ -124,18 +133,17 @@ impl Pane {
                     }
                 }
                 // What was selected stays selected, where it still is.
-                this.selected = this
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| chosen.contains(&e.path))
-                    .map(|(i, _)| i)
-                    .collect();
+                this.selected = folder::restore_selection(&this.entries, &chosen);
                 this.cursor = this.selected.iter().next().copied();
+                // Listed again with nothing picked, the same folder (a change followed, or a
+                // refresh): the list stays where it is. Another folder starts at the top.
                 match this.cursor {
-                    Some(i) => this.scroll_to(i, ScrollStrategy::Center),
-                    None => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
+                    Some(i) if !same_folder || pending => this.scroll_to(i, ScrollStrategy::Center),
+                    Some(_) => {}
+                    None if !same_folder => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
+                    None => {}
                 }
+                this.listed_of = listed_of;
                 this.show_preview(cx);
                 cx.notify();
             });

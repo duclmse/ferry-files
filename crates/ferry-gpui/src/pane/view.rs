@@ -53,13 +53,15 @@ impl Pane {
                     if range.end + MORE_NEAR >= n && this.more() {
                         cx.defer_in(window, |this, _, cx| this.load_more(cx));
                     }
+                    // Worked out once for the rows of this frame.
+                    let cols = this.shown_cols(cx);
                     range
                         .map(|i| {
                             if this.view != View::List {
-                                return this.row(i, cx);
+                                return this.row(i, &cols, cx);
                             }
                             match this.rows.get(i).cloned() {
-                                Some(Row::Item(j)) => this.row(j, cx),
+                                Some(Row::Item(j)) => this.row(j, &cols, cx),
                                 Some(Row::Head(name, count)) => head_row(name, count, cx),
                                 None => div().into_any_element(),
                             }
@@ -108,7 +110,12 @@ impl Pane {
             )
     }
 
-    pub(super) fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn row(
+        &self,
+        i: usize,
+        cols: &[(&'static str, f32)],
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let e = &self.entries[i];
         let (e_dir, e_path) = (e.dir, e.path.clone());
@@ -158,7 +165,6 @@ impl Pane {
                         }),
                 )
         });
-        let cols = self.shown_cols(cx);
         let stripe = match mark {
             Some("only") => Some(t.accent),
             Some("newer") => Some(t.ok),
@@ -207,7 +213,7 @@ impl Pane {
                     ))
                     .child(name),
             )
-            .children(cols.into_iter().map(|(key, w)| {
+            .children(cols.iter().map(|&(key, w)| {
                 let text = match key {
                     "kind" if self.found.is_some() => within(&self.path, &dirname(&e.path)),
                     "kind" => folder::kind(e),

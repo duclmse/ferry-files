@@ -39,13 +39,16 @@ mod nav;
 mod pathbar;
 mod shown;
 mod terminal;
+mod thumbcache;
 mod view;
 mod words;
 
 use self::columns::*;
 pub use self::drag::Dragged;
+#[cfg(test)]
+pub use self::helpers::typed_match;
 use self::helpers::*;
-pub use self::helpers::{folder_name, next_picture, typed_match};
+pub use self::helpers::{folder_name, next_picture};
 pub use self::keys::*;
 use self::terminal::*;
 use self::words::*;
@@ -75,12 +78,8 @@ pub enum View {
     Columns,
 }
 
-/// A file's thumbnail: being made, made, or none to be had.
-enum Thumb {
-    Asked,
-    Got(Arc<gpui::Image>),
-    None,
-}
+/// How many thumbnails are made at once.
+const THUMB_WORKERS: usize = 3;
 const ROW_H: f32 = crate::theme::size::ROW;
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
@@ -240,7 +239,9 @@ pub struct Pane {
     term: Option<(Entity<TermView>, String, Subscription)>,
     term_on: bool,
     /// Thumbnails by path, made as their tiles come into view.
-    thumbs: HashMap<String, Thumb>,
+    thumbs: thumbcache::Cache<Arc<gpui::RenderImage>>,
+    /// A redraw for arrived thumbnails is waiting (they come a few at a time).
+    thumb_notify: bool,
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
     /// with their files.
     columns: Vec<(String, Vec<Entry>)>,
@@ -253,6 +254,11 @@ pub struct Pane {
     /// Where the keyboard's selection is, and where a shift-click extends from.
     cursor: Option<usize>,
     loading: bool,
+    /// The folder shown may have changed (or was never listed) while the tab was out of sight.
+    stale: bool,
+    /// The device and folder `all` was listed from, to keep the scroll when the same one is
+    /// listed again.
+    listed_of: (String, String),
     asked: u64,
     /// Give the keyboard to the editor (or back to the list) when next drawn.
     focus_next: bool,
@@ -298,6 +304,32 @@ impl Focusable for Pane {
 
 impl Pane {
     pub fn new(st: Arc<AppState>, path: String, cx: &mut Context<Self>) -> Self {
+        Self::make(st, path, true, cx)
+    }
+
+    /// A pane for a tab that isn't shown: its folder is listed when it first is (`wake`).
+    pub fn idle(st: Arc<AppState>, path: String, cx: &mut Context<Self>) -> Self {
+        Self::make(st, path, false, cx)
+    }
+
+    /// Lists the folder now when the tab is shown, else when it next is (`wake`): a change
+    /// elsewhere isn't worth a listing nobody sees.
+    pub fn reload(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if shown {
+            self.load(cx);
+        } else {
+            self.stale = true;
+        }
+    }
+
+    /// The tab is shown: lists the folder if it's out of date.
+    pub fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.stale {
+            self.load(cx);
+        }
+    }
+
+    fn make(st: Arc<AppState>, path: String, list: bool, cx: &mut Context<Self>) -> Self {
         let dev = st.mac.clone();
         let preview = cx.new(Preview::new);
         // The preview widened or narrowed is drawn again with the pane.
@@ -310,6 +342,17 @@ impl Pane {
                 crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
             },
         )
+        .detach();
+        // A closed tab's pictures leave the window's atlas too (deferred: the window may be
+        // in the middle of an update, which `drop_image` can't reach).
+        cx.on_release(|this: &mut Pane, cx| {
+            let imgs = this.thumbs.clear();
+            cx.defer(move |cx| {
+                for i in imgs {
+                    cx.drop_image(i, None);
+                }
+            });
+        })
         .detach();
         let mut this = Pane {
             label: dev.label(),
@@ -358,7 +401,8 @@ impl Pane {
             typing: None,
             path_ui: Default::default(),
             bar_room: 400.,
-            thumbs: HashMap::new(),
+            thumbs: thumbcache::Cache::new(THUMBS_KEPT),
+            thumb_notify: false,
             columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
@@ -366,6 +410,8 @@ impl Pane {
             typed_at: None,
             cursor: None,
             loading: false,
+            stale: false,
+            listed_of: (String::new(), String::new()),
             asked: 0,
             focus_next: false,
             pending_select: None,
@@ -388,7 +434,11 @@ impl Pane {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         };
-        this.load(cx);
+        if list {
+            this.load(cx);
+        } else {
+            this.stale = true;
+        }
         this
     }
 
@@ -436,7 +486,7 @@ impl Pane {
                     self.dev = dev;
                     self.src = src.to_string();
                     // The pictures were for the other device's files.
-                    self.thumbs.clear();
+                    self.clear_thumbs(cx);
                 }
                 self.path = path;
                 self.load(cx);
@@ -464,6 +514,24 @@ impl Pane {
             .iter()
             .filter_map(|&i| self.entries.get(i).cloned())
             .collect()
+    }
+
+    /// The paths of the items picked, as a set to look names up in.
+    fn chosen_set(&self) -> std::collections::HashSet<String> {
+        self.selected
+            .iter()
+            .filter_map(|&i| self.entries.get(i).map(|e| e.path.clone()))
+            .collect()
+    }
+
+    /// How many items are picked, and the bytes of the files among them, counted in place.
+    fn chosen_totals(&self) -> (usize, u64) {
+        self.selected
+            .iter()
+            .filter_map(|&i| self.entries.get(i))
+            .fold((0, 0), |(n, b), e| {
+                (n + 1, b + if e.dir { 0 } else { e.size })
+            })
     }
 
     /// The paths of the items picked.

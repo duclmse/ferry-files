@@ -32,26 +32,54 @@ impl Ferry {
         }
     }
 
-    /// Opens workspace `w`: its tabs in place of these. Folders gone since are left out.
+    /// Opens workspace `w`: its tabs in place of these. Folders gone since are left out. They're
+    /// looked for off the UI thread (a network folder that's gone can take a while to answer),
+    /// so the tabs open a moment after.
     pub(super) fn apply(&mut self, w: Workspace, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.all_tabs();
         if self.keeps_unsaved(all, window, cx) {
             return;
         }
-        let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
+        let paths: Vec<String> = w.sides.iter().flatten().map(|p| p.path.clone()).collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let gone = cx
+                .background_executor()
+                .spawn(async move { gone_paths(paths) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| this.apply_now(w, &gone, window, cx));
+        })
+        .detach();
+    }
+
+    fn apply_now(
+        &mut self,
+        w: Workspace,
+        gone: &HashSet<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let there = |p: &SavedPane| !gone.contains(&p.path);
         let mut sides = vec![];
         let mut on = vec![];
         for (i, side) in w.sides.iter().take(2).enumerate() {
             // The shown tab's number is counted before the missing folders are left out: it's
             // the first kept tab from there on.
             let shown = w.on.get(i).copied().unwrap_or(0);
-            let tabs: Vec<Entity<Pane>> = side
+            let kept: Vec<&SavedPane> = side.iter().filter(|p| there(p)).collect();
+            let at = side.iter().take(shown).filter(|p| there(p)).count();
+            let tabs: Vec<Entity<Pane>> = kept
                 .iter()
-                .filter(|p| there(p))
-                .map(|sp| {
-                    let (sp, st) = (sp.clone(), self.st.clone());
+                .enumerate()
+                .map(|(k, sp)| {
+                    let (sp, st) = ((*sp).clone(), self.st.clone());
+                    // Only the shown tab lists its folder now; the others when they're shown.
+                    let now = k == at.min(kept.len() - 1);
                     cx.new(move |cx| {
-                        let mut p = Pane::new(st, sp.path.clone(), cx);
+                        let mut p = if now {
+                            Pane::new(st, sp.path.clone(), cx)
+                        } else {
+                            Pane::idle(st, sp.path.clone(), cx)
+                        };
                         p.view = sp.view();
                         p.preview_on = sp.preview;
                         (p.tree, p.group) = (sp.tree, sp.group);
@@ -60,7 +88,7 @@ impl Ferry {
                 })
                 .collect();
             if !tabs.is_empty() {
-                let before = side.iter().take(shown).filter(|p| there(p)).count();
+                let before = at;
                 let at = before.min(tabs.len() - 1);
                 on.push(at);
                 sides.push(tabs);
@@ -178,5 +206,27 @@ impl Ferry {
             workspaces: self.workspaces.clone(),
             warning: None,
         }
+    }
+}
+
+/// Which of the computer's `paths` are no longer folders. Touches the disk (a network folder can
+/// be slow), so it runs off the UI thread.
+pub(super) fn gone_paths(paths: Vec<String>) -> HashSet<String> {
+    paths
+        .into_iter()
+        .filter(|p| !ferry_core::platform::native(p).is_dir())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_missing_folders_are_gone() {
+        let here = std::env::temp_dir().to_string_lossy().to_string();
+        let nope = format!("{here}/ferry-gpui-no-such-folder-9f3a");
+        let gone = gone_paths(vec![here.clone(), nope.clone()]);
+        assert!(gone.contains(&nope) && !gone.contains(&here));
     }
 }

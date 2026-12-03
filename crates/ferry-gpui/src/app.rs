@@ -37,6 +37,8 @@ use std::time::Duration;
 mod activity;
 mod commands;
 mod compare;
+#[cfg(any(feature = "fsd", test))]
+mod debounce;
 mod devices;
 mod events;
 mod history;
@@ -126,6 +128,15 @@ const RECENT_MAX: usize = 20;
 
 /// How often devices are looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+/// The wait before looking again: longer while the window isn't the one in use.
+fn look_every(window_active: bool) -> Duration {
+    if window_active {
+        LOOK_EVERY
+    } else {
+        LOOK_EVERY * 4
+    }
+}
 
 struct Job {
     id: u32,
@@ -506,10 +517,33 @@ impl Ferry {
             cx.set_global(look(crate::settings::prefs_ref(cx), window.appearance()));
             cx.refresh_windows();
         });
-        // The folders left last time, unless one was asked for; those gone since are skipped.
-        let there = |p: &SavedPane| ferry_core::platform::native(&p.path).is_dir();
+        // The panes are cached views, drawn again only when they change themselves: a change of
+        // what they all read (the choices, the colours) draws every one again. The sidebar's
+        // width, dragged, isn't one of them.
+        let mut seen = crate::settings::prefs(cx);
+        let prefs_sub = cx.observe_global::<Prefs>(move |_, cx| {
+            let now = crate::settings::prefs(cx);
+            let (a, b) = (
+                Prefs {
+                    sidebar_w: 0.,
+                    ..now.clone()
+                },
+                Prefs {
+                    sidebar_w: 0.,
+                    ..seen.clone()
+                },
+            );
+            seen = now;
+            if a != b {
+                cx.refresh_windows();
+            }
+        });
+        let theme_sub = cx.observe_global::<Theme>(|_, cx| cx.refresh_windows());
+        // The folders left last time, unless one was asked for. Whether they're still there is
+        // looked at off the UI thread (`skip_gone`): a network path that's gone can take a
+        // minute to answer.
         let mut left: Vec<SavedPane> = if saved.prefs.restore {
-            saved.panes.iter().filter(|p| there(p)).cloned().collect()
+            saved.panes.clone()
         } else {
             vec![]
         };
@@ -530,6 +564,7 @@ impl Ferry {
             });
         }
         left.truncate(2);
+        let check: Vec<String> = left.iter().map(|p| p.path.clone()).collect();
         let opened: Vec<Entity<Pane>> = left
             .iter()
             .map(|sp| {
@@ -603,7 +638,14 @@ impl Ferry {
             side_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
-            _subs: vec![appearance, release, quit, Self::script_keys(cx)],
+            _subs: vec![
+                appearance,
+                prefs_sub,
+                theme_sub,
+                release,
+                quit,
+                Self::script_keys(cx),
+            ],
             watches: vec![],
         };
         for p in opened {
@@ -618,6 +660,28 @@ impl Ferry {
             this.apply(w, window, cx);
         }
         this.activate(0, window, cx);
+        // A folder left last time that's gone since: its pane goes home, once looked at off the
+        // UI thread.
+        cx.spawn(async move |this, cx| {
+            let paths = check.clone();
+            let gone = cx
+                .background_executor()
+                .spawn(async move { workspaces::gone_paths(paths) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for (i, path) in check.iter().enumerate() {
+                    let Some(p) = this.panes.get(i).filter(|_| gone.contains(path)) else {
+                        continue;
+                    };
+                    p.update(cx, |p, cx| {
+                        if p.src == "mac" && p.path == *path {
+                            p.go("mac", places::home(), cx);
+                        }
+                    });
+                }
+            });
+        })
+        .detach();
         this.keep_looking(cx);
         this.reconnect_wifi(cx);
         #[cfg(feature = "fsd")]
@@ -641,9 +705,10 @@ impl Ferry {
     /// Panes showing `dir` on `src` list it again.
     fn reload(&self, src: &str, dir: &str, cx: &mut Context<Self>) {
         for p in self.every() {
+            let shown = self.panes.contains(&p);
             p.update(cx, |p, cx| {
                 if p.src == src && p.path == dir {
-                    p.load(cx);
+                    p.reload(shown, cx);
                 }
             });
         }
@@ -715,6 +780,11 @@ impl Render for Ferry {
                 .shadow(t.raised())
                 .overflow_hidden()
         };
+        // A pane is drawn again only when it (or something in it) changed, or the whole window
+        // is refreshed: the choices, colours, focus and a drag in progress all do that.
+        let cached = |p: &Entity<Pane>| {
+            gpui::AnyView::from(p.clone()).cached(gpui::StyleRefinement::default().size_full())
+        };
         let split_zone = n == 1 && self.tabs[0].len() > 1 && self.tab_dragging(cx);
         let bars: Vec<Option<gpui::AnyElement>> = (0..n)
             .map(|i| self.tab_bar(i, cx).map(|b| b.into_any_element()))
@@ -771,11 +841,18 @@ impl Render for Ferry {
             }))
             .on_drag_move(
                 cx.listener(|_, e: &gpui::DragMoveEvent<SidebarEdge>, _, cx| {
-                    let mut p = prefs(cx);
-                    p.sidebar_w = crate::settings::sidebar_width(
+                    // Changed in place: a drag sends a move for every pixel, and the choices
+                    // are too big to copy for each.
+                    let w = crate::settings::sidebar_width(
                         f32::from(e.event.position.x) - crate::theme::size::ACTIVITY,
                     );
-                    cx.set_global(p);
+                    if cx.has_global::<Prefs>() {
+                        cx.global_mut::<Prefs>().sidebar_w = w;
+                    } else {
+                        let mut p = prefs(cx);
+                        p.sidebar_w = w;
+                        cx.set_global(p);
+                    }
                     cx.notify();
                 }),
             )
@@ -900,7 +977,7 @@ impl Render for Ferry {
                                         },
                                     ))
                                     .children(bar)
-                                    .child(paper(lit).child(p.clone()))
+                                    .child(paper(lit).child(cached(p)))
                                     .into_any_element()
                             });
                         // The gap between the sides is their edge, dragged to share the

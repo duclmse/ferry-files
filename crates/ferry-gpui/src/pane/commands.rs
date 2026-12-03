@@ -695,8 +695,9 @@ impl Pane {
             return;
         }
         self.typed.push_str(ch);
-        let names: Vec<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
-        if let Some(i) = typed_match(&names, self.cursor, &self.typed) {
+        let es = &self.entries;
+        if let Some(i) = typed_match_by(es.len(), |i| es[i].name.as_str(), self.cursor, &self.typed)
+        {
             self.select_only(i, cx);
             self.scroll_to(i, ScrollStrategy::Center);
         }

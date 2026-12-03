@@ -277,7 +277,7 @@ impl Ferry {
     fn side_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let at = self.side_menu?;
         let t = theme(cx);
-        let hidden = prefs(cx).side_hidden;
+        let hidden = crate::settings::prefs_ref(cx).side_hidden.clone();
         let mut m = crate::widgets::menu_box(t);
         for (i, (key, title)) in SECTIONS.iter().enumerate() {
             let key = *key;
@@ -307,7 +307,7 @@ impl Ferry {
                 }),
             ));
         }
-        let follow = prefs(cx).follow_folder;
+        let follow = crate::settings::prefs_ref(cx).follow_folder;
         m = m
             .child(crate::widgets::separator(t))
             .child(crate::widgets::menu_item(

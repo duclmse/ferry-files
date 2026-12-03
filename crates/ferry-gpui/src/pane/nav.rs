@@ -290,7 +290,12 @@ impl Pane {
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { folder::read_page(&dev, &path, hidden, offset, PAGE, sort) })
+                .spawn(async move {
+                    folder::read_page(&dev, &path, hidden, offset, PAGE, sort).map(|mut p| {
+                        folder::sort(&mut p.entries, sort);
+                        p
+                    })
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // Went somewhere else meanwhile.
@@ -306,19 +311,22 @@ impl Pane {
                             offset + page.read
                         };
                         this.total = page.total;
-                        let chosen: Vec<String> =
-                            this.chosen().into_iter().map(|e| e.path).collect();
+                        let chosen = this.chosen_set();
+                        // The server sends pages in order, each sorted in the background, so
+                        // they follow on; only an odd one out sorts the whole list again.
+                        let follows = match (this.all.last(), page.entries.first()) {
+                            (Some(a), Some(b)) => {
+                                folder::compare(a, b, sort) != std::cmp::Ordering::Greater
+                            }
+                            _ => true,
+                        };
                         this.all.extend(page.entries);
                         this.code_rows = None;
-                        folder::sort(&mut this.all, this.sort);
+                        if !follows || this.sort != sort {
+                            folder::sort(&mut this.all, this.sort);
+                        }
                         this.refilter();
-                        this.selected = this
-                            .entries
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, e)| chosen.contains(&e.path))
-                            .map(|(i, _)| i)
-                            .collect();
+                        this.selected = folder::restore_selection(&this.entries, &chosen);
                         this.cursor = this.selected.iter().next().copied();
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),

@@ -110,12 +110,12 @@ impl Pane {
     /// The list's columns after the name as shown, in order, with their widths. The columns
     /// view has only the size.
     pub(in crate::pane) fn shown_cols(&self, cx: &App) -> Vec<(&'static str, f32)> {
-        let p = crate::settings::prefs(cx);
+        let p = crate::settings::prefs_ref(cx);
         list_order(&p.list_cols)
             .into_iter()
             .filter(|k| !p.hide_cols.contains(*k))
             .filter(|k| self.view != View::Columns || *k == "size")
-            .map(|k| (k, col_w(&p, k)))
+            .map(|k| (k, col_w(p, k)))
             .collect()
     }
 
@@ -205,9 +205,16 @@ impl Pane {
             cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
                 if let Some((key, x0, w0)) = this.resizing {
                     let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(COL_MIN, COL_MAX);
-                    let mut p = crate::settings::prefs(cx);
-                    p.list_w.insert(key.to_string(), w);
-                    cx.set_global(p);
+                    // In place: this runs for every pixel dragged.
+                    if cx.has_global::<crate::settings::Prefs>() {
+                        cx.global_mut::<crate::settings::Prefs>()
+                            .list_w
+                            .insert(key.to_string(), w);
+                    } else {
+                        let mut p = crate::settings::prefs(cx);
+                        p.list_w.insert(key.to_string(), w);
+                        cx.set_global(p);
+                    }
                     cx.notify();
                 }
             }),
@@ -257,7 +264,7 @@ impl Pane {
     pub(in crate::pane) fn col_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let at = self.col_menu?;
         let t = theme(cx);
-        let hidden = crate::settings::prefs(cx).hide_cols;
+        let hidden = crate::settings::prefs_ref(cx).hide_cols.clone();
         let tree = self.tree;
         let mut m = menu_box(t)
             .child(menu_item(
@@ -339,10 +346,9 @@ impl Pane {
             1 => "1 item".to_string(),
             n => format!("{n} items"),
         };
-        let chosen = self.chosen();
-        if !chosen.is_empty() {
-            let bytes: u64 = chosen.iter().filter(|e| !e.dir).map(|e| e.size).sum();
-            words.push_str(&format!(", {} selected", chosen.len()));
+        let (count, bytes) = self.chosen_totals();
+        if count > 0 {
+            words.push_str(&format!(", {count} selected"));
             if bytes > 0 {
                 words.push_str(&format!(" · {}", folder::human_size(bytes)));
             }
