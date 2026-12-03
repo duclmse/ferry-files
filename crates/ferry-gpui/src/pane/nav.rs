@@ -71,7 +71,9 @@ impl Pane {
         }
         if crate::db::opens(&e.name) {
             let (dev, mac) = (self.dev.clone(), self.src == "mac");
-            let v = cx.new(|cx| crate::db::DbView::new(dev, e.path.clone(), mac, cx));
+            let v = cx.new(|cx| {
+                crate::db::DbView::new(dev, self.st.mac.clone(), e.path.clone(), mac, cx)
+            });
             let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
                 this.dbv = None;
                 this.focus_next = true;

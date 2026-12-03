@@ -27,6 +27,8 @@ impl Editor {
         } else {
             self.size = bytes_of(&self.lines);
             self.colours.clear();
+            self.states.clear();
+            self.stale = Some((0, usize::MAX));
         }
         self.leaving = false;
         self.edits += 1;
@@ -47,6 +49,20 @@ impl Editor {
     fn spliced(&mut self, sp: Splice) {
         self.size = (self.size + sp.new_bytes).saturating_sub(sp.old_bytes);
         shift_colours(&mut self.colours, sp.start, sp.removed, sp.added);
+        shift_colours(&mut self.states, sp.start, sp.removed, sp.added);
+        // The edited lines are coloured again, and those after them as far as the edit reaches.
+        let last = sp.start + sp.added;
+        self.stale = Some(match self.stale {
+            Some((a, b)) => {
+                let b = if b >= sp.start + sp.removed {
+                    b.saturating_add(sp.added).saturating_sub(sp.removed)
+                } else {
+                    b
+                };
+                (a.min(sp.start), b.max(last))
+            }
+            None => (sp.start, last),
+        });
         // Within a line, the colours after the change move with the text until it's coloured
         // again, rather than staying on the bytes they were on.
         if let (Some((at, delta)), Some(runs)) = (sp.inline, self.colours.get_mut(sp.start)) {

@@ -3,69 +3,39 @@
 use super::*;
 
 impl Editor {
-    /// Colours the text again, in the background, a moment after the last edit.
+    /// Colours the text again, in the background, a moment after the last edit: from the first
+    /// line that may have changed, a piece at a time (each shown as it's done), and only until a
+    /// line past the edits is parsed as it was before.
     pub(super) fn recolour(&mut self, cx: &mut Context<Self>) {
         if self.size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
+            // All of it is coloured when colours are on again.
             self.colours.clear();
-            self.colour_stopped = false;
+            self.states.clear();
+            self.stale = Some((0, usize::MAX));
             return;
         }
-        // Each run has a key of its own: the parser's state is kept between the pieces of a run,
-        // and a run that's dropped for a newer edit mustn't hand its state to the next one.
-        let (key, name, edits) = (
-            format!("{}\n{}\n{}", self.key, self.path, self.edits),
-            self.name.clone(),
-            self.edits,
-        );
+        let edits = self.edits;
+        // A text opened is coloured at once; an edit, once typing has paused.
+        let wait = if self.edits == 0 { 0 } else { 120 };
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
+                .timer(std::time::Duration::from_millis(wait))
                 .await;
-            // The text is joined once typing has paused, not on every key. Lines in view come
-            // from the top: the text is coloured a piece at a time, each shown as it's done, and
-            // the colours already there (moved with their lines) stay until their piece is.
-            let Some((text, pieces)) = this
-                .update(cx, |this, _| {
-                    (this.edits == edits)
-                        .then(|| (Arc::new(this.text()), chunk_lines(&this.lines, PIECE)))
-                })
-                .ok()
-                .flatten()
-            else {
-                return;
-            };
-            let count = pieces.len();
-            for (n, (first, bytes)) in pieces.into_iter().enumerate() {
-                let next = (n + 1 < count).then_some(bytes.end as u64);
-                let (key, name, text) = (key.clone(), name.clone(), text.clone());
-                let (runs, stopped) = cx
+            loop {
+                let Some(job) = this
+                    .update(cx, |this, _| this.colour_job(edits))
+                    .ok()
+                    .flatten()
+                else {
+                    return;
+                };
+                let (from, start, lines, old, changed) = job;
+                let done = cx
                     .background_executor()
-                    .spawn(async move {
-                        let piece = &text[bytes.clone()];
-                        let c = highlight::colour(&key, &name, bytes.start as u64, piece, next);
-                        let runs = crate::preview::lines(piece, c.runs.as_deref())
-                            .into_iter()
-                            .map(|(_, spans)| spans)
-                            .collect::<Vec<_>>();
-                        (runs, c.stopped)
-                    })
+                    .spawn(async move { highlight::colour_lines(start, &lines, &old, changed) })
                     .await;
                 let go = this
-                    .update(cx, |this, cx| {
-                        if this.edits != edits {
-                            return false;
-                        }
-                        let end = (first + runs.len()).min(this.lines.len());
-                        if this.colours.len() < end {
-                            this.colours.resize_with(end, Vec::new);
-                        }
-                        for (slot, spans) in this.colours[first..end].iter_mut().zip(runs) {
-                            *slot = spans;
-                        }
-                        this.colour_stopped = stopped;
-                        cx.notify();
-                        !stopped
-                    })
+                    .update(cx, |this, cx| this.coloured(edits, from, done, cx))
                     .unwrap_or(false);
                 if !go {
                     return;
@@ -73,6 +43,96 @@ impl Editor {
             }
         })
         .detach();
+    }
+
+    /// The next piece to colour, for the text after `edits` edits: its first line, the state
+    /// before it, its lines, the states kept after each of them, and the last of them that may
+    /// have changed.
+    #[allow(clippy::type_complexity)]
+    fn colour_job(
+        &mut self,
+        edits: u64,
+    ) -> Option<(
+        usize,
+        highlight::LineState,
+        Vec<String>,
+        Vec<Option<highlight::LineState>>,
+        usize,
+    )> {
+        if self.edits != edits {
+            return None;
+        }
+        let (first, last) = self.stale?;
+        let n = self.lines.len();
+        if n == 0 {
+            return None;
+        }
+        self.states.resize_with(n, || None);
+        self.colours.resize_with(n, Vec::new);
+        // From the nearest line above with its state known, or the top.
+        let from = (0..=first.min(n - 1))
+            .rev()
+            .find(|&i| self.states[i].is_some())
+            .unwrap_or(0);
+        let start = match self.states[from].clone() {
+            Some(s) => s,
+            None => match highlight::first_state(&self.name, &self.lines[0]) {
+                Some(s) => s,
+                None => {
+                    // Plain text.
+                    self.colours.clear();
+                    self.states.clear();
+                    self.stale = None;
+                    return None;
+                }
+            },
+        };
+        self.states[from] = Some(start.clone());
+        let end = piece_end(&self.lines, from, PIECE);
+        let lines = self.lines[from..end].to_vec();
+        let old = (from + 1..=end)
+            .map(|i| self.states.get(i).cloned().flatten())
+            .collect();
+        Some((from, start, lines, old, last.saturating_sub(from)))
+    }
+
+    /// Takes in a piece's colours; true while there's more to colour.
+    fn coloured(
+        &mut self,
+        edits: u64,
+        from: usize,
+        done: highlight::LinesColoured,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.edits != edits {
+            return false;
+        }
+        let n = self.lines.len();
+        let count = done.runs.len();
+        for (i, runs) in done.runs.into_iter().enumerate() {
+            let mut at = 0;
+            self.colours[from + i] = runs
+                .into_iter()
+                .filter_map(|(k, len)| {
+                    let r = at..at + len as usize;
+                    at = r.end;
+                    (k != 0).then_some((r, k))
+                })
+                .collect();
+        }
+        for (i, s) in done.after.into_iter().enumerate() {
+            if from + i + 1 < n {
+                self.states[from + i + 1] = Some(s);
+            }
+        }
+        let end = from + count;
+        self.stale = match self.stale {
+            _ if done.met || end >= n => None,
+            Some((_, last)) => Some((end, last)),
+            None => None,
+        };
+        cx.notify();
+        self.stale.is_some()
     }
 
     pub(super) fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -296,13 +356,6 @@ impl Editor {
                     "Plain: big file".into(),
                     Some("Colours are off for text over 1 MB"),
                     "ed-plain",
-                ))
-            })
-            .when(self.colour_stopped && self.size <= COLOUR_MAX, |d| {
-                d.child(seg(
-                    "Colours stopped".into(),
-                    Some("Colouring took too long, so the rest of the text is plain"),
-                    "ed-stopped",
                 ))
             })
             .when(picked.0 > 0, |d| {

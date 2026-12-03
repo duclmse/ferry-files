@@ -2,6 +2,8 @@
 //! given when it has none (docs/DB_BROWSER_PLAN.md, "SQL scripts"). The scripts themselves are
 //! files, read and written with the file commands, through `Device`.
 
+use crate::device::{dirname, join, Device, Entry};
+
 pub fn format(sql: &str, driver: &str) -> String {
     use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
     let options = FormatOptions {
@@ -45,6 +47,107 @@ pub fn folder_name(name: &str) -> String {
     }
 }
 
+/// The folder of SQL scripts kept for a connection called `name`, as an app path on the computer:
+/// `<app data>/ferry-files/sql/<name>`. Two connections with the same name share it.
+pub fn dir_for(name: &str) -> String {
+    crate::platform::app_path(&crate::platform::sql_dir().join(folder_name(name)))
+}
+
+/// A script's file name as typed: `.sql` is added when it has no extension.
+pub fn file_name(typed: &str) -> Result<String, String> {
+    let name = item_name(typed)?;
+    Ok(if name.contains('.') && !name.ends_with('.') {
+        name
+    } else {
+        format!("{}.sql", name.trim_end_matches('.'))
+    })
+}
+
+/// A folder's (or a script's) name as typed, refused when no file can have it.
+pub fn item_name(typed: &str) -> Result<String, String> {
+    let name = typed.trim();
+    if name.is_empty() {
+        return Err("Type a name.".into());
+    }
+    if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err("A name can't have / or \\ in it.".into());
+    }
+    if name.starts_with('.') {
+        return Err("A name starting with a dot would be hidden. Start it with a letter.".into());
+    }
+    Ok(name.to_string())
+}
+
+/// Whether a file is listed as an SQL script.
+pub fn is_script(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".sql")
+}
+
+/// What is in folder `dir` of the scripts: its folders, then its `.sql` files, by name; hidden
+/// ones are left out. A folder that isn't there yet has nothing in it.
+pub fn list(dev: &Device, dir: &str) -> Result<Vec<Entry>, String> {
+    if dev.stat(dir).map_err(|e| e.to_string())?.is_none() {
+        return Ok(vec![]);
+    }
+    Ok(dev
+        .listdir(dir)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|e| !e.name.starts_with('.') && (e.dir || is_script(&e.name)))
+        .collect())
+}
+
+/// Makes folder `dir` and those above it that are missing.
+pub fn make_dir(dev: &Device, dir: &str) -> Result<(), String> {
+    let mut missing = vec![];
+    let mut at = dir.to_string();
+    while dev.stat(&at).map_err(|e| e.to_string())?.is_none() {
+        let up = dirname(&at);
+        missing.push(at);
+        if up == missing[missing.len() - 1] || up.is_empty() {
+            break;
+        }
+        at = up;
+    }
+    for d in missing.into_iter().rev() {
+        dev.mkdir(&d).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// A new, empty script called `typed` (`.sql` added) in `dir`, made if missing. Returns its path.
+pub fn new_script(dev: &Device, dir: &str, typed: &str) -> Result<String, String> {
+    let path = join(dir, &file_name(typed)?);
+    make_dir(dev, dir)?;
+    dev.write(&path, b"", None, true)
+        .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A new folder called `typed` in `dir`, made if missing. Returns its path.
+pub fn new_folder(dev: &Device, dir: &str, typed: &str) -> Result<String, String> {
+    let path = join(dir, &item_name(typed)?);
+    make_dir(dev, dir)?;
+    dev.mkdir(&path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Renames a script (`.sql` added when the new name has no extension) or a folder. Returns the
+/// new path.
+pub fn rename(dev: &Device, path: &str, dir: bool, typed: &str) -> Result<String, String> {
+    let name = if dir {
+        item_name(typed)?
+    } else {
+        file_name(typed)?
+    };
+    dev.rename(path, &name).map_err(|e| e.to_string())
+}
+
+/// Deletes a script, backed up first, or an empty folder (`Device::remove`).
+pub fn delete(dev: &Device, path: &str) -> Result<(), String> {
+    dev.remove(path).map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +178,54 @@ mod tests {
         assert_eq!(folder_name(" ..hidden. "), "hidden");
         assert_eq!(folder_name("///"), "---");
         assert_eq!(folder_name(""), "connection");
+    }
+
+    #[test]
+    fn script_names_get_their_extension() {
+        assert_eq!(file_name(" monthly ").unwrap(), "monthly.sql");
+        assert_eq!(file_name("monthly.").unwrap(), "monthly.sql");
+        assert_eq!(file_name("q.psql").unwrap(), "q.psql");
+        assert!(file_name("a/b").is_err());
+        assert!(file_name("").is_err());
+        assert!(file_name(".hidden").is_err());
+        assert!(is_script("A.SQL") && !is_script("a.txt"));
+    }
+
+    #[test]
+    fn a_scripts_folder_is_kept_with_the_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dev = Device::new(Box::new(crate::local::Local));
+        let root = crate::platform::app_path(tmp.path());
+        let dir = join(&root, "sql/shop");
+        assert!(list(&dev, &dir).unwrap().is_empty(), "not made yet");
+        let s = new_script(&dev, &dir, "orders").unwrap();
+        assert_eq!(s, join(&dir, "orders.sql"));
+        assert!(
+            new_script(&dev, &dir, "orders").is_err(),
+            "not over another"
+        );
+        let f = new_folder(&dev, &dir, "reports").unwrap();
+        std::fs::write(crate::platform::native(&join(&dir, "notes.txt")), "x").unwrap();
+        let names: Vec<String> = list(&dev, &dir)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["reports", "orders.sql"],
+            "folders first, scripts only"
+        );
+        let s2 = rename(&dev, &s, false, "daily").unwrap();
+        assert_eq!(s2, join(&dir, "daily.sql"));
+        // An empty folder goes without a backup. (A script's delete is backed up, into the
+        // real backups folder, so it isn't tried here.)
+        delete(&dev, &f).unwrap();
+        let names: Vec<String> = list(&dev, &dir)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["daily.sql"]);
     }
 }

@@ -29,7 +29,7 @@ use self::loading::{about, ext, picture_format};
 use self::pictures::{turn, turned_size};
 use self::text::text;
 pub use pictures::is_picture;
-pub(crate) use text::{lines, style_of};
+pub(crate) use text::style_of;
 
 const LINE_H: f32 = 18.0;
 

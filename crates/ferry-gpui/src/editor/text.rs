@@ -243,8 +243,8 @@ pub(super) fn visible(line: &str, from: usize, cols: usize) -> (Range<usize>, us
 /// Keeps each line's colours with its line after an edit replaced `removed` lines from `start`
 /// with `added`: the lines below move with their text, and the new ones are plain until the
 /// colours are made again.
-pub(super) fn shift_colours<T>(
-    colours: &mut Vec<Vec<T>>,
+pub(super) fn shift_colours<T: Default>(
+    colours: &mut Vec<T>,
     start: usize,
     removed: usize,
     added: usize,
@@ -254,7 +254,7 @@ pub(super) fn shift_colours<T>(
     }
     if added > removed {
         let at = (start + removed).min(colours.len());
-        colours.splice(at..at, (0..added - removed).map(|_| Vec::new()));
+        colours.splice(at..at, (0..added - removed).map(|_| T::default()));
     } else if removed > added {
         let from = (start + added).min(colours.len());
         let to = (start + removed).min(colours.len());
@@ -262,23 +262,20 @@ pub(super) fn shift_colours<T>(
     }
 }
 
-/// How many bytes of text each piece of colouring takes.
-pub(super) const PIECE: usize = 128 * 1024;
+/// How many bytes of text each piece of colouring takes, at most: each is shown as it's done.
+pub(super) const PIECE: usize = 64 * 1024;
 
-/// Cuts the lines into pieces of about `max` bytes (a line is never split): each is the number of
-/// its first line and its bytes in the text joined with "\n" (the last has no break after it).
-pub(super) fn chunk_lines(lines: &[String], max: usize) -> Vec<(usize, Range<usize>)> {
-    let mut out = vec![];
-    let (mut first, mut from, mut at) = (0, 0, 0);
-    for (i, l) in lines.iter().enumerate() {
+/// The end (not included) of the piece of lines from `from` that holds about `max` bytes: at
+/// least one line, and a line is never split.
+pub(super) fn piece_end(lines: &[String], from: usize, max: usize) -> usize {
+    let mut at = 0;
+    for (i, l) in lines.iter().enumerate().skip(from) {
         at += l.len() + 1;
-        if at - from >= max && i + 1 < lines.len() {
-            out.push((first, from..at));
-            (first, from) = (i + 1, at);
+        if at >= max {
+            return i + 1;
         }
     }
-    out.push((first, from..at.saturating_sub(1).max(from)));
-    out
+    lines.len()
 }
 
 /// (lines, characters) in the selection from `a` to `b` (`a` first), as `selected` counts them in

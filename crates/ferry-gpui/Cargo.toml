@@ -56,3 +56,20 @@ unicode-segmentation = "1"
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]
+
+# Code colours in a debug build: syntect's regexes unoptimised are tens of times slower, so a file
+# of a few hundred KB took seconds. The root workspace optimises all its dependencies this way.
+[profile.dev.package.syntect]
+opt-level = 2
+[profile.dev.package.fancy-regex]
+opt-level = 2
+[profile.dev.package.regex-syntax]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.bincode]
+opt-level = 2

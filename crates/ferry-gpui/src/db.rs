@@ -14,10 +14,13 @@ use gpui::{
     div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, SharedString, Subscription,
     Window,
 };
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub mod connect;
 mod more;
+mod scripts;
+mod tree;
 
 use ferry_core::db::export::Format;
 use more::Tab;
@@ -47,7 +50,7 @@ pub struct DbView {
     name: String,
     session: Option<Arc<dyn Session>>,
     allow: bool,
-    tables: Vec<TableRef>,
+    tables: Vec<tree::Listed>,
     table: Option<TableRef>,
     columns: Vec<String>,
     /// Cells as shown; shared strings, so a row made for the grid costs no copy.
@@ -72,6 +75,21 @@ pub struct DbView {
     deleting: Option<usize>,
     /// The SQL last run, to export what it gave.
     last_sql: Option<String>,
+    /// The computer, where the scripts are kept.
+    mac: Arc<Device>,
+    /// The tree's branches closed, and the tables whose columns are shown (read, or being).
+    closed: HashSet<String>,
+    cols: HashMap<TableRef, Option<Result<Vec<ferry_core::db::Node>, String>>>,
+    /// The scripts' folder, its folders' items as listed, and the folders open.
+    sql_dir: String,
+    script_items: HashMap<String, Result<Vec<ferry_core::device::Entry>, String>>,
+    scripts_open: HashSet<String>,
+    naming: Option<(scripts::Naming, Entity<TextField>, Subscription)>,
+    /// The script or folder asked to be deleted, once more to delete it.
+    script_deleting: Option<String>,
+    /// The script open in the Script tab, and whether to focus it when next drawn.
+    script: Option<scripts::Script>,
+    focus_script: bool,
     _sub: Subscription,
 }
 
@@ -94,14 +112,20 @@ fn shown(c: &Cell) -> SharedString {
 }
 
 impl DbView {
-    pub fn new(dev: Arc<Device>, path: String, on_computer: bool, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::blank(dev, path, cx);
+    pub fn new(
+        dev: Arc<Device>,
+        mac: Arc<Device>,
+        path: String,
+        on_computer: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::blank(dev, mac, path, cx);
         this.on_computer = on_computer;
         this.connect(false, cx);
         this
     }
 
-    fn blank(dev: Arc<Device>, path: String, cx: &mut Context<Self>) -> Self {
+    fn blank(dev: Arc<Device>, mac: Arc<Device>, path: String, cx: &mut Context<Self>) -> Self {
         let sql = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("SQL to run, then Enter");
@@ -113,8 +137,10 @@ impl DbView {
                 this.run_sql(s, false, cx)
             }
         });
-        DbView {
-            name: ferry_core::device::basename(&path).to_string(),
+        let name = ferry_core::device::basename(&path).to_string();
+        let sql_dir = ferry_core::db::script::dir_for(&name);
+        let mut this = DbView {
+            name,
             dev,
             path,
             on_computer: false,
@@ -138,8 +164,20 @@ impl DbView {
             editing: None,
             deleting: None,
             last_sql: None,
+            mac,
+            closed: HashSet::new(),
+            cols: HashMap::new(),
+            scripts_open: HashSet::from([sql_dir.clone()]),
+            sql_dir,
+            script_items: HashMap::new(),
+            naming: None,
+            script_deleting: None,
+            script: None,
+            focus_script: false,
             _sub: sub,
-        }
+        };
+        this.relist_scripts(cx);
+        this
     }
 
     /// A session opened elsewhere (a server's, from `connect::ConnectView`), called `title`.
@@ -150,7 +188,7 @@ impl DbView {
         title: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::blank(mac, title, cx);
+        let mut this = Self::blank(mac.clone(), mac, title, cx);
         this.server = true;
         this.allow = allow;
         this.busy = true;
@@ -159,14 +197,14 @@ impl DbView {
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
-                .spawn(async move { tables(&*s) })
+                .spawn(async move { tree::tables(&*s) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match got {
                     Ok(t) => {
                         this.tables = t;
-                        if let Some(t) = this.tables.first().cloned() {
+                        if let Some(t) = tree::first(&this.tables) {
                             this.open_table(t, cx);
                         }
                     }
@@ -213,7 +251,7 @@ impl DbView {
                         db::open_read_only(&local)?
                     };
                     let s: Arc<dyn Session> = Arc::from(s);
-                    let tables = tables(&*s)?;
+                    let tables = tree::tables(&*s)?;
                     Ok::<_, String>((s, tables))
                 })
                 .await;
@@ -224,7 +262,7 @@ impl DbView {
                         this.session = Some(s);
                         this.allow = allow && this.on_computer;
                         this.tables = tables;
-                        if let Some(t) = this.tables.first().cloned() {
+                        if let Some(t) = tree::first(&this.tables) {
                             this.open_table(t, cx);
                         }
                     }
@@ -255,7 +293,7 @@ impl DbView {
                 .spawn(async move {
                     let o = s2.open(q, PAGE)?;
                     // Tables may have come or gone.
-                    let tables = o.changed.map(|_| tables(&*s2));
+                    let tables = o.changed.map(|_| tree::tables(&*s2));
                     Ok::<_, String>((o, tables))
                 })
                 .await;
@@ -287,6 +325,7 @@ impl DbView {
                             ));
                             if let Some(Ok(t)) = new_tables {
                                 this.tables = t;
+                                this.cols.clear();
                             }
                         }
                     }
@@ -329,7 +368,9 @@ impl DbView {
         self.confirm = None;
         self.table = None;
         self.last_sql = Some(sql.clone());
-        self.tab = Tab::Rows;
+        if self.tab != Tab::Script {
+            self.tab = Tab::Rows;
+        }
         self.open_query(Query::Sql { sql, confirmed }, cx);
     }
 
@@ -375,33 +416,13 @@ impl Drop for DbView {
     }
 }
 
-/// The tables and views, schema by schema.
-fn tables(s: &dyn Session) -> Result<Vec<TableRef>, String> {
-    let mut out = vec![];
-    for n in s.tree(&[])? {
-        match n.kind.as_str() {
-            "schema" => {
-                for t in s.tree(std::slice::from_ref(&n.name))? {
-                    if t.kind == "table" || t.kind == "view" {
-                        out.push(TableRef {
-                            schema: n.name.clone(),
-                            name: t.name,
-                        });
-                    }
-                }
-            }
-            "table" | "view" => out.push(TableRef {
-                schema: String::new(),
-                name: n.name,
-            }),
-            _ => {}
-        }
-    }
-    Ok(out)
-}
-
 impl Render for DbView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_script) {
+            if let Some(s) = &self.script {
+                s.ed.read(cx).focus(window);
+            }
+        }
         let t = theme(cx);
         let ncols = self.columns.len();
         let n = self.rows.len();
@@ -465,7 +486,18 @@ impl Render for DbView {
                         "Close the database",
                         true,
                         t,
-                        cx.listener(|_, _, _, cx| cx.emit(DbEvent::Close)),
+                        cx.listener(|this, _, _, cx| {
+                            if this.unsaved(cx) {
+                                this.show_unsaved(cx);
+                                this.note = Some((
+                                    "The script has changes not saved: ⌘S saves them.".into(),
+                                    true,
+                                ));
+                                cx.notify();
+                            } else {
+                                cx.emit(DbEvent::Close)
+                            }
+                        }),
                     )),
             )
             .child(
@@ -537,44 +569,9 @@ impl Render for DbView {
                     .on_drag_move(crate::split::follow(TABLES))
                     .on_drop(crate::split::done)
                     .child(crate::split::column(&TABLES, 200.,
-                        div()
-                            .id("db-tables")
-                            .w_full()
-                            .flex_none()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .bg(t.side)
-                            .border_r_1()
-                            .border_color(t.line)
-                            .children(self.tables.iter().enumerate().map(|(i, tb)| {
-                                let on = self.table.as_ref() == Some(tb);
-                                let tb2 = tb.clone();
-                                div()
-                                    .id(("db-table", i))
-                                    .px_2()
-                                    .py_1()
-                                    .truncate()
-                                    .when(on, |d| d.bg(t.selected))
-                                    .hover(|s| s.bg(t.hover))
-                                    .child(if tb.schema.is_empty() || tb.schema == "main" {
-                                        tb.name.clone()
-                                    } else {
-                                        format!("{}.{}", tb.schema, tb.name)
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_table(tb2.clone(), cx)
-                                    }))
-                            })), cx))
-                    .when(self.tab != Tab::Rows, |d| {
-                        d.child(div().flex_1().min_w_0().h_full().child(
-                            if self.tab == Tab::Structure {
-                                self.structure_view(cx)
-                            } else {
-                                self.diagram_view(cx)
-                            },
-                        ))
-                    })
-                    .when(self.tab == Tab::Rows, |d| d.child(
+                        self.tree(cx), cx))
+                    .map(|d| {
+                        let grid =
                         div()
                             .id("db-grid")
                             .flex_1()
@@ -645,8 +642,9 @@ impl Render for DbView {
                                         )
                                         .flex_1(),
                                     ),
-                            ),
-                    )),
+                            );
+                        self.main_area(d, grid, cx)
+                    }),
             )
             .child(
                 div()
@@ -670,6 +668,40 @@ impl Render for DbView {
 }
 
 impl DbView {
+    /// What's beside the tree: the rows, the structure, the diagram, or the script over the rows
+    /// it gave.
+    fn main_area(&self, d: gpui::Div, grid: impl IntoElement, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let wrap = || div().flex_1().min_w_0().h_full();
+        match (self.tab, &self.script) {
+            (Tab::Structure, _) => d.child(wrap().child(self.structure_view(cx))),
+            (Tab::Diagram, _) => d.child(wrap().child(self.diagram_view(cx))),
+            (Tab::Script, Some(s)) => d.child(
+                wrap()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(s.ed.clone()),
+                    )
+                    .child(
+                        div()
+                            .h(gpui::relative(0.4))
+                            .flex_none()
+                            .flex()
+                            .border_t_1()
+                            .border_color(t.line)
+                            .child(grid),
+                    ),
+            ),
+            _ => d.child(grid),
+        }
+    }
+
     /// Rows, Structure and Diagram; exporting; a new row and NULL while changing a cell.
     fn tabs_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -702,6 +734,53 @@ impl DbView {
             .child(tab("db-tab-rows", Tab::Rows, "Rows", cx))
             .child(tab("db-tab-structure", Tab::Structure, "Structure", cx))
             .child(tab("db-tab-diagram", Tab::Diagram, "Diagram", cx))
+            .when_some(self.script.as_ref(), |d, s| {
+                let ed = s.ed.read(cx);
+                let name = format!(
+                    "{}{}",
+                    ferry_core::device::basename(&s.path),
+                    if ed.is_dirty() { " •" } else { "" }
+                );
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .ml_2()
+                        .child(tab("db-tab-script", Tab::Script, "", cx).child(name))
+                        .child(icon_button(
+                            "db-script-run",
+                            Icon::Play,
+                            "Run the script, or the part selected",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.run_script(cx)),
+                        ))
+                        .child(icon_button(
+                            "db-script-close",
+                            Icon::Close,
+                            "Close the script",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                let dirty = this
+                                    .script
+                                    .as_ref()
+                                    .is_some_and(|s| s.ed.read(cx).is_dirty());
+                                if dirty {
+                                    this.note = Some((
+                                        "The script has changes not saved: ⌘S saves them.".into(),
+                                        true,
+                                    ));
+                                    cx.notify();
+                                } else {
+                                    this.close_script(cx)
+                                }
+                            }),
+                        )),
+                )
+            })
             .child(div().flex_1())
             .when(self.editing.is_some(), |d| {
                 d.child(word_button(

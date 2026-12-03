@@ -32,9 +32,7 @@ mod moves;
 mod text;
 
 use self::history::{bytes_of, History};
-use self::text::{
-    byte_at_column, chunk_lines, column, selection_counts, shown, visible, Eol, PIECE,
-};
+use self::text::{byte_at_column, column, piece_end, selection_counts, shown, visible, Eol, PIECE};
 pub use self::text::{language, to_lf};
 
 actions!(
@@ -209,8 +207,6 @@ type Picked = (Pos, Pos, u64, (usize, usize));
 pub struct Editor {
     focus: FocusHandle,
     dev: Arc<Device>,
-    /// Names the device and file for the colours kept between pieces.
-    key: String,
     pub path: String,
     pub name: String,
     /// What the file was when opened (or last saved), so a change made elsewhere is noticed.
@@ -247,10 +243,13 @@ pub struct Editor {
     searching: bool,
     /// Go to the next (true) or previous match once the search finishes.
     want_hit: Option<bool>,
-    /// Colours stopped before the end of the text (too slow): the rest is plain.
-    colour_stopped: bool,
     /// Each line's coloured runs: byte ranges and their kind.
     colours: Vec<Vec<(Range<usize>, u8)>>,
+    /// The parser's state before each line, as last coloured (None where not yet), so an edit
+    /// colours only as far as it changes what follows.
+    states: Vec<Option<highlight::LineState>>,
+    /// The first and last lines whose colours may be wrong; None when all are right.
+    stale: Option<(usize, usize)>,
     /// Counts edits, so colours made for an older text are dropped.
     edits: u64,
     scroll: UniformListScrollHandle,
@@ -324,7 +323,6 @@ impl Editor {
 
     pub fn new(
         dev: Arc<Device>,
-        key: String,
         path: String,
         text: String,
         version: String,
@@ -341,7 +339,6 @@ impl Editor {
         let mut this = Editor {
             focus: cx.focus_handle(),
             dev,
-            key,
             path,
             name,
             version,
@@ -363,7 +360,8 @@ impl Editor {
             picked: Cell::new(None),
             searching: false,
             want_hit: None,
-            colour_stopped: false,
+            states: vec![],
+            stale: Some((0, usize::MAX)),
             colours: vec![],
             edits: 0,
             scroll: UniformListScrollHandle::new(),
@@ -436,6 +434,11 @@ impl Editor {
 
     fn text(&self) -> String {
         self.lines.join("\n")
+    }
+
+    /// What Run runs in an SQL script: the selection, else all of the text.
+    pub fn run_text(&self) -> String {
+        self.selected_text().unwrap_or_else(|| self.text())
     }
 
     /// The text as it's saved: with the file's line endings, and its byte order mark if it had one.
@@ -843,14 +846,13 @@ mod tests {
     }
 
     #[test]
-    fn pieces_cover_the_text_without_splitting_lines() {
+    fn pieces_hold_whole_lines() {
         let lines = v(&["aaaa", "bbbb", "cccc", "dd"]);
-        let text = lines.join("\n");
-        let ps = text::chunk_lines(&lines, 8);
-        assert_eq!(ps, vec![(0, 0..10), (2, 10..text.len())]);
-        assert_eq!(&text[ps[1].1.clone()], "cccc\ndd");
-        assert_eq!(text::chunk_lines(&lines, 1000), vec![(0, 0..text.len())]);
-        assert_eq!(text::chunk_lines(&v(&[""]), 8), vec![(0, 0..0)]);
+        assert_eq!(text::piece_end(&lines, 0, 8), 2);
+        assert_eq!(text::piece_end(&lines, 2, 8), 4);
+        assert_eq!(text::piece_end(&lines, 0, 1000), 4);
+        assert_eq!(text::piece_end(&lines, 1, 1), 2, "a line at least");
+        assert_eq!(text::piece_end(&lines, 4, 8), 4);
     }
 
     #[test]

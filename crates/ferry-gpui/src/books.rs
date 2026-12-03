@@ -61,7 +61,6 @@ enum Mode {
 
 pub struct BookView {
     dev: Arc<Device>,
-    key: String,
     path: String,
     name: String,
     book: Option<Rc<RefCell<Book>>>,
@@ -116,7 +115,7 @@ pub struct BookView {
 impl EventEmitter<BookEvent> for BookView {}
 
 impl BookView {
-    pub fn new(dev: Arc<Device>, key: String, path: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(dev: Arc<Device>, path: String, cx: &mut Context<Self>) -> Self {
         let (d, p) = (dev.clone(), path.clone());
         cx.spawn(async move |this, cx| {
             let opened = cx
@@ -141,7 +140,6 @@ impl BookView {
         .detach();
         BookView {
             dev,
-            key,
             name: ferry_core::device::basename(&path).to_string(),
             path,
             book: None,
@@ -331,10 +329,10 @@ impl BookView {
                 return;
             }
         };
-        let (dev, key) = (self.dev.clone(), format!("{}!{}", self.key, ch.path));
+        let dev = self.dev.clone();
         let path = ch.path.clone();
         let ed = cx.new(|cx| {
-            let mut ed = Editor::new(dev, key, path.clone(), source, String::new(), cx);
+            let mut ed = Editor::new(dev, path.clone(), source, String::new(), cx);
             let b = book.clone();
             ed.save_to(move |text| {
                 b.borrow_mut()

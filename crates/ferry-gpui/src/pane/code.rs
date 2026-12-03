@@ -148,6 +148,9 @@ impl Pane {
             }
             self.show_doc(i, cx);
         }
+        if let Some((d, _)) = &self.dbv {
+            d.update(cx, |d, cx| d.show_unsaved(cx));
+        }
     }
 
     /// ⌘W in the Editor: closes the tab shown, the preview tab included. With none, the pane's

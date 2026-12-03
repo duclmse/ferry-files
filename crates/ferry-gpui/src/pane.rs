@@ -628,6 +628,12 @@ impl Pane {
             .is_some_and(|(b, _)| b.read(cx).dirty(cx))
         {
             Some("The book")
+        } else if self
+            .dbv
+            .as_ref()
+            .is_some_and(|(d, _)| d.read(cx).unsaved(cx))
+        {
+            Some("The SQL script")
         } else {
             None
         }

@@ -24,8 +24,8 @@ impl Pane {
 
     /// Opens the book at `path` (on this pane's device) to read or edit, in place of the files.
     pub fn open_book(&mut self, path: String, cx: &mut Context<Self>) {
-        let (dev, key) = (self.dev.clone(), self.cache_key());
-        let v = cx.new(|cx| crate::books::BookView::new(dev, key, path, cx));
+        let dev = self.dev.clone();
+        let v = cx.new(|cx| crate::books::BookView::new(dev, path, cx));
         let sub = cx.subscribe(&v, |this, _, ev: &crate::books::BookEvent, cx| match ev {
             crate::books::BookEvent::Close => {
                 this.book = None;
@@ -118,7 +118,7 @@ impl Pane {
             self.show_doc(i, cx);
             return;
         }
-        let (dev, key) = (self.dev.clone(), self.cache_key());
+        let dev = self.dev.clone();
         let name = basename(&path).to_string();
         self.notice = Some(Notice::Working(format!("Opening {name}")));
         cx.notify();
@@ -144,7 +144,7 @@ impl Pane {
                         }
                         let trailer = Self::editor_trailer(cx);
                         let ed = cx.new(|cx| {
-                            let mut ed = Editor::new(dev, key, path, text, version, cx);
+                            let mut ed = Editor::new(dev, path, text, version, cx);
                             ed.trailer = Some(trailer);
                             ed
                         });

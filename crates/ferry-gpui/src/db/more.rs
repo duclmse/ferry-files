@@ -13,6 +13,8 @@ pub enum Tab {
     Rows,
     Structure,
     Diagram,
+    /// The SQL script open.
+    Script,
 }
 
 impl DbView {
@@ -21,7 +23,7 @@ impl DbView {
         match tab {
             Tab::Structure => self.load_structure(cx),
             Tab::Diagram => self.load_diagram(cx),
-            Tab::Rows => {}
+            Tab::Rows | Tab::Script => {}
         }
         cx.notify();
     }
@@ -51,7 +53,7 @@ impl DbView {
         let schema = self
             .table
             .as_ref()
-            .or(self.tables.first())
+            .or(self.tables.first().map(|l| &l.t))
             .map(|t| t.schema.clone())
             .unwrap_or_default();
         cx.spawn(async move |this, cx| {

@@ -283,6 +283,106 @@ pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) 
     }
 }
 
+/// A parser's state at the start of a line. The editor keeps one for each line, so after an edit
+/// it colours from the edited line on, and stops at the first line whose state is what it was:
+/// the lines after it keep their colours.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineState {
+    state: ParseState,
+    stack: ScopeStack,
+}
+
+/// The state before the first line of the file `name`; None for plain text.
+pub fn first_state(name: &str, first_line: &str) -> Option<LineState> {
+    let ss = syntaxes();
+    let syntax = syntax_for(&ss, name, first_line)?;
+    Some(LineState {
+        state: ParseState::new(syntax),
+        stack: ScopeStack::new(),
+    })
+}
+
+/// Lines coloured by `colour_lines`.
+#[derive(Debug, Default)]
+pub struct LinesColoured {
+    /// Each line's (kind, bytes) runs, covering the line without its break.
+    pub runs: Vec<Vec<(u8, u32)>>,
+    /// The state after each line coloured: the one before the next line.
+    pub after: Vec<LineState>,
+    /// Stopped early: after the last line coloured, the state is the one `old` had there, so
+    /// the lines below are coloured as they were.
+    pub met: bool,
+}
+
+/// Colours `lines` (without their breaks) from `state`, the one before the first. `old[i]` is the
+/// state kept before `lines[i + 1]` by an earlier colouring; once past `lines[changed]` (the last
+/// line that may have changed), colouring stops at the first line whose state after it is the
+/// same as the old one.
+pub fn colour_lines(
+    state: LineState,
+    lines: &[String],
+    old: &[Option<LineState>],
+    changed: usize,
+) -> LinesColoured {
+    let ss = &*syntaxes();
+    let LineState {
+        mut state,
+        mut stack,
+    } = state;
+    let mut kinds = std::collections::HashMap::<Scope, Option<Kind>>::new();
+    let mut out = LinesColoured::default();
+    let mut buf = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut runs: Vec<(u8, u32)> = Vec::new();
+        let mut push = |kind: Kind, len: usize| {
+            if len == 0 {
+                return;
+            }
+            match runs.last_mut() {
+                Some((k, n)) if *k == kind as u8 => *n += len as u32,
+                _ => runs.push((kind as u8, len as u32)),
+            }
+        };
+        if line.len() > LONG_LINE {
+            push(Kind::Plain, line.len());
+        } else {
+            // The grammars are the ones for lines with their breaks.
+            buf.clear();
+            buf.push_str(line);
+            buf.push('\n');
+            match state.parse_line(&buf, ss) {
+                Ok(ops) => {
+                    let mut from = 0;
+                    for (pos, op) in ops {
+                        let pos = pos.min(line.len());
+                        if pos > from {
+                            push(kind_of(&stack, &mut kinds), pos - from);
+                            from = pos;
+                        }
+                        if stack.apply(&op).is_err() {
+                            stack = ScopeStack::new();
+                        }
+                    }
+                    push(kind_of(&stack, &mut kinds), line.len() - from);
+                }
+                Err(_) => push(Kind::Plain, line.len()),
+            }
+        }
+        out.runs.push(runs);
+        let after = LineState {
+            state: state.clone(),
+            stack: stack.clone(),
+        };
+        let met = i >= changed && old.get(i).and_then(|o| o.as_ref()) == Some(&after);
+        out.after.push(after);
+        if met {
+            out.met = true;
+            break;
+        }
+    }
+    out
+}
+
 fn keep(c: Carry, more: bool) {
     if !more {
         return;
@@ -432,5 +532,34 @@ mod tests {
             colour("t4", "x.js", COLOUR_MAX + 11, "let n = 2;\n", None),
             Colours::default()
         );
+    }
+
+    #[test]
+    fn lines_are_coloured_again_only_as_far_as_an_edit_reaches() {
+        let mut lines: Vec<String> = ["fn a() {}", "let x = 1;", "let y = 2;", "let z = 3;"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let first = first_state("a.rs", &lines[0]).expect("Rust has a grammar");
+        assert!(first_state("a.txt", "hello").is_none());
+        let all = colour_lines(first.clone(), &lines, &[], usize::MAX);
+        assert!(!all.met);
+        assert_eq!(all.runs.len(), 4);
+        // Each line's runs cover it, without its break.
+        for (l, r) in lines.iter().zip(&all.runs) {
+            assert_eq!(r.iter().map(|(_, n)| *n as usize).sum::<usize>(), l.len());
+        }
+        let old: Vec<Option<LineState>> = all.after.iter().cloned().map(Some).collect();
+        // A change inside line 1 leaves the state after it as it was: one line is coloured.
+        lines[1] = "let x = 42;".into();
+        let again = colour_lines(all.after[0].clone(), &lines[1..], &old[1..], 0);
+        assert!(again.met);
+        assert_eq!(again.runs.len(), 1);
+        // Opening a comment changes the lines below it, so they're coloured too.
+        lines[1] = "/* let x = 42;".into();
+        let again = colour_lines(all.after[0].clone(), &lines[1..], &old[1..], 0);
+        assert!(!again.met);
+        assert_eq!(again.runs.len(), 3);
+        assert!(again.runs[2].iter().all(|(k, _)| *k == Kind::Comment as u8));
     }
 }
