@@ -21,7 +21,13 @@ impl PlayerView {
             return;
         };
         self.run = None;
-        let at = at.clamp(0.0, (self.duration() - 0.1).max(0.0));
+        self.ended = false;
+        // With no known length there is no end to clamp to.
+        let at = if self.duration() > 0.0 {
+            at.clamp(0.0, (self.duration() - 0.1).max(0.0))
+        } else {
+            at.max(0.0)
+        };
         let mut run = Run {
             children: vec![],
             frames: None,
@@ -101,7 +107,12 @@ impl PlayerView {
                             this.resumed = None;
                         }
                         this.next_frame();
-                        if this.at() >= this.duration() && this.duration() > 0.0 {
+                        let over = if this.duration() > 0.0 {
+                            this.at() >= this.duration()
+                        } else {
+                            this.ended
+                        };
+                        if over {
                             this.pause();
                         }
                         cx.notify();
@@ -134,7 +145,11 @@ impl PlayerView {
                     self.shown += 1;
                     last = Some(f);
                 }
-                Err(_) => break,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.ended = true;
+                    break;
+                }
             }
         }
         if let Some(f) = last {
@@ -303,15 +318,20 @@ impl PlayerView {
         }
     }
 
+    /// Played to the end: by the clock, or when the length isn't known, when ffmpeg ran out.
+    fn finished(&self) -> bool {
+        if self.duration() > 0.0 {
+            self.at() >= self.duration() - 0.2
+        } else {
+            self.ended
+        }
+    }
+
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.since.is_some() {
             self.pause();
-        } else if self.run.is_none() || self.at() >= self.duration() - 0.2 {
-            let at = if self.at() >= self.duration() - 0.2 {
-                0.0
-            } else {
-                self.from
-            };
+        } else if self.run.is_none() || self.finished() {
+            let at = if self.finished() { 0.0 } else { self.from };
             self.start(at, cx);
         } else {
             // Going on from where it paused: the frames waiting are timed from now.

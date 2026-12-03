@@ -11,8 +11,12 @@ impl PdfView {
                 return;
             }
         }
-        if !self.wanted.iter().any(|(p, _)| *p == i) {
-            self.wanted.push((i, w));
+        if self.failed.contains(&i) {
+            return;
+        }
+        match self.wanted.iter_mut().find(|(p, _)| *p == i) {
+            Some(entry) => entry.1 = w,
+            None => self.wanted.push((i, w)),
         }
         self.draw_next(cx);
     }
@@ -20,7 +24,12 @@ impl PdfView {
     /// Draws the next pages wanted, `AT_ONCE` at a time, on background threads.
     pub(super) fn draw_next(&mut self, cx: &mut Context<Self>) {
         while self.drawing.len() < AT_ONCE && !self.wanted.is_empty() {
-            let (i, w) = self.wanted.remove(0);
+            // The page nearest the one in view first.
+            let now = self.page_now() - 1;
+            let at = (0..self.wanted.len())
+                .min_by_key(|&k| self.wanted[k].0.abs_diff(now))
+                .unwrap_or(0);
+            let (i, w) = self.wanted.remove(at);
             if !self.drawing.insert(i) {
                 continue;
             }
@@ -39,15 +48,23 @@ impl PdfView {
                     this.drawing.remove(&i);
                     if this.redraws != redraws {
                         // Drawn turned or coloured as it no longer is.
+                        if let Ok(img) = drawn {
+                            cx.drop_image(img, None);
+                        }
                         this.draw_next(cx);
                         return;
                     }
                     match drawn {
                         Ok(img) => {
-                            this.pages.insert(i, (w, img));
-                            this.let_go(i);
+                            if let Some((_, old)) = this.pages.insert(i, (w, img)) {
+                                cx.drop_image(old, None);
+                            }
+                            this.let_go(i, cx);
                         }
-                        Err(e) => this.error = Some(e),
+                        Err(e) => {
+                            this.failed.insert(i);
+                            this.error = Some(e);
+                        }
                     }
                     this.draw_next(cx);
                     cx.notify();
@@ -58,14 +75,19 @@ impl PdfView {
     }
 
     /// Lets go of the pages furthest from `near` past `KEPT`: each is megabytes of pixels.
-    pub(super) fn let_go(&mut self, near: usize) {
+    pub(super) fn let_go(&mut self, near: usize, cx: &mut Context<Self>) {
+        // Pages queued far from the reader are no use any more.
+        let now = self.page_now() - 1;
+        self.wanted.retain(|(p, _)| p.abs_diff(now) <= KEPT / 2);
         if self.pages.len() <= KEPT {
             return;
         }
         let mut far: Vec<usize> = self.pages.keys().copied().collect();
         far.sort_by_key(|p| std::cmp::Reverse(p.abs_diff(near)));
         for p in far.into_iter().take(self.pages.len() - KEPT) {
-            self.pages.remove(&p);
+            if let Some((_, img)) = self.pages.remove(&p) {
+                cx.drop_image(img, None);
+            }
         }
     }
 

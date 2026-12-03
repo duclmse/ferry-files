@@ -66,6 +66,10 @@ impl PlayerView {
         if w <= 0.0 {
             return;
         }
+        if self.duration() <= 0.0 {
+            // No length known: there is nowhere a click on the bar means.
+            return;
+        }
         let at = (x / w).clamp(0.0, 1.0) as f64 * self.duration();
         self.resumed = None;
         let playing = self.since.is_some();

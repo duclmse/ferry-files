@@ -117,6 +117,10 @@ pub struct PdfView {
     /// Pages drawn, with how many pixels across.
     pages: HashMap<usize, (u32, Arc<RenderImage>)>,
     drawing: HashSet<usize>,
+    /// Pages that failed to draw, not asked for again until zoom or turn.
+    failed: HashSet<usize>,
+    /// Counts searches (and cancels): a slow older one's results are dropped.
+    search_gen: u64,
     /// Pages to draw, nearest first.
     wanted: Vec<(usize, u32)>,
     outline: Vec<pdf::Heading>,
@@ -160,6 +164,7 @@ impl PdfView {
                 }
             }
             FieldEvent::Cancel => {
+                this.search_gen += 1;
                 this.query = None;
                 this.hits.clear();
                 this.marks.clear();
@@ -209,6 +214,8 @@ impl PdfView {
             area: Rc::new(Cell::new((0.0, 0.0))),
             pages: HashMap::new(),
             drawing: HashSet::new(),
+            failed: HashSet::new(),
+            search_gen: 0,
             wanted: vec![],
             outline,
             outline_on: false,

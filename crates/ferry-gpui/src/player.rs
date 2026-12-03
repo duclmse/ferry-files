@@ -224,6 +224,8 @@ pub struct PlayerView {
     /// Where the seek bar was drawn, for clicks on it.
     bar: Rc<Cell<Option<Bounds<Pixels>>>>,
     ticking: bool,
+    /// The decoder has no more frames: where a video of unknown length ends.
+    ended: bool,
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
@@ -359,6 +361,7 @@ impl PlayerView {
             unmuted: None,
             bar: Rc::new(Cell::new(None)),
             ticking: false,
+            ended: false,
         }
     }
 }
@@ -660,9 +663,9 @@ impl Render for PlayerView {
                         .gap_2()
                         .px_3()
                         .h(px(40.))
-                        .child(word_button(
+                        .child(icon_button(
                             "player-play",
-                            None,
+                            if playing { Icon::Pause } else { Icon::Play },
                             if playing { "Pause" } else { "Play" },
                             true,
                             t,
@@ -707,7 +710,7 @@ impl Render for PlayerView {
                         )
                         .child(icon_button(
                             "player-quieter",
-                            Icon::Down,
+                            Icon::Quieter,
                             "Quieter",
                             self.volume > 0.0,
                             t,
@@ -725,7 +728,7 @@ impl Render for PlayerView {
                         )
                         .child(icon_button(
                             "player-louder",
-                            Icon::Plus,
+                            Icon::Louder,
                             "Louder",
                             self.volume < 1.0,
                             t,

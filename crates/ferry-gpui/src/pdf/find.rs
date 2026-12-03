@@ -15,6 +15,8 @@ impl PdfView {
         };
         self.query = Some(q.clone());
         self.marks.clear();
+        self.search_gen += 1;
+        let stamp = self.search_gen;
         let src = self.src.clone();
         cx.spawn(async move |this, cx| {
             let found = cx
@@ -22,6 +24,9 @@ impl PdfView {
                 .spawn(async move { src.doc().and_then(|d| pdf::find(&d, &q)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if this.search_gen != stamp {
+                    return;
+                }
                 match found {
                     Ok(f) => {
                         this.total = f.total;
@@ -62,6 +67,7 @@ impl PdfView {
             return;
         }
         self.marks.insert(i, vec![]);
+        let stamp = self.search_gen;
         let src = self.src.clone();
         cx.spawn(async move |this, cx| {
             let boxes = cx
@@ -70,6 +76,9 @@ impl PdfView {
                 .await
                 .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
+                if this.search_gen != stamp {
+                    return;
+                }
                 this.marks.insert(i, boxes.into_iter().flatten().collect());
                 cx.notify();
             });

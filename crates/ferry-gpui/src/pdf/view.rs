@@ -32,6 +32,7 @@ impl PdfView {
         // The reader stays on the page it was on.
         let top = self.list.logical_scroll_top();
         self.zoom = z;
+        self.failed.clear();
         self.list.reset(self.sizes.len());
         self.list.scroll_to(top);
         cx.notify();
@@ -64,6 +65,7 @@ impl PdfView {
             cx.drop_image(img, None);
         }
         self.wanted.clear();
+        self.failed.clear();
         self.list.reset(self.sizes.len());
         self.list.scroll_to(top);
     }
