@@ -167,3 +167,7 @@ cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
 - Find matches within a paragraph, not across paragraphs, line breaks or pictures.
 - Moving part of a chapter between chapters in different folders is refused when its styles
   name files (`url()`).
+
+## Licence
+
+Either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The libraries the app bundles keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

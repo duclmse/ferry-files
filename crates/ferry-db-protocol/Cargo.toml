@@ -2,6 +2,7 @@
 name = "ferry-db-protocol"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 description = "Ferry's database drivers: the values they give, the protocol an extension driver speaks over stdin and stdout, and a small SDK for writing one"
 
 [dependencies]

@@ -3,6 +3,7 @@ name = "ferry-files"
 version = "0.1.0"
 description = "Browse, read and edit files on an Android phone from computer (adb or MTP)"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 
 [lib]
 name = "ferry_files_lib"
