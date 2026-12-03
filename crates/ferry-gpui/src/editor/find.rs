@@ -3,10 +3,50 @@
 use super::history::Kind;
 use super::text::clamp_pos;
 use super::*;
+use crate::widgets::{sized_icon, Tip};
+
+/// How wide the find and replace boxes are.
+const BOX_W: f32 = 248.;
+/// The narrowest they get, in a narrow editor.
+const BOX_MIN: f32 = 64.;
+/// The match count's room, so the buttons after it don't move as it changes.
+const COUNT_W: f32 = 72.;
 
 impl Editor {
-    /// The find bar: what to find, what to put instead; Enter goes to the next match.
+    /// ⌘F: the find widget; Enter goes to the next match.
     pub(super) fn open_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_find(false, window, cx);
+    }
+
+    /// ⌥⌘F (Ctrl+H): the find widget with its replace row.
+    pub(super) fn open_replace(
+        &mut self,
+        _: &FindReplace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_find(true, window, cx);
+    }
+
+    /// Shows or hides the replace row (the widget's arrow).
+    fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_open = !self.replace_open;
+        if let Some((f, w, _)) = &self.find {
+            let to = if self.replace_open { w } else { f };
+            window.focus(&to.focus_handle(cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the find widget (with the replace row when `replace`), with the words selected in
+    /// the find box, and gives the keyboard to the find box, or to the replace box when asked
+    /// for with something to find.
+    fn start_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if replace {
+            self.replace_open = true;
+        } else if self.find.is_none() {
+            self.replace_open = false;
+        }
         let picked = self
             .selected_text()
             .filter(|t| !t.contains('\n'))
@@ -18,17 +58,24 @@ impl Editor {
                 f.update(cx, |f, cx| f.set_text(&picked, cx));
                 self.find_all(cx);
             }
-            window.focus(&f.focus_handle(cx));
+            let to = match &self.find {
+                Some((_, w, _)) if replace && !f.read(cx).text().is_empty() => w.clone(),
+                _ => f,
+            };
+            window.focus(&to.focus_handle(cx));
+            cx.notify();
             return;
         }
         let find = cx.new(|cx| {
             let mut f = TextField::new(&picked, 0..picked.len(), cx);
             f.set_hint("Find");
+            f.set_bare();
             f
         });
         let with = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
-            f.set_hint("Replace with");
+            f.set_hint("Replace");
+            f.set_bare();
             f
         });
         let subs = vec![
@@ -36,7 +83,7 @@ impl Editor {
                 &find,
                 window,
                 |this, _, ev: &FieldEvent, window, cx| match ev {
-                    FieldEvent::Changed(_) => this.find_soon(cx),
+                    FieldEvent::Changed(_) => this.find_typed(cx),
                     FieldEvent::Submit(_) => this.next_hit(cx),
                     FieldEvent::Cancel => this.close(&Close, window, cx),
                 },
@@ -51,7 +98,12 @@ impl Editor {
                 },
             ),
         ];
-        window.focus(&find.focus_handle(cx));
+        let to = if replace && !picked.is_empty() {
+            &with
+        } else {
+            &find
+        };
+        window.focus(&to.focus_handle(cx));
         self.find = Some((find, with, subs));
         self.find_all(cx);
     }
@@ -140,6 +192,17 @@ impl Editor {
         cx.notify();
     }
 
+    /// Typed in the find box: as in VS Code, the match at or after the selection's start is
+    /// selected once found, so it's the same one while a word is typed.
+    fn find_typed(&mut self, cx: &mut Context<Self>) {
+        if let Some((a, _)) = self.selection() {
+            self.cursor = a;
+            self.anchor = None;
+        }
+        self.find_soon(cx);
+        self.want_hit = Some(true);
+    }
+
     /// After the text changed or something was typed in the find box: the matches are dropped
     /// now (their places are out of date) and found again once typing pauses, so each key doesn't
     /// search the whole text.
@@ -162,7 +225,7 @@ impl Editor {
         .detach();
     }
 
-    /// "3 of 12" when a match is selected, else how many there are.
+    /// As VS Code counts: "3 of 12" when a match is selected, else "? of 12".
     pub(super) fn hit_count(&self) -> String {
         if self.find_stale {
             return "Finding…".into();
@@ -173,11 +236,270 @@ impl Editor {
             .selection()
             .and_then(|s| self.hits.iter().position(|h| *h == s));
         match (n, at) {
-            (0, _) => "No matches".into(),
+            (0, _) => "No results".into(),
             (_, Some(i)) => format!("{} of {n}{more}", i + 1),
-            (1, None) => "1 match".into(),
-            _ => format!("{n}{more} matches"),
+            _ => format!("? of {n}{more}"),
         }
+    }
+
+    /// The find widget, as in VS Code: it floats over the text's top right corner. An arrow
+    /// on its left shows the replace row; the options are buttons in the boxes.
+    pub(super) fn find_widget(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (f, w, _) = self.find.as_ref()?;
+        let t = theme(cx);
+        let o = self.find_opts;
+        let k = crate::pane::keys;
+        let opt = |id: &'static str,
+                   glyph: &'static str,
+                   label: &'static str,
+                   on: bool,
+                   flip: fn(&mut FindOpts, &mut bool)| {
+            let label: gpui::SharedString = label.into();
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded(crate::theme::size::r4())
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if on { t.text } else { t.muted })
+                .when(on, |d| d.bg(t.selected).border_1().border_color(t.accent))
+                .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                .child(glyph)
+                .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_find_opt(flip, cx)))
+        };
+        // A box with the field and its option buttons, edged in the accent when typed in.
+        let field_box = |field: &Entity<TextField>, opts: Vec<gpui::AnyElement>, red: bool| {
+            let edge = if red {
+                t.danger
+            } else if field.read(cx).focused(window) {
+                t.accent
+            } else {
+                t.line_strong
+            };
+            // As wide as BOX_W, narrower in a narrow editor.
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w(px(BOX_W))
+                .min_w(px(BOX_MIN))
+                .h(px(crate::theme::size::CTL_SM))
+                .pr_0p5()
+                .gap_0p5()
+                .bg(t.bg)
+                .border_1()
+                .border_color(edge)
+                .rounded(crate::theme::size::r8())
+                .child(div().flex_1().min_w_0().child(field.clone()))
+                .children(opts)
+        };
+        let typed = !f.read(cx).text().is_empty();
+        let none = typed && !self.find_stale && self.hits.is_empty() && self.find_err.is_none();
+        let count = match &self.find_err {
+            Some(e) => {
+                let e: gpui::SharedString = format!("Not a pattern: {e}").into();
+                div()
+                    .id("find-count")
+                    .w(px(COUNT_W))
+                    .min_w(px(36.))
+                    .text_xs()
+                    .text_color(t.danger)
+                    .truncate()
+                    .child("Not a pattern")
+                    .tooltip(move |_, cx| Tip::view(e.clone(), cx))
+            }
+            None => div()
+                .id("find-count")
+                .w(px(COUNT_W))
+                .min_w(px(36.))
+                .text_xs()
+                .text_color(if none { t.danger } else { t.muted })
+                .truncate()
+                .child(self.hit_count()),
+        };
+        let find_row = div()
+            .flex()
+            .flex_row()
+            .min_w_0()
+            .items_center()
+            .gap_0p5()
+            .child(field_box(
+                f,
+                vec![
+                    opt(
+                        "find-case",
+                        "Aa",
+                        k("Match case (⌥⌘C)", "Match case (Ctrl+Alt+C)"),
+                        o.case,
+                        |o, _| o.case = !o.case,
+                    )
+                    .into_any_element(),
+                    opt(
+                        "find-word",
+                        "ab",
+                        k("Match whole word (⌥⌘W)", "Match whole word (Ctrl+Alt+W)"),
+                        o.word,
+                        |o, _| o.word = !o.word,
+                    )
+                    .into_any_element(),
+                    opt(
+                        "find-regex",
+                        ".*",
+                        k(
+                            "Use regular expression (⌥⌘R)",
+                            "Use regular expression (Ctrl+Alt+R)",
+                        ),
+                        o.regex,
+                        |o, _| o.regex = !o.regex,
+                    )
+                    .into_any_element(),
+                ],
+                none || self.find_err.is_some(),
+            ))
+            .child(div().w(px(4.)))
+            .child(count)
+            .child(icon_button(
+                "find-prev",
+                Icon::PrevMatch,
+                "Previous match (⇧Enter)",
+                !self.hits.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| this.prev_hit(cx)),
+            ))
+            .child(icon_button(
+                "find-next",
+                Icon::NextMatch,
+                "Next match (Enter)",
+                !self.hits.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| this.next_hit(cx)),
+            ))
+            .child(icon_button(
+                "find-close",
+                Icon::Close,
+                "Close (Escape)",
+                true,
+                t,
+                cx.listener(|this, _, w, cx| this.close(&Close, w, cx)),
+            ));
+        let replace_row = self.replace_open.then(|| {
+            let can = !self.hits.is_empty() || self.find_stale;
+            div()
+                .key_context(REPLACE_CONTEXT)
+                .flex()
+                .flex_row()
+                .min_w_0()
+                .items_center()
+                .gap_0p5()
+                .child(field_box(
+                    w,
+                    vec![opt(
+                        "find-keep",
+                        "AB",
+                        k(
+                            "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
+                            "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
+                        ),
+                        self.keep_case,
+                        |_, k| *k = !*k,
+                    )
+                    .into_any_element()],
+                    false,
+                ))
+                .child(div().w(px(4.)))
+                .child(icon_button(
+                    "replace-one",
+                    Icon::Replace,
+                    "Replace (Enter)",
+                    can,
+                    t,
+                    cx.listener(|this, _, _, cx| this.replace_one(cx)),
+                ))
+                .child(icon_button(
+                    "replace-all",
+                    Icon::ReplaceAll,
+                    k("Replace all (⌘Enter)", "Replace all (Ctrl+Enter)"),
+                    can,
+                    t,
+                    cx.listener(|this, _, _, cx| this.replace_all(cx)),
+                ))
+        });
+        let open = self.replace_open;
+        let toggle = div()
+            .id("find-toggle-replace")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(18.))
+            .rounded(crate::theme::size::r4())
+            .child(sized_icon(
+                if open { Icon::ChevDown } else { Icon::Forward },
+                12.,
+                t.muted,
+            ))
+            .hover(|s| s.bg(t.hover_strong))
+            .tooltip(move |_, cx| {
+                Tip::view(
+                    k("Toggle replace (⌥⌘F)", "Toggle replace (Ctrl+H)").into(),
+                    cx,
+                )
+            })
+            .on_click(cx.listener(|this, _, w, cx| this.toggle_replace(w, cx)));
+        // Tab goes between the two boxes.
+        let fields = if open {
+            vec![f.clone(), w.clone()]
+        } else {
+            vec![f.clone()]
+        };
+        let widget = div()
+            .id("find-widget")
+            .key_context(FIND_CONTEXT)
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .gap_1()
+            .p_1()
+            .bg(t.overlay)
+            .border_1()
+            .border_t_0()
+            .border_color(t.line)
+            .rounded_b(crate::theme::size::r8())
+            .shadow(t.floating())
+            .occlude()
+            .child(toggle)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap_1()
+                    .child(find_row)
+                    .children(replace_row),
+            );
+        // Kept to the right, inside the text's width: the boxes shrink when it's narrow. Only
+        // the widget takes clicks; the room left of it is the text's.
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(8.))
+                .right(px(18.))
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(crate::text_field::tab_between(widget, fields))
+                .into_any_element(),
+        )
     }
 
     fn go_to_hit(&mut self, h: Option<(Pos, Pos)>, cx: &mut Context<Self>) {

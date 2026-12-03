@@ -6,7 +6,7 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, MONO};
-use crate::widgets::{icon_button, toggle_button, word_button};
+use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{DevError, Device};
 use ferry_core::find::FindOpts;
 use ferry_core::preview::highlight;
@@ -74,6 +74,8 @@ actions!(
         FindRegex,
         FindKeepCase,
         FindPrev,
+        FindReplace,
+        ReplaceAll,
         Close,
         WordLeft,
         WordRight,
@@ -88,8 +90,10 @@ actions!(
 );
 
 const CONTEXT: &str = "Editor";
-/// The find bar, where the find options' keys work too.
+/// The find widget, where the find options' keys work too.
 const FIND_CONTEXT: &str = "EditorFind";
+/// The replace field, where ⌘Enter replaces every match.
+const REPLACE_CONTEXT: &str = "EditorReplace";
 /// At most this many matches are found and marked.
 const FIND_MAX: usize = 10_000;
 const LINE_H: f32 = 20.0;
@@ -162,8 +166,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-cmd-right", SelectEnd, c),
         KeyBinding::new("cmd-backspace", DeleteLineLeft, c),
     ]);
-    // Keys that work in the find bar too. The text's own keys (arrows, Undo…) are bound in
-    // CONTEXT only, which the find bar isn't in, so its fields keep them.
+    // Keys that work in the find widget too. The text's own keys (arrows, Undo…) are bound in
+    // CONTEXT only, which the find widget isn't in, so its fields keep them.
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
         cx.bind_keys([
             KeyBinding::new("secondary-s", Save, c),
@@ -174,7 +178,17 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("alt-secondary-p", FindKeepCase, c),
         ]);
     }
-    cx.bind_keys([KeyBinding::new("shift-enter", FindPrev, Some(FIND_CONTEXT))]);
+    // Find and replace, as in VS Code: ⌥⌘F on a Mac, Ctrl+H elsewhere.
+    for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("alt-cmd-f", FindReplace, c)]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new("ctrl-h", FindReplace, c)]);
+    }
+    cx.bind_keys([
+        KeyBinding::new("shift-enter", FindPrev, Some(FIND_CONTEXT)),
+        KeyBinding::new("secondary-enter", ReplaceAll, Some(REPLACE_CONTEXT)),
+    ]);
 }
 
 pub enum EditorEvent {
@@ -254,6 +268,8 @@ pub struct Editor {
     drawn: Rc<RefCell<Vec<(usize, f32)>>>,
     selecting: bool,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
+    /// The find widget shows its replace row.
+    replace_open: bool,
     /// Where what's found is: from, to (at most `FIND_MAX`).
     hits: Vec<(Pos, Pos)>,
     find_opts: FindOpts,
@@ -360,6 +376,7 @@ impl Editor {
             drawn: Rc::new(RefCell::new(vec![])),
             selecting: false,
             find: None,
+            replace_open: false,
             hits: vec![],
             find_opts: FindOpts::default(),
             keep_case: false,
@@ -590,155 +607,7 @@ impl Render for Editor {
             self.cols.clone(),
             self.char_w.clone(),
         );
-        let bar = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .h(px(34.))
-            .border_b_1()
-            .border_color(t.line)
-            .child(icon_button(
-                "editor-close",
-                Icon::Back,
-                "Back to the folder (Escape)",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.leave(cx)),
-            ))
-            .child(div().flex_1().truncate().child(format!(
-                "{}{}",
-                self.name,
-                if self.dirty() { " •" } else { "" }
-            )))
-            .child(icon_button(
-                "editor-find",
-                Icon::Replace,
-                "Find and replace",
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.open_find(&Find, w, cx)),
-            ))
-            .child(icon_button(
-                "editor-save",
-                Icon::Save,
-                "Save",
-                self.dirty(),
-                t,
-                cx.listener(|this, _, w, cx| this.save(&Save, w, cx)),
-            ));
-        let find_bar = self.find.as_ref().map(|(f, w, _)| {
-            let o = self.find_opts;
-            let k = crate::pane::keys;
-            let opt = |id: &'static str,
-                       glyph: &'static str,
-                       label: &'static str,
-                       on: bool,
-                       flip: fn(&mut FindOpts, &mut bool)| {
-                toggle_button(
-                    id,
-                    glyph,
-                    label,
-                    on,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.set_find_opt(flip, cx)),
-                )
-            };
-            let count = match &self.find_err {
-                Some(e) => div()
-                    .text_xs()
-                    .text_color(t.danger)
-                    .max_w(px(260.))
-                    .truncate()
-                    .child(format!("Not a pattern: {e}")),
-                None => div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .flex_none()
-                    .child(self.hit_count()),
-            };
-            div()
-                .key_context(FIND_CONTEXT)
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(t.line)
-                .child(div().flex_1().min_w(px(160.)).child(f.clone()))
-                .child(opt(
-                    "find-case",
-                    "Aa",
-                    k("Match case (⌥⌘C)", "Match case (Ctrl+Alt+C)"),
-                    o.case,
-                    |o, _| o.case = !o.case,
-                ))
-                .child(opt(
-                    "find-word",
-                    "ab",
-                    k("Match whole word (⌥⌘W)", "Match whole word (Ctrl+Alt+W)"),
-                    o.word,
-                    |o, _| o.word = !o.word,
-                ))
-                .child(opt(
-                    "find-regex",
-                    ".*",
-                    k(
-                        "Use regular expression (⌥⌘R)",
-                        "Use regular expression (Ctrl+Alt+R)",
-                    ),
-                    o.regex,
-                    |o, _| o.regex = !o.regex,
-                ))
-                .child(count)
-                .child(icon_button(
-                    "find-prev",
-                    Icon::PrevMatch,
-                    "Previous match (⇧Enter)",
-                    !self.hits.is_empty(),
-                    t,
-                    cx.listener(|this, _, _, cx| this.prev_hit(cx)),
-                ))
-                .child(icon_button(
-                    "find-next",
-                    Icon::NextMatch,
-                    "Next match (Enter)",
-                    !self.hits.is_empty(),
-                    t,
-                    cx.listener(|this, _, _, cx| this.next_hit(cx)),
-                ))
-                .child(div().flex_1().min_w(px(160.)).child(w.clone()))
-                .child(opt(
-                    "find-keep",
-                    "AB",
-                    k(
-                        "Preserve case: Foo becomes Bar, FOO becomes BAR (⌥⌘P)",
-                        "Preserve case: Foo becomes Bar, FOO becomes BAR (Ctrl+Alt+P)",
-                    ),
-                    self.keep_case,
-                    |_, k| *k = !*k,
-                ))
-                .child(word_button(
-                    "replace-one",
-                    None,
-                    "Replace",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.replace_one(cx)),
-                ))
-                .child(word_button(
-                    "replace-all",
-                    None,
-                    "Replace all",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.replace_all(cx)),
-                ))
-        });
+        let find_bar = self.find_widget(window, cx);
         let body = div()
             .id("editor-body")
             .key_context(CONTEXT)
@@ -832,10 +701,12 @@ impl Render for Editor {
             .on_action(cx.listener(Self::delete_word_left))
             .on_action(cx.listener(Self::delete_word_right))
             .on_action(cx.listener(Self::delete_line_left));
-        // The editing actions are on the text alone (above); these work from the find bar too.
+        // The editing actions are on the text alone (above); these work from the find widget too.
         div()
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::open_replace))
+            .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace_all(cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.prev_hit(cx)))
             .on_action(cx.listener(|this, _: &FindCase, _, cx| {
                 this.set_find_opt(|o, _| o.case = !o.case, cx)
@@ -853,17 +724,17 @@ impl Render for Editor {
             .size_full()
             .flex()
             .flex_col()
-            .child(bar)
-            .children(find_bar.map(|b| {
-                // The bar keeps its own key context; Tab goes between its two fields.
-                let fields = self
-                    .find
-                    .iter()
-                    .flat_map(|(f, w, _)| [f.clone(), w.clone()])
-                    .collect();
-                crate::text_field::tab_between(div(), fields).child(b)
-            }))
-            .child(body)
+            // The find widget floats over the text's top right corner, as in VS Code.
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .children(find_bar),
+            )
             .child(self.status_bar(cx))
     }
 }

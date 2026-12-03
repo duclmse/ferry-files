@@ -118,6 +118,8 @@ pub struct TextField {
     masked: bool,
     /// Shown, muted, while it's empty: an example of what goes in it.
     placeholder: SharedString,
+    /// Drawn without its own box, inside one its owner draws (with buttons in it).
+    bare: bool,
 }
 
 /// What a password's characters are shown as.
@@ -146,12 +148,23 @@ impl TextField {
             scroll_x: px(0.),
             masked: false,
             placeholder: SharedString::default(),
+            bare: false,
         }
     }
 
     /// Changes what's shown while it's empty.
     pub fn set_hint(&mut self, hint: impl Into<SharedString>) {
         self.placeholder = hint.into();
+    }
+
+    /// Drawn without its own edge and background, for a box its owner draws around it.
+    pub fn set_bare(&mut self) {
+        self.bare = true;
+    }
+
+    /// Whether it has the keyboard.
+    pub fn focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// The same, for a password: shown as dots, and never copied out.
@@ -511,10 +524,12 @@ impl Render for TextField {
             .overflow_hidden()
             .px_2()
             .py_1()
-            .bg(t.bg)
-            .border_1()
-            .border_color(if focused { t.accent } else { t.line_strong })
-            .rounded(crate::theme::size::r8())
+            .when(!self.bare, |d| {
+                d.bg(t.bg)
+                    .border_1()
+                    .border_color(if focused { t.accent } else { t.line_strong })
+                    .rounded(crate::theme::size::r8())
+            })
             .child(Line { field: cx.entity() })
     }
 }
