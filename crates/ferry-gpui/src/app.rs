@@ -159,11 +159,7 @@ impl Ferry {
                 return;
             };
             let _ = me.update(cx, |this, cx| {
-                let settings = this
-                    .panel
-                    .as_ref()
-                    .is_some_and(|p| p.view.clone().downcast::<SettingsView>().is_ok());
-                if window.window_handle() != this.window || settings {
+                if window.window_handle() != this.window || this.settings.is_some() {
                     return;
                 }
                 cx.stop_propagation();
@@ -384,6 +380,8 @@ pub struct Ferry {
     sidebar_on: bool,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
+    /// Settings, a dialog over the window while it's open.
+    settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
     undos: Vec<(String, Undo)>,
     /// The History panel is shown in place of the panes.
@@ -588,6 +586,7 @@ impl Ferry {
             favs: saved.favs,
             sidebar_on: true,
             panel: None,
+            settings: None,
             undos: vec![],
             history_on: false,
             cmp_content: false,
@@ -740,10 +739,12 @@ impl Render for Ferry {
             .on_action(
                 cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
             )
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
             .on_action(
-                cx.listener(|this, _: &ShowShortcuts, _, cx| this.open_settings_at(true, cx)),
+                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                this.open_settings_at(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenBackups, _, cx| this.open_backups(cx)))
             .on_action(cx.listener(|this, _: &OpenHistory, _, cx| {
                 this.panel = None;
@@ -955,6 +956,37 @@ impl Render for Ferry {
                     .children(self.progress(cx))
                     .children(self.confirm_remove(cx)),
             )
+            .when_some(
+                self.settings.as_ref().map(|s| s.0.clone()),
+                |d, settings| {
+                    // Settings over a dimmed window; a click on the dimmed part closes it.
+                    d.child(
+                        div()
+                            .id("settings-layer")
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_4()
+                            .bg(t.veil)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+                            )
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .max_h_full()
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .child(settings),
+                            ),
+                    )
+                },
+            )
             .when_some(self.palette.as_ref().map(|p| p.0.clone()), |d, pal| {
                 d.child(
                     div()
@@ -1006,9 +1038,9 @@ impl Render for Ferry {
 /// The colours for the look chosen in Settings, or the system's.
 pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
     match p.look {
-        Look::System => Theme::for_appearance(a),
-        Look::Light => Theme::for_appearance(gpui::WindowAppearance::Light),
-        Look::Dark => Theme::for_appearance(gpui::WindowAppearance::Dark),
+        Look::System => Theme::new(a, p.accent),
+        Look::Light => Theme::new(gpui::WindowAppearance::Light, p.accent),
+        Look::Dark => Theme::new(gpui::WindowAppearance::Dark, p.accent),
     }
 }
 

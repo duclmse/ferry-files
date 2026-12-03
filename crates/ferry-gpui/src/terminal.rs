@@ -746,7 +746,7 @@ mod tests {
     fn rows_are_runs_of_the_same_colours() {
         let mut p = vt100::Parser::new(nz(3), nz(20), 0);
         p.process(b"hi \x1b[1;31mred\x1b[0m x");
-        let t = Theme::for_appearance(gpui::WindowAppearance::Light);
+        let t = Theme::new(gpui::WindowAppearance::Light, Default::default());
         let r = runs(p.screen(), 0, 20, None, &t, &ansi(false));
         let texts: Vec<&str> = r.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(texts, ["hi ", "red", " x"]);

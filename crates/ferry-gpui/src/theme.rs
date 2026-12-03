@@ -7,10 +7,89 @@
 //! over them at a set strength, so text, lines and hover washes look right on any surface. A
 //! state (hovered, pressed, off) is always its own colour, never the element made see-through.
 //!
-//! The colours follow Arke's (github.com/Koimsurai/Arke): neutral greys, a near-black frame and
-//! its orange accent. Only the values were taken, sampled from its screenshots; no code.
+//! The colours follow Arke's (github.com/Koimsurai/Arke): neutral greys and a near-black frame.
+//! Only the values were taken, sampled from its screenshots; no code.
+//!
+//! The accent is chosen in Settings > General (`Accent`, Blue by default). Each colour has a
+//! shade per mode, Tailwind-like: in dark mode a light one (400, with 300 under the pointer and
+//! 500 pressed) with dark text on it; in light mode a deep one (600 to 700, then 800 to 900,
+//! so white text on it reads at 4.5:1 or more). Orange keeps the values sampled from Arke.
+//! The neutral greys don't change with it.
 
 use gpui::{point, px, rgb, App, BoxShadow, Global, Hsla, Pixels, Rgba, WindowAppearance};
+use serde::{Deserialize, Serialize};
+
+/// The colour of buttons, selections and the active pane's edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Orange,
+    Green,
+    Purple,
+    Red,
+    Teal,
+    Pink,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 7] = [
+        Accent::Blue,
+        Accent::Orange,
+        Accent::Green,
+        Accent::Purple,
+        Accent::Red,
+        Accent::Teal,
+        Accent::Pink,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Accent::Blue => "Blue",
+            Accent::Orange => "Orange",
+            Accent::Green => "Green",
+            Accent::Purple => "Purple",
+            Accent::Red => "Red",
+            Accent::Teal => "Teal",
+            Accent::Pink => "Pink",
+        }
+    }
+
+    /// The accent, under the pointer and pressed, as hex: for the dark palette and the light.
+    fn shades(self, dark: bool) -> [u32; 3] {
+        match (self, dark) {
+            (Accent::Blue, true) => [0x60a5fa, 0x93c5fd, 0x3b82f6],
+            (Accent::Blue, false) => [0x2563eb, 0x1d4ed8, 0x1e40af],
+            (Accent::Orange, true) => [0xfb923c, 0xfdab6b, 0xf97316],
+            (Accent::Orange, false) => [0xc2410c, 0xa8380a, 0x9a3412],
+            (Accent::Green, true) => [0x4ade80, 0x86efac, 0x22c55e],
+            (Accent::Green, false) => [0x15803d, 0x166534, 0x14532d],
+            (Accent::Purple, true) => [0xc084fc, 0xd8b4fe, 0xa855f7],
+            (Accent::Purple, false) => [0x9333ea, 0x7e22ce, 0x6b21a8],
+            (Accent::Red, true) => [0xf87171, 0xfca5a5, 0xef4444],
+            (Accent::Red, false) => [0xdc2626, 0xb91c1c, 0x991b1b],
+            (Accent::Teal, true) => [0x2dd4bf, 0x5eead4, 0x14b8a6],
+            (Accent::Teal, false) => [0x0f766e, 0x115e59, 0x134e4a],
+            (Accent::Pink, true) => [0xf472b6, 0xf9a8d4, 0xec4899],
+            (Accent::Pink, false) => [0xdb2777, 0xbe185d, 0x9d174d],
+        }
+    }
+
+    /// The colour of Settings' swatch: the accent as the palette of `dark` has it.
+    pub fn swatch(self, dark: bool) -> Rgba {
+        rgb(self.shades(dark)[0])
+    }
+
+    /// Text on the accent: near black on the dark palette's light shades, white on the light's.
+    fn on(self, dark: bool) -> u32 {
+        match (self, dark) {
+            (Accent::Orange, true) => 0x1c0d03,
+            (_, true) => 0x0b0f14,
+            (_, false) => 0xffffff,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -68,11 +147,11 @@ fn at(c: u32, a: f32) -> Rgba {
 }
 
 impl Theme {
-    pub fn for_appearance(a: WindowAppearance) -> Theme {
+    pub fn new(a: WindowAppearance, pick: Accent) -> Theme {
         match a {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => {
                 let ink = 0xe6e6e8;
-                let accent = 0xfb923c;
+                let [accent, hover, pressed] = pick.shades(true);
                 Theme {
                     bg: rgb(0x18191b),
                     side: rgb(0x0f0f11),
@@ -88,9 +167,9 @@ impl Theme {
                     selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.08),
                     accent: rgb(accent),
-                    accent_hover: rgb(0xfdab6b),
-                    accent_pressed: rgb(0xf97316),
-                    on_accent: rgb(0x1c0d03),
+                    accent_hover: rgb(hover),
+                    accent_pressed: rgb(pressed),
+                    on_accent: rgb(pick.on(true)),
                     danger: rgb(0xff6b5e),
                     danger_wash: at(0xff6b5e, 0.12),
                     ok: rgb(0x4cc38a),
@@ -112,7 +191,7 @@ impl Theme {
             }
             WindowAppearance::Light | WindowAppearance::VibrantLight => {
                 let ink = 0x1b1b1f;
-                let accent = 0xc2410c;
+                let [accent, hover, pressed] = pick.shades(false);
                 Theme {
                     bg: rgb(0xffffff),
                     side: rgb(0xf3f3f3),
@@ -128,9 +207,9 @@ impl Theme {
                     selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.07),
                     accent: rgb(accent),
-                    accent_hover: rgb(0xa8380a),
-                    accent_pressed: rgb(0x9a3412),
-                    on_accent: rgb(0xffffff),
+                    accent_hover: rgb(hover),
+                    accent_pressed: rgb(pressed),
+                    on_accent: rgb(pick.on(false)),
                     danger: rgb(0xc4372b),
                     danger_wash: at(0xc4372b, 0.10),
                     ok: rgb(0x1f8a4c),
@@ -240,3 +319,52 @@ pub const MONO: &str = if cfg!(target_os = "macos") {
 } else {
     "DejaVu Sans Mono"
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lum(c: Rgba) -> f32 {
+        let f = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn every_accent_reads_in_both_modes() {
+        for pick in Accent::ALL {
+            for a in [WindowAppearance::Light, WindowAppearance::Dark] {
+                let t = Theme::new(a, pick);
+                for (name, c) in [
+                    ("accent", t.accent),
+                    ("hover", t.accent_hover),
+                    ("pressed", t.accent_pressed),
+                ] {
+                    let r = contrast(t.on_accent, c);
+                    assert!(r >= 4.5, "{} {name} {a:?}: {r:.2}", pick.name());
+                }
+                assert_eq!(t.selected.r, t.accent.r);
+            }
+        }
+    }
+
+    #[test]
+    fn blue_is_the_default_and_orange_keeps_arkes_values() {
+        assert_eq!(Accent::default(), Accent::Blue);
+        let t = Theme::new(WindowAppearance::Dark, Accent::Orange);
+        assert_eq!(t.accent, rgb(0xfb923c));
+        assert_eq!(t.on_accent, rgb(0x1c0d03));
+        let t = Theme::new(WindowAppearance::Light, Accent::Orange);
+        assert_eq!(t.accent_hover, rgb(0xa8380a));
+    }
+}

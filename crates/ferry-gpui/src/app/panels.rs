@@ -300,12 +300,37 @@ impl Ferry {
         self.tool("backups");
     }
 
-    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.open_settings_at(false, cx);
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(false, window, cx);
     }
 
-    /// Settings, at the Keyboard tab with `keys` (?).
-    pub(super) fn open_settings_at(&mut self, keys: bool, cx: &mut Context<Self>) {
+    /// Closes Settings, and the active pane has the keyboard again.
+    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.take().is_some() {
+            self.active_pane().read(cx).focus(window);
+            cx.notify();
+        }
+    }
+
+    /// Settings, a dialog over the window, at the Keyboard section with `keys` (?).
+    pub(super) fn open_settings_at(
+        &mut self,
+        keys: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((v, _)) = &self.settings {
+            // Already open: the section asked for, and the keyboard.
+            let v = v.clone();
+            if keys {
+                v.update(cx, |s, cx| {
+                    s.show_keys();
+                    cx.notify();
+                });
+            }
+            window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx));
+            return;
+        }
         let me = cx.entity().downgrade();
         let v = cx.new(|cx| {
             let mut s = SettingsView::new(cx);
@@ -319,40 +344,42 @@ impl Ferry {
             }
             s
         });
-        let sub = cx.subscribe(&v, |this, _, ev: &SettingsEvent, cx| match ev {
-            SettingsEvent::Close => {
-                this.panel = None;
-                cx.notify();
-            }
-            SettingsEvent::Changed(p) => {
-                let handle = this.window;
-                let p = p.clone();
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        cx.set_global(look(&p, window.appearance()));
-                        cx.refresh_windows();
+        let sub = cx.subscribe_in(
+            &v,
+            window,
+            |this, _, ev: &SettingsEvent, window, cx| match ev {
+                SettingsEvent::Close => this.close_settings(window, cx),
+                SettingsEvent::Changed(p) => {
+                    let handle = this.window;
+                    let p = p.clone();
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            cx.set_global(look(&p, window.appearance()));
+                            cx.refresh_windows();
+                        });
                     });
-                });
-                this.remember(cx);
-            }
-            SettingsEvent::EditServer(id, address) => {
-                let (id, address) = (id.clone(), address.clone());
-                let (handle, me) = (this.window, cx.entity().downgrade());
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        let _ = me.update(cx, |this, cx| this.open_form(id, address, window, cx));
+                    this.remember(cx);
+                }
+                SettingsEvent::EditServer(id, address) => {
+                    let (id, address) = (id.clone(), address.clone());
+                    let (handle, me) = (this.window, cx.entity().downgrade());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            let _ =
+                                me.update(cx, |this, cx| this.open_form(id, address, window, cx));
+                        });
                     });
-                });
-            }
-            SettingsEvent::RemoveServer(id) => this.remove_server(id.clone(), cx),
-            SettingsEvent::Edit(path) => {
-                this.panel = None;
-                let pane = this.active_pane();
-                pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
-                cx.notify();
-            }
-        });
-        self.show_panel(v.into(), sub, cx);
-        self.tool("settings");
+                }
+                SettingsEvent::RemoveServer(id) => this.remove_server(id.clone(), cx),
+                SettingsEvent::Edit(path) => {
+                    this.close_settings(window, cx);
+                    let pane = this.active_pane();
+                    pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                }
+            },
+        );
+        window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx));
+        self.settings = Some((v, sub));
+        cx.notify();
     }
 }

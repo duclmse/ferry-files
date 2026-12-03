@@ -85,8 +85,10 @@ feature. The root `AGENTS.md` applies here too.
   past the end into the next chapter (← and → too), editing their XHTML, Check, Find and
   replace, Save), and the terminal under the pane.
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
-  saved sync pairs), Run script, Backups (and Restore), Settings (General,
-  Files, Search, Keyboard), Connect over Wi-Fi.
+  saved sync pairs), Run script, Backups (and Restore), Connect over Wi-Fi.
+- **Settings** is a dialog over the window (about 760 by 560, sections on the left: General
+  with the light or dark look and the accent colour, Files, Search, Keyboard…); Escape, the
+  close button or a click on the dimmed part closes it.
 - Upload (files picked on the computer, into a phone's or server's folder) and
   Download (a phone's or server's file, saved where asked), from the context
   menu; the work is ferry-core's `files::upload` and `files::download`.
@@ -228,13 +230,13 @@ it back to the workspace.
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel). |
 | `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
-| `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |
+| `settings.rs`, `settings/`       | Settings, the dialog (`Prefs`, a global kept in `gpui.json`): General (look, accent colour), Files, Search (fsd), Keyboard.                                                                                       |
 | `keys.rs`                        | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                       |
 | `search.rs`                      | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                    |
 | `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
-| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; colours by role, light and dark, in Arke's neutral greys and orange accent. |
+| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default). |
 | `folder.rs`, `places.rs`, `store.rs` | Reading and sorting a folder and its words; the usual folders; `gpui.json`. No GPUI in them, so they're unit-tested.                                                       |
 
 ### The window, panes and what goes where
@@ -247,14 +249,15 @@ it back to the workspace.
   between the files (again: the sidebar shown or hidden), Search, Databases and
   the palette, with Backups, History and Settings at the bottom. A panel it
   opens is marked with `tool(..)`, so its button shows pressed.
-- **A panel** (Backups, Settings, Find duplicates…) replaces the panes:
+- **A panel** (Backups, Find duplicates…) replaces the panes:
   `show_panel(view, subscription)`. Each panel is its own view with its own
   event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`.
 - **In a pane** (the editor, a book, the player, a database) a view replaces the
   pane's files while it's open: the pane holds `Option<(Entity<…>, Subscription)>`
   and its `render` returns that view instead.
-- **Over the window**: the palette and the server form, in an absolute,
-  occluding layer.
+- **Over the window**: Settings, the palette and the server form, in an absolute,
+  occluding layer. Settings (`Ferry::settings`, `open_settings_at`) dims the window, closes
+  on Escape or a click outside, and hands the keyboard back to the active pane.
 - **Settings** are `Prefs`, a GPUI global (`prefs(cx)`); change it with
   `cx.set_global(p)` and `remember` saves it. Add a field with
   `#[serde(default)]` so older `gpui.json` files still load.

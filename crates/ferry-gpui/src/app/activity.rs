@@ -13,6 +13,7 @@ impl Ferry {
     /// The activity bar's tool shown now: a panel's, History, or the files.
     pub(super) fn tool_on(&self) -> &'static str {
         match (&self.panel, self.history_on) {
+            _ if self.settings.is_some() => "settings",
             (Some(p), _) if !p.tool.is_empty() => p.tool,
             (_, true) => "history",
             _ if self.search_on && self.sidebar_on => "search",
@@ -203,7 +204,7 @@ impl Ferry {
                 Icon::Settings,
                 format!("Settings ({})", k("⌘,", "Ctrl+,")),
                 on == "settings",
-                Box::new(|this, _, cx| this.open_settings(cx)),
+                Box::new(|this, window, cx| this.open_settings(window, cx)),
                 cx,
             ))
     }

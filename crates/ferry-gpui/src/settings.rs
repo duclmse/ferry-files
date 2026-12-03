@@ -33,6 +33,9 @@ pub enum Look {
 pub struct Prefs {
     #[serde(default)]
     pub look: Look,
+    /// The accent colour.
+    #[serde(default)]
+    pub accent: crate::theme::Accent,
     /// The panes come back at launch as they were left.
     #[serde(default = "yes")]
     pub restore: bool,
@@ -160,6 +163,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             look: Look::System,
+            accent: Default::default(),
             restore: true,
             hidden: false,
             colour: true,
@@ -288,6 +292,7 @@ pub struct ServerRow {
 pub type Servers = std::rc::Rc<dyn Fn(&App) -> Vec<ServerRow>>;
 
 pub struct SettingsView {
+    focus: gpui::FocusHandle,
     tab: Tab,
     folders: Vec<(String, Folder)>,
     note: Option<(String, bool)>,
@@ -306,9 +311,16 @@ pub struct SettingsView {
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
+impl gpui::Focusable for SettingsView {
+    fn focus_handle(&self, _: &App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl SettingsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = SettingsView {
+            focus: cx.focus_handle(),
             tab: Tab::General,
             folders: vec![],
             note: None,
@@ -419,6 +431,32 @@ impl SettingsView {
                     ))
                     .child(look(Look::Light, "Light", cx))
                     .child(look(Look::Dark, "Dark", cx)),
+            )
+            .child(div().pt_2().text_color(t.muted).child("Accent colour"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .children(crate::theme::Accent::ALL.map(|a| {
+                        let on = p.accent == a;
+                        div()
+                            .id(a.name())
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(a.swatch(t.dark))
+                            .border_2()
+                            .border_color(if on { t.text } else { t.overlay })
+                            .text_color(t.on_accent)
+                            .tooltip(move |_, cx| crate::widgets::Tip::view(a.name().into(), cx))
+                            .when(on, |d| d.child("✓"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set(move |p| p.accent = a, cx)
+                            }))
+                    })),
             )
             .child(div().pt_2().text_color(t.muted).child("General"))
             .child(check(
@@ -580,10 +618,11 @@ impl Render for SettingsView {
                 .h(px(30.))
                 .flex()
                 .items_center()
-                .border_b_2()
-                .border_color(if on { t.accent } else { t.side })
+                .rounded(crate::theme::size::r8())
+                .when(on, |d| d.bg(t.selected))
                 .when(!on, |d| {
-                    d.text_color(t.muted).hover(|s| s.text_color(t.text))
+                    d.text_color(t.muted)
+                        .hover(|s| s.bg(t.hover).text_color(t.text))
                 })
                 .child(words)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -619,11 +658,32 @@ impl Render for SettingsView {
             Tab::Scripts => self.scripts_tab(cx),
             Tab::Databases => self.drivers_tab(cx),
         };
+        // A dialog over the window (the layer is `Ferry`'s): a header, the sections on the left
+        // and the chosen one's settings on the right, scrolling inside.
         div()
-            .size_full()
+            .id("settings")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && ev.keystroke.modifiers.number_of_modifiers() == 0
+                {
+                    cx.emit(SettingsEvent::Close);
+                    cx.stop_propagation();
+                }
+            }))
+            .w(px(760.))
+            .h(px(560.))
+            .max_w_full()
+            .max_h_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .overflow_hidden()
+            .bg(t.overlay)
+            .text_color(t.text)
+            .rounded(crate::theme::size::r12())
+            .border_1()
+            .border_color(t.line)
+            .shadow(t.dialog())
             .child(
                 div()
                     .flex()
@@ -632,6 +692,8 @@ impl Render for SettingsView {
                     .gap_2()
                     .px_3()
                     .h(px(40.))
+                    .border_b_1()
+                    .border_color(t.line)
                     .child(icon(Icon::Settings, t.muted))
                     .child(div().text_base().child("Settings"))
                     .child(div().flex_1())
@@ -646,44 +708,55 @@ impl Render for SettingsView {
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_row()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(tab(Tab::General, "General", cx))
-                    .child(tab(Tab::Sidebar, "Sidebar", cx))
-                    .child(tab(Tab::Connections, "Connections", cx))
-                    .child(tab(Tab::Files, "Files", cx))
-                    .child(tab(Tab::Search, "Search", cx))
-                    .child(tab(Tab::Video, "Video", cx))
-                    .child(tab(Tab::Keys, "Keyboard", cx))
-                    .child(tab(Tab::Scripts, "Scripts", cx))
-                    .child(tab(Tab::Databases, "Databases", cx)),
+                    .child(
+                        div()
+                            .w(px(168.))
+                            .flex_none()
+                            .p_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .bg(t.side)
+                            .border_r_1()
+                            .border_color(t.line)
+                            .child(tab(Tab::General, "General", cx))
+                            .child(tab(Tab::Sidebar, "Sidebar", cx))
+                            .child(tab(Tab::Connections, "Connections", cx))
+                            .child(tab(Tab::Files, "Files", cx))
+                            .child(tab(Tab::Search, "Search", cx))
+                            .child(tab(Tab::Video, "Video", cx))
+                            .child(tab(Tab::Keys, "Keyboard", cx))
+                            .child(tab(Tab::Scripts, "Scripts", cx))
+                            .child(tab(Tab::Databases, "Databases", cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .when_some(self.note.clone(), |d, (w, bad)| {
+                                d.child(
+                                    div()
+                                        .px_4()
+                                        .pt_2()
+                                        .text_color(if bad { t.danger } else { t.ok })
+                                        .child(w),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("settings-body")
+                                    .flex_1()
+                                    .overflow_y_scroll()
+                                    .child(body),
+                            ),
+                    ),
             )
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_4()
-                        .pt_2()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .child(div().p_2().flex().justify_end().child(word_button(
-                "settings-done",
-                None,
-                "Done",
-                true,
-                t,
-                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
-            )))
     }
 }
 
@@ -712,5 +785,6 @@ mod tests {
         assert_eq!(p.sidebar_w, crate::theme::size::SIDEBAR);
         assert_eq!(p.preview_w, crate::theme::size::PREVIEW);
         assert_eq!(p.tree_w, 220.);
+        assert_eq!(p.accent, crate::theme::Accent::Blue);
     }
 }
