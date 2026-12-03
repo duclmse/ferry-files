@@ -40,6 +40,9 @@ pub use text::{
     PICTURE, PICTURE_PX,
 };
 
+/// Each chapter and its text (None: not readable as text).
+type ChapterTexts = Vec<(ChapterRef, Option<String>)>;
+
 pub enum BookEvent {
     Close,
     /// Saved: the folder it's in changed.
@@ -91,6 +94,8 @@ pub struct BookView {
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
     hits: Vec<(String, String)>,
+    /// The chapters' text for the book's revision (`Book::rev`) it was taken at, for Find.
+    find_text: Option<(u32, Arc<ChapterTexts>)>,
     find_opts: FindOpts,
     /// Replace keeps each match's case (Foo becomes Bar, FOO becomes BAR).
     keep_case: bool,
@@ -160,6 +165,7 @@ impl BookView {
             issues: None,
             find: None,
             hits: vec![],
+            find_text: None,
             find_opts: FindOpts::default(),
             keep_case: false,
             find_gen: 0,

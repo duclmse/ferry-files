@@ -66,36 +66,88 @@ impl BookView {
     }
 
     /// Finds in the whole book; `say` puts the count in the note.
+    /// The chapters' text, taken from the book once for each change of it (`Book::rev`), so
+    /// searching again as the words change doesn't read every chapter again; None, and why, when
+    /// the book's chapters can't be listed.
+    fn chapter_texts(&mut self, book: &Book) -> Result<Arc<ChapterTexts>, String> {
+        if let Some((rev, t)) = &self.find_text {
+            if *rev == book.rev {
+                return Ok(t.clone());
+            }
+        }
+        let chapters = book.chapters().map_err(|e| e.to_string())?;
+        let texts = Arc::new(
+            chapters
+                .into_iter()
+                .map(|ch| {
+                    let text = book.text(&ch.path).ok();
+                    (ch, text)
+                })
+                .collect::<ChapterTexts>(),
+        );
+        self.find_text = Some((book.rev, texts.clone()));
+        Ok(texts)
+    }
+
+    /// Finds in the whole book, in the background (the book isn't `Send`: its chapters' text is
+    /// what goes); `say` puts the count in the note. A newer search drops this one's results.
     fn search_with(&mut self, say: bool, cx: &mut Context<Self>) {
         self.find_gen += 1;
+        let gen = self.find_gen;
         self.hits.clear();
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             cx.notify();
             return;
         };
-        match book.borrow().find(&q) {
-            Ok(found) => {
-                self.hits = found
-                    .hits
-                    .iter()
-                    .flat_map(|h| {
-                        let label = if h.label.is_empty() {
-                            h.path.clone()
-                        } else {
-                            h.label.clone()
-                        };
-                        h.snippets.iter().map(move |s| {
-                            (label.clone(), format!("{}{}{}", s.before, s.text, s.after))
-                        })
-                    })
-                    .collect();
-                if say {
-                    self.note = Some((format!("{} found.", found.total), false));
-                }
+        let texts = match self.chapter_texts(&book.borrow()) {
+            Ok(t) => t,
+            Err(e) => {
+                self.note = Some((e, true));
+                cx.notify();
+                return;
             }
-            Err(e) => self.note = Some((e.to_string(), true)),
+        };
+        if say {
+            self.note = Some(("Searching…".into(), false));
         }
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    Book::find_in(texts.iter().map(|(c, t)| (c.clone(), t.as_ref())), &q)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_gen != gen {
+                    return;
+                }
+                match found {
+                    Ok(found) => {
+                        this.hits = found
+                            .hits
+                            .iter()
+                            .flat_map(|h| {
+                                let label = if h.label.is_empty() {
+                                    h.path.clone()
+                                } else {
+                                    h.label.clone()
+                                };
+                                h.snippets.iter().map(move |s| {
+                                    (label.clone(), format!("{}{}{}", s.before, s.text, s.after))
+                                })
+                            })
+                            .collect();
+                        if say {
+                            this.note = Some((format!("{} found.", found.total), false));
+                        }
+                    }
+                    Err(e) => this.note = Some((e.to_string(), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Flips one of the find options (case, whole word, regex; preserve case), then finds again.

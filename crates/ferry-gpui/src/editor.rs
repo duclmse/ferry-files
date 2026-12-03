@@ -158,6 +158,8 @@ type SaveTo = Box<dyn Fn(&str) -> Result<(), String>>;
 
 /// A place in the text: a line, and a byte in it.
 type Pos = (usize, usize);
+/// The selection counted last: its ends, the edit count, and (lines, characters).
+type Picked = (Pos, Pos, u64, (usize, usize));
 
 pub struct Editor {
     focus: FocusHandle,
@@ -186,7 +188,7 @@ pub struct Editor {
     /// The bytes of the text, each line with its break: kept up to date by edits.
     size: usize,
     /// The selection counted last: its ends, the edit count, and (lines, characters).
-    picked: Cell<Option<(Pos, Pos, u64, (usize, usize))>>,
+    picked: Cell<Option<Picked>>,
     /// A search in the background is for the matches now wanted.
     searching: bool,
     /// Go to the next (true) or previous match once the search finishes.

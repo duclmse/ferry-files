@@ -175,21 +175,35 @@ impl Book {
     }
 
     pub fn find(&self, q: &Query) -> Result<Found> {
+        let chapters = self.chapters()?;
+        Self::find_in(
+            chapters.into_iter().map(|ch| {
+                let text = self.text(&ch.path).ok();
+                (ch, text)
+            }),
+            q,
+        )
+    }
+
+    /// `find` over chapters whose text (None: it can't be read) was taken from the book already,
+    /// so the search can run where the book isn't.
+    pub fn find_in<S: AsRef<str>>(
+        chapters: impl IntoIterator<Item = (ChapterRef, Option<S>)>,
+        q: &Query,
+    ) -> Result<Found> {
         let mut found = Found::default();
         if q.find.trim().is_empty() {
             return Ok(found);
         }
         let re = Self::regex(q)?;
-        for ch in self.chapters()? {
-            let Some((text, toks)) = self
-                .text(&ch.path)
-                .ok()
-                .and_then(|t| xml::tokenize(&t).ok().map(|k| (t, k)))
+        for (ch, text) in chapters {
+            let text = text.as_ref().map(|t| t.as_ref());
+            let Some((text, toks)) = text.and_then(|t| xml::tokenize(t).ok().map(|k| (t, k)))
             else {
                 found.skipped.push(ch.label);
                 continue;
             };
-            let ms = Self::matches(&text, &toks, q, re.as_ref());
+            let ms = Self::matches(text, &toks, q, re.as_ref());
             if !ms.is_empty() {
                 found.total += ms.len();
                 let snippets = ms.into_iter().map(|m| m.0).collect::<Vec<_>>();

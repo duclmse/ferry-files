@@ -6,6 +6,8 @@
 use super::*;
 use ferry_core::books::batch::Change;
 use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// What one book's turn of a batch gave: its note (and whether it's good news), whether it
 /// counts (changed, or a copy made), and a folder whose listing changed.
@@ -15,6 +17,37 @@ struct Turn {
     counts: bool,
     changed_dir: Option<String>,
 }
+
+/// How often, at most, reading the books' info redraws the list.
+const INFO_REDRAW: Duration = Duration::from_millis(100);
+
+/// What the filter looks in for a book: its file name, title and authors, in lower case, one to
+/// a line (so a word can't run across two).
+fn haystack(e: &Entry, info: Option<&Result<Info, String>>) -> String {
+    let mut s = e.name.to_lowercase();
+    if let Some(Ok(i)) = info {
+        s.push('\n');
+        s.push_str(&i.title.to_lowercase());
+        for c in &i.creators {
+            s.push('\n');
+            s.push_str(&c.to_lowercase());
+        }
+    }
+    s
+}
+
+/// The places in `books` of those whose haystack holds `q` (lower case); all when `q` is empty.
+fn filter_indices(books: &[Entry], hay: &HashMap<String, String>, q: &str) -> Vec<usize> {
+    if q.is_empty() {
+        return (0..books.len()).collect();
+    }
+    (0..books.len())
+        .filter(|&i| hay.get(&books[i].path).is_some_and(|h| h.contains(q)))
+        .collect()
+}
+
+/// The filter's words and `view_gen`, and the places of the books they let through.
+type ShownView = ((String, u64), Rc<Vec<usize>>);
 
 type Job = Arc<dyn Fn(&Device, &Entry) -> Turn + Send + Sync>;
 
@@ -67,6 +100,13 @@ pub struct LibraryView {
     infos: HashMap<String, Result<Info, String>>,
     /// Bumped when a book's info is forgotten (it changed), so a read begun before is dropped.
     info_rev: HashMap<String, u64>,
+    /// Each book's name, title and authors in lower case, to filter by without lowering them
+    /// again on each draw.
+    hay: HashMap<String, String>,
+    /// Bumped when the books or what `hay` holds change; with the filter's words it keys `view`.
+    view_gen: u64,
+    /// The places of the books shown, for the filter and `view_gen` they were made for.
+    view: Option<ShownView>,
     /// Each book's check, once asked for.
     checks: HashMap<String, Result<Vec<Issue>, String>>,
     note: Option<(String, bool)>,
@@ -99,6 +139,12 @@ impl LibraryView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.complete = found.complete;
+                this.hay = found
+                    .entries
+                    .iter()
+                    .map(|e| (e.path.clone(), haystack(e, None)))
+                    .collect();
+                this.view_gen += 1;
                 this.books = Some(found.entries.clone());
                 cx.notify();
                 this.read_infos(found.entries, cx);
@@ -119,6 +165,9 @@ impl LibraryView {
             complete: true,
             infos: HashMap::new(),
             info_rev: HashMap::new(),
+            hay: HashMap::new(),
+            view_gen: 0,
+            view: None,
             checks: HashMap::new(),
             note: None,
             filter,
@@ -131,24 +180,20 @@ impl LibraryView {
         }
     }
 
-    /// The books the filter lets through.
-    fn shown(&self, cx: &App) -> Vec<Entry> {
+    /// The places in `books` the filter lets through, kept until the filter, the books or their
+    /// info change.
+    fn shown(&mut self, cx: &App) -> Rc<Vec<usize>> {
         let q = self.filter.read(cx).text().trim().to_lowercase();
-        let all = self.books.clone().unwrap_or_default();
-        if q.is_empty() {
-            return all;
+        let key = (q, self.view_gen);
+        if let Some((k, v)) = &self.view {
+            if *k == key {
+                return v.clone();
+            }
         }
-        all.into_iter()
-            .filter(|e| {
-                e.name.to_lowercase().contains(&q)
-                    || self.infos.get(&e.path).is_some_and(|i| {
-                        i.as_ref().is_ok_and(|i| {
-                            i.title.to_lowercase().contains(&q)
-                                || i.creators.iter().any(|c| c.to_lowercase().contains(&q))
-                        })
-                    })
-            })
-            .collect()
+        let books = self.books.as_deref().unwrap_or_default();
+        let v = Rc::new(filter_indices(books, &self.hay, &key.0));
+        self.view = Some((key, v.clone()));
+        v
     }
 
     /// The picked books, in the list's order.
@@ -171,7 +216,9 @@ impl LibraryView {
     /// Picks every book shown, or none when some are picked.
     fn pick_all(&mut self, cx: &mut Context<Self>) {
         if self.picked.is_empty() {
-            self.picked = self.shown(cx).into_iter().map(|e| e.path).collect();
+            let shown = self.shown(cx);
+            let books = self.books.as_deref().unwrap_or_default();
+            self.picked = shown.iter().map(|&i| books[i].path.clone()).collect();
         } else {
             self.picked.clear();
         }
@@ -236,6 +283,8 @@ impl LibraryView {
                 this.note = Some((done(counted, tried), false));
                 for e in &reread {
                     this.infos.remove(&e.path);
+                    this.hay.insert(e.path.clone(), haystack(e, None));
+                    this.view_gen += 1;
                     *this.info_rev.entry(e.path.clone()).or_default() += 1;
                 }
                 this.read_infos(reread, cx);
@@ -502,6 +551,9 @@ impl LibraryView {
     fn read_infos(&mut self, books: Vec<Entry>, cx: &mut Context<Self>) {
         let (src, dev) = (self.src.clone(), self.dev.clone());
         cx.spawn(async move |this, cx| {
+            // Each read doesn't redraw the list: at most every `INFO_REDRAW`, and once at the end.
+            let mut last = Instant::now();
+            let mut waiting = false;
             for e in books {
                 let (s, d) = (src.clone(), dev.clone());
                 let p = e.path.clone();
@@ -515,16 +567,35 @@ impl LibraryView {
                     .background_executor()
                     .spawn(async move { lib::info(&s, &d, &p, e.size, e.mtime) })
                     .await;
+                let due = last.elapsed() >= INFO_REDRAW;
                 let alive = this.update(cx, |this, cx| {
                     // Not if the book changed while this was read: the read is of the old file.
                     if this.info_rev.get(&e.path).copied() == rev {
+                        this.hay.insert(e.path.clone(), haystack(&e, Some(&info)));
                         this.infos.insert(e.path.clone(), info);
-                        cx.notify();
+                        this.view_gen += 1;
+                        if due {
+                            cx.notify();
+                        }
+                        true
+                    } else {
+                        false
                     }
                 });
-                if alive.is_err() {
-                    break;
+                match alive {
+                    Err(_) => return,
+                    Ok(changed) => {
+                        if changed && due {
+                            last = Instant::now();
+                            waiting = false;
+                        } else if changed {
+                            waiting = true;
+                        }
+                    }
                 }
+            }
+            if waiting {
+                let _ = this.update(cx, |_, cx| cx.notify());
             }
         })
         .detach();
@@ -582,11 +653,9 @@ impl LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let books = self.shown(cx);
-        let n = books.len();
-        let picked = self.picked.clone();
-        let notes = self.notes.clone();
-        let n_picked = picked.len();
+        let shown = self.shown(cx);
+        let n = shown.len();
+        let n_picked = self.picked.len();
         let busy = self.busy.clone();
         let idle = busy.is_none();
         let words = match &self.books {
@@ -603,8 +672,6 @@ impl Render for LibraryView {
                 }
             ),
         };
-        let infos = self.infos.clone();
-        let checks = self.checks.clone();
         div()
             .size_full()
             .flex()
@@ -730,11 +797,15 @@ impl Render for LibraryView {
                 uniform_list(
                     "books",
                     n,
-                    cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                    // Reads the rows' data from the view, so nothing is copied for the whole list.
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
+                        let (infos, checks) = (&this.infos, &this.checks);
+                        let (picked, notes) = (&this.picked, &this.notes);
+                        let books = this.books.as_deref().unwrap_or_default();
                         range
-                            .map(|i| {
-                                let e = books[i].clone();
+                            .filter_map(|i| Some((i, books.get(*shown.get(i)?)?.clone())))
+                            .map(|(i, e)| {
                                 let (title, by) = match infos.get(&e.path) {
                                     Some(Ok(info)) if !info.title.is_empty() => {
                                         (info.title.clone(), info.creators.join(", "))
@@ -871,6 +942,34 @@ mod tests {
         assert!(shrink_settings("1600", "99").is_err());
         assert!(shrink_settings("1600", "-1").is_err());
         assert!(shrink_settings("1600", "").is_err());
+    }
+
+    #[test]
+    fn the_filter_looks_in_names_titles_and_authors() {
+        let entry = |n: &str| Entry {
+            name: n.into(),
+            path: format!("/b/{n}"),
+            ..Default::default()
+        };
+        let books = vec![entry("Alpha.epub"), entry("Beta.epub"), entry("Gamma.epub")];
+        let info = Info {
+            title: "The Long Road".into(),
+            creators: vec!["Ann SMITH".into()],
+            ..Default::default()
+        };
+        let mut hay: HashMap<String, String> = books
+            .iter()
+            .map(|e| (e.path.clone(), haystack(e, None)))
+            .collect();
+        assert_eq!(filter_indices(&books, &hay, ""), vec![0, 1, 2]);
+        assert_eq!(filter_indices(&books, &hay, "beta"), vec![1]);
+        assert!(filter_indices(&books, &hay, "road").is_empty());
+        hay.insert(books[2].path.clone(), haystack(&books[2], Some(&Ok(info))));
+        assert_eq!(filter_indices(&books, &hay, "long road"), vec![2]);
+        assert_eq!(filter_indices(&books, &hay, "smith"), vec![2]);
+        assert_eq!(filter_indices(&books, &hay, "gamma"), vec![2]);
+        // A word doesn't run across the lines.
+        assert!(filter_indices(&books, &hay, "epub the").is_empty());
     }
 
     #[test]

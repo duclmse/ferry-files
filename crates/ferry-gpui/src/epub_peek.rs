@@ -23,6 +23,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A chapter's blocks (heading level or picture mark, words), shared with its list.
+type Blocks = Rc<Vec<(u8, SharedString)>>;
+
 gpui::actions!(epub_peek, [Find]);
 
 const CONTEXT: &str = "EpubPeek";
@@ -48,7 +51,7 @@ pub struct EpubPeek {
     at: Option<usize>,
     /// The chapter's text, block by block (`books::blocks`), or why it couldn't be read; and its
     /// pictures, by path. Shared with the list that draws them, so no block is copied to draw it.
-    text: Option<Result<Rc<Vec<(u8, SharedString)>>, String>>,
+    text: Option<Result<Blocks, String>>,
     pictures: Rc<HashMap<String, Picture>>,
     /// Pictures replaced, freed at the next render.
     retired: Vec<Picture>,
