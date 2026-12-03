@@ -50,7 +50,8 @@ pub struct DbView {
     tables: Vec<TableRef>,
     table: Option<TableRef>,
     columns: Vec<String>,
-    rows: Vec<Vec<String>>,
+    /// Cells as shown; shared strings, so a row made for the grid costs no copy.
+    rows: Vec<Vec<SharedString>>,
     cursor: Option<u32>,
     /// Bumped by each query opened, so a result that was overtaken is dropped.
     gen: u64,
@@ -77,17 +78,17 @@ pub struct DbView {
 impl EventEmitter<DbEvent> for DbView {}
 
 /// A cell as shown in the grid.
-fn shown(c: &Cell) -> String {
+fn shown(c: &Cell) -> SharedString {
     match c {
         Cell::Null => "NULL".into(),
-        Cell::Int { v } | Cell::Float { v } => v.clone(),
+        Cell::Int { v } | Cell::Float { v } => v.clone().into(),
         Cell::Text { v, len } => match len {
-            Some(n) => format!("{v}… ({n} bytes)"),
-            None => v.replace('\n', " "),
+            Some(n) => format!("{v}… ({n} bytes)").into(),
+            None => v.replace('\n', " ").into(),
         },
         Cell::Bytes { len, mime } => match mime {
-            Some(m) => format!("({len} bytes, {m})"),
-            None => format!("({len} bytes)"),
+            Some(m) => format!("({len} bytes, {m})").into(),
+            None => format!("({len} bytes)").into(),
         },
     }
 }
@@ -404,7 +405,6 @@ impl Render for DbView {
         let t = theme(cx);
         let ncols = self.columns.len();
         let n = self.rows.len();
-        let rows = self.rows.clone();
         let header = div()
             .flex()
             .flex_row()
@@ -595,7 +595,7 @@ impl Render for DbView {
                                             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                                                 let t = theme(cx);
                                                 // Near the end: the next page.
-                                                if range.end + 20 >= rows.len() && !this.done {
+                                                if range.end + 20 >= this.rows.len() && !this.done {
                                                     this.more(cx);
                                                 }
                                                 range
@@ -606,7 +606,7 @@ impl Render for DbView {
                                                             .flex()
                                                             .flex_row()
                                                             .when(i % 2 == 1, |d| d.bg(t.hover))
-                                                            .children(rows[i].iter().enumerate().map(|(c, v)| {
+                                                            .children(this.rows.get(i).into_iter().flatten().enumerate().map(|(c, v)| {
                                                                 let field = this
                                                                     .editing
                                                                     .as_ref()
@@ -623,7 +623,7 @@ impl Render for DbView {
                                                                     })
                                                                     .map(|d| match field {
                                                                         Some(f) => d.child(f),
-                                                                        None => d.child(SharedString::from(v.clone())),
+                                                                        None => d.child(v.clone()),
                                                                     })
                                                                     .on_click(cx.listener(move |this, _, window, cx| {
                                                                         this.edit_cell(i, c, window, cx)

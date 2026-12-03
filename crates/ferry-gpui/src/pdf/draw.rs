@@ -41,7 +41,7 @@ impl PdfView {
                     .spawn(async move {
                         let doc = src.doc()?;
                         let px = pdfium::render(&doc, i, w, None)?;
-                        to_image(&px, turns, night)
+                        to_image(px, turns, night)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
@@ -59,7 +59,7 @@ impl PdfView {
                             if let Some((_, old)) = this.pages.insert(i, (w, img)) {
                                 cx.drop_image(old, None);
                             }
-                            this.let_go(i, cx);
+                            this.let_go(cx);
                         }
                         Err(e) => {
                             this.failed.insert(i);
@@ -74,18 +74,22 @@ impl PdfView {
         }
     }
 
-    /// Lets go of the pages furthest from `near` past `KEPT`: each is megabytes of pixels.
-    pub(super) fn let_go(&mut self, near: usize, cx: &mut Context<Self>) {
+    /// Lets go of the pages furthest from the reader once the pages drawn take more than
+    /// `KEPT_BYTES`: each is megabytes of pixels. Those in view stay.
+    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         // Pages queued far from the reader are no use any more.
         let now = self.page_now() - 1;
-        self.wanted.retain(|(p, _)| p.abs_diff(now) <= KEPT / 2);
-        if self.pages.len() <= KEPT {
-            return;
-        }
-        let mut far: Vec<usize> = self.pages.keys().copied().collect();
-        far.sort_by_key(|p| std::cmp::Reverse(p.abs_diff(near)));
-        for p in far.into_iter().take(self.pages.len() - KEPT) {
+        self.wanted.retain(|(p, _)| p.abs_diff(now) <= WANT_NEAR);
+        let sizes: Vec<(usize, u64)> = self
+            .pages
+            .iter()
+            .map(|(p, (_, img))| (*p, bytes_of(img)))
+            .collect();
+        // The pages painted last time are those in view.
+        let visible: HashSet<usize> = self.page_bounds.borrow().keys().copied().collect();
+        for p in to_let_go(&sizes, &visible, now, KEPT_BYTES) {
             if let Some((_, img)) = self.pages.remove(&p) {
+                // From a callback: no window is being updated.
                 cx.drop_image(img, None);
             }
         }
@@ -215,16 +219,33 @@ pub(super) fn night_pixel([r, g, b]: [u8; 3]) -> [u8; 3] {
     ]
 }
 
+/// What a drawn page takes.
+fn bytes_of(img: &RenderImage) -> u64 {
+    let s = img.size(0);
+    s.width.0.max(0) as u64 * s.height.0.max(0) as u64 * 4
+}
+
 /// PDFium's drawing (`pdfium::render`: width and height, then RGBA) as GPUI's picture, BGRA,
-/// turned `turns` quarter turns to the right, and in night's colours when `night`.
-pub(super) fn to_image(px: &[u8], turns: u8, night: bool) -> Result<Arc<RenderImage>, String> {
+/// turned `turns` quarter turns to the right, and in night's colours when `night`. The buffer is
+/// changed in place, so an unturned page is not copied.
+pub(super) fn to_image(
+    mut px: Vec<u8>,
+    turns: u8,
+    night: bool,
+) -> Result<Arc<RenderImage>, String> {
     let n = |at: usize| {
         px.get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .unwrap_or(0)
     };
     let (w, h) = (n(0), n(4));
-    let mut rgba = px.get(8..).unwrap_or_default().to_vec();
+    if px.len() < 8 {
+        px.clear();
+    } else {
+        px.copy_within(8.., 0);
+        px.truncate(px.len() - 8);
+    }
+    let mut rgba = px;
     for p in rgba.as_chunks_mut::<4>().0 {
         if night {
             let [r, g, b] = night_pixel([p[0], p[1], p[2]]);

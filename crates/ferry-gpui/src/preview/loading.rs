@@ -158,7 +158,14 @@ pub(super) fn read(
             thumbs::fitted(key, &dev, &e.path, e.size, e.mtime).map(|f| match f {
                 thumbs::Fitted::Smaller(b, "image/png") => (b, ImageFormat::Png),
                 thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
-                thumbs::Fitted::Original(b) => (b, format),
+                thumbs::Fitted::Original(b) => match format {
+                    // A GIF too big to hold all its frames decoded stays a still.
+                    ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
+                        Some(png) => (png, ImageFormat::Png),
+                        None => (b, format),
+                    },
+                    _ => (b, format),
+                },
             })
         };
         // Its width and height, from the header (a shrunk copy's would be smaller).

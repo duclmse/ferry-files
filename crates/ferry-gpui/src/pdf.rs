@@ -31,8 +31,8 @@ struct Spot {
     y: f32,
 }
 use gpui::{
-    canvas, div, img, list, prelude::*, px, Bounds, Context, Entity, ListAlignment, ListOffset,
-    ListState, ObjectFit, Pixels, RenderImage, Subscription, Window,
+    canvas, div, img, list, prelude::*, px, uniform_list, Bounds, Context, Entity, ListAlignment,
+    ListOffset, ListState, ObjectFit, Pixels, RenderImage, Subscription, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -45,14 +45,19 @@ mod select;
 mod side;
 mod view;
 
-use self::view::{turn_box, unturn_point};
+use self::view::{to_let_go, turn_box, unturn_point};
 
 /// Space between pages, and around them.
 const GAP: f32 = 8.0;
 /// Pages drawn at once, and kept drawn (the rest are let go of).
 const AT_ONCE: usize = 2;
-const KEPT: usize = 12;
+/// What the drawn pages may take (4 bytes a pixel): the pages in view are always kept.
+const KEPT_BYTES: u64 = 256 * 1024 * 1024;
+/// Pages queued this far from the one in view or less are still wanted.
+const WANT_NEAR: usize = 6;
 /// Actual size: a point is 1/72 inch, drawn at 96 pixels an inch.
+/// A heading's row, in the contents.
+const HEADING_H: f32 = 24.0;
 const ACTUAL: f32 = 96.0 / 72.0;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -114,6 +119,12 @@ pub struct PdfView {
     list: ListState,
     /// The reader's width and height, as last drawn.
     area: Rc<Cell<(f32, f32)>>,
+    /// The widest and tallest page as shown, for the turns they were found for: `scale` asks
+    /// for them for every page drawn.
+    extent: Cell<Option<(u8, f32, f32)>>,
+    /// Drawn pages let go of, freed from the window's atlas at the next render (GPUI frees only
+    /// the windows not being updated, so a handler's `drop_image` would free nothing).
+    doomed: Vec<Arc<RenderImage>>,
     /// Pages drawn, with how many pixels across.
     pages: HashMap<usize, (u32, Arc<RenderImage>)>,
     drawing: HashSet<usize>,
@@ -212,6 +223,8 @@ impl PdfView {
             zoom: Zoom::Width,
             list: ListState::new(n, ListAlignment::Top, px(600.)),
             area: Rc::new(Cell::new((0.0, 0.0))),
+            extent: Cell::new(None),
+            doomed: Vec::new(),
             pages: HashMap::new(),
             drawing: HashSet::new(),
             failed: HashSet::new(),
@@ -275,14 +288,17 @@ pub struct OpenedPdf(Source);
 impl EventEmitter<PdfPrefs> for PdfView {}
 
 impl Render for PdfView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.sizes.len();
         // Night turned on or off, here or in another PDF.
         let night = crate::settings::prefs(cx).pdf_night;
         if night != self.night {
             self.night = night;
-            self.redraw(cx);
+            self.redraw();
+        }
+        for old in std::mem::take(&mut self.doomed) {
+            cx.drop_image(old, Some(window));
         }
         let now = self.page_now().min(n);
         // Where the pages are is found again as they're drawn.
@@ -549,13 +565,21 @@ impl Render for PdfView {
                 .w_full()
                 .flex_none()
                 .h_full()
-                .overflow_y_scroll()
+                .flex()
+                .flex_col()
                 .border_r_1()
                 .border_color(t.line)
                 .py_1()
                 .child(tabs);
             if self.side == Side::Info {
-                return col.child(self.info_list(t));
+                return col.child(
+                    div()
+                        .id("pdf-info")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(self.info_list(t)),
+                );
             }
             if self.outline.is_empty() {
                 col = col.child(
@@ -566,20 +590,41 @@ impl Render for PdfView {
                         .child("This PDF has no contents."),
                 );
             }
-            for (k, h) in self.outline.iter().enumerate() {
-                let page = h.page;
-                col = col.child(
-                    div()
-                        .id(("heading", k))
-                        .pl(px(8.0 + (h.level.saturating_sub(1)) as f32 * 12.0))
-                        .pr_2()
-                        .py_1()
-                        .text_xs()
-                        .hover(|s| s.bg(t.hover))
-                        .child(h.title.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.go_page(page, cx))),
-                );
-            }
+            // Only the headings in view are made.
+            col = col.child(
+                uniform_list(
+                    "pdf-headings",
+                    self.outline.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        let t = theme(cx);
+                        range
+                            .filter_map(|k| {
+                                let h = this.outline.get(k)?;
+                                let page = h.page;
+                                Some(
+                                    div()
+                                        .id(("heading", k))
+                                        .h(px(HEADING_H))
+                                        .flex()
+                                        .items_center()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .pl(px(8.0 + (h.level.saturating_sub(1)) as f32 * 12.0))
+                                        .pr_2()
+                                        .text_xs()
+                                        .hover(|s| s.bg(t.hover))
+                                        .child(h.title.clone())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.go_page(page, cx)
+                                        })),
+                                )
+                            })
+                            .collect()
+                    }),
+                )
+                .flex_1()
+                .min_h_0(),
+            );
             col
         });
         div()

@@ -83,12 +83,12 @@ pub const HOLD_SPEEDS: &[f64] = &[1.5, 2.0, 3.0, 4.0];
 static VIDEO_TURNS: AtomicU8 = AtomicU8::new(0);
 
 /// A frame turned `q` quarter turns to the right.
-fn turned(f: image::RgbaImage, q: u8) -> image::RgbaImage {
+fn turned(f: &image::RgbaImage, q: u8) -> image::RgbaImage {
     match q % 4 {
-        1 => image::imageops::rotate90(&f),
-        2 => image::imageops::rotate180(&f),
-        3 => image::imageops::rotate270(&f),
-        _ => f,
+        1 => image::imageops::rotate90(f),
+        2 => image::imageops::rotate180(f),
+        3 => image::imageops::rotate270(f),
+        _ => f.clone(),
     }
 }
 
@@ -197,8 +197,13 @@ pub struct PlayerView {
     /// Frames shown since `origin`.
     shown: u64,
     frame: Option<Arc<RenderImage>>,
-    /// The last frame and the turns it has, to turn it again while paused.
-    last: Option<(image::RgbaImage, u8)>,
+    /// The turns the shown frame has, to turn it again while paused (from its own pixels).
+    frame_turn: u8,
+    /// Frames no longer shown: freed from the window's atlas at the next render, as GPUI can only
+    /// do that for the window being updated while it is rendering.
+    freed: Vec<Arc<RenderImage>>,
+    /// The second last shown, so a paint is asked for when it changes.
+    sec: u64,
     /// Quarter turns to the right; shared with the thread reading the frames, which turns them.
     turns: Arc<AtomicU8>,
     /// Waiting to see whether a press is held (its number, so a later press isn't ended by an
@@ -345,7 +350,9 @@ impl PlayerView {
             rate: 1.0,
             shown: 0,
             frame: None,
-            last: None,
+            frame_turn: 0,
+            freed: Vec::new(),
+            sec: 0,
             turns: Arc::new(AtomicU8::new(VIDEO_TURNS.load(Ordering::Relaxed))),
             mouse_wait: None,
             key_wait: None,
@@ -394,6 +401,9 @@ fn clock(s: f64) -> String {
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        for old in std::mem::take(&mut self.freed) {
+            cx.drop_image(old, Some(window));
+        }
         // Full screen left some other way (the window's own button).
         if self.full && self.full_os && !window.is_fullscreen() {
             self.full_os = false;
@@ -833,12 +843,12 @@ mod tests {
     fn frames_turn_by_quarters() {
         // 2 wide, 1 high: red then blue.
         let f = image::RgbaImage::from_raw(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
-        let r = super::turned(f.clone(), 1);
+        let r = super::turned(&f, 1);
         assert_eq!(r.dimensions(), (1, 2));
         // Turned right, the left end is at the top.
         assert_eq!(r.get_pixel(0, 0).0, [255, 0, 0, 255]);
-        let back = super::turned(r, 3);
+        let back = super::turned(&r, 3);
         assert_eq!(back, f);
-        assert_eq!(super::turned(f.clone(), 4), f);
+        assert_eq!(super::turned(&f, 4), f);
     }
 }

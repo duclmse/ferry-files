@@ -56,6 +56,38 @@ pub(super) fn turn(r: &gpui::RenderImage, turns: u8) -> Option<gpui::RenderImage
     Some(gpui::RenderImage::new(vec![image::Frame::new(out)]))
 }
 
+/// What an animated GIF may take decoded (GPUI decodes every frame to 4 bytes a pixel).
+pub(super) const GIF_BUDGET: u64 = 200 * 1024 * 1024;
+
+/// A GIF whose frames would take more than `budget` bytes decoded, as its first frame alone (a
+/// PNG); None when it fits (it stays animated) or can't be read.
+pub(super) fn still_if_big(bytes: &[u8], budget: u64) -> Option<Vec<u8>> {
+    use image::codecs::gif::GifDecoder;
+    use image::{AnimationDecoder, ImageDecoder};
+    let dec = GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let (w, h) = dec.dimensions();
+    let each = (w as u64 * h as u64 * 4).max(1);
+    // Counting stops as soon as it's over, so a huge GIF isn't decoded twice.
+    let room = budget / each;
+    let mut frames = dec.into_frames();
+    let mut first = None;
+    let mut n = 0u64;
+    while let Some(Ok(f)) = frames.next() {
+        n += 1;
+        if first.is_none() {
+            first = Some(f.into_buffer());
+        }
+        if n > room {
+            let mut out = Vec::new();
+            first?
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .ok()?;
+            return Some(out);
+        }
+    }
+    None
+}
+
 impl Preview {
     /// Shows the picture full screen (the window too, unless it is already), or stops.
     pub(super) fn set_full(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,5 +310,23 @@ mod tests {
         assert_eq!(t.size(0).width.0, 1);
         assert_eq!(t.size(0).height.0, 2);
         assert_eq!(&t.as_bytes(0).unwrap()[..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_gif_over_the_budget_shows_its_first_frame() {
+        use image::codecs::gif::GifEncoder;
+        let mut bytes = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut bytes);
+            for i in 0..5u8 {
+                let f = image::RgbaImage::from_pixel(4, 4, image::Rgba([i * 40, 0, 0, 255]));
+                enc.encode_frame(image::Frame::new(f)).unwrap();
+            }
+        }
+        // 4×4×4 = 64 bytes a frame: 5 frames fit in 320, not in 256.
+        assert!(still_if_big(&bytes, 320).is_none());
+        let png = still_if_big(&bytes, 256).unwrap();
+        let still = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
+        assert_eq!((still.width(), still.height()), (4, 4));
     }
 }

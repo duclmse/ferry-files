@@ -43,17 +43,32 @@ impl PlayerView {
                             mpsc::sync_channel(6);
                         let n = (w * h * 4) as usize;
                         let turns = self.turns.clone();
-                        std::thread::spawn(move || loop {
-                            let mut buf = vec![0u8; n];
-                            if out.read_exact(&mut buf).is_err() {
-                                break;
-                            }
-                            let Some(f) = image::RgbaImage::from_raw(w, h, buf) else {
-                                break;
-                            };
-                            let q = turns.load(Ordering::Relaxed) % 4;
-                            if tx.send((turned(f, q), q)).is_err() {
-                                break;
+                        std::thread::spawn(move || {
+                            // Buffers a turn leaves unused are read into again: a frame that
+                            // isn't turned is handed on, and its buffer lives as long as the
+                            // picture shown.
+                            let mut spare: Vec<Vec<u8>> = Vec::new();
+                            loop {
+                                let mut buf = spare.pop().unwrap_or_else(|| vec![0u8; n]);
+                                if out.read_exact(&mut buf).is_err() {
+                                    break;
+                                }
+                                let Some(f) = image::RgbaImage::from_raw(w, h, buf) else {
+                                    break;
+                                };
+                                let q = turns.load(Ordering::Relaxed) % 4;
+                                let sent = if q == 0 {
+                                    f
+                                } else {
+                                    let r = turned(&f, q);
+                                    if spare.len() < 2 {
+                                        spare.push(f.into_raw());
+                                    }
+                                    r
+                                };
+                                if tx.send((sent, q)).is_err() {
+                                    break;
+                                }
                             }
                         });
                         run.frames = Some(rx);
@@ -86,6 +101,13 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Puts a frame to be freed at the next render.
+    fn free_frame(&mut self) {
+        if let Some(old) = self.frame.take() {
+            self.freed.push(old);
+        }
+    }
+
     /// While playing: the frame due now is shown, about each frame's time.
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         if self.ticking {
@@ -106,7 +128,9 @@ impl PlayerView {
                         if this.resumed.is_some_and(|r| this.at() > r + 10.0) {
                             this.resumed = None;
                         }
-                        this.next_frame();
+                        let fresh = this.next_frame();
+                        let sec = this.at().max(0.0) as u64;
+                        let moved = std::mem::replace(&mut this.sec, sec) != sec;
                         let over = if this.duration() > 0.0 {
                             this.at() >= this.duration()
                         } else {
@@ -115,7 +139,10 @@ impl PlayerView {
                         if over {
                             this.pause();
                         }
-                        cx.notify();
+                        // Only a new picture, a new second or words to follow need a paint.
+                        if fresh || moved || over || !this.subs_on.is_empty() {
+                            cx.notify();
+                        }
                     }
                     if !on {
                         this.ticking = false;
@@ -130,13 +157,14 @@ impl PlayerView {
         .detach();
     }
 
-    pub(super) fn next_frame(&mut self) {
+    /// Shows the frame due; true when it is a new one.
+    pub(super) fn next_frame(&mut self) -> bool {
         if self.since.is_none() {
-            return;
+            return false;
         }
         let due = ((self.at() - self.origin) * FPS as f64) as u64;
         let Some(rx) = self.run.as_ref().and_then(|r| r.frames.as_ref()) else {
-            return;
+            return false;
         };
         let mut last = None;
         while self.shown <= due {
@@ -152,27 +180,44 @@ impl PlayerView {
                 }
             }
         }
-        if let Some(f) = last {
-            self.last = Some(f);
-            self.show_last();
-        }
-    }
-
-    /// Shows the last frame, turned as the player is now.
-    pub(super) fn show_last(&mut self) {
-        let want = self.turns.load(Ordering::Relaxed) % 4;
-        let Some((f, q)) = self.last.take() else {
-            return;
+        let Some((f, q)) = last else {
+            return false;
         };
+        let want = self.turns.load(Ordering::Relaxed) % 4;
         let f = if q == want {
             f
         } else {
-            turned(f, (want + 4 - q) % 4)
+            turned(&f, (want + 4 - q) % 4)
         };
-        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(
-            f.clone(),
-        )])));
-        self.last = Some((f, want));
+        self.free_frame();
+        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(f)])));
+        self.frame_turn = want;
+        true
+    }
+
+    /// Turns the picture shown as the player is turned now, from its own pixels.
+    pub(super) fn show_last(&mut self) {
+        let want = self.turns.load(Ordering::Relaxed) % 4;
+        let by = (want + 4 - self.frame_turn) % 4;
+        if by == 0 {
+            return;
+        }
+        let Some(old) = self.frame.as_ref() else {
+            return;
+        };
+        let size = old.size(0);
+        let Some(f) = image::RgbaImage::from_raw(
+            size.width.0 as u32,
+            size.height.0 as u32,
+            old.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default(),
+        ) else {
+            return;
+        };
+        self.free_frame();
+        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(turned(
+            &f, by,
+        ))])));
+        self.frame_turn = want;
     }
 
     /// Turns the video `by` quarter turns (to the left when below 0); the next video is turned
@@ -387,6 +432,10 @@ impl PlayerView {
         self.set_full(false, window, cx);
         self.run = None;
         self.since = None;
+        self.free_frame();
+        for old in std::mem::take(&mut self.freed) {
+            cx.drop_image(old, Some(window));
+        }
         if self.popped {
             window.remove_window();
         } else {

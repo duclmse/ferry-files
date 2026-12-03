@@ -132,6 +132,9 @@ pub struct Preview {
     turned: Option<(u8, Arc<gpui::RenderImage>)>,
     /// The turn being made in the background.
     turning: Option<u8>,
+    /// Pictures to free from the window's atlas at the next render (GPUI frees only the windows
+    /// not being updated, so doing it in a handler would free nothing).
+    doomed: Vec<Arc<gpui::RenderImage>>,
     /// The picture shown as decoded, to free when another is shown.
     pic_render: Option<Arc<gpui::RenderImage>>,
     stage: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
@@ -179,6 +182,7 @@ impl Preview {
             turns: 0,
             turned: None,
             turning: None,
+            doomed: Vec::new(),
             pic_render: None,
             stage: Default::default(),
         }
@@ -190,15 +194,15 @@ impl Preview {
             image.clone().remove_asset(cx);
         }
         if let Some(r) = self.pic_render.take() {
-            cx.drop_image(r, None);
+            self.doomed.push(r);
         }
     }
 
     /// Forgets the turned copy, freeing its picture.
-    fn clear_turned(&mut self, cx: &mut Context<Self>) {
+    fn clear_turned(&mut self) {
         self.turning = None;
         if let Some((_, old)) = self.turned.take() {
-            cx.drop_image(old, None);
+            self.doomed.push(old);
         }
     }
 
@@ -246,7 +250,7 @@ impl Preview {
             self.forced = None;
             self.zoom = None;
             self.turns = 0;
-            self.clear_turned(cx);
+            self.clear_turned();
         }
         self.last = Some((key, dev, e));
         self.load(cx);
@@ -263,6 +267,9 @@ impl Preview {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        for old in std::mem::take(&mut self.doomed) {
+            cx.drop_image(old, Some(window));
+        }
         // A picture's size, its own (from its header, else as decoded) and turned, and the
         // turned copy when it's turned.
         let mut natural = None;
@@ -299,6 +306,7 @@ impl Render for Preview {
                             }
                             if let Some(img) = out {
                                 if let Some((_, old)) = this.turned.take() {
+                                    // From an async callback no window is being updated.
                                     cx.drop_image(old, None);
                                 }
                                 this.turned = Some((turns, Arc::new(img)));

@@ -136,7 +136,7 @@ impl DbView {
             .rows
             .get(row)
             .and_then(|r| r.get(col))
-            .cloned()
+            .map(|v| v.to_string())
             .unwrap_or_default();
         let now = if now == "NULL" { String::new() } else { now };
         let f = cx.new(|cx| TextField::new(&now, 0..now.len(), cx));

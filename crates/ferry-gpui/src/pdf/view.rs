@@ -16,16 +16,16 @@ impl PdfView {
     /// Pixels a point, for the zoom and the reader's size.
     pub(super) fn scale(&self) -> f32 {
         let (w, h) = self.area.get();
-        let shown: Vec<[f32; 2]> = (0..self.sizes.len()).map(|i| self.shown(i)).collect();
-        let widest = shown.iter().map(|s| s[0]).fold(1.0, f32::max);
-        let tallest = shown.iter().map(|s| s[1]).fold(1.0, f32::max);
-        match self.zoom {
-            Zoom::Width => ((w - 2.0 * GAP) / widest).max(0.05),
-            Zoom::Page => ((w - 2.0 * GAP) / widest)
-                .min((h - 2.0 * GAP) / tallest)
-                .max(0.05),
-            Zoom::Scale(s) => s,
-        }
+        // The widest and tallest page only change with the turns: kept, not found per call.
+        let (widest, tallest) = match self.extent.get() {
+            Some((t, wide, tall)) if t == self.turns => (wide, tall),
+            _ => {
+                let (wide, tall) = extent(&self.sizes, self.turns);
+                self.extent.set(Some((self.turns, wide, tall)));
+                (wide, tall)
+            }
+        };
+        scale_for(self.zoom, (w, h), widest, tallest)
     }
 
     pub(super) fn set_zoom(&mut self, z: Zoom, cx: &mut Context<Self>) {
@@ -58,12 +58,11 @@ impl PdfView {
 
     /// Lets go of every page drawn, to be drawn again (turned, or night turned on or off), on
     /// the page the reader was on.
-    pub(super) fn redraw(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn redraw(&mut self) {
         let top = self.list.logical_scroll_top();
         self.redraws += 1;
-        for (_, (_, img)) in self.pages.drain() {
-            cx.drop_image(img, None);
-        }
+        self.doomed
+            .extend(self.pages.drain().map(|(_, (_, img))| img));
         self.wanted.clear();
         self.failed.clear();
         self.list.reset(self.sizes.len());
@@ -72,7 +71,7 @@ impl PdfView {
 
     pub(super) fn turn(&mut self, by: u8, cx: &mut Context<Self>) {
         self.turns = (self.turns + by) % 4;
-        self.redraw(cx);
+        self.redraw();
         cx.notify();
     }
 
@@ -83,6 +82,50 @@ impl PdfView {
         cx.emit(PdfPrefs);
         cx.notify();
     }
+}
+
+/// The widest and tallest page, in points, as shown turned `turns` quarter turns.
+pub(super) fn extent(sizes: &[[f32; 2]], turns: u8) -> (f32, f32) {
+    let side = turns % 2 == 1;
+    sizes.iter().fold((1.0, 1.0), |(wide, tall), &[w, h]| {
+        let (w, h) = if side { (h, w) } else { (w, h) };
+        (wide.max(w), tall.max(h))
+    })
+}
+
+/// Pixels a point for `zoom` in a reader `area` (width, height) wide, the widest and tallest page
+/// being `widest` and `tallest` points.
+pub(super) fn scale_for(zoom: Zoom, area: (f32, f32), widest: f32, tallest: f32) -> f32 {
+    let (w, h) = area;
+    match zoom {
+        Zoom::Width => ((w - 2.0 * GAP) / widest).max(0.05),
+        Zoom::Page => ((w - 2.0 * GAP) / widest)
+            .min((h - 2.0 * GAP) / tallest)
+            .max(0.05),
+        Zoom::Scale(s) => s,
+    }
+}
+
+/// Which drawn pages to let go of: those not in `visible`, furthest from `near` first, till what
+/// is left is within `budget` bytes. `pages` gives each page and its bytes.
+pub(super) fn to_let_go(
+    pages: &[(usize, u64)],
+    visible: &HashSet<usize>,
+    near: usize,
+    budget: u64,
+) -> Vec<usize> {
+    let mut total: u64 = pages.iter().map(|p| p.1).sum();
+    let mut far: Vec<&(usize, u64)> = pages.iter().filter(|p| !visible.contains(&p.0)).collect();
+    far.sort_by_key(|p| std::cmp::Reverse(p.0.abs_diff(near)));
+    let mut out = vec![];
+    for &(p, bytes) in far {
+        if total <= budget {
+            break;
+        }
+        total -= bytes;
+        out.push(p);
+    }
+    out
 }
 
 /// A box on an unturned page (left, top, width, height, as fractions of it) where it is on the
@@ -109,6 +152,29 @@ pub(super) fn unturn_point(fx: f32, fy: f32, turns: u8) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_far_pages_go_first_and_those_in_view_stay() {
+        let pages: Vec<(usize, u64)> = (0..6).map(|p| (p, 100)).collect();
+        let visible: HashSet<usize> = [2, 3].into();
+        // Room for three: the furthest from 3 go first (0, then 1 and 5), never 2 or 3.
+        assert_eq!(to_let_go(&pages, &visible, 3, 300), vec![0, 1, 5]);
+        assert_eq!(to_let_go(&pages, &visible, 3, 600), Vec::<usize>::new());
+        // Over budget with all in view: nothing can go.
+        let all: HashSet<usize> = (0..6).collect();
+        assert!(to_let_go(&pages, &all, 3, 100).is_empty());
+    }
+
+    #[test]
+    fn the_scale_follows_zoom_and_turns() {
+        let sizes = [[100.0, 200.0], [300.0, 100.0]];
+        assert_eq!(extent(&sizes, 0), (300.0, 200.0));
+        assert_eq!(extent(&sizes, 1), (200.0, 300.0));
+        let area = (316.0, 216.0);
+        assert_eq!(scale_for(Zoom::Width, area, 300.0, 200.0), 1.0);
+        assert_eq!(scale_for(Zoom::Page, area, 300.0, 400.0), 0.5);
+        assert_eq!(scale_for(Zoom::Scale(2.0), area, 300.0, 200.0), 2.0);
+    }
 
     #[test]
     fn boxes_and_clicks_turn_with_the_page() {
