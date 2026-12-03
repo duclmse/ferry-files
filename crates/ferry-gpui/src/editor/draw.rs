@@ -11,7 +11,12 @@ impl Editor {
             // All of it is coloured when colours are on again.
             self.colours.clear();
             self.states.clear();
+            self.tree = None;
             self.stale = Some((0, usize::MAX));
+            return;
+        }
+        if let Some(g) = highlight::grammar(&self.name) {
+            self.recolour_tree(g, cx);
             return;
         }
         let edits = self.edits;
@@ -43,6 +48,78 @@ impl Editor {
             }
         })
         .detach();
+    }
+
+    /// `recolour` for a language tree-sitter parses: the whole text is parsed again from its
+    /// tree (only what the edits touched is parsed anew), and the lines that changed are coloured.
+    fn recolour_tree(&mut self, g: &'static highlight::Grammar, cx: &mut Context<Self>) {
+        let edits = self.edits;
+        let wait = if self.edits == 0 { 0 } else { 120 };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(wait))
+                .await;
+            let Some((old, lines, edited)) = this
+                .update(cx, |this, _| this.tree_job(edits))
+                .ok()
+                .flatten()
+            else {
+                return;
+            };
+            let done = cx
+                .background_executor()
+                .spawn(async move { highlight::colour_tree(g, old, &lines, edited) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.tree_coloured(edits, done, cx));
+        })
+        .detach();
+    }
+
+    /// The tree to go on from, the lines, and those edited, for the text after `edits` edits.
+    #[allow(clippy::type_complexity)]
+    fn tree_job(
+        &mut self,
+        edits: u64,
+    ) -> Option<(Option<highlight::Parsed>, Vec<String>, Range<usize>)> {
+        if self.edits != edits {
+            return None;
+        }
+        let (first, last) = self.stale?;
+        let n = self.lines.len();
+        Some((
+            self.tree.clone(),
+            self.lines.clone(),
+            first.min(n)..last.saturating_add(1).min(n),
+        ))
+    }
+
+    /// Takes in the lines a tree coloured.
+    fn tree_coloured(
+        &mut self,
+        edits: u64,
+        done: Option<highlight::TreeColoured>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edits != edits {
+            // Edited meanwhile: the kept tree has been told of the edits, and goes on from there.
+            return;
+        }
+        self.stale = None;
+        self.states.clear();
+        let Some(done) = done else {
+            self.colours.clear();
+            self.tree = None;
+            cx.notify();
+            return;
+        };
+        self.tree = Some(done.parsed);
+        self.colours.resize_with(self.lines.len(), Vec::new);
+        for (i, runs) in done.runs.into_iter().enumerate() {
+            if let Some(c) = self.colours.get_mut(done.from + i) {
+                *c = spans(runs);
+            }
+        }
+        cx.notify();
     }
 
     /// The next piece to colour, for the text after `edits` edits: its first line, the state
@@ -110,15 +187,7 @@ impl Editor {
         let n = self.lines.len();
         let count = done.runs.len();
         for (i, runs) in done.runs.into_iter().enumerate() {
-            let mut at = 0;
-            self.colours[from + i] = runs
-                .into_iter()
-                .filter_map(|(k, len)| {
-                    let r = at..at + len as usize;
-                    at = r.end;
-                    (k != 0).then_some((r, k))
-                })
-                .collect();
+            self.colours[from + i] = spans(runs);
         }
         for (i, s) in done.after.into_iter().enumerate() {
             if from + i + 1 < n {
@@ -396,4 +465,16 @@ impl Editor {
             ))
             .children(trailer)
     }
+}
+
+/// A line's (kind, bytes) runs as the byte ranges of its coloured ones.
+fn spans(runs: Vec<(u8, u32)>) -> Vec<(Range<usize>, u8)> {
+    let mut at = 0;
+    runs.into_iter()
+        .filter_map(|(k, len)| {
+            let r = at..at + len as usize;
+            at = r.end;
+            (k != 0).then_some((r, k))
+        })
+        .collect()
 }

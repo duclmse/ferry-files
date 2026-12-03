@@ -8,11 +8,17 @@
 //!
 //! To stay quick: lines longer than `LONG_LINE` are left plain (minified files), colours stop after
 //! `COLOUR_MAX` bytes or when a piece takes longer than `BUDGET`.
+//!
+//! Java, Go, Rust, JavaScript, TypeScript, Python and JSON are coloured from tree-sitter's
+//! grammars instead (`tree`), many times faster.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+
+mod tree;
+pub use tree::{colour_tree, grammar, Grammar, Parsed, TreeColoured};
 
 /// Lines longer than this stay plain.
 const LONG_LINE: usize = 5_000;
@@ -187,6 +193,9 @@ pub struct Colours {
 /// starts, if there is one. `key` names the file (device, path), to find the state its last piece
 /// left.
 pub fn colour(key: &str, name: &str, start: u64, text: &str, next: Option<u64>) -> Colours {
+    if let Some(g) = tree::grammar(name) {
+        return colour_with_tree(g, key, start, text, next);
+    }
     let ss = &*syntaxes();
     let carried = {
         let mut kept = kept().lock().unwrap_or_else(|e| e.into_inner());
@@ -383,6 +392,67 @@ pub fn colour_lines(
     out
 }
 
+/// A file's text so far and its tree where its last piece stopped; None when colours stopped.
+type TreeCarry = (String, u64, Option<tree::Carried>);
+
+/// How many files' trees are kept for their next piece: each holds the text read so far.
+const KEPT_TREES: usize = 3;
+
+/// `colour` for a language tree-sitter parses: each piece is parsed after the text before it.
+fn colour_with_tree(
+    g: &'static Grammar,
+    key: &str,
+    start: u64,
+    text: &str,
+    next: Option<u64>,
+) -> Colours {
+    static KEPT: Mutex<Vec<TreeCarry>> = Mutex::new(Vec::new());
+    let keep = |at: u64, c: Option<tree::Carried>| {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|k| k.0 != key);
+        if kept.len() >= KEPT_TREES {
+            kept.remove(0);
+        }
+        kept.push((key.to_string(), at, c));
+    };
+    let found = {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.iter()
+            .position(|k| k.0 == key && k.1 == start)
+            .map(|i| kept.remove(i))
+    };
+    let carried = match found {
+        Some((_, _, None)) => {
+            if let Some(n) = next {
+                keep(n, None);
+            }
+            return Colours::default();
+        }
+        Some((_, _, c)) => c,
+        None => None,
+    };
+    if start >= COLOUR_MAX {
+        if let Some(n) = next {
+            keep(n, None);
+        }
+        return Colours {
+            runs: None,
+            stopped: true,
+        };
+    }
+    let Some((runs, c)) = tree::colour_piece(g, carried, text) else {
+        return Colours::default();
+    };
+    if let Some(n) = next {
+        keep(n, Some(c));
+    }
+    let plain = runs.iter().all(|(k, _)| *k == Kind::Plain as u8);
+    Colours {
+        runs: (!plain).then_some(runs),
+        stopped: false,
+    }
+}
+
 fn keep(c: Carry, more: bool) {
     if !more {
         return;
@@ -476,12 +546,12 @@ mod tests {
 
     #[test]
     fn a_comment_goes_on_into_the_next_piece() {
-        let a = "fn main() {\n/* one\n";
-        let b = "two */ let x = 1;\n}\n";
-        let ca = colour("t2", "x.rs", 0, a, Some(a.len() as u64));
-        assert_eq!(of_kind(a, &ca, Kind::Keyword), ["fn"]);
+        // In C, which syntect colours; tree-sitter's languages have the test in `tree`.
+        let a = "int main() {\n/* one\n";
+        let b = "two */ int x = 1;\n}\n";
+        let ca = colour("t2", "x.c", 0, a, Some(a.len() as u64));
         assert_eq!(of_kind(a, &ca, Kind::Comment), ["/* one\n"]);
-        let cb = colour("t2", "x.rs", a.len() as u64, b, None);
+        let cb = colour("t2", "x.c", a.len() as u64, b, None);
         assert_eq!(of_kind(b, &cb, Kind::Comment), ["two */"]);
         assert_eq!(of_kind(b, &cb, Kind::Number), ["1"]);
     }
@@ -489,6 +559,9 @@ mod tests {
     #[test]
     fn markdown_lists_links_and_code() {
         let md = "# Title\n\n- item **bold** and *it*\n1. one `code` x\n\n[text](http://a.b) <http://c.d>\n\n```\nfn x() {}\n```\n\n> said\n";
+        // Once first, so the grammar's first use (its regexes compiled) isn't counted against
+        // the time a piece may take.
+        colour("t5-warm", "a.md", 0, md, None);
         let c = colour("t5", "a.md", 0, md, None);
         assert_eq!(of_kind(md, &c, Kind::Heading), ["# Title\n"]);
         assert_eq!(of_kind(md, &c, Kind::ListMark), ["-", "1."]);
@@ -505,13 +578,12 @@ mod tests {
 
     #[test]
     fn long_lines_stay_plain_and_colours_stop_far_in() {
-        let long = format!("let s = \"{}\";\nlet n = 2;\n", "x".repeat(LONG_LINE));
-        let c = colour("t3", "x.js", 0, &long, None);
+        let long = format!("s = \"{}\"\nn = 2\n", "x".repeat(LONG_LINE));
+        let c = colour("t3", "x.rb", 0, &long, None);
         let first = long.find('\n').unwrap() + 1;
-        assert_eq!(
-            c.runs.as_ref().unwrap()[0],
-            (Kind::Plain as u8, first as u32)
-        );
+        let (k, n) = c.runs.as_ref().unwrap()[0];
+        assert_eq!(k, Kind::Plain as u8);
+        assert!(n as usize >= first);
         assert_eq!(of_kind(&long, &c, Kind::Number), ["2"]);
         // Past the limit: plain, said once, and later pieces plain too.
         let c = colour(
@@ -541,6 +613,7 @@ mod tests {
             .map(|l| l.to_string())
             .collect();
         let first = first_state("a.rs", &lines[0]).expect("Rust has a grammar");
+        // (The editor colours Rust with tree-sitter; syntect's states are tested here with it.)
         assert!(first_state("a.txt", "hello").is_none());
         let all = colour_lines(first.clone(), &lines, &[], usize::MAX);
         assert!(!all.met);

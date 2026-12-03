@@ -28,6 +28,7 @@ impl Editor {
             self.size = bytes_of(&self.lines);
             self.colours.clear();
             self.states.clear();
+            self.tree = None;
             self.stale = Some((0, usize::MAX));
         }
         self.leaving = false;
@@ -50,6 +51,18 @@ impl Editor {
         self.size = (self.size + sp.new_bytes).saturating_sub(sp.old_bytes);
         shift_colours(&mut self.colours, sp.start, sp.removed, sp.added);
         shift_colours(&mut self.states, sp.start, sp.removed, sp.added);
+        if let Some(t) = &mut self.tree {
+            // The lines before the edit are as they were.
+            let at = bytes_of(&self.lines[..sp.start.min(self.lines.len())]);
+            t.edit_lines(
+                sp.start,
+                at,
+                sp.removed,
+                sp.old_bytes,
+                sp.added,
+                sp.new_bytes,
+            );
+        }
         // The edited lines are coloured again, and those after them as far as the edit reaches.
         let last = sp.start + sp.added;
         self.stale = Some(match self.stale {

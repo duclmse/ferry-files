@@ -248,6 +248,9 @@ pub struct Editor {
     /// The parser's state before each line, as last coloured (None where not yet), so an edit
     /// colours only as far as it changes what follows.
     states: Vec<Option<highlight::LineState>>,
+    /// The text's tree, for a language tree-sitter colours: told of each edit, so the next
+    /// colouring parses again only what changed.
+    tree: Option<highlight::Parsed>,
     /// The first and last lines whose colours may be wrong; None when all are right.
     stale: Option<(usize, usize)>,
     /// Counts edits, so colours made for an older text are dropped.
@@ -361,6 +364,7 @@ impl Editor {
             searching: false,
             want_hit: None,
             states: vec![],
+            tree: None,
             stale: Some((0, usize::MAX)),
             colours: vec![],
             edits: 0,

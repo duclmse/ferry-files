@@ -73,3 +73,21 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.bincode]
 opt-level = 2
+# tree-sitter's parser and grammars (C, built at the profile's level): unoptimised they parse
+# several times slower.
+[profile.dev.package.tree-sitter]
+opt-level = 2
+[profile.dev.package.tree-sitter-java]
+opt-level = 2
+[profile.dev.package.tree-sitter-go]
+opt-level = 2
+[profile.dev.package.tree-sitter-rust]
+opt-level = 2
+[profile.dev.package.tree-sitter-javascript]
+opt-level = 2
+[profile.dev.package.tree-sitter-typescript]
+opt-level = 2
+[profile.dev.package.tree-sitter-python]
+opt-level = 2
+[profile.dev.package.tree-sitter-json]
+opt-level = 2

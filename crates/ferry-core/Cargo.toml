@@ -46,6 +46,17 @@ syntect = { version = "5", default-features = false, features = [
     "default-syntaxes",
     "regex-fancy",
 ] }
+# Faster colours for Java, Go, Rust, JavaScript, TypeScript, Python and JSON (preview/highlight/
+# tree.rs); their grammars are C, built by each crate.
+tree-sitter = "0.27"
+streaming-iterator = "0.1"
+tree-sitter-java = "0.23"
+tree-sitter-go = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.25"
+tree-sitter-json = "0.24"
 # Laying out SQL scripts (Format in a query tab). 0.5.1 is held back until it has been out a while.
 sqlformat = "=0.5.0"
 # HTTP: Everything (plain http), WebDAV and S3 (https too, with rustls and its root certificates).
