@@ -73,6 +73,11 @@ impl Editor {
         if self.find.is_some() {
             self.find = None;
             self.hits.clear();
+            // A search going on is dropped.
+            self.find_gen += 1;
+            self.find_stale = false;
+            self.searching = false;
+            self.want_hit = None;
             self.focus(window);
             cx.notify();
             return;

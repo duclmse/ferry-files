@@ -5,13 +5,15 @@ use super::*;
 impl Editor {
     /// Colours the text again, in the background, a moment after the last edit.
     pub(super) fn recolour(&mut self, cx: &mut Context<Self>) {
-        let size: usize = self.lines.iter().map(|l| l.len() + 1).sum();
-        if size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
+        if self.size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
             self.colours.clear();
+            self.colour_stopped = false;
             return;
         }
+        // Each run has a key of its own: the parser's state is kept between the pieces of a run,
+        // and a run that's dropped for a newer edit mustn't hand its state to the next one.
         let (key, name, edits) = (
-            format!("{}\n{}", self.key, self.path),
+            format!("{}\n{}\n{}", self.key, self.path, self.edits),
             self.name.clone(),
             self.edits,
         );
@@ -19,38 +21,72 @@ impl Editor {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(250))
                 .await;
-            // The text is joined once typing has paused, not on every key.
-            let Some(text) = this
-                .update(cx, |this, _| (this.edits == edits).then(|| this.text()))
+            // The text is joined once typing has paused, not on every key. Lines in view come
+            // from the top: the text is coloured a piece at a time, each shown as it's done, and
+            // the colours already there (moved with their lines) stay until their piece is.
+            let Some((text, pieces)) = this
+                .update(cx, |this, _| {
+                    (this.edits == edits)
+                        .then(|| (Arc::new(this.text()), chunk_lines(&this.lines, PIECE)))
+                })
                 .ok()
                 .flatten()
             else {
                 return;
             };
-            let runs = cx
-                .background_executor()
-                .spawn(async move {
-                    let c = highlight::colour(&key, &name, 0, &text, None);
-                    crate::preview::lines(&text, c.runs.as_deref())
-                        .into_iter()
-                        .map(|(_, spans)| spans)
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.edits == edits {
-                    this.colours = runs;
-                    cx.notify();
+            let count = pieces.len();
+            for (n, (first, bytes)) in pieces.into_iter().enumerate() {
+                let next = (n + 1 < count).then_some(bytes.end as u64);
+                let (key, name, text) = (key.clone(), name.clone(), text.clone());
+                let (runs, stopped) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let piece = &text[bytes.clone()];
+                        let c = highlight::colour(&key, &name, bytes.start as u64, piece, next);
+                        let runs = crate::preview::lines(piece, c.runs.as_deref())
+                            .into_iter()
+                            .map(|(_, spans)| spans)
+                            .collect::<Vec<_>>();
+                        (runs, c.stopped)
+                    })
+                    .await;
+                let go = this
+                    .update(cx, |this, cx| {
+                        if this.edits != edits {
+                            return false;
+                        }
+                        let end = (first + runs.len()).min(this.lines.len());
+                        if this.colours.len() < end {
+                            this.colours.resize_with(end, Vec::new);
+                        }
+                        for (slot, spans) in this.colours[first..end].iter_mut().zip(runs) {
+                            *slot = spans;
+                        }
+                        this.colour_stopped = stopped;
+                        cx.notify();
+                        !stopped
+                    })
+                    .unwrap_or(false);
+                if !go {
+                    return;
                 }
-            });
+            }
         })
         .detach();
     }
 
     pub(super) fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let line = &self.lines[i];
-        let (text, map) = shown(line);
+        // A very long line is drawn only as far as it can be seen; and the map of where each byte
+        // is shown is made only for a line with tabs.
+        let line = window_of(&self.lines[i]);
+        let (text, map) = if line.contains('\t') {
+            let (t, m) = shown(line);
+            (t, Some(m))
+        } else {
+            (line.to_string(), None)
+        };
+        let at = |b: usize| map.as_ref().map_or(b, |m| m[b]);
         let cw = self.char_w.get();
         let mut highlights: Vec<(Range<usize>, gpui::HighlightStyle)> = self
             .colours
@@ -58,8 +94,12 @@ impl Editor {
             .map(|spans| {
                 spans
                     .iter()
-                    .filter(|(r, _)| r.end <= line.len())
-                    .map(|(r, k)| (map[r.start]..map[r.end], crate::preview::style_of(*k, &t)))
+                    .filter(|(r, _)| {
+                        r.end <= line.len()
+                            && line.is_char_boundary(r.start)
+                            && line.is_char_boundary(r.end)
+                    })
+                    .map(|(r, k)| (at(r.start)..at(r.end), crate::preview::style_of(*k, &t)))
                     .collect()
             })
             .unwrap_or_default();
@@ -90,7 +130,8 @@ impl Editor {
                 marks.push((a, b, t.selected));
             }
         }
-        let caret = (self.cursor.0 == i).then(|| x_of(self.cursor.1));
+        let caret =
+            (self.cursor.0 == i && self.cursor.1 <= line.len()).then(|| x_of(self.cursor.1));
         let current = self.cursor.0 == i;
         let drawn = self.drawn.clone();
         div()
@@ -165,7 +206,7 @@ impl Editor {
             .lines
             .get(l)
             .map_or(0, |s| s[..b.min(s.len())].chars().count());
-        let picked = self.selected_text().map_or((0, 0), |s| selected(&s));
+        let picked = self.picked_counts();
         let bom = self
             .lines
             .first()
@@ -198,16 +239,20 @@ impl Editor {
                     .text_color(if bad { t.danger } else { t.muted })
                     .child(words),
             )
-            .when(
-                self.lines.iter().map(|l| l.len() + 1).sum::<usize>() > COLOUR_MAX,
-                |d| {
-                    d.child(seg(
-                        "Plain: big file".into(),
-                        Some("Colours are off for text over 1 MB"),
-                        "ed-plain",
-                    ))
-                },
-            )
+            .when(self.size > COLOUR_MAX, |d| {
+                d.child(seg(
+                    "Plain: big file".into(),
+                    Some("Colours are off for text over 1 MB"),
+                    "ed-plain",
+                ))
+            })
+            .when(self.colour_stopped && self.size <= COLOUR_MAX, |d| {
+                d.child(seg(
+                    "Colours stopped".into(),
+                    Some("Colouring took too long, so the rest of the text is plain"),
+                    "ed-stopped",
+                ))
+            })
             .when(picked.0 > 0, |d| {
                 let (pl, pc) = picked;
                 d.child(seg(

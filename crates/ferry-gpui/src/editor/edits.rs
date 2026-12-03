@@ -1,7 +1,7 @@
 //! Typing, deleting, the clipboard, undo and redo.
 
-use super::history::Kind;
-use super::text::{clamp_pos, shift_lines, shift_pos};
+use super::history::{bytes_of, Kind, Splice};
+use super::text::{clamp_pos, shift_colours, shift_lines, shift_pos};
 use super::*;
 
 impl Editor {
@@ -19,7 +19,15 @@ impl Editor {
     }
 
     pub(super) fn after_edit(&mut self, cx: &mut Context<Self>) {
-        self.history.finish(&self.lines, self.cursor);
+        // Without a step begun, the size is counted again.
+        if self.history.is_pending() {
+            if let Some(sp) = self.history.finish(&self.lines, self.cursor) {
+                self.spliced(sp);
+            }
+        } else {
+            self.size = bytes_of(&self.lines);
+            self.colours.clear();
+        }
         self.dirty = true;
         self.leaving = false;
         self.edits += 1;
@@ -31,6 +39,12 @@ impl Editor {
         }
         self.recolour(cx);
         cx.notify();
+    }
+
+    /// Keeps the size and the colours in step with an edit that replaced lines.
+    fn spliced(&mut self, sp: Splice) {
+        self.size = (self.size + sp.new_bytes).saturating_sub(sp.old_bytes);
+        shift_colours(&mut self.colours, sp.start, sp.removed, sp.added);
     }
 
     /// Takes out the selection, leaving the cursor where it was.
@@ -181,13 +195,15 @@ impl Editor {
     }
 
     pub(super) fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(cur) = self.history.undo(&mut self.lines) {
+        if let Some((cur, sp)) = self.history.undo(&mut self.lines) {
+            self.spliced(sp);
             self.restored(cur, cx);
         }
     }
 
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(cur) = self.history.redo(&mut self.lines) {
+        if let Some((cur, sp)) = self.history.redo(&mut self.lines) {
+            self.spliced(sp);
             self.restored(cur, cx);
         }
     }

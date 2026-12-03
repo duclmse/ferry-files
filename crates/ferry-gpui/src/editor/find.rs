@@ -30,7 +30,7 @@ impl Editor {
                 &find,
                 window,
                 |this, _, ev: &FieldEvent, window, cx| match ev {
-                    FieldEvent::Changed(_) => this.find_all(cx),
+                    FieldEvent::Changed(_) => this.find_soon(cx),
                     FieldEvent::Submit(_) => this.next_hit(cx),
                     FieldEvent::Cancel => this.close(&Close, window, cx),
                 },
@@ -67,52 +67,80 @@ impl Editor {
         self.find_all(cx);
     }
 
-    /// Where each line starts in `text()`, in bytes.
-    fn line_starts(&self) -> Vec<usize> {
-        let mut at = 0;
-        self.lines
-            .iter()
-            .map(|l| {
-                let s = at;
-                at += l.len() + 1;
-                s
-            })
+    /// The byte of `text()` where `p` is.
+    fn byte_of(&self, (l, b): Pos) -> usize {
+        self.lines[..l].iter().map(|s| s.len() + 1).sum::<usize>() + b
+    }
+
+    /// The places of the matches `found` (byte ranges) in `text`.
+    pub(super) fn places(text: &str, found: Vec<(usize, usize)>) -> Vec<(Pos, Pos)> {
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let pos_of = |b: usize| {
+            let l = starts.partition_point(|&s| s <= b).saturating_sub(1);
+            (l, b - starts[l])
+        };
+        found
+            .into_iter()
+            .map(|(a, b)| (pos_of(a), pos_of(b)))
             .collect()
     }
 
-    /// The place of byte `b` of `text()`.
-    fn pos_of(starts: &[usize], b: usize) -> Pos {
-        let l = starts.partition_point(|&s| s <= b).saturating_sub(1);
-        (l, b - starts[l])
-    }
-
-    /// Finds every match of what's typed in the find box, with the options set.
+    /// Finds every match of what's typed in the find box, with the options set, in the
+    /// background: the matches come when the search is done, if the text and the words are still
+    /// the ones searched.
     pub(super) fn find_all(&mut self, cx: &mut Context<Self>) {
         let q = self.find_text(cx);
         self.find_gen += 1;
-        self.find_stale = false;
         self.hits.clear();
         self.find_err = None;
-        if !q.is_empty() {
-            let starts = self.line_starts();
-            match ferry_core::find::find(&self.text(), &q, self.find_opts, FIND_MAX) {
-                Ok(found) => {
-                    self.hits = found
-                        .into_iter()
-                        .map(|(a, b)| (Self::pos_of(&starts, a), Self::pos_of(&starts, b)))
-                        .collect()
-                }
-                Err(e) => self.find_err = Some(e),
-            }
+        if q.is_empty() {
+            self.find_stale = false;
+            self.searching = false;
+            self.want_hit = None;
+            cx.notify();
+            return;
         }
+        self.find_stale = true;
+        self.searching = true;
+        let (gen, text, opts) = (self.find_gen, self.text(), self.find_opts);
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    ferry_core::find::find(&text, &q, opts, FIND_MAX)
+                        .map(|found| Self::places(&text, found))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_gen != gen {
+                    return;
+                }
+                this.find_stale = false;
+                this.searching = false;
+                match done {
+                    Ok(h) => this.hits = h,
+                    Err(e) => this.find_err = Some(e),
+                }
+                match this.want_hit.take() {
+                    Some(true) => this.next_hit(cx),
+                    Some(false) => this.prev_hit(cx),
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
-    /// After the text changed: the matches are dropped now (their places are out of date) and
-    /// found again once typing pauses, so each key doesn't search the whole text.
+    /// After the text changed or something was typed in the find box: the matches are dropped
+    /// now (their places are out of date) and found again once typing pauses, so each key doesn't
+    /// search the whole text.
     pub(super) fn find_soon(&mut self, cx: &mut Context<Self>) {
         self.hits.clear();
         self.find_stale = true;
+        self.searching = false;
         self.find_gen += 1;
         let gen = self.find_gen;
         cx.spawn(async move |this, cx| {
@@ -157,7 +185,23 @@ impl Editor {
         }
     }
 
+    /// When the matches aren't current, searches now (or waits for the search going) and goes
+    /// to a match when it's done; true then.
+    fn wait_for_hits(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        if !self.find_stale {
+            return false;
+        }
+        self.want_hit = Some(forward);
+        if !self.searching {
+            self.find_all(cx);
+        }
+        true
+    }
+
     pub(super) fn next_hit(&mut self, cx: &mut Context<Self>) {
+        if self.wait_for_hits(true, cx) {
+            return;
+        }
         let after = self.cursor;
         let next = self
             .hits
@@ -169,6 +213,9 @@ impl Editor {
     }
 
     pub(super) fn prev_hit(&mut self, cx: &mut Context<Self>) {
+        if self.wait_for_hits(false, cx) {
+            return;
+        }
         let before = self.selection().map_or(self.cursor, |(a, _)| a);
         let prev = self
             .hits
@@ -193,7 +240,7 @@ impl Editor {
         };
         let q = self.find_text(cx);
         if let Some(s) = self.selection().filter(|s| self.hits.contains(s)) {
-            let a = self.line_starts()[s.0 .0] + s.0 .1;
+            let a = self.byte_of(s.0);
             let put = ferry_core::find::replacement_at(
                 &self.text(),
                 &q,
@@ -204,7 +251,8 @@ impl Editor {
             );
             if let Some(put) = put {
                 self.type_text(&put, cx);
-                // The next match is looked for in the new text, not after a pause.
+                // The next match is looked for in the new text, not after a pause; it's gone to
+                // when the search is done.
                 self.find_all(cx);
             }
         }

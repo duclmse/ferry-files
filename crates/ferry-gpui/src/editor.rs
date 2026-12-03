@@ -31,8 +31,11 @@ mod mouse;
 mod moves;
 mod text;
 
-use self::history::History;
-use self::text::{byte_at_column, column, shown, Eol};
+use self::history::{bytes_of, History};
+use self::text::{
+    byte_at_column, chunk_lines, column, selection_counts, shift_colours, shown, window_of, Eol,
+    PIECE,
+};
 pub use self::text::{language, selected, to_lf};
 
 actions!(
@@ -181,6 +184,16 @@ pub struct Editor {
     find_gen: u64,
     /// The text changed and the matches aren't found again yet.
     find_stale: bool,
+    /// The bytes of the text, each line with its break: kept up to date by edits.
+    size: usize,
+    /// The selection counted last: its ends, the edit count, and (lines, characters).
+    picked: Cell<Option<(Pos, Pos, u64, (usize, usize))>>,
+    /// A search in the background is for the matches now wanted.
+    searching: bool,
+    /// Go to the next (true) or previous match once the search finishes.
+    want_hit: Option<bool>,
+    /// Colours stopped before the end of the text (too slow): the rest is plain.
+    colour_stopped: bool,
     /// Each line's coloured runs: byte ranges and their kind.
     colours: Vec<Vec<(Range<usize>, u8)>>,
     /// Counts edits, so colours made for an older text are dropped.
@@ -253,6 +266,7 @@ impl Editor {
         let name = ferry_core::device::basename(&path).to_string();
         let (text, eol, mixed) = to_lf(text);
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
+        let size = bytes_of(&lines);
         let mut this = Editor {
             focus: cx.focus_handle(),
             dev,
@@ -270,6 +284,11 @@ impl Editor {
             history: History::default(),
             find_gen: 0,
             find_stale: false,
+            size,
+            picked: Cell::new(None),
+            searching: false,
+            want_hit: None,
+            colour_stopped: false,
             colours: vec![],
             edits: 0,
             scroll: UniformListScrollHandle::new(),
@@ -357,6 +376,22 @@ impl Editor {
         s.push('\n');
         s.push_str(&self.lines[l1][..b1]);
         Some(s)
+    }
+
+    /// (lines, characters) selected, counted from the lines (the text isn't copied), and kept
+    /// until the selection or the text changes.
+    fn picked_counts(&self) -> (usize, usize) {
+        let Some((a, b)) = self.selection() else {
+            return (0, 0);
+        };
+        if let Some((pa, pb, e, n)) = self.picked.get() {
+            if (pa, pb, e) == (a, b, self.edits) {
+                return n;
+            }
+        }
+        let n = selection_counts(&self.lines, a, b);
+        self.picked.set(Some((a, b, self.edits, n)));
+        n
     }
 
     fn reveal(&self) {
@@ -713,6 +748,72 @@ mod tests {
         assert_eq!(text::slice_utf16(&lines, 3..6), ("\nbc".into(), 3..6));
         assert_eq!(text::slice_utf16(&lines, 4..99), ("bc\n".into(), 4..7));
         assert_eq!(text::slice_utf16(&lines, 50..60), (String::new(), 7..7));
+    }
+
+    #[test]
+    fn colours_move_with_their_lines() {
+        let mut c: Vec<Vec<u8>> = vec![vec![0], vec![1], vec![2], vec![3]];
+        // Line 1 split in two: the new line is plain, the ones below move down.
+        shift_colours(&mut c, 1, 1, 2);
+        assert_eq!(c, vec![vec![0], vec![1], vec![], vec![2], vec![3]]);
+        // Lines 1 and 2 joined into one.
+        shift_colours(&mut c, 1, 2, 1);
+        assert_eq!(c, vec![vec![0], vec![1], vec![2], vec![3]]);
+        // Three lines taken out from line 1.
+        shift_colours(&mut c, 1, 3, 0);
+        assert_eq!(c, vec![vec![0]]);
+        // Past what's coloured: nothing to move.
+        shift_colours(&mut c, 5, 1, 3);
+        assert_eq!(c.len(), 1);
+    }
+
+    #[test]
+    fn long_lines_are_drawn_in_part_and_cut_at_a_character() {
+        assert_eq!(window_of("abc"), "abc");
+        let long = "é".repeat(text::LONG_LINE);
+        let w = window_of(&long);
+        assert!(w.len() <= text::WINDOW && w.len() > text::WINDOW - 2);
+        assert!(long.starts_with(w));
+        let exact = "a".repeat(text::LONG_LINE);
+        assert_eq!(window_of(&exact).len(), text::LONG_LINE);
+    }
+
+    #[test]
+    fn pieces_cover_the_text_without_splitting_lines() {
+        let lines = v(&["aaaa", "bbbb", "cccc", "dd"]);
+        let text = lines.join("\n");
+        let ps = text::chunk_lines(&lines, 8);
+        assert_eq!(ps, vec![(0, 0..10), (2, 10..text.len())]);
+        assert_eq!(&text[ps[1].1.clone()], "cccc\ndd");
+        assert_eq!(text::chunk_lines(&lines, 1000), vec![(0, 0..text.len())]);
+        assert_eq!(text::chunk_lines(&v(&[""]), 8), vec![(0, 0..0)]);
+    }
+
+    #[test]
+    fn selections_are_counted_as_their_text_is() {
+        let lines = v(&["héllo", "", "wörld", "end"]);
+        let text = lines.join("\n");
+        let at = |(l, b): Pos| lines[..l].iter().map(|s| s.len() + 1).sum::<usize>() + b;
+        for a in [(0, 0), (0, 3), (1, 0), (2, 3)] {
+            for b in [(0, 3), (1, 0), (2, 0), (2, 6), (3, 3)] {
+                if a < b {
+                    assert_eq!(
+                        selection_counts(&lines, a, b),
+                        selected(&text[at(a)..at(b)]),
+                        "{a:?} {b:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_get_their_places() {
+        let text = "ab\ncab\n";
+        assert_eq!(
+            Editor::places(text, vec![(0, 2), (4, 6), (7, 7)]),
+            vec![((0, 0), (0, 2)), ((1, 1), (1, 3)), ((2, 0), (2, 0))]
+        );
     }
 
     #[test]

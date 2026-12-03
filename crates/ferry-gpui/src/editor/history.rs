@@ -23,6 +23,40 @@ struct Edit {
     kind: Kind,
 }
 
+/// What an edit did to the lines: `removed` lines from `start` became `added` lines, taking
+/// `old_bytes` and then `new_bytes` (counting each line's break). Colours and the size follow it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Splice {
+    pub start: usize,
+    pub removed: usize,
+    pub added: usize,
+    pub old_bytes: usize,
+    pub new_bytes: usize,
+}
+
+/// The bytes of `lines`, each with its line break.
+pub(super) fn bytes_of(lines: &[String]) -> usize {
+    lines.iter().map(|l| l.len() + 1).sum()
+}
+
+impl Edit {
+    /// What undoing (`back`) or redoing this step did to the lines.
+    fn splice(&self, back: bool) -> Splice {
+        let (from, to) = if back {
+            (&self.new, &self.old)
+        } else {
+            (&self.old, &self.new)
+        };
+        Splice {
+            start: self.start,
+            removed: from.len(),
+            added: to.len(),
+            old_bytes: bytes_of(from),
+            new_bytes: bytes_of(to),
+        }
+    }
+}
+
 struct Pending {
     start: usize,
     old: Vec<String>,
@@ -59,23 +93,34 @@ impl History {
     }
 
     /// The edit begun turned out to change nothing.
+    /// Whether an edit was begun and not finished.
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn cancel(&mut self) {
         self.pending = None;
     }
 
-    /// After the edit: records what the lines it began with became.
-    pub fn finish(&mut self, lines: &[String], cursor: Pos) {
-        let Some(p) = self.pending.take() else {
-            return;
-        };
+    /// After the edit: records what the lines it began with became, and says what it did to them
+    /// (None when nothing changed).
+    pub fn finish(&mut self, lines: &[String], cursor: Pos) -> Option<Splice> {
+        let p = self.pending.take()?;
         let new_len = (p.old.len() + lines.len())
             .saturating_sub(p.len_before)
             .max(1);
         let end = (p.start + new_len).min(lines.len());
         let new = lines[p.start.min(end)..end].to_vec();
         if new == p.old {
-            return;
+            return None;
         }
+        let splice = Splice {
+            start: p.start,
+            removed: p.old.len(),
+            added: new.len(),
+            old_bytes: bytes_of(&p.old),
+            new_bytes: bytes_of(&new),
+        };
         self.redo.clear();
         if p.kind == Kind::Typing {
             if let Some(prev) = self.undo.last_mut() {
@@ -88,7 +133,7 @@ impl History {
                 {
                     prev.new = new;
                     prev.after = cursor;
-                    return;
+                    return Some(splice);
                 }
             }
         }
@@ -103,24 +148,25 @@ impl History {
         if self.undo.len() > DEPTH {
             self.undo.remove(0);
         }
+        Some(splice)
     }
 
     /// Takes back the last step; where the cursor was before it.
-    pub fn undo(&mut self, lines: &mut Vec<String>) -> Option<Pos> {
+    pub fn undo(&mut self, lines: &mut Vec<String>) -> Option<(Pos, Splice)> {
         self.pending = None;
         let e = self.undo.pop()?;
         apply(lines, e.start, e.new.len(), &e.old);
-        let at = e.before;
+        let at = (e.before, e.splice(true));
         self.redo.push(e);
         Some(at)
     }
 
     /// Does the step taken back again; where the cursor was after it.
-    pub fn redo(&mut self, lines: &mut Vec<String>) -> Option<Pos> {
+    pub fn redo(&mut self, lines: &mut Vec<String>) -> Option<(Pos, Splice)> {
         self.pending = None;
         let e = self.redo.pop()?;
         apply(lines, e.start, e.old.len(), &e.new);
-        let at = e.after;
+        let at = (e.after, e.splice(false));
         self.undo.push(e);
         Some(at)
     }
@@ -149,9 +195,21 @@ mod tests {
         h.finish(&lines, (3, 1));
         assert_eq!(lines, v(&["a", "x", "y", "z", "d"]));
         assert_eq!(h.undo.last().map(|e| e.old.len()), Some(2));
-        assert_eq!(h.undo(&mut lines), Some((1, 0)));
+        assert_eq!(
+            h.undo(&mut lines),
+            Some((
+                (1, 0),
+                Splice {
+                    start: 1,
+                    removed: 3,
+                    added: 2,
+                    old_bytes: 6,
+                    new_bytes: 4
+                }
+            ))
+        );
         assert_eq!(lines, v(&["a", "b", "c", "d"]));
-        assert_eq!(h.redo(&mut lines), Some((3, 1)));
+        assert_eq!(h.redo(&mut lines).map(|r| r.0), Some((3, 1)));
         assert_eq!(lines, v(&["a", "x", "y", "z", "d"]));
         assert_eq!(h.depth(), (1, 0));
     }
@@ -166,11 +224,11 @@ mod tests {
             h.finish(&lines, (0, i + 1));
         }
         assert_eq!(h.depth(), (1, 0));
-        assert_eq!(h.undo(&mut lines), Some((0, 0)));
+        assert_eq!(h.undo(&mut lines).map(|r| r.0), Some((0, 0)));
         assert_eq!(lines, v(&["", "end"]));
-        assert_eq!(h.redo(&mut lines), Some((0, 3)));
+        assert_eq!(h.redo(&mut lines).map(|r| r.0), Some((0, 3)));
         assert_eq!(lines[0], "abc");
-        assert_eq!(h.undo(&mut lines), Some((0, 0)));
+        assert_eq!(h.undo(&mut lines).map(|r| r.0), Some((0, 0)));
         h.begin(&lines, 1, 1, (1, 0), Kind::Other);
         lines[1].push('!');
         h.finish(&lines, (1, 4));

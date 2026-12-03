@@ -218,6 +218,81 @@ pub fn selected(s: &str) -> (usize, usize) {
     )
 }
 
+/// Lines longer than this (bytes) are drawn only in part: minified files have lines of megabytes.
+pub(super) const LONG_LINE: usize = 10_000;
+/// How much of a long line is drawn, from its start (the pane has no sideways scroll).
+pub(super) const WINDOW: usize = 4_000;
+
+/// The part of `line` that's drawn: all of it, or its first `WINDOW` bytes (to a character's end)
+/// when it's long.
+pub(super) fn window_of(line: &str) -> &str {
+    if line.len() <= LONG_LINE {
+        return line;
+    }
+    let mut end = WINDOW;
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    &line[..end]
+}
+
+/// Keeps each line's colours with its line after an edit replaced `removed` lines from `start`
+/// with `added`: the lines below move with their text, and the new ones are plain until the
+/// colours are made again.
+pub(super) fn shift_colours<T>(
+    colours: &mut Vec<Vec<T>>,
+    start: usize,
+    removed: usize,
+    added: usize,
+) {
+    if colours.len() <= start {
+        return;
+    }
+    if added > removed {
+        let at = (start + removed).min(colours.len());
+        colours.splice(at..at, (0..added - removed).map(|_| Vec::new()));
+    } else if removed > added {
+        let from = (start + added).min(colours.len());
+        let to = (start + removed).min(colours.len());
+        colours.drain(from..to);
+    }
+}
+
+/// How many bytes of text each piece of colouring takes.
+pub(super) const PIECE: usize = 128 * 1024;
+
+/// Cuts the lines into pieces of about `max` bytes (a line is never split): each is the number of
+/// its first line and its bytes in the text joined with "\n" (the last has no break after it).
+pub(super) fn chunk_lines(lines: &[String], max: usize) -> Vec<(usize, Range<usize>)> {
+    let mut out = vec![];
+    let (mut first, mut from, mut at) = (0, 0, 0);
+    for (i, l) in lines.iter().enumerate() {
+        at += l.len() + 1;
+        if at - from >= max && i + 1 < lines.len() {
+            out.push((first, from..at));
+            (first, from) = (i + 1, at);
+        }
+    }
+    out.push((first, from..at.saturating_sub(1).max(from)));
+    out
+}
+
+/// (lines, characters) in the selection from `a` to `b` (`a` first), as `selected` counts them in
+/// its text, without making the text.
+pub(super) fn selection_counts(lines: &[String], (l0, b0): Pos, (l1, b1): Pos) -> (usize, usize) {
+    if l0 == l1 {
+        let n = lines[l0][b0..b1].chars().count();
+        return (usize::from(n > 0), n);
+    }
+    let mut chars = lines[l0][b0..].chars().count() + 1;
+    for l in &lines[l0 + 1..l1] {
+        chars += l.chars().count() + 1;
+    }
+    chars += lines[l1][..b1].chars().count();
+    // A last line break doesn't start a line of its own.
+    (l1 - l0 + usize::from(b1 > 0), chars)
+}
+
 /// `line` as shown, tabs as spaces, and where each byte of it is in what's shown.
 pub(super) fn shown(line: &str) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(line.len());
