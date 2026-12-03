@@ -675,7 +675,15 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .child(bar)
-            .children(find_bar)
+            .children(find_bar.map(|b| {
+                // The bar keeps its own key context; Tab goes between its two fields.
+                let fields = self
+                    .find
+                    .iter()
+                    .flat_map(|(f, w, _)| [f.clone(), w.clone()])
+                    .collect();
+                crate::text_field::tab_between(div(), fields).child(b)
+            }))
             .child(body)
             .child(self.status_bar(cx))
     }

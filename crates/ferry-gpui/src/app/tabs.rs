@@ -285,7 +285,6 @@ impl Ferry {
         let lit = side == self.active;
         // The very last tab can't be closed: the app always shows a folder.
         let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
-        let none = gpui::transparent_black();
         Some(
             div()
                 .id(("tabs", side))
@@ -305,6 +304,7 @@ impl Ferry {
                     let shown = i == on;
                     div()
                         .id(("tab", side * 1000 + i))
+                        .relative()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -315,29 +315,34 @@ impl Ferry {
                         .max_w(px(200.))
                         .flex_none()
                         .rounded(crate::theme::size::r8())
-                        .border_l_2()
-                        .border_r_2()
-                        .border_color(none)
                         .when(shown, |d| {
-                            d.bg(t.hover_strong)
-                                .text_color(t.text)
-                                .border_b_2()
-                                .border_color(if lit { t.accent } else { t.line })
+                            d.bg(t.hover_strong).text_color(t.text).child(
+                                // The shown tab's mark: a line along its foot, in the accent
+                                // on the side that has the keyboard. A child, not a bottom
+                                // border, as GPUI gives all four sides one border colour.
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_2()
+                                    .right_2()
+                                    .h(px(2.))
+                                    .rounded_full()
+                                    .bg(if lit { t.accent } else { t.line_strong }),
+                            )
                         })
                         .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                         .group(SharedString::from(format!("tab-{side}-{i}")))
                         .child(div().truncate().child(name.clone()))
-                        // The close button shows on the shown tab and on the one under the
-                        // pointer; elsewhere it keeps its room, so names don't shift.
+                        // The close button shows only on the tab under the pointer; elsewhere
+                        // it keeps its room, so names don't shift.
                         .when(!only, |d| {
                             d.child(
                                 div()
-                                    .when(!shown, |d| {
-                                        d.opacity(0.).group_hover(
-                                            SharedString::from(format!("tab-{side}-{i}")),
-                                            |s| s.opacity(1.),
-                                        )
-                                    })
+                                    .opacity(0.)
+                                    .group_hover(
+                                        SharedString::from(format!("tab-{side}-{i}")),
+                                        |s| s.opacity(1.),
+                                    )
                                     .child(icon_button(
                                         SharedString::from(format!("close-tab-{side}-{i}")),
                                         Icon::Close,
@@ -368,13 +373,14 @@ impl Ferry {
                         .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
                             start_drag(d, cx)
                         })
-                        // The line is on the edge the tab will land at.
+                        // The line is on the edge the tab will land at: a border on that side
+                        // only, with the padding there cut by as much, so the name stays put.
                         .drag_over::<DraggedTab>(move |s, d, _, cx| {
                             let c = theme(cx).accent;
                             if drop_after(d.side, d.i, side, i) {
-                                s.border_r_2().border_color(c)
+                                s.border_r_2().pr_0().border_color(c)
                             } else {
-                                s.border_l_2().border_color(c)
+                                s.border_l_2().pl(px(10.)).border_color(c)
                             }
                         })
                         .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
@@ -405,7 +411,7 @@ impl Ferry {
                         .min_w(px(24.))
                         .h_full()
                         .border_l_2()
-                        .border_color(none)
+                        .border_color(gpui::transparent_black())
                         .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
                         .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
                             let end = this.tabs[side].len();

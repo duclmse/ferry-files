@@ -33,7 +33,13 @@ actions!(
     ]
 );
 
+actions!(form, [NextField, PrevField]);
+
 const CONTEXT: &str = "TextField";
+
+/// The key context of a form with more than one field: Tab and Shift-Tab move between them
+/// there, instead of to the other pane (see `tab_between`).
+const FORM: &str = "Form";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -51,7 +57,44 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-x", Cut, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
+        KeyBinding::new("tab", NextField, Some(FORM)),
+        KeyBinding::new("shift-tab", PrevField, Some(FORM)),
     ]);
+}
+
+/// Makes `el` a form whose `fields` (those shown, in the order shown) Tab and Shift-Tab move
+/// between, round from the last to the first. The form's own list is used rather than GPUI's
+/// tab stops, which run through the whole window: a dialog's Tab stays in the dialog.
+pub fn tab_between<E: InteractiveElement>(el: E, fields: Vec<Entity<TextField>>) -> E {
+    let back = fields.clone();
+    el.key_context(FORM)
+        .on_action(move |_: &NextField, window, cx| step(&fields, false, window, cx))
+        .on_action(move |_: &PrevField, window, cx| step(&back, true, window, cx))
+}
+
+/// Gives the keyboard to the field after (or before) the one that has it, with its text
+/// selected, so typing replaces it.
+fn step(fields: &[Entity<TextField>], back: bool, window: &mut Window, cx: &mut App) {
+    let n = fields.len();
+    if n == 0 {
+        return;
+    }
+    let at = fields
+        .iter()
+        .position(|f| f.read(cx).focus.is_focused(window));
+    let to = match (at, back) {
+        (None, false) => 0,
+        (None, true) => n - 1,
+        (Some(i), false) => (i + 1) % n,
+        (Some(i), true) => (i + n - 1) % n,
+    };
+    let f = &fields[to];
+    window.focus(&f.read(cx).focus.clone());
+    f.update(cx, |f, cx| {
+        f.selected = 0..f.content.len();
+        f.reversed = false;
+        cx.notify();
+    });
 }
 
 pub enum FieldEvent {

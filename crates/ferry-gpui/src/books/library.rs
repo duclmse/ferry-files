@@ -505,8 +505,12 @@ impl LibraryView {
                 "Make copies",
             ),
         };
+        let fields = match form {
+            Form::Change(f) => f.to_vec(),
+            Form::Shrink(f) => f.to_vec(),
+        };
         Some(
-            div()
+            crate::text_field::tab_between(div(), fields)
                 .mx_3()
                 .my_2()
                 .p_3()

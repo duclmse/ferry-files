@@ -272,131 +272,137 @@ impl Render for WifiView {
                     )),
             )
             .child(
-                div()
-                    .id("wifi-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .max_w(px(640.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(
-                        steps.iter().enumerate().map(|(i, s)| {
-                            div().text_color(t.muted).child(format!("{}. {s}", i + 1))
-                        }),
-                    )
-                    .child(
-                        div()
-                            .pt_2()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child("On this network")
-                            .child(icon_button(
-                                "wifi-look",
-                                Icon::Refresh,
-                                "Look again",
-                                self.found.is_some(),
-                                t,
-                                cx.listener(|this, _, _, cx| this.look(cx)),
-                            )),
-                    )
-                    .child(found)
-                    .child(heading("Pair"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(self.pair_address.clone()),
-                            )
-                            .child(div().w(px(100.)).child(self.code.clone()))
-                            .child(word_button(
-                                "wifi-pair",
-                                None,
-                                "Pair",
-                                false,
-                                t,
-                                cx.listener(|this, _, _, cx| this.pair(cx)),
-                            )),
-                    )
-                    .child(heading("Connect"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().flex().flex_col().child(self.address.clone()))
-                            .child(icon_button(
-                                "wifi-connect",
-                                Icon::Plug,
-                                "Connect",
-                                true,
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    let a = this.address.read(cx).text().to_string();
-                                    this.connect(a, cx)
-                                }),
-                            )),
-                    )
-                    .when(!self.saved.is_empty(), |d| {
-                        d.child(heading("Before"))
-                            .children(self.saved.iter().enumerate().map(|(i, (name, a))| {
-                                let (a1, a2) = (a.clone(), a.clone());
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(name.clone())
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_xs()
-                                            .text_color(t.muted)
-                                            .child(a.clone()),
-                                    )
-                                    .child(icon_button(
-                                        ("wifi-again", i),
-                                        Icon::Plug,
-                                        "Connect",
-                                        true,
-                                        t,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.connect(a1.clone(), cx)
-                                        }),
-                                    ))
-                                    .child(icon_button(
-                                        ("wifi-forget", i),
-                                        Icon::Close,
-                                        "Forget this address",
-                                        true,
-                                        t,
-                                        cx.listener(move |_, _, _, cx| {
-                                            cx.emit(WifiEvent::Forget(a2.clone()))
-                                        }),
-                                    ))
-                            }))
-                    })
-                    .when(self.working, |d| {
-                        d.child(div().text_color(t.muted).child("Working…"))
-                    })
-                    .when_some(self.note.clone(), |d, n| {
-                        d.child(div().text_color(t.muted).child(n))
-                    })
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().text_color(t.danger).child(e))
-                    }),
+                crate::text_field::tab_between(
+                    div(),
+                    vec![
+                        self.pair_address.clone(),
+                        self.code.clone(),
+                        self.address.clone(),
+                    ],
+                )
+                .id("wifi-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_4()
+                .max_w(px(640.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(
+                    steps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| div().text_color(t.muted).child(format!("{}. {s}", i + 1))),
+                )
+                .child(
+                    div()
+                        .pt_2()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child("On this network")
+                        .child(icon_button(
+                            "wifi-look",
+                            Icon::Refresh,
+                            "Look again",
+                            self.found.is_some(),
+                            t,
+                            cx.listener(|this, _, _, cx| this.look(cx)),
+                        )),
+                )
+                .child(found)
+                .child(heading("Pair"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(self.pair_address.clone()),
+                        )
+                        .child(div().w(px(100.)).child(self.code.clone()))
+                        .child(word_button(
+                            "wifi-pair",
+                            None,
+                            "Pair",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| this.pair(cx)),
+                        )),
+                )
+                .child(heading("Connect"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().flex().flex_col().child(self.address.clone()))
+                        .child(icon_button(
+                            "wifi-connect",
+                            Icon::Plug,
+                            "Connect",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                let a = this.address.read(cx).text().to_string();
+                                this.connect(a, cx)
+                            }),
+                        )),
+                )
+                .when(!self.saved.is_empty(), |d| {
+                    d.child(heading("Before"))
+                        .children(self.saved.iter().enumerate().map(|(i, (name, a))| {
+                            let (a1, a2) = (a.clone(), a.clone());
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(name.clone())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_xs()
+                                        .text_color(t.muted)
+                                        .child(a.clone()),
+                                )
+                                .child(icon_button(
+                                    ("wifi-again", i),
+                                    Icon::Plug,
+                                    "Connect",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| this.connect(a1.clone(), cx)),
+                                ))
+                                .child(icon_button(
+                                    ("wifi-forget", i),
+                                    Icon::Close,
+                                    "Forget this address",
+                                    true,
+                                    t,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.emit(WifiEvent::Forget(a2.clone()))
+                                    }),
+                                ))
+                        }))
+                })
+                .when(self.working, |d| {
+                    d.child(div().text_color(t.muted).child("Working…"))
+                })
+                .when_some(self.note.clone(), |d, n| {
+                    d.child(div().text_color(t.muted).child(n))
+                })
+                .when_some(self.error.clone(), |d, e| {
+                    d.child(div().text_color(t.danger).child(e))
+                }),
             )
     }
 }

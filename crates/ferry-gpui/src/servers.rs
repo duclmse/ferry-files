@@ -298,6 +298,11 @@ impl Render for ServerForm {
             (ConnKind::Fsd, _) => "Token",
             _ => "Password",
         };
+        // The fields shown, in order, for Tab.
+        let mut shown = vec![self.host.clone()];
+        if c.kind != ConnKind::Nfs {
+            shown.push(self.port.clone());
+        }
         let mut form = crate::widgets::dialog_box(t, 520.)
             .id("server-form")
             .max_h(px(620.))
@@ -337,9 +342,11 @@ impl Render for ServerForm {
                     }),
             );
         if let Some(l) = share_label {
+            shown.push(self.share.clone());
             form = form.child(row(l, self.share.clone(), t));
         }
         if c.kind == ConnKind::S3 {
+            shown.push(self.region.clone());
             form = form.child(row("Region", self.region.clone(), t));
         }
         if let Some(l) = tls_label {
@@ -397,42 +404,47 @@ impl Render for ServerForm {
             } else {
                 "User name"
             };
+            shown.push(self.user.clone());
             form = form.child(row(words, self.user.clone(), t));
         }
         if c.kind == ConnKind::Smb && c.auth == Auth::Password {
+            shown.push(self.domain.clone());
             form = form.child(row("Domain or workgroup", self.domain.clone(), t));
         }
         if c.auth == Auth::Key {
+            shown.push(self.key_file.clone());
             form = form.child(row("Key file", self.key_file.clone(), t));
         }
         if c.auth != Auth::System {
+            shown.push(self.password.clone());
             form = form.child(row(secret_label, self.password.clone(), t));
         }
-        form.when_some(self.error.clone(), |d, e| {
-            d.child(div().text_color(t.danger).child(e))
-        })
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .justify_end()
-                .gap_2()
-                .child(word_button(
-                    "form-cancel",
-                    None,
-                    "Cancel",
-                    false,
-                    t,
-                    cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancel)),
-                ))
-                .child(word_button(
-                    "form-save",
-                    Some(Icon::Plug),
-                    if self.is_new { "Add" } else { "Save" },
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.save(cx)),
-                )),
-        )
+        crate::text_field::tab_between(form, shown)
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().text_color(t.danger).child(e))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap_2()
+                    .child(word_button(
+                        "form-cancel",
+                        None,
+                        "Cancel",
+                        false,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancel)),
+                    ))
+                    .child(word_button(
+                        "form-save",
+                        Some(Icon::Plug),
+                        if self.is_new { "Add" } else { "Save" },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.save(cx)),
+                    )),
+            )
     }
 }

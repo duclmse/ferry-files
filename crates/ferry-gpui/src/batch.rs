@@ -277,57 +277,65 @@ impl Render for BatchView {
                     )),
             )
             .child(
-                div()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(field(&self.find))
-                            .child(field(&self.with)),
-                    )
-                    .child(toggles)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .child(field(&self.template))
-                            .child(
-                                div()
-                                    .w(px(110.))
-                                    .flex()
-                                    .flex_col()
-                                    .child(self.start.clone()),
-                            ),
-                    )
-                    .child(cases)
-                    .when_some(problem, |d, p| d.child(div().text_color(t.danger).child(p)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(word_button(
-                                "batch-run",
-                                Some(Icon::Rename),
-                                if self.busy { "Renaming…" } else { "Rename" },
-                                self.ready(),
-                                t,
-                                cx.listener(|this, _, _, cx| this.run(cx)),
-                            ))
-                            .when(bad > 0, |d| {
-                                d.child(div().text_color(t.danger).child(format!(
-                                    "{bad} new name{} can't be used: see below.",
-                                    if bad == 1 { "" } else { "s" }
-                                )))
-                            }),
-                    ),
+                crate::text_field::tab_between(
+                    div(),
+                    vec![
+                        self.find.clone(),
+                        self.with.clone(),
+                        self.template.clone(),
+                        self.start.clone(),
+                    ],
+                )
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(field(&self.find))
+                        .child(field(&self.with)),
+                )
+                .child(toggles)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(field(&self.template))
+                        .child(
+                            div()
+                                .w(px(110.))
+                                .flex()
+                                .flex_col()
+                                .child(self.start.clone()),
+                        ),
+                )
+                .child(cases)
+                .when_some(problem, |d, p| d.child(div().text_color(t.danger).child(p)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(word_button(
+                            "batch-run",
+                            Some(Icon::Rename),
+                            if self.busy { "Renaming…" } else { "Rename" },
+                            self.ready(),
+                            t,
+                            cx.listener(|this, _, _, cx| this.run(cx)),
+                        ))
+                        .when(bad > 0, |d| {
+                            d.child(div().text_color(t.danger).child(format!(
+                                "{bad} new name{} can't be used: see below.",
+                                if bad == 1 { "" } else { "s" }
+                            )))
+                        }),
+                ),
             )
             .child(
                 uniform_list(
