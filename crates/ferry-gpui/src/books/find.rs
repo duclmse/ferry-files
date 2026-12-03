@@ -17,10 +17,10 @@ impl BookView {
             f.set_hint("Replace with");
             f
         });
-        let subs = vec![cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| {
-            if let FieldEvent::Submit(_) | FieldEvent::Changed(_) = ev {
-                this.search(cx)
-            }
+        let subs = vec![cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(_) => this.search(cx),
+            FieldEvent::Changed(_) => this.search_soon(cx),
+            _ => {}
         })];
         self.find = Some((f, r, subs));
     }
@@ -43,7 +43,31 @@ impl BookView {
         Some((q, with))
     }
 
+    /// Finds once typing has paused, so a long book isn't scanned on every key. (The scan itself
+    /// runs here, as the book isn't `Send`.) A newer key, or a search now, cancels this one.
+    fn search_soon(&mut self, cx: &mut Context<Self>) {
+        self.find_gen += 1;
+        let gen = self.find_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_gen == gen {
+                    this.search(cx)
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+        self.search_with(true, cx)
+    }
+
+    /// Finds in the whole book; `say` puts the count in the note.
+    fn search_with(&mut self, say: bool, cx: &mut Context<Self>) {
+        self.find_gen += 1;
         self.hits.clear();
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             cx.notify();
@@ -65,7 +89,9 @@ impl BookView {
                         })
                     })
                     .collect();
-                self.note = Some((format!("{} found.", found.total), false));
+                if say {
+                    self.note = Some((format!("{} found.", found.total), false));
+                }
             }
             Err(e) => self.note = Some((e.to_string(), true)),
         }
@@ -93,6 +119,8 @@ impl BookView {
         });
         let at = self.at;
         self.show(at, cx);
-        self.search(cx);
+        // The count of what's left must not hide what was replaced.
+        let failed = self.note.as_ref().is_some_and(|n| n.1);
+        self.search_with(failed, cx);
     }
 }

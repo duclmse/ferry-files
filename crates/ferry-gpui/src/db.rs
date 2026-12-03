@@ -52,6 +52,8 @@ pub struct DbView {
     columns: Vec<String>,
     rows: Vec<Vec<String>>,
     cursor: Option<u32>,
+    /// Bumped by each query opened, so a result that was overtaken is dropped.
+    gen: u64,
     done: bool,
     sql: Entity<TextField>,
     /// A statement waiting to be confirmed, and what it would destroy.
@@ -122,6 +124,7 @@ impl DbView {
             columns: vec![],
             rows: vec![],
             cursor: None,
+            gen: 0,
             done: true,
             sql,
             confirm: None,
@@ -239,6 +242,8 @@ impl DbView {
         if let Some(c) = self.cursor.take() {
             s.close_cursor(c);
         }
+        self.gen += 1;
+        let gen = self.gen;
         self.busy = true;
         self.note = None;
         cx.notify();
@@ -246,12 +251,25 @@ impl DbView {
             let s2 = s.clone();
             let got = cx
                 .background_executor()
-                .spawn(async move { s2.open(q, PAGE) })
+                .spawn(async move {
+                    let o = s2.open(q, PAGE)?;
+                    // Tables may have come or gone.
+                    let tables = o.changed.map(|_| tables(&*s2));
+                    Ok::<_, String>((o, tables))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if this.gen != gen {
+                    // A newer query was opened meanwhile: this result is not shown, and its
+                    // cursor is closed.
+                    if let Some(c) = got.ok().and_then(|(o, _)| o.cursor) {
+                        s.close_cursor(c);
+                    }
+                    return;
+                }
                 this.busy = false;
                 match got {
-                    Ok(o) => {
+                    Ok((o, new_tables)) => {
                         this.columns = o.columns.iter().map(|c| c.name.clone()).collect();
                         this.rows = o
                             .page
@@ -266,8 +284,7 @@ impl DbView {
                                 format!("Done: {n} row{} changed.", if n == 1 { "" } else { "s" }),
                                 false,
                             ));
-                            // Tables may have come or gone.
-                            if let Ok(t) = tables(&*s) {
+                            if let Some(Ok(t)) = new_tables {
                                 this.tables = t;
                             }
                         }
@@ -323,12 +340,16 @@ impl DbView {
             return;
         }
         self.busy = true;
+        let gen = self.gen;
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
                 .spawn(async move { s.fetch(c, PAGE) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if this.gen != gen {
+                    return;
+                }
                 this.busy = false;
                 match got {
                     Ok(p) => {

@@ -75,6 +75,19 @@ pub struct ScriptsView {
 
 impl EventEmitter<ScriptsEvent> for ScriptsView {}
 
+impl Drop for ScriptsView {
+    /// Closing the panel on a running script stops it and answers a question it's waiting on
+    /// (with Cancel), as nobody is left to see or answer it.
+    fn drop(&mut self) {
+        if let Some(r) = self.running.as_ref().filter(|r| r.done.is_none()) {
+            if let Some((q, _)) = &r.asking {
+                scripts::answer(q.id, None);
+            }
+            scripts::stop();
+        }
+    }
+}
+
 impl ScriptsView {
     pub fn new(
         src: String,

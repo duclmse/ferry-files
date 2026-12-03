@@ -201,6 +201,15 @@ impl DbView {
         else {
             return;
         };
+        if self.busy {
+            // Rows are being read: the row numbers may not be the rows shown.
+            self.note = Some((
+                "Wait until the rows have loaded, then try again.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
         self.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -224,7 +233,10 @@ impl DbView {
                                 ferry_core::platform::COMPUTER
                             );
                         }
-                        this.open_table(t, cx);
+                        // Shown again, unless another table was opened meanwhile.
+                        if this.table.as_ref() == Some(&t) {
+                            this.open_table(t, cx);
+                        }
                         this.note = Some((w, false));
                     }
                     Err(e) => this.note = Some((e, true)),

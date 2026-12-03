@@ -74,12 +74,12 @@ impl BookView {
         let Some(book) = self.book.clone() else {
             return;
         };
-        if self.saving {
+        if self.saving || !self.commit_chapter(cx) {
             return;
         }
-        let (bytes, version) = {
+        let (bytes, version, rev) = {
             let b = book.borrow();
-            (b.to_bytes(), b.version.clone())
+            (b.to_bytes(), b.version.clone(), b.rev)
         };
         let bytes = match bytes {
             Ok(b) => b,
@@ -105,19 +105,26 @@ impl BookView {
                         if let Some(b) = &this.book {
                             let mut b = b.borrow_mut();
                             b.version = w.version;
-                            b.dirty = false;
+                            // Edits made while saving stay unsaved.
+                            b.dirty = b.rev != rev;
                         }
+                        let changed = this.book.as_ref().is_some_and(|b| b.borrow().dirty);
                         this.note = Some((
-                            format!(
-                                "Saved. The old one is backed up on {}.",
-                                ferry_core::platform::COMPUTER
-                            ),
+                            if changed {
+                                "Saved, but you changed the book while it saved. Save again.".into()
+                            } else {
+                                format!(
+                                    "Saved. The old one is backed up on {}.",
+                                    ferry_core::platform::COMPUTER
+                                )
+                            },
                             false,
                         ));
                         cx.emit(BookEvent::Saved);
-                        if this.close_after_save {
+                        if this.close_after_save && !changed {
                             cx.emit(BookEvent::Close);
                         }
+                        this.close_after_save = false;
                     }
                     Err(e) => {
                         this.close_after_save = false;

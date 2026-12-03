@@ -15,6 +15,21 @@ use gpui::{
 };
 use std::sync::Arc;
 
+/// The id of the one device whose place is `place`; "mac" is always there. `devs` is (id, place).
+fn match_place(devs: &[(String, String)], place: &str) -> Result<Option<String>, String> {
+    if place == "mac" {
+        return Ok(Some("mac".into()));
+    }
+    let mut found = devs.iter().filter(|(_, p)| p == place);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((id, _)), None) => Ok(Some(id.clone())),
+        _ => Err(format!(
+            "More than one connected device is called {place}, so it can't tell which this came from. Disconnect the others, then restore it."
+        )),
+    }
+}
+
 pub enum BackupsEvent {
     /// Show this folder of the computer's (the backups folder) in a pane.
     Show(String),
@@ -100,32 +115,41 @@ impl BackupsView {
         cx.notify();
     }
 
-    /// The connected device a backup came from, by its place ("mac", "adb:Pixel 7").
-    fn source_of(&self, place: &str) -> Option<String> {
-        if place == "mac" {
-            return Some("mac".into());
-        }
-        self.st
+    /// The connected device a backup came from, by its place ("mac", "adb:Pixel 7"). Err when
+    /// that place fits two connected devices (the note holds only the kind and name, so two
+    /// phones of one model can't be told apart): it isn't guessed.
+    fn source_of(&self, place: &str) -> Result<Option<String>, String> {
+        let devs: Vec<(String, String)> = self
+            .st
             .devs()
             .iter()
-            .find(|(_, c)| format!("{}:{}", c.dev.kind(), c.dev.label()) == place)
-            .map(|(id, _)| id.clone())
+            .map(|(id, c)| (id.clone(), format!("{}:{}", c.dev.kind(), c.dev.label())))
+            .collect();
+        match_place(&devs, place)
     }
 
     fn restore(&mut self, b: Backup, cx: &mut Context<Self>) {
         let Some(note) = b.note.clone() else {
             return;
         };
-        let Some(src) = self.source_of(&note.place) else {
-            self.note = Some((
-                format!(
-                    "It came from {}, which isn't connected. Connect it, then restore it.",
-                    note.place
-                ),
-                true,
-            ));
-            cx.notify();
-            return;
+        let src = match self.source_of(&note.place) {
+            Ok(Some(src)) => src,
+            Err(e) => {
+                self.note = Some((e, true));
+                cx.notify();
+                return;
+            }
+            Ok(None) => {
+                self.note = Some((
+                    format!(
+                        "It came from {}, which isn't connected. Connect it, then restore it.",
+                        note.place
+                    ),
+                    true,
+                ));
+                cx.notify();
+                return;
+            }
         };
         let dev = match self.st.source(Some(&src)) {
             Ok(d) => d,
@@ -375,5 +399,24 @@ impl Render for BackupsView {
                 .flex_1()
                 .into_any_element()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_place;
+
+    #[test]
+    fn a_place_fitting_two_devices_isnt_guessed() {
+        let d = |id: &str, p: &str| (id.to_string(), p.to_string());
+        let devs = [
+            d("1", "adb:Pixel 7"),
+            d("2", "adb:Pixel 7"),
+            d("3", "adb:Moto"),
+        ];
+        assert_eq!(match_place(&devs, "mac"), Ok(Some("mac".into())));
+        assert_eq!(match_place(&devs, "adb:Moto"), Ok(Some("3".into())));
+        assert_eq!(match_place(&devs, "adb:Nope"), Ok(None));
+        assert!(match_place(&devs, "adb:Pixel 7").is_err());
     }
 }

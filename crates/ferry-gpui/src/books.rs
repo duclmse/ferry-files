@@ -82,6 +82,8 @@ pub struct BookView {
     find_opts: FindOpts,
     /// Replace keeps each match's case (Foo becomes Bar, FOO becomes BAR).
     keep_case: bool,
+    /// Bumped by each search, so a pending one that's been overtaken doesn't run.
+    find_gen: u64,
     note: Option<(String, bool)>,
     saving: bool,
     /// Asked to close with changes not saved: Save, Close without saving, or Keep editing.
@@ -144,6 +146,7 @@ impl BookView {
             hits: vec![],
             find_opts: FindOpts::default(),
             keep_case: false,
+            find_gen: 0,
             note: None,
             saving: false,
             leaving: false,

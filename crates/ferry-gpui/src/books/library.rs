@@ -33,6 +33,19 @@ fn names(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// The Make smaller form's numbers: the longest side of pictures and the photo quality.
+fn shrink_settings(side: &str, quality: &str) -> Result<(u32, u8), String> {
+    let side = match side.trim().parse::<u32>() {
+        Ok(n) if (100..=10_000).contains(&n) => n,
+        _ => return Err("The longest side must be a whole number from 100 to 10000.".into()),
+    };
+    let quality = match quality.trim().parse::<u8>() {
+        Ok(n) if (30..=95).contains(&n) => n,
+        _ => return Err("The photo quality must be a whole number from 30 to 95.".into()),
+    };
+    Ok((side, quality))
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -52,6 +65,8 @@ pub struct LibraryView {
     books: Option<Vec<Entry>>,
     complete: bool,
     infos: HashMap<String, Result<Info, String>>,
+    /// Bumped when a book's info is forgotten (it changed), so a read begun before is dropped.
+    info_rev: HashMap<String, u64>,
     /// Each book's check, once asked for.
     checks: HashMap<String, Result<Vec<Issue>, String>>,
     note: Option<(String, bool)>,
@@ -103,6 +118,7 @@ impl LibraryView {
             books: None,
             complete: true,
             infos: HashMap::new(),
+            info_rev: HashMap::new(),
             checks: HashMap::new(),
             note: None,
             filter,
@@ -220,6 +236,7 @@ impl LibraryView {
                 this.note = Some((done(counted, tried), false));
                 for e in &reread {
                     this.infos.remove(&e.path);
+                    *this.info_rev.entry(e.path.clone()).or_default() += 1;
                 }
                 this.read_infos(reread, cx);
                 cx.notify();
@@ -350,8 +367,14 @@ impl LibraryView {
                 );
             }
             Form::Shrink(f) => {
-                let side: u32 = get(&f[0]).parse().unwrap_or(1600);
-                let quality: u8 = get(&f[1]).parse().unwrap_or(80);
+                let (side, quality) = match shrink_settings(&get(&f[0]), &get(&f[1])) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.note = Some((e, true));
+                        cx.notify();
+                        return;
+                    }
+                };
                 let job: Job =
                     Arc::new(
                         move |dev, e| match lib::shrink(dev, &e.path, side, quality) {
@@ -482,13 +505,22 @@ impl LibraryView {
             for e in books {
                 let (s, d) = (src.clone(), dev.clone());
                 let p = e.path.clone();
+                let rev = this
+                    .update(cx, |this, _| this.info_rev.get(&e.path).copied())
+                    .ok();
+                let Some(rev) = rev else {
+                    break;
+                };
                 let info = cx
                     .background_executor()
                     .spawn(async move { lib::info(&s, &d, &p, e.size, e.mtime) })
                     .await;
                 let alive = this.update(cx, |this, cx| {
-                    this.infos.insert(e.path.clone(), info);
-                    cx.notify();
+                    // Not if the book changed while this was read: the read is of the old file.
+                    if this.info_rev.get(&e.path).copied() == rev {
+                        this.infos.insert(e.path.clone(), info);
+                        cx.notify();
+                    }
                 });
                 if alive.is_err() {
                     break;
@@ -823,5 +855,26 @@ impl Render for LibraryView {
                 )
                 .flex_1(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrink_numbers_are_checked() {
+        assert_eq!(shrink_settings(" 1600", "80 "), Ok((1600, 80)));
+        assert!(shrink_settings("", "80").is_err());
+        assert!(shrink_settings("abc", "80").is_err());
+        assert!(shrink_settings("50", "80").is_err());
+        assert!(shrink_settings("1600", "99").is_err());
+        assert!(shrink_settings("1600", "-1").is_err());
+        assert!(shrink_settings("1600", "").is_err());
+    }
+
+    #[test]
+    fn names_split_at_semicolons() {
+        assert_eq!(names("Smith, Ann; Bob "), vec!["Smith, Ann", "Bob"]);
     }
 }

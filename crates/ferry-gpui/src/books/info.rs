@@ -13,12 +13,15 @@ impl BookView {
         };
         self.meta = vec![
             ("Title", field(&m.title, cx)),
-            ("Authors (comma between)", field(&m.creators.join(", "), cx)),
+            (
+                "Authors (semicolon between)",
+                field(&m.creators.join("; "), cx),
+            ),
             ("Language", field(&m.language, cx)),
             ("Publisher", field(&m.publisher, cx)),
             ("Date", field(&m.date, cx)),
             (
-                "Subjects (comma between)",
+                "Subjects (comma or semicolon between)",
                 field(&m.subjects.join(", "), cx),
             ),
             ("Description", field(&m.description, cx)),
@@ -99,8 +102,10 @@ impl BookView {
                 .get(i)
                 .map_or(String::new(), |f| f.1.read(cx).text().trim().to_string())
         };
-        let list = |s: String| -> Vec<String> {
-            s.split(',')
+        // As in Library and the Tauri app: an author's name may hold a comma ("Smith, Ann"), so
+        // authors are split at semicolons; subjects at either.
+        let list = |s: String, commas: bool| -> Vec<String> {
+            s.split(|c| c == ';' || (commas && c == ','))
                 .map(|x| x.trim().to_string())
                 .filter(|x| !x.is_empty())
                 .collect()
@@ -108,11 +113,11 @@ impl BookView {
         let old = book.borrow().meta().unwrap_or_default();
         let m = Meta {
             title: get(0),
-            creators: list(get(1)),
+            creators: list(get(1), false),
             language: get(2),
             publisher: get(3),
             date: get(4),
-            subjects: list(get(5)),
+            subjects: list(get(5), true),
             description: get(6),
             ..old
         };
