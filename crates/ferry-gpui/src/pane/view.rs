@@ -230,6 +230,9 @@ impl Pane {
                 };
                 cell(text, w, t)
             }))
+            .when(self.view == View::Columns, |d| {
+                d.child(div().pr_2().child(super::strip::col_end(&e.name, e.dir, t)))
+            })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                 cx.new(|_| d.clone())

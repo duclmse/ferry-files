@@ -437,7 +437,7 @@ impl Render for BookView {
                     .py_1()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::FileText, t.muted))
+                    .child(icon(Icon::Book, t.muted))
                     .child(div().truncate().child(format!(
                         "{}{}",
                         self.name,

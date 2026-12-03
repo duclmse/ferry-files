@@ -116,8 +116,11 @@ impl Pane {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(px(-3.))
-                    .w(px(6.))
+                    // Inside the column's own edge: past it, the next column (drawn later)
+                    // would take the clicks.
+                    .right_0()
+                    .w(px(5.))
+                    .hover(|s| s.bg(t.line))
                     .cursor_col_resize()
                     .on_drag(ColGrip(key), |g: &ColGrip, _, _, cx| cx.new(|_| g.clone())),
             )
@@ -196,7 +199,6 @@ impl Pane {
                                     ("col-item", c * 100_000 + i),
                                     &e.name,
                                     e.dir,
-                                    None,
                                     e.path == next,
                                     t,
                                 )
@@ -280,19 +282,11 @@ impl Pane {
                                 .map(|(i, it)| {
                                     let on = Some(it.path.as_str()) == open
                                         || z.picked.as_deref() == Some(it.path.as_str());
-                                    let size = (!it.dir).then(|| folder::human_size(it.size));
                                     let item = it.clone();
-                                    col_row(
-                                        ("zip-item", n * 100_000 + i),
-                                        &it.name,
-                                        it.dir,
-                                        size,
-                                        on,
-                                        t,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| this.zip_click(n, item.clone(), cx),
-                                    ))
+                                    col_row(("zip-item", n * 100_000 + i), &it.name, it.dir, on, t)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.zip_click(n, item.clone(), cx)
+                                        }))
                                 })
                                 .collect::<Vec<_>>()
                         }),
@@ -469,12 +463,12 @@ impl Pane {
     }
 }
 
-/// A row of a column: its icon, name, a size, and › for a folder; marked when on the way.
+/// A row of a column: its icon, name, and at its end › for a folder or the file's extension;
+/// marked when on the way.
 fn col_row(
     id: impl Into<gpui::ElementId>,
     name: &str,
     dir: bool,
-    size: Option<String>,
     on: bool,
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
@@ -495,6 +489,29 @@ fn col_row(
             if dir { t.accent } else { t.muted },
         ))
         .child(div().flex_1().min_w_0().truncate().child(name.to_string()))
-        .children(size.map(|s| div().flex_none().text_xs().text_color(t.subtle).child(s)))
-        .when(dir, |d| d.child(icon(Icon::Forward, t.subtle)))
+        .child(col_end(name, dir, t))
+}
+
+/// The end of a column's row: › for a folder, else the file's extension (nothing without one).
+pub(super) fn col_end(name: &str, dir: bool, t: Theme) -> gpui::AnyElement {
+    if dir {
+        return crate::widgets::sized_icon(Icon::Chevron, 12., t.subtle).into_any_element();
+    }
+    let ext = extension(name).unwrap_or_default();
+    div()
+        .flex_none()
+        .max_w(px(64.))
+        .truncate()
+        .text_xs()
+        .text_color(t.subtle)
+        .child(ext.to_string())
+        .into_any_element()
+}
+
+/// A file's extension: after the last dot, when something comes before it.
+pub(super) fn extension(name: &str) -> Option<&str> {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => Some(ext),
+        _ => None,
+    }
 }

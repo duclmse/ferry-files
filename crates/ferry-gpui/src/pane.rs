@@ -10,7 +10,7 @@ use crate::preview::Preview;
 use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
-use crate::widgets::{icon, icon_button, menu_box, menu_item, panel_label, separator, word_button};
+use crate::widgets::{icon, icon_button, menu_box, menu_item, separator, word_button};
 use ferry_core::device::{basename, dirname, join, Device};
 use ferry_core::platform;
 use ferry_core::state::AppState;
@@ -279,8 +279,9 @@ pub struct Pane {
     /// The rows of tiles drawn last in this frame, until their thumbnails are asked for.
     tiles_seen: Option<std::ops::Range<usize>>,
     /// The context menu's Run script ▸ is open, and where its scripts were drawn last.
-    script_sub: bool,
-    script_sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// The context menu's submenu open beside it: "script", "sort" or "group".
+    sub: Option<&'static str>,
+    sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// The folder shown may have changed (or was never listed) while the tab was out of sight.
     stale: bool,
     /// The device and folder `all` was listed from, to keep the scroll when the same one is
@@ -448,8 +449,8 @@ impl Pane {
             loading: false,
             thumbs_hold: false,
             tiles_seen: None,
-            script_sub: false,
-            script_sub_at: Rc::new(Cell::new(None)),
+            sub: None,
+            sub_at: Rc::new(Cell::new(None)),
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,

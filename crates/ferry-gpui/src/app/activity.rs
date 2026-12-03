@@ -184,7 +184,7 @@ impl Ferry {
             .child(div().flex_1())
             .child(button(
                 "act-backups",
-                Icon::Restore,
+                Icon::Backups,
                 "Backups: files kept before they were replaced or deleted".into(),
                 on == "backups",
                 Box::new(|this, _, cx| this.open_backups(cx)),

@@ -84,10 +84,101 @@ impl Pane {
             self.show_preview(cx);
         }
         self.menu = Some((ev.position, i.is_some()));
-        self.script_sub = false;
+        self.sub = None;
         // Found again for this menu's Run script, in case the scripts folder changed.
         crate::scripts::find_again(cx);
         cx.notify();
+    }
+
+    /// A menu item with "›" that opens `which` beside it, on hover or click.
+    fn sub_trigger(
+        &self,
+        id: &'static str,
+        which: &'static str,
+        i: Icon,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        menu_item(id, i, label, "›", true, t, |_, _, _| {})
+            .when(self.sub == Some(which), |d| d.bg(t.hover_strong))
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                if *on && this.sub != Some(which) {
+                    this.sub = Some(which);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.sub = Some(which);
+                cx.notify();
+            }))
+    }
+
+    /// `trigger` with its open submenu `sub` to the side, kept in the window.
+    fn beside(
+        &self,
+        trigger: gpui::Stateful<gpui::Div>,
+        sub: gpui::Stateful<gpui::Div>,
+    ) -> gpui::AnyElement {
+        let sub_at = self.sub_at.clone();
+        let sub = sub.child(
+            // Where it is, so a click in it doesn't count as outside the menu.
+            gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        );
+        div()
+            .relative()
+            .child(trigger)
+            .child(
+                div().absolute().top(px(-6.)).left_full().child(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.))
+                        .child(div().pl_1().child(sub.occlude())),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Sort by ▸: the keys and the direction, ticked as they are now.
+    fn sort_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let trigger = self.sub_trigger("m-sort", "sort", Icon::Sort, "Sort by", cx);
+        if self.sub != Some("sort") {
+            return trigger.into_any_element();
+        }
+        let t = theme(cx);
+        let item = |id, i, label, keys, enabled, act, cx: &mut Context<Self>| {
+            act_item(id, i, label, keys, enabled, act, t, cx).into_any_element()
+        };
+        let sub = menu_box(t)
+            .id("sort-sub")
+            .children(sort_items(self.sort, &item, cx));
+        self.beside(trigger, sub)
+    }
+
+    /// Group by ▸: the ways to group, the one used ticked.
+    fn group_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let trigger = self.sub_trigger("m-group-by", "group", Icon::Group, "Group by", cx);
+        if self.sub != Some("group") {
+            return trigger.into_any_element();
+        }
+        let t = theme(cx);
+        let now = self.group;
+        let sub = menu_box(t).id("group-sub").children(Group::ALL.map(|g| {
+            menu_item(
+                ("m-group", g as usize),
+                if g == now { Icon::Check } else { Icon::Blank },
+                g.label(),
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    this.set_group(g, cx)
+                }),
+            )
+        }));
+        self.beside(trigger, sub)
     }
 
     /// Run script ▸, as in the Tauri app: the scripts, each run on what's picked with a click
@@ -95,19 +186,8 @@ impl Pane {
     /// scripts open to the side on hover.
     fn script_menu(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let trigger = menu_item(id, Icon::FileText, "Run script", "›", true, t, |_, _, _| {})
-            .when(self.script_sub, |d| d.bg(t.hover_strong))
-            .on_hover(cx.listener(|this, on: &bool, _, cx| {
-                if *on && !this.script_sub {
-                    this.script_sub = true;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.script_sub = true;
-                cx.notify();
-            }));
-        if !self.script_sub {
+        let trigger = self.sub_trigger(id, "script", Icon::FileText, "Run script", cx);
+        if self.sub != Some("script") {
             return trigger.into_any_element();
         }
         let keys = &crate::settings::prefs_ref(cx).script_keys;
@@ -176,42 +256,23 @@ impl Pane {
                     })),
             );
         }
-        let sub_at = self.script_sub_at.clone();
-        let sub = sub
-            .child(separator(t))
-            .child(menu_item(
-                "m-scripts",
-                Icon::Settings,
-                "Scripts…",
-                "",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    cx.emit(PaneEvent::RunScript {
-                        path: None,
-                        trial: false,
-                    });
-                    cx.notify();
-                }),
-            ))
-            .child(
-                // Where it is, so a click in it doesn't count as outside the menu.
-                gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            );
-        div()
-            .relative()
-            .child(trigger)
-            .child(
-                div().absolute().top(px(-6.)).left_full().child(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.))
-                        .child(div().pl_1().child(sub.occlude())),
-                ),
-            )
-            .into_any_element()
+        let sub = sub.child(separator(t)).child(menu_item(
+            "m-scripts",
+            Icon::Settings,
+            "Scripts…",
+            "",
+            true,
+            t,
+            cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.emit(PaneEvent::RunScript {
+                    path: None,
+                    trial: false,
+                });
+                cx.notify();
+            }),
+        ));
+        self.beside(trigger, sub)
     }
 
     pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -228,27 +289,14 @@ impl Pane {
                     act: Box<dyn gpui::Action>,
                     cx: &mut Context<Self>|
          -> gpui::AnyElement {
-            menu_item(
-                id,
-                i,
-                label,
-                keys,
-                enabled,
-                t,
-                cx.listener(move |this, _, window, cx| {
-                    this.menu = None;
-                    this.focus(window);
-                    window.dispatch_action(act.boxed_clone(), cx);
-                    cx.notify();
-                }),
-            )
-            .on_hover(cx.listener(|this, on: &bool, _, cx| {
-                if *on && this.script_sub {
-                    this.script_sub = false;
-                    cx.notify();
-                }
-            }))
-            .into_any_element()
+            act_item(id, i, label, keys, enabled, act, t, cx)
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if *on && this.sub.is_some() {
+                        this.sub = None;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
         };
         let mut m = menu_box(t);
         if on_item {
@@ -466,7 +514,7 @@ impl Pane {
                 ))
                 .child(item(
                     "m-replace",
-                    Icon::Rename,
+                    Icon::Replace,
                     "Find and replace in names…",
                     keys("⌥⌘F", "Ctrl+Alt+F"),
                     !self.entries.is_empty() && self.found.is_none(),
@@ -501,40 +549,8 @@ impl Pane {
                     cx,
                 ))
                 .child(separator(t))
-                .child(
-                    div()
-                        .px_2()
-                        .pt_1()
-                        .pb_0p5()
-                        .child(panel_label("Sort by", t)),
-                )
-                .children(sort_items(self.sort, &item, cx))
-                .child(
-                    div()
-                        .px_2()
-                        .pt_1()
-                        .pb_0p5()
-                        .child(panel_label("Group by", t)),
-                )
-                .children(Group::ALL.map(|g| {
-                    menu_item(
-                        ("m-group", g as usize),
-                        if g == self.group {
-                            Icon::Check
-                        } else {
-                            Icon::Blank
-                        },
-                        g.label(),
-                        "",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.menu = None;
-                            this.set_group(g, cx)
-                        }),
-                    )
-                    .into_any_element()
-                }))
+                .child(self.sort_menu(cx))
+                .child(self.group_menu(cx))
                 .child(separator(t))
                 .child(item(
                     "m-dupes",
@@ -565,7 +581,7 @@ impl Pane {
                 ))
                 .child(item(
                     "m-library",
-                    Icon::FileText,
+                    Icon::Book,
                     "Books here (library)…",
                     "",
                     true,
@@ -587,11 +603,8 @@ impl Pane {
             deferred(anchored().position(at).snap_to_window().child(
                 m.id("menu").occlude().on_mouse_down_out(cx.listener(
                     |this, ev: &MouseDownEvent, _, cx| {
-                        let in_sub = this.script_sub
-                            && this
-                                .script_sub_at
-                                .get()
-                                .is_some_and(|b| b.contains(&ev.position));
+                        let in_sub = this.sub.is_some()
+                            && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
                         if !in_sub {
                             this.menu = None;
                             cx.notify();
@@ -602,4 +615,32 @@ impl Pane {
             .with_priority(1),
         )
     }
+}
+
+/// A menu item that closes the menu and does `act` in the pane.
+#[allow(clippy::too_many_arguments)]
+fn act_item(
+    id: &'static str,
+    i: Icon,
+    label: &'static str,
+    keys: &'static str,
+    enabled: bool,
+    act: Box<dyn gpui::Action>,
+    t: crate::theme::Theme,
+    cx: &mut Context<Pane>,
+) -> gpui::Stateful<gpui::Div> {
+    menu_item(
+        id,
+        i,
+        label,
+        keys,
+        enabled,
+        t,
+        cx.listener(move |this, _, window, cx| {
+            this.menu = None;
+            this.focus(window);
+            window.dispatch_action(act.boxed_clone(), cx);
+            cx.notify();
+        }),
+    )
 }

@@ -716,7 +716,7 @@ impl DbView {
             .when(self.can_edit(), |d| {
                 d.child(icon_button(
                     "db-add",
-                    Icon::Plus,
+                    Icon::RowPlus,
                     "New row",
                     true,
                     t,

@@ -125,7 +125,7 @@ impl Ferry {
                 "devices",
                 icon_button(
                     "wifi",
-                    Icon::Plus,
+                    Icon::Wifi,
                     "Connect a phone over Wi-Fi",
                     true,
                     t,

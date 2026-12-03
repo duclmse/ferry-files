@@ -517,7 +517,7 @@ impl Render for Editor {
             )))
             .child(icon_button(
                 "editor-find",
-                Icon::Search,
+                Icon::Replace,
                 "Find and replace",
                 true,
                 t,
@@ -600,7 +600,7 @@ impl Render for Editor {
                 .child(count)
                 .child(icon_button(
                     "find-prev",
-                    Icon::Prev,
+                    Icon::PrevMatch,
                     "Previous match (⇧Enter)",
                     !self.hits.is_empty(),
                     t,
@@ -608,7 +608,7 @@ impl Render for Editor {
                 ))
                 .child(icon_button(
                     "find-next",
-                    Icon::Next,
+                    Icon::NextMatch,
                     "Next match (Enter)",
                     !self.hits.is_empty(),
                     t,

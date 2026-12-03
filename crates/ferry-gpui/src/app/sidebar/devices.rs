@@ -67,7 +67,7 @@ impl Ferry {
                     .children(fold_button)
                     .child(icon_button(
                         SharedString::from(format!("disconnect-{}", c.id)),
-                        Icon::Eject,
+                        Icon::Unplug,
                         format!("Disconnect {}", c.label),
                         true,
                         t,

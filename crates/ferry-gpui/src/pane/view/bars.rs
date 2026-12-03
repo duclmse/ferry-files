@@ -43,7 +43,7 @@ impl Pane {
             })
             .child(icon_button(
                 "find",
-                Icon::Search,
+                Icon::Filter,
                 "Filter by name, or search the subfolders",
                 true,
                 t,
@@ -80,13 +80,13 @@ impl Pane {
     }
 
     /// The list's columns after the name as shown, in order, with their widths. The columns
-    /// view has only the size.
+    /// view has none: its rows end in › or the extension (`strip::col_end`).
     pub(in crate::pane) fn shown_cols(&self, cx: &App) -> Vec<(&'static str, f32)> {
         let p = crate::settings::prefs_ref(cx);
         list_order(&p.list_cols)
             .into_iter()
             .filter(|k| !p.hide_cols.contains(*k))
-            .filter(|k| self.view != View::Columns || *k == "size")
+            .filter(|_| self.view != View::Columns)
             .map(|k| (k, col_w(p, k)))
             .collect()
     }

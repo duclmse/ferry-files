@@ -93,6 +93,7 @@ fn main() {
                 ..Default::default()
             };
             let st = state.clone();
+            let saved_accent = saved.prefs.accent;
             let (start, saved) = (start.clone(), saved.clone());
             let opened = cx.open_window(options, move |window, cx| {
                 cx.set_global(saved.prefs.clone());
@@ -105,7 +106,7 @@ fn main() {
                 cx.quit();
                 return;
             }
-            app_icon::show();
+            app_icon::show(saved_accent);
             cx.activate(true);
         });
 }

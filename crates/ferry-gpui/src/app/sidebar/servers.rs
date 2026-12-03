@@ -109,7 +109,7 @@ impl Ferry {
                         )))
                         .child(icon_button(
                             SharedString::from(format!("unmount-{id}")),
-                            Icon::Eject,
+                            Icon::Unplug,
                             "Disconnect (unmount)",
                             true,
                             t,

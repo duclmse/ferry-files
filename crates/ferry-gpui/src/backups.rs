@@ -253,7 +253,7 @@ impl Render for BackupsView {
                     .h(px(40.))
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::Restore, t.muted))
+                    .child(icon(Icon::Backups, t.muted))
                     .child(div().text_base().child("Backups"))
                     .child(div().text_xs().text_color(t.muted).child(format!(
                         "{} files, {}, made before a file was replaced or deleted",

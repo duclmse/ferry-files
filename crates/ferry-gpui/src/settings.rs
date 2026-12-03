@@ -454,7 +454,8 @@ impl SettingsView {
                             .tooltip(move |_, cx| crate::widgets::Tip::view(a.name().into(), cx))
                             .when(on, |d| d.child("✓"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set(move |p| p.accent = a, cx)
+                                this.set(move |p| p.accent = a, cx);
+                                crate::app_icon::show(a);
                             }))
                     })),
             )

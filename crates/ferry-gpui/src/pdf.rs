@@ -349,7 +349,7 @@ impl Render for PdfView {
             )
             .child(icon_button(
                 "pdf-prev",
-                Icon::Prev,
+                Icon::PrevMatch,
                 "Previous page",
                 now > 1,
                 t,
@@ -360,7 +360,7 @@ impl Render for PdfView {
             ))
             .child(icon_button(
                 "pdf-next",
-                Icon::Next,
+                Icon::NextMatch,
                 "Next page",
                 now < n,
                 t,
@@ -470,7 +470,7 @@ impl Render for PdfView {
                 }))
                 .child(icon_button(
                     "pdf-prev-hit",
-                    Icon::Up,
+                    Icon::PrevMatch,
                     "The previous page with a match",
                     !self.hits.is_empty(),
                     t,
@@ -478,7 +478,7 @@ impl Render for PdfView {
                 ))
                 .child(icon_button(
                     "pdf-next-hit",
-                    Icon::Down,
+                    Icon::NextMatch,
                     "The next page with a match (Enter)",
                     !self.hits.is_empty(),
                     t,

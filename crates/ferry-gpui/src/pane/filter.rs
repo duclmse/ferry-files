@@ -504,7 +504,7 @@ impl Pane {
                 }))
                 .child(icon_button(
                     "replace-shown",
-                    Icon::Rename,
+                    Icon::ReplaceAll,
                     "Rename the items shown (Replace with)",
                     !self.entries.is_empty() && self.found.is_none(),
                     t,

@@ -76,6 +76,20 @@ impl Accent {
         }
     }
 
+    /// The app icon's colours in this accent, as hex: its gradient's top and bottom, the folder's
+    /// back and the arrow (Tailwind's 400, 600, 100 and 700; Orange is the drawn icon's own).
+    pub fn icon_colours(self) -> [u32; 4] {
+        match self {
+            Accent::Blue => [0x60a5fa, 0x2563eb, 0xdbeafe, 0x1d4ed8],
+            Accent::Orange => [0xfb923c, 0xea580c, 0xffe7d4, 0xc2410c],
+            Accent::Green => [0x4ade80, 0x16a34a, 0xdcfce7, 0x15803d],
+            Accent::Purple => [0xc084fc, 0x9333ea, 0xf3e8ff, 0x7e22ce],
+            Accent::Red => [0xf87171, 0xdc2626, 0xfee2e2, 0xb91c1c],
+            Accent::Teal => [0x2dd4bf, 0x0d9488, 0xccfbf1, 0x0f766e],
+            Accent::Pink => [0xf472b6, 0xdb2777, 0xfce7f3, 0xbe185d],
+        }
+    }
+
     /// The colour of Settings' swatch: the accent as the palette of `dark` has it.
     pub fn swatch(self, dark: bool) -> Rgba {
         rgb(self.shades(dark)[0])

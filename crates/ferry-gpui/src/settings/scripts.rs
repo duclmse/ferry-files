@@ -288,7 +288,7 @@ impl SettingsView {
                 ))
                 .child(icon_button(
                     "scripts-pick",
-                    Icon::Move,
+                    Icon::FolderSwap,
                     "Use another folder as the scripts folder (new scripts go there)",
                     true,
                     t,
