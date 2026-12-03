@@ -5,11 +5,11 @@
 
 use crate::theme::theme;
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
-    Window,
+    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem,
+    ContentMask, Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
+    PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    UnderlineStyle, Window,
 };
 use std::ops::Range;
 
@@ -69,6 +69,8 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     last_line: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far the text is scrolled left, so the caret stays in the box.
+    scroll_x: Pixels,
     /// A password: shown as dots, and never copied.
     masked: bool,
     /// Shown, muted, while it's empty: an example of what goes in it.
@@ -98,6 +100,7 @@ impl TextField {
             marked: None,
             last_line: None,
             last_bounds: None,
+            scroll_x: px(0.),
             masked: false,
             placeholder: SharedString::default(),
         }
@@ -293,7 +296,7 @@ impl TextField {
     fn index_at(&self, p: Point<Pixels>) -> usize {
         match (&self.last_bounds, &self.last_line) {
             (Some(b), Some(line)) if !self.content.is_empty() => {
-                self.text_at(line.closest_index_for_x(p.x - b.left()))
+                self.text_at(line.closest_index_for_x(p.x - b.left() + self.scroll_x))
             }
             _ => 0,
         }
@@ -415,8 +418,14 @@ impl EntityInputHandler for TextField {
         let r = self.range_from_utf16(&range);
         let (a, b) = (self.to_shown(r.start), self.to_shown(r.end));
         Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(a), bounds.top()),
-            point(bounds.left() + line.x_for_index(b), bounds.bottom()),
+            point(
+                bounds.left() + line.x_for_index(a) - self.scroll_x,
+                bounds.top(),
+            ),
+            point(
+                bounds.left() + line.x_for_index(b) - self.scroll_x,
+                bounds.bottom(),
+            ),
         ))
     }
 
@@ -427,7 +436,7 @@ impl EntityInputHandler for TextField {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let at = self.last_bounds?.localize(&p)?;
-        let i = self.last_line.as_ref()?.index_for_x(at.x)?;
+        let i = self.last_line.as_ref()?.index_for_x(at.x + self.scroll_x)?;
         Some(self.utf16_at(self.text_at(i)))
     }
 }
@@ -455,6 +464,8 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cancel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .px_2()
             .py_1()
             .bg(t.bg)
@@ -471,7 +482,46 @@ struct Line {
     field: Entity<TextField>,
 }
 
+/// The scroll offset (how far the text is moved left) that keeps a caret at `caret` in a box
+/// `width` wide, starting from `scroll`. The text is `text_w` wide. A little room is left to
+/// the right of the caret so it isn't against the edge.
+fn scroll_for_caret(scroll: Pixels, caret: Pixels, width: Pixels, text_w: Pixels) -> Pixels {
+    let room = px(2.);
+    let mut s = scroll;
+    if caret + room - s > width {
+        s = caret + room - width;
+    }
+    if caret - s < px(0.) {
+        s = caret;
+    }
+    // Don't leave empty space on the right when text was deleted.
+    let most = (text_w + room - width).max(px(0.));
+    s.clamp(px(0.), most)
+}
+
+/// `text` cut to fit `width`, ending in an ellipsis when it was cut. `measure` gives a
+/// string's width.
+fn ellipsize(text: &str, width: Pixels, measure: impl Fn(&str) -> Pixels) -> String {
+    if measure(text) <= width {
+        return text.to_string();
+    }
+    let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    // The most characters that fit with the ellipsis: binary search over char counts.
+    let (mut lo, mut hi) = (0, ends.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let cut = format!("{}…", &text[..ends[mid]]);
+        if measure(&cut) <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    format!("{}…", &text[..ends[lo]])
+}
+
 struct Prepainted {
+    scroll: Pixels,
     line: Option<ShapedLine>,
     caret: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -566,9 +616,40 @@ impl Element for Line {
             None => vec![run],
         };
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let line = window
-            .text_system()
-            .shape_line(text, font_size, &runs, None);
+        let shape = |text: SharedString, runs: &[TextRun], window: &mut Window| {
+            window.text_system().shape_line(text, font_size, runs, None)
+        };
+        // A hint longer than the box is cut with an ellipsis.
+        let (text, runs) = if hinting {
+            let cut = {
+                let probe = |s: &str| {
+                    let r = TextRun {
+                        len: s.len(),
+                        ..runs[0].clone()
+                    };
+                    window
+                        .text_system()
+                        .shape_line(s.to_string().into(), font_size, &[r], None)
+                        .width
+                };
+                ellipsize(&text, bounds.size.width, probe)
+            };
+            let r = TextRun {
+                len: cut.len(),
+                ..runs[0].clone()
+            };
+            (SharedString::from(cut), vec![r])
+        } else {
+            (text, runs)
+        };
+        let line = shape(text, &runs, window);
+        let scroll = if hinting {
+            px(0.)
+        } else {
+            let caret_x = line.x_for_index(field.to_shown(field.cursor()));
+            scroll_for_caret(field.scroll_x, caret_x, bounds.size.width, line.width)
+        };
+        let bounds = Bounds::new(point(bounds.left() - scroll, bounds.top()), bounds.size);
         let sel = field.selected.clone();
         let (selection, caret) = if sel.is_empty() {
             let x = line.x_for_index(field.to_shown(field.cursor()));
@@ -601,6 +682,7 @@ impl Element for Line {
             )
         };
         Prepainted {
+            scroll,
             line: Some(line),
             caret,
             selection,
@@ -623,21 +705,58 @@ impl Element for Line {
             ElementInputHandler::new(bounds, self.field.clone()),
             cx,
         );
-        if let Some(s) = pre.selection.take() {
-            window.paint_quad(s);
-        }
         let Some(line) = pre.line.take() else {
             return;
         };
-        let _ = line.paint(bounds.origin, window.line_height(), window, cx);
-        if focus.is_focused(window) {
-            if let Some(c) = pre.caret.take() {
-                window.paint_quad(c);
+        let scroll = pre.scroll;
+        let (selection, caret) = (pre.selection.take(), pre.caret.take());
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(s) = selection {
+                window.paint_quad(s);
             }
-        }
+            let origin = point(bounds.left() - scroll, bounds.top());
+            let _ = line.paint(origin, window.line_height(), window, cx);
+            if focus.is_focused(window) {
+                if let Some(c) = caret {
+                    window.paint_quad(c);
+                }
+            }
+        });
         self.field.update(cx, |f, _| {
+            f.scroll_x = scroll;
             f.last_line = Some(line);
             f.last_bounds = Some(bounds);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_follows_the_caret() {
+        let w = px(100.);
+        // Fits: no scroll.
+        assert_eq!(scroll_for_caret(px(0.), px(50.), w, px(50.)), px(0.));
+        // Typing past the end scrolls so the caret sits at the right edge.
+        let s = scroll_for_caret(px(0.), px(150.), w, px(150.));
+        assert_eq!(s, px(52.));
+        // Moving the caret back left scrolls back to it.
+        assert_eq!(scroll_for_caret(s, px(20.), w, px(150.)), px(20.));
+        // Home shows the start.
+        assert_eq!(scroll_for_caret(px(52.), px(0.), w, px(150.)), px(0.));
+        // Deleting text doesn't leave a gap on the right.
+        assert_eq!(scroll_for_caret(px(52.), px(60.), w, px(60.)), px(0.));
+        // A caret already in view keeps the scroll.
+        assert_eq!(scroll_for_caret(px(30.), px(80.), w, px(150.)), px(30.));
+    }
+
+    #[test]
+    fn long_hints_are_cut_with_an_ellipsis() {
+        let ten = |s: &str| px(10. * s.chars().count() as f32);
+        assert_eq!(ellipsize("abc", px(30.), ten), "abc");
+        assert_eq!(ellipsize("abcdefgh", px(50.), ten), "abcd…");
+        assert_eq!(ellipsize("abcdefgh", px(5.), ten), "…");
     }
 }

@@ -117,6 +117,51 @@ pub fn toggle_button(
         .on_click(on_click)
 }
 
+/// A small menu of values under a button, for choosing one of several: the one now chosen is
+/// ticked. It floats at `at` over what's drawn with a lower `priority`; `on_pick` gets the
+/// index picked, and `on_close` is called after a pick and for a click outside it. The owner
+/// closes it on Escape itself.
+#[allow(clippy::too_many_arguments)]
+pub fn dropdown(
+    id: impl Into<ElementId>,
+    at: gpui::Point<gpui::Pixels>,
+    options: Vec<SharedString>,
+    current: usize,
+    t: Theme,
+    priority: usize,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let mut m = menu_box(t).min_w(px(160.));
+    for (i, label) in options.into_iter().enumerate() {
+        let (pick, close) = (on_pick.clone(), on_close.clone());
+        m = m.child(menu_item(
+            ("dropdown-item", i),
+            if i == current {
+                Icon::Check
+            } else {
+                Icon::Blank
+            },
+            label,
+            "",
+            true,
+            t,
+            move |_, window, cx| {
+                pick(i, window, cx);
+                close(window, cx);
+            },
+        ));
+    }
+    gpui::deferred(
+        gpui::anchored().position(at).snap_to_window().child(
+            m.id(id)
+                .occlude()
+                .on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
+        ),
+    )
+    .with_priority(priority)
+}
+
 /// A tick box, ticked or not; the row it's in takes the click.
 pub fn check_box(on: bool, t: Theme) -> impl IntoElement {
     div()

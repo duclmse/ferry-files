@@ -283,6 +283,7 @@ impl Pane {
                     cx.notify();
                 }
                 FieldEvent::Submit(text) => this.search(text.trim().to_string(), cx),
+                FieldEvent::Cancel if this.narrow_menu.take().is_some() => cx.notify(),
                 FieldEvent::Cancel => {
                     this.close_filter(cx);
                     this.focus(window);
@@ -297,6 +298,7 @@ impl Pane {
     /// Takes the filter away: the whole folder shows again.
     pub(super) fn close_filter(&mut self, cx: &mut Context<Self>) {
         self.filter = None;
+        self.narrow_menu = None;
         self.filter_text.clear();
         self.bad_filter = None;
         self.found = None;
@@ -419,7 +421,7 @@ impl Pane {
                 .border_b_1()
                 .border_color(t.line)
                 .child(icon(Icon::Search, t.muted))
-                .child(div().flex_1().child(field.clone()))
+                .child(div().flex_1().min_w(px(80.)).child(field.clone()))
                 .children(
                     [
                         (
@@ -467,64 +469,39 @@ impl Pane {
                 .when_some(words, |d, w| {
                     d.child(div().text_xs().text_color(t.muted).child(w))
                 })
-                .children(
-                    [
-                        (
-                            0usize,
-                            ferry_core::files::find::KINDS
-                                .iter()
-                                .map(|x| x.0)
-                                .collect::<Vec<_>>(),
-                        ),
-                        (
-                            1,
-                            ferry_core::files::find::SIZES.iter().map(|x| x.0).collect(),
-                        ),
-                        (
-                            2,
-                            ferry_core::files::find::TIMES.iter().map(|x| x.0).collect(),
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(which, names)| {
-                        let at = [self.narrow.0, self.narrow.1, self.narrow.2][which];
-                        let on = at > 0;
-                        div()
-                            .id(("narrow", which))
-                            .px_2()
-                            .h(px(22.))
-                            .flex()
-                            .items_center()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if on { t.accent } else { t.line_strong })
-                            .when(on, |d| d.bg(t.selected))
-                            .text_xs()
-                            .child(names[at])
-                            .tooltip(|_, cx| {
-                                crate::widgets::Tip::view(
-                                    "Click for the next choice, right-click for the one before"
-                                        .into(),
-                                    cx,
-                                )
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.step_narrow(which, names.len(), true, cx)
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let n = match which {
-                                        0 => ferry_core::files::find::KINDS.len(),
-                                        1 => ferry_core::files::find::SIZES.len(),
-                                        _ => ferry_core::files::find::TIMES.len(),
-                                    };
-                                    this.step_narrow(which, n, false, cx)
-                                }),
+                .children((0..3usize).map(|which| {
+                    let names = Self::narrow_names(which);
+                    let at = [self.narrow.0, self.narrow.1, self.narrow.2][which];
+                    let on = at > 0;
+                    div()
+                        .id(("narrow", which))
+                        .px_2()
+                        .h(px(22.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(if on { t.accent } else { t.line_strong })
+                        .when(on, |d| d.bg(t.selected))
+                        .text_xs()
+                        .child(names[at])
+                        .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+                        .tooltip(move |_, cx| {
+                            crate::widgets::Tip::view(
+                                ["Kind of item", "Size", "Date modified"][which].into(),
+                                cx,
                             )
-                    }),
-                )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.narrow_menu = match this.narrow_menu {
+                                Some((w, _)) if w == which => None,
+                                _ => Some((which, window.mouse_position())),
+                            };
+                            cx.notify();
+                        }))
+                }))
                 .child(icon_button(
                     "replace-shown",
                     Icon::Rename,
@@ -560,24 +537,54 @@ impl Pane {
         )
     }
 
-    /// The next (or, with `forward` false, the one before) kind, size or time.
-    pub(super) fn step_narrow(
-        &mut self,
-        which: usize,
-        n: usize,
-        forward: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// The words for the kind (0), size (1) or time (2) choices.
+    fn narrow_names(which: usize) -> Vec<&'static str> {
+        use ferry_core::files::find::{KINDS, SIZES, TIMES};
+        match which {
+            0 => KINDS.iter().map(|x| x.0).collect(),
+            1 => SIZES.iter().map(|x| x.0).collect(),
+            _ => TIMES.iter().map(|x| x.0).collect(),
+        }
+    }
+
+    /// The menu of the kind, size or time choices, once its chip is clicked.
+    pub(super) fn narrow_dropdown(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (which, at) = self.narrow_menu?;
+        let t = theme(cx);
+        let current = [self.narrow.0, self.narrow.1, self.narrow.2][which];
+        let me = cx.entity();
+        let close = {
+            let me = me.clone();
+            move |_: &mut Window, cx: &mut App| {
+                me.update(cx, |this, cx| {
+                    this.narrow_menu = None;
+                    cx.notify();
+                })
+            }
+        };
+        Some(crate::widgets::dropdown(
+            "narrow-menu",
+            at,
+            Self::narrow_names(which)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            current,
+            t,
+            1,
+            move |i, _, cx| me.update(cx, |this, cx| this.set_narrow(which, i, cx)),
+            close,
+        ))
+    }
+
+    /// Picks the kind, size or time (`which`) at index `to`.
+    pub(super) fn set_narrow(&mut self, which: usize, to: usize, cx: &mut Context<Self>) {
         let at = match which {
             0 => &mut self.narrow.0,
             1 => &mut self.narrow.1,
             _ => &mut self.narrow.2,
         };
-        *at = if forward {
-            (*at + 1) % n
-        } else {
-            (*at + n - 1) % n
-        };
+        *at = to;
         self.found = None;
         self.refilter();
         self.selected.clear();

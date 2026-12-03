@@ -462,7 +462,7 @@ impl Render for PdfView {
             .border_b_1()
             .border_color(t.line)
             .child(icon(Icon::Search, t.muted))
-            .child(div().flex_1().child(self.find.clone()))
+            .child(div().flex_1().min_w(px(80.)).child(self.find.clone()))
             .when(self.query.is_some(), |d| {
                 d.child(div().text_xs().text_color(t.muted).child(match self.total {
                     0 => "None found".to_string(),

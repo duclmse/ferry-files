@@ -287,6 +287,8 @@ pub struct Pane {
     menu: Option<(Point<Pixels>, bool)>,
     /// The header's menu, for choosing the columns, where it was opened.
     col_menu: Option<Point<Pixels>>,
+    /// The filter's kind, size or time menu (0 to 2), where it was opened.
+    narrow_menu: Option<(usize, Point<Pixels>)>,
     /// A column being made wider or narrower: its key, and where the pointer and its width were
     /// when it was picked up.
     resizing: Option<(&'static str, f32, f32)>,
@@ -431,6 +433,7 @@ impl Pane {
             edit: None,
             menu: None,
             col_menu: None,
+            narrow_menu: None,
             resizing: None,
             active: false,
             preview_on: false,
@@ -774,6 +777,7 @@ impl Render for Pane {
             .child(self.status(cx))
             .children(self.context_menu(cx))
             .children(self.col_menu(cx))
+            .children(self.narrow_dropdown(cx))
             .into_any_element()
     }
 }
