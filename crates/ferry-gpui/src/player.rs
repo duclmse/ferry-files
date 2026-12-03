@@ -199,6 +199,8 @@ pub struct PlayerView {
     frame: Option<Arc<RenderImage>>,
     /// The turns the shown frame has, to turn it again while paused (from its own pixels).
     frame_turn: u8,
+    /// Whether the shown frame was put in a render (so it may be in the atlas).
+    painted: bool,
     /// Frames no longer shown: freed from the window's atlas at the next render, as GPUI can only
     /// do that for the window being updated while it is rendering.
     freed: Vec<Arc<RenderImage>>,
@@ -351,6 +353,7 @@ impl PlayerView {
             shown: 0,
             frame: None,
             frame_turn: 0,
+            painted: false,
             freed: Vec::new(),
             sec: 0,
             turns: Arc::new(AtomicU8::new(VIDEO_TURNS.load(Ordering::Relaxed))),
@@ -424,6 +427,8 @@ impl Render for PlayerView {
         let bar = self.bar.clone();
         let area = self.area.clone();
         let video = self.info.as_ref().is_some_and(|i| i.size.is_some());
+        // The frame goes to the atlas when this is painted.
+        self.painted |= self.error.is_none() && self.frame.is_some();
         let picture: gpui::AnyElement = match (&self.error, &self.frame, &self.info) {
             (Some(e), _, _) => div()
                 .text_color(t.danger)

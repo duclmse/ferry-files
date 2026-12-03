@@ -196,6 +196,13 @@ impl Preview {
         if let Some(r) = self.pic_render.take() {
             self.doomed.push(r);
         }
+        // A turned copy belongs to the picture it was made from.
+        self.clear_turned();
+        // A PDF's pages are in the atlas too: freed at this preview's next render.
+        if let Shown::Pdf(_, view) = &self.shown {
+            let pages = view.update(cx, |v, _| v.take_images());
+            self.doomed.extend(pages);
+        }
     }
 
     /// Forgets the turned copy, freeing its picture.

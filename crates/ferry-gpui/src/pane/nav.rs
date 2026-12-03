@@ -101,6 +101,17 @@ impl Pane {
                 this.focus_next = true;
                 cx.notify();
             });
+            // An older player replaced without closing: its pictures are freed once this update
+            // ends. `drop_image` here would miss this window (it's leased out), and nothing
+            // renders the old player again; deferred, the window is back in place.
+            if let Some((old, _)) = self.player.take() {
+                let images = old.update(cx, |p, _| p.take_images());
+                cx.defer(move |cx| {
+                    for i in images {
+                        cx.drop_image(i, None);
+                    }
+                });
+            }
             self.player = Some((v, sub));
             self.focus_next = true;
             cx.notify();

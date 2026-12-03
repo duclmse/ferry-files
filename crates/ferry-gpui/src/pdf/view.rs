@@ -69,6 +69,15 @@ impl PdfView {
         self.list.scroll_to(top);
     }
 
+    /// Hands over every page picture held, drawn or waiting to be freed, for the caller to free
+    /// from the atlas when the reader is going away.
+    pub fn take_images(&mut self) -> Vec<Arc<RenderImage>> {
+        let mut out = std::mem::take(&mut self.doomed);
+        out.extend(self.pages.drain().map(|(_, (_, img))| img));
+        self.wanted.clear();
+        out
+    }
+
     pub(super) fn turn(&mut self, by: u8, cx: &mut Context<Self>) {
         self.turns = (self.turns + by) % 4;
         self.redraw();

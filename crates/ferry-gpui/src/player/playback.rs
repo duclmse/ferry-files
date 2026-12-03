@@ -101,11 +101,26 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Puts a frame to be freed at the next render.
+    /// Puts a frame to be freed at the next render, if it was ever drawn: one that never was
+    /// isn't in the atlas, so dropping it is enough (a video playing where nothing renders it
+    /// would otherwise pile up a picture a frame).
     fn free_frame(&mut self) {
         if let Some(old) = self.frame.take() {
-            self.freed.push(old);
+            retire(&mut self.freed, old, self.painted);
         }
+        self.painted = false;
+    }
+
+    /// Hands over every picture still held, for the caller to free from the atlas (the player
+    /// is going away without `close`).
+    pub fn take_images(&mut self) -> Vec<Arc<RenderImage>> {
+        let mut out = std::mem::take(&mut self.freed);
+        // The frame is only in the atlas when it was drawn.
+        if let Some(f) = self.frame.take().filter(|_| self.painted) {
+            out.push(f);
+        }
+        self.painted = false;
+        out
     }
 
     /// While playing: the frame due now is shown, about each frame's time.
@@ -191,6 +206,7 @@ impl PlayerView {
         };
         self.free_frame();
         self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(f)])));
+        self.painted = false;
         self.frame_turn = want;
         true
     }
@@ -217,6 +233,7 @@ impl PlayerView {
         self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(turned(
             &f, by,
         ))])));
+        self.painted = false;
         self.frame_turn = want;
     }
 
@@ -441,5 +458,44 @@ impl PlayerView {
         } else {
             cx.emit(PlayerEvent::Close);
         }
+    }
+}
+
+/// Most frames kept to be freed: a backstop, as they're drained at each render.
+const FREED_CAP: usize = 8;
+
+/// Puts `old` in `freed` if it `painted` (so it may be in the atlas); else it's just dropped.
+/// Over `FREED_CAP` the oldest are dropped, so a player not rendered can't grow it.
+fn retire<T>(freed: &mut Vec<T>, old: T, painted: bool) {
+    if !painted {
+        return;
+    }
+    freed.push(old);
+    if freed.len() > FREED_CAP {
+        freed.remove(0);
+    }
+}
+
+#[cfg(test)]
+mod retire_tests {
+    use super::*;
+
+    #[test]
+    fn only_drawn_frames_wait_to_be_freed() {
+        let mut freed = vec![];
+        retire(&mut freed, 1, false);
+        assert!(freed.is_empty());
+        retire(&mut freed, 2, true);
+        assert_eq!(freed, vec![2]);
+    }
+
+    #[test]
+    fn the_wait_is_capped_dropping_the_oldest() {
+        let mut freed = vec![];
+        for i in 0..FREED_CAP + 3 {
+            retire(&mut freed, i, true);
+        }
+        assert_eq!(freed.len(), FREED_CAP);
+        assert_eq!(freed[0], 3);
     }
 }
