@@ -41,14 +41,17 @@ impl Pane {
                 Some((f, _)) => self.path_field(f, cx).into_any_element(),
                 None => self.crumbs(self.bar_room, cx).into_any_element(),
             })
-            .child(icon_button(
-                "find",
-                Icon::Filter,
-                "Filter by name, or search the subfolders",
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
-            ))
+            // The Editor's tree isn't filtered.
+            .when(self.view != View::Code, |d| {
+                d.child(icon_button(
+                    "find",
+                    Icon::Filter,
+                    "Filter by name, or search the subfolders",
+                    true,
+                    t,
+                    cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
+                ))
+            })
             .child(icon_button(
                 "new-folder",
                 Icon::FolderPlus,
@@ -65,18 +68,20 @@ impl Pane {
                 t,
                 cx.listener(|this, _, w, cx| this.refresh(&Refresh, w, cx)),
             ))
-            .child(icon_button(
-                "preview",
-                Icon::Eye,
-                if self.preview_on {
-                    "Hide the preview"
-                } else {
-                    "Show the preview"
-                },
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.toggle_preview(&TogglePreview, w, cx)),
-            ))
+            .when(self.view != View::Code, |d| {
+                d.child(icon_button(
+                    "preview",
+                    Icon::Eye,
+                    if self.preview_on {
+                        "Hide the preview"
+                    } else {
+                        "Show the preview"
+                    },
+                    true,
+                    t,
+                    cx.listener(|this, _, w, cx| this.toggle_preview(&TogglePreview, w, cx)),
+                ))
+            })
     }
 
     /// The list's columns after the name as shown, in order, with their widths. The columns
@@ -339,55 +344,116 @@ impl Pane {
             .child(div().flex_1().child(words))
             .when_some(self.free_text(), |d, f| d.child(div().pr_3().child(f)))
             .child(div().pr_2().child(self.label.clone()))
-            .child(self.view_buttons(cx))
-            .child(Self::status_toggle(
-                "terminal",
-                Icon::Terminal,
-                if self.term_on {
-                    "Hide the terminal (Ctrl+`)"
-                } else {
-                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
-                },
-                self.term_on,
-                cx.listener(|this, _, w, cx| this.toggle_terminal(&ToggleTerminal, w, cx)),
-                t,
-            ))
+            .child(self.view_seg(cx))
     }
 
-    /// The three ways to show the folder, the one in use lit.
-    fn view_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The Editor's status bar with no text file shown (an empty one, or a preview tab): the
+    /// device, the view buttons and the terminal's. A text file's editor has its own, which ends
+    /// in the same buttons (`editor_trailer`).
+    pub(in crate::pane) fn code_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        div()
+            .px_3()
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .text_xs()
+            .text_color(t.subtle)
+            .border_t_1()
+            .border_color(t.line)
+            .child(div().flex_1())
+            .child(div().pr_2().child(self.label.clone()))
+            .child(self.view_seg(cx))
+    }
+
+    fn view_seg(&self, cx: &mut Context<Self>) -> gpui::Div {
+        Self::view_seg_of(cx.entity().downgrade(), self.view, self.term_on, theme(cx))
+    }
+
+    /// The four ways to show the folder (the one in use lit) and the terminal's button, for the
+    /// pane `me`.
+    fn view_seg_of(me: gpui::WeakEntity<Self>, now: View, term_on: bool, t: Theme) -> gpui::Div {
+        let views = [
+            (View::List, "view-list", Icon::List, "Show as a list"),
+            (View::Thumbs, "view-thumbs", Icon::Grid, "Show thumbnails"),
+            (
+                View::Columns,
+                "view-columns",
+                Icon::Columns,
+                "Show in columns",
+            ),
+            (
+                View::Code,
+                "view-code",
+                Icon::Code,
+                "Editor: a folder tree and text files in tabs",
+            ),
+        ];
+        let term = me.clone();
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_0p5()
-            .pr_1()
-            .mr_1()
-            .border_r_1()
-            .border_color(t.line)
-            .children(
-                [
-                    (View::List, "view-list", Icon::List, "Show as a list"),
-                    (View::Thumbs, "view-thumbs", Icon::Grid, "Show thumbnails"),
-                    (
-                        View::Columns,
-                        "view-columns",
-                        Icon::Columns,
-                        "Show in columns",
-                    ),
-                ]
-                .map(|(v, id, i, words)| {
-                    Self::status_toggle(
-                        id,
-                        i,
-                        words,
-                        self.view == v,
-                        cx.listener(move |this, _, _, cx| this.set_view(v, cx)),
-                        t,
-                    )
-                }),
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_0p5()
+                    .pr_1()
+                    .mr_1()
+                    .border_r_1()
+                    .border_color(t.line)
+                    .children(views.map(|(v, id, i, words)| {
+                        let me = me.clone();
+                        Self::status_toggle(
+                            id,
+                            i,
+                            words,
+                            now == v,
+                            move |_, _, cx| {
+                                let _ = me.update(cx, |this, cx| this.set_view(v, cx));
+                            },
+                            t,
+                        )
+                    })),
             )
+            .child(Self::status_toggle(
+                "terminal",
+                Icon::Terminal,
+                if term_on {
+                    "Hide the terminal (Ctrl+`)"
+                } else {
+                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
+                },
+                term_on,
+                move |_, w, cx| {
+                    let _ =
+                        term.update(cx, |this, cx| this.toggle_terminal(&ToggleTerminal, w, cx));
+                },
+                t,
+            ))
+    }
+
+    /// The end of a text file's status bar in the Editor: the pane's view and terminal buttons.
+    pub(in crate::pane) fn editor_trailer(cx: &mut Context<Self>) -> crate::editor::Trailer {
+        let me = cx.entity().downgrade();
+        std::rc::Rc::new(move |cx: &mut App| {
+            let Some(p) = me.upgrade() else {
+                return gpui::Empty.into_any_element();
+            };
+            let (now, term_on) = {
+                let p = p.read(cx);
+                (p.view, p.term_on)
+            };
+            div()
+                .pl_2()
+                .child(Self::view_seg_of(me.clone(), now, term_on, theme(cx)))
+                .into_any_element()
+        })
     }
 
     /// A small button in the status bar, lit while `on`.

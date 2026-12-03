@@ -215,6 +215,7 @@ impl Editor {
     /// caret is, the line endings, the encoding and the language.
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let trailer = self.trailer.clone().map(|f| f(cx));
         let (words, bad) = match &self.note {
             Some((w, bad)) => (w.clone(), *bad),
             None if self.dirty => ("Unsaved changes".to_string(), false),
@@ -308,5 +309,6 @@ impl Editor {
                 None,
                 "ed-language",
             ))
+            .children(trailer)
     }
 }

@@ -1,6 +1,6 @@
 //! The Editor view (the Tauri app's `src/app/code.rs`): the pane's folder as a tree beside the
-//! text files open in tabs. It's shown while a file is open; closing the last tab shows the
-//! folder's files again.
+//! text files open in tabs. It's one of the pane's views, picked in the status bar; a text file
+//! opened from another view shows it too, and closing its last tab goes back to that view.
 
 use super::*;
 
@@ -66,7 +66,7 @@ impl Pane {
         ed.update(cx, |e, cx| e.leave(cx));
     }
 
-    /// Takes a closed file's tab away; with none left, the folder's files are shown again.
+    /// Takes a closed file's tab away; with none left, the view it was opened from comes back.
     pub(super) fn drop_doc(&mut self, ed: &Entity<Editor>, cx: &mut Context<Self>) {
         if let Some(i) = self
             .docs
@@ -87,7 +87,18 @@ impl Pane {
             self.peek_on = true;
         }
         self.focus_next = true;
+        self.leave_code(cx);
         cx.notify();
+    }
+
+    /// With no tab left, the Editor goes back to the view a file was opened from; picked itself,
+    /// it stays, empty.
+    fn leave_code(&mut self, cx: &mut Context<Self>) {
+        if self.docs.is_empty() && self.peek.is_none() {
+            if let Some(v) = self.before_code.take() {
+                self.set_view(v, cx);
+            }
+        }
     }
 
     /// Shows `e`, a file that isn't text, in the preview tab, or its own tab when it has one.
@@ -134,6 +145,7 @@ impl Pane {
         self.peek = None;
         self.peek_on = false;
         self.focus_next = true;
+        self.leave_code(cx);
         cx.notify();
     }
 
@@ -885,7 +897,27 @@ impl Pane {
                     .flex()
                     .flex_col()
                     .child(tabs)
-                    .children(main.map(|v| div().flex_1().min_h_0().flex().flex_col().child(v))),
+                    .child(match main {
+                        Some(v) => div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(v)
+                            .into_any_element(),
+                        None => div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .text_color(t.subtle)
+                            .child("Open a text file from the tree.")
+                            .into_any_element(),
+                    })
+                    // No text file shown: the view's buttons, as a text file's status bar has.
+                    .when(self.doc().is_none(), |d| d.child(self.code_status(cx))),
             )
             .into_any_element()
     }

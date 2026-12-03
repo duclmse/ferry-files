@@ -109,6 +109,16 @@ impl Pane {
     /// Reads `path` (in the background) and edits it in the pane, in a tab of the Editor view;
     /// shows its tab when it's open already.
     pub(super) fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.view != View::Code
+            && self
+                .docs
+                .iter()
+                .any(|d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path))
+        {
+            let was = self.view;
+            self.set_view(View::Code, cx);
+            self.before_code = Some(was);
+        }
         if let Some(i) = self
             .docs
             .iter()
@@ -132,7 +142,12 @@ impl Pane {
                 match read {
                     Ok((text, version)) => {
                         this.notice = None;
-                        let ed = cx.new(|cx| Editor::new(dev, key, path, text, version, cx));
+                        let trailer = Self::editor_trailer(cx);
+                        let ed = cx.new(|cx| {
+                            let mut ed = Editor::new(dev, key, path, text, version, cx);
+                            ed.trailer = Some(trailer);
+                            ed
+                        });
                         let sub = cx.subscribe(&ed, |this, ed, ev: &EditorEvent, cx| match ev {
                             EditorEvent::Closed => this.drop_doc(&ed, cx),
                             EditorEvent::Saved => this.changed(cx),
@@ -145,6 +160,13 @@ impl Pane {
                         this.docs.push(Doc::Text { ed, _sub: sub });
                         this.doc_at = this.docs.len() - 1;
                         this.peek_on = false;
+                        // Opened from the files: shown in the Editor, which goes back to them
+                        // when its last tab closes.
+                        if this.view != View::Code {
+                            let was = this.view;
+                            this.set_view(View::Code, cx);
+                            this.before_code = Some(was);
+                        }
                         this.focus_next = true;
                     }
                     Err(e) => this.notice = Some(Notice::Error(e)),

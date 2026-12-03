@@ -63,6 +63,9 @@ pub struct SavedPane {
     pub thumbs: bool,
     #[serde(default)]
     pub columns: bool,
+    /// Shown as the Editor.
+    #[serde(default)]
+    pub code: bool,
     #[serde(default)]
     pub preview: bool,
     /// The list shows as a tree, and what its headings go by.
@@ -74,7 +77,9 @@ pub struct SavedPane {
 
 impl SavedPane {
     pub fn view(&self) -> View {
-        if self.columns {
+        if self.code {
+            View::Code
+        } else if self.columns {
             View::Columns
         } else if self.thumbs {
             View::Thumbs
@@ -197,6 +202,7 @@ mod tests {
                 path: "/C:/Users/me".into(),
                 thumbs: true,
                 columns: false,
+                code: false,
                 preview: false,
                 tree: true,
                 group: crate::folder::Group::Date,

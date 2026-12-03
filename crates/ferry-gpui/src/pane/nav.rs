@@ -186,7 +186,7 @@ impl Pane {
                 .iter()
                 .position(|r| *r == Row::Item(i))
                 .unwrap_or(i),
-            View::Columns => i,
+            View::Columns | View::Code => i,
         };
         self.scroll.scroll_to_item(item, how);
     }

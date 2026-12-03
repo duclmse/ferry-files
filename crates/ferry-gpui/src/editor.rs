@@ -228,7 +228,12 @@ pub struct Editor {
     /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
     /// the book is saved.
     save_to: Option<SaveTo>,
+    /// Drawn at the end of the status bar: the pane's view buttons, in the Editor view.
+    pub trailer: Option<Trailer>,
 }
+
+/// Something the editor's owner puts at the end of its status bar.
+pub type Trailer = Rc<dyn Fn(&mut App) -> gpui::AnyElement>;
 
 impl EventEmitter<EditorEvent> for Editor {}
 
@@ -315,6 +320,7 @@ impl Editor {
             saving: false,
             leaving: false,
             save_to: None,
+            trailer: None,
         };
         this.recolour(cx);
         this

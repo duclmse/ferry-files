@@ -264,17 +264,21 @@ impl Pane {
         let next = match self.view {
             View::List => View::Thumbs,
             View::Thumbs => View::Columns,
-            View::Columns => View::List,
+            View::Columns => View::Code,
+            View::Code => View::List,
         };
         self.set_view(next, cx);
     }
 
     /// Shows the folder as `view`: the status bar's view buttons.
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        // Picked, a view stays: the Editor doesn't go back to another one by itself.
+        self.before_code = None;
         if self.view == view {
             return;
         }
         self.view = view;
+        self.focus_next = true;
         if self.view == View::Columns {
             self.load(cx);
         } else {

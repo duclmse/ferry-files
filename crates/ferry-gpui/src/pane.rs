@@ -79,6 +79,8 @@ pub enum View {
     Thumbs,
     /// The folders it's in to the left, a column each, then its own files.
     Columns,
+    /// The Editor (the Tauri app's Code view): the folder as a tree beside text files in tabs.
+    Code,
 }
 
 /// How many thumbnails are made at once.
@@ -290,6 +292,9 @@ pub struct Pane {
     asked: u64,
     /// Give the keyboard to the editor (or back to the list) when next drawn.
     focus_next: bool,
+    /// The view a file opened from the files left: the Editor goes back to it when its last tab
+    /// closes. None when the Editor was picked itself, which then stays.
+    before_code: Option<View>,
     /// What fsd found anywhere on the computer, shown in place of the folder (a Search tab):
     /// the search. Going to a folder ends it.
     pub global: Option<String>,
@@ -455,6 +460,7 @@ impl Pane {
             listed_of: (String::new(), String::new()),
             asked: 0,
             focus_next: false,
+            before_code: None,
             pending_select: None,
             global: None,
             pending_found: None,
@@ -651,7 +657,9 @@ impl Render for Pane {
             }
         }
         if std::mem::take(&mut self.focus_next) {
-            match (self.doc(), &self.player) {
+            // Tabs left open in the Editor aren't shown in the other views.
+            let doc = self.doc().filter(|_| self.view == View::Code);
+            match (doc, &self.player) {
                 (Some(ed), _) => ed.read(cx).focus(window),
                 (None, Some((p, _))) if self.book.is_none() => window.focus(&p.read(cx).focus),
                 _ => window.focus(&self.focus),
@@ -679,24 +687,53 @@ impl Render for Pane {
                 .child(div().flex_1().min_h_0().child(pl))
                 .into_any_element();
         }
-        if !self.docs.is_empty() || self.peek.is_some() {
+        // The Editor: the toolbar, then the tree and the tabs in place of the files and the
+        // status bar. Only the pane's shortcuts that don't act on the files work in it, so keys
+        // the editor leaves don't reach a list that isn't shown.
+        if self.view == View::Code {
             return div()
                 .track_focus(&self.focus)
+                .key_context(CONTEXT)
+                .on_action(cx.listener(Self::back))
+                .on_action(cx.listener(Self::forward))
+                .on_action(cx.listener(Self::up))
+                .on_action(cx.listener(Self::refresh))
+                .on_action(cx.listener(Self::toggle_view))
+                .on_action(cx.listener(Self::type_path))
+                .on_action(cx.listener(Self::toggle_terminal))
+                .on_action(cx.listener(Self::toggle_hidden))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
+                )
+                .on_mouse_down(
+                    MouseButton::Navigate(gpui::NavigationDirection::Back),
+                    cx.listener(|this, _, w, cx| this.back(&Back, w, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                    cx.listener(|this, _, w, cx| this.forward(&Forward, w, cx)),
+                )
                 .size_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .bg(t.bg)
                 .text_color(t.text)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
-                )
+                .child(self.toolbar(cx))
                 .children(self.notice_line(cx))
-                .child(self.code_view(cx))
-                .children(self.term_strip(cx))
-                .on_drag_move(crate::split::follow(TERM))
-                .on_drop(crate::split::done)
+                .children(self.compare_bar(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .on_drag_move(crate::split::follow(TERM))
+                        .on_drop(crate::split::done)
+                        .child(self.code_view(cx))
+                        .children(self.term_strip(cx)),
+                )
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
