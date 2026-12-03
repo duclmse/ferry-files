@@ -41,23 +41,36 @@ impl Ferry {
             return;
         }
         let paths: Vec<String> = w.sides.iter().flatten().map(|p| p.path.clone()).collect();
+        // Only the latest click lands: an older one that finishes later is dropped.
+        let gen = self.apply_gen.next();
         cx.spawn_in(window, async move |this, cx| {
             let gone = cx
                 .background_executor()
                 .spawn(async move { gone_paths(paths) })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| this.apply_now(w, &gone, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.apply_gen.is(gen) {
+                    return;
+                }
+                // Edits made while the folders were looked at must not be lost.
+                let all = this.all_tabs();
+                if this.keeps_unsaved(all, window, cx) {
+                    return;
+                }
+                this.apply_now(w, &gone, window, cx);
+            });
         })
         .detach();
     }
 
-    fn apply_now(
+    /// Puts workspace `w`'s tabs in place of these; false when none of its folders are left.
+    pub(super) fn apply_now(
         &mut self,
         w: Workspace,
         gone: &HashSet<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let there = |p: &SavedPane| !gone.contains(&p.path);
         let mut sides = vec![];
         let mut on = vec![];
@@ -102,7 +115,7 @@ impl Ferry {
                     cx,
                 )
             });
-            return;
+            return false;
         }
         // The old panes are let go of, with their subscriptions.
         self.watches.clear();
@@ -117,6 +130,7 @@ impl Ferry {
         self.activate(0, window, cx);
         self.remember(cx);
         cx.notify();
+        true
     }
 
     /// Drops the field for a new workspace's name, as the Cancel key does: its section is no
@@ -167,12 +181,17 @@ impl Ferry {
     /// Keeps what's remembered between runs: the favourites and the panes' folders (those on
     /// the computer).
     pub(super) fn remember(&self, cx: &gpui::App) {
-        crate::store::save_soon(self.to_save(cx), cx);
+        // Not before the launch has settled: the panes are still stand-ins for the session.
+        if self.started {
+            crate::store::save_soon(self.to_save(cx), cx);
+        }
     }
 
     /// Remembers it now, for quitting.
     pub(super) fn remember_now(&self, cx: &gpui::App) {
-        crate::store::save_now(self.to_save(cx));
+        if self.started {
+            crate::store::save_now(self.to_save(cx));
+        }
     }
 
     fn to_save(&self, cx: &gpui::App) -> Saved {
@@ -209,6 +228,23 @@ impl Ferry {
     }
 }
 
+/// Numbers the workspace openings, so only the newest one lands.
+#[derive(Default)]
+pub(super) struct Latest(u64);
+
+impl Latest {
+    /// A new opening starts: its number.
+    pub(super) fn next(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// Whether `n` is still the newest.
+    pub(super) fn is(&self, n: u64) -> bool {
+        self.0 == n
+    }
+}
+
 /// Which of the computer's `paths` are no longer folders. Touches the disk (a network folder can
 /// be slow), so it runs off the UI thread.
 pub(super) fn gone_paths(paths: Vec<String>) -> HashSet<String> {
@@ -221,6 +257,13 @@ pub(super) fn gone_paths(paths: Vec<String>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_opening_lands() {
+        let mut l = Latest::default();
+        let (a, b) = (l.next(), l.next());
+        assert!(!l.is(a) && l.is(b));
+    }
 
     #[test]
     fn only_missing_folders_are_gone() {

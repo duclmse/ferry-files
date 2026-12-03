@@ -74,6 +74,15 @@ impl<T> Cache<T> {
         }
     }
 
+    /// The picture made for `path`, without noting that its tile is drawn (a tile drawn only to
+    /// be measured isn't in view).
+    pub fn peek(&self, path: &str) -> Option<&T> {
+        match self.slots.get(path)? {
+            Slot::Got { img, .. } => Some(img),
+            _ => None,
+        }
+    }
+
     /// Asks for a thumbnail (once for each path).
     pub fn ask(&mut self, path: String, size: u64, mtime: i64) {
         self.slots.insert(path.clone(), Slot::Asked);
@@ -129,7 +138,9 @@ impl<T> Cache<T> {
         }
         // The small notes for files with none, kept to a few: asked again if they come back.
         if self.slots.len() > self.cap * 50 {
-            self.slots.retain(|_, s| matches!(s, Slot::Got { .. }));
+            // Work in flight (`Asked`) stays, or it would be done again.
+            self.slots
+                .retain(|_, s| matches!(s, Slot::Got { .. } | Slot::Asked));
         }
         out
     }
@@ -195,6 +206,22 @@ mod tests {
         assert_eq!(c.next(), None);
         // a and c were forgotten, so they're asked for when their tiles return.
         assert!(!c.contains("a") && !c.contains("c"));
+    }
+
+    #[test]
+    fn notes_trimmed_past_the_limit_keep_work_in_flight() {
+        let mut c: Cache<u32> = Cache::new(1);
+        c.ask("asked".into(), 1, 1);
+        // Taken to be made: its slot stays Asked meanwhile.
+        c.new_frame();
+        assert!(c.next().is_none());
+        c.ask("again".into(), 1, 1);
+        c.touch("again");
+        assert!(c.next().is_some());
+        for i in 0..60 {
+            c.put(format!("none{i}"), None);
+        }
+        assert!(c.contains("again"));
     }
 
     #[test]

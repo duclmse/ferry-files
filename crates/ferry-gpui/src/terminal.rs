@@ -202,6 +202,33 @@ enum Msg {
     Started(u32),
 }
 
+/// A shell's id shared with the thread that opens it, so a view dropped while the shell starts
+/// still closes it.
+#[derive(Default)]
+struct Opening {
+    /// Opened, and not yet taken by the view (`Msg::Started`).
+    id: Option<u32>,
+    /// The view is gone.
+    dropped: bool,
+}
+
+impl Opening {
+    /// The thread opened shell `id`: whether the view still wants it (else it must be closed).
+    fn opened(&mut self, id: u32) -> bool {
+        if self.dropped {
+            return false;
+        }
+        self.id = Some(id);
+        true
+    }
+
+    /// The view is dropped: the shell opened and not yet taken, to be closed.
+    fn drop_view(&mut self) -> Option<u32> {
+        self.dropped = true;
+        self.id.take()
+    }
+}
+
 pub enum TermEvent {
     /// Hide the terminal (the shell keeps running).
     Hide,
@@ -219,6 +246,12 @@ pub struct TermView {
     on_computer: bool,
     id: Option<u32>,
     starting: bool,
+    /// The shell being opened, shared with the thread opening it.
+    opening: Arc<Mutex<Opening>>,
+    /// Shells that ended before `Started` told of them: id and code.
+    exited: Vec<(u32, Option<u32>)>,
+    /// The screen's size when the shell was started.
+    started_size: (u16, u16),
     parser: vt100::Parser,
     /// Keys typed while the shell starts, sent once it runs.
     typed: Vec<u8>,
@@ -297,6 +330,9 @@ impl TermView {
             on_computer,
             id: None,
             starting: false,
+            opening: Arc::default(),
+            exited: vec![],
+            started_size: (24, 80),
             parser: vt100::Parser::new(nz(24), nz(80), SCROLLBACK),
             typed: vec![],
             focus: cx.focus_handle(),
@@ -374,12 +410,33 @@ impl TermView {
             Msg::Wake => return self.step(cx),
             Msg::Started(id) => {
                 self.starting = false;
-                self.id = Some(id);
-                let typed = std::mem::take(&mut self.typed);
-                if !typed.is_empty() {
-                    self.type_in(typed, cx);
+                if let Ok(mut o) = self.opening.lock() {
+                    o.id = None;
                 }
-                false
+                let exited = std::mem::take(&mut self.exited);
+                if let Some((_, code)) = exited.iter().find(|(e, _)| *e == id) {
+                    // It ended before this was told: shown as ended, with New shell to start
+                    // another.
+                    self.typed.clear();
+                    self.ended(*code);
+                    self.pump()
+                } else {
+                    self.id = Some(id);
+                    // Sized to the screen as it is now, if it changed while the shell started.
+                    if self.size != self.started_size {
+                        let (rows, cols) = self.size;
+                        cx.background_executor()
+                            .spawn(async move {
+                                let _ = terminal::resize(id, rows, cols);
+                            })
+                            .detach();
+                    }
+                    let typed = std::mem::take(&mut self.typed);
+                    if !typed.is_empty() {
+                        self.type_in(typed, cx);
+                    }
+                    false
+                }
             }
             Msg::Failed(e) => {
                 self.starting = false;
@@ -391,24 +448,33 @@ impl TermView {
                 if self.id.is_some_and(|now| now != id) {
                     return false;
                 }
+                // Ended before `Started` came: noted, and shown when it does.
+                if self.id.is_none() && self.starting {
+                    self.exited.push((id, code));
+                    return false;
+                }
                 self.id = None;
-                let words = match code {
-                    Some(0) | None => {
-                        "\r\n\x1b[0;2m[The shell ended. Press a key for a new one.]\x1b[0m\r\n"
-                            .to_string()
-                    }
-                    Some(c) => format!(
-                        "\r\n\x1b[0;2m[The shell ended with code {c}. Press a key for a new \
-                         one.]\x1b[0m\r\n"
-                    ),
-                };
-                // After what it printed last, which may still be waiting.
-                self.say(words.as_bytes());
+                self.ended(code);
                 self.pump()
             }
         };
         cx.notify();
         more
+    }
+
+    /// Says on the screen that the shell ended.
+    fn ended(&mut self, code: Option<u32>) {
+        let words = match code {
+            Some(0) | None => {
+                "\r\n\x1b[0;2m[The shell ended. Press a key for a new one.]\x1b[0m\r\n".to_string()
+            }
+            Some(c) => format!(
+                "\r\n\x1b[0;2m[The shell ended with code {c}. Press a key for a new \
+                 one.]\x1b[0m\r\n"
+            ),
+        };
+        // After what it printed last, which may still be waiting.
+        self.say(words.as_bytes());
     }
 
     /// Starts a shell, unless one runs or is starting.
@@ -419,6 +485,8 @@ impl TermView {
         let Some(tx) = self.tx.clone() else { return };
         self.starting = true;
         self.started_once = true;
+        self.started_size = self.size;
+        let opening = self.opening.clone();
         let inbox = self.inbox.clone();
         let (dev, dir, (rows, cols)) = (self.dev.clone(), self.dir.clone(), self.size);
         cx.background_executor()
@@ -439,10 +507,19 @@ impl TermView {
                         let _ = exit.unbounded_send(Msg::Exit(id, code));
                     },
                 );
-                let _ = tx.unbounded_send(match got {
-                    Ok(id) => Msg::Started(id),
+                let msg = match got {
+                    Ok(id) => {
+                        // The view may be gone by now: then nobody would close it.
+                        let kept = opening.lock().map(|mut o| o.opened(id)).unwrap_or(true);
+                        if !kept {
+                            terminal::close(id);
+                            return;
+                        }
+                        Msg::Started(id)
+                    }
                     Err(e) => Msg::Failed(e),
-                });
+                };
+                let _ = tx.unbounded_send(msg);
             })
             .detach();
     }
@@ -471,9 +548,11 @@ impl TermView {
     fn answer(&mut self, bytes: Vec<u8>) {
         if let Some(id) = self.id {
             let _ = self.wtx.unbounded_send((id, bytes));
-        } else {
+        } else if self.starting {
             self.typed.extend(bytes);
         }
+        // With no shell and none starting, an answer has nobody to go to: it isn't kept to be
+        // typed into the next one.
     }
 
     fn type_in(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
@@ -577,6 +656,12 @@ impl Drop for TermView {
         // A reader waiting for room goes on, and ends with its shell.
         self.inbox.close();
         if let Some(id) = self.id {
+            terminal::close(id);
+        }
+        // A shell still starting is closed once opened, by the thread opening it (or here, if it
+        // was already).
+        let opened = self.opening.lock().ok().and_then(|mut o| o.drop_view());
+        if let Some(id) = opened {
             terminal::close(id);
         }
     }
@@ -916,6 +1001,25 @@ impl Render for TermView {
 
 #[cfg(test)]
 mod tests {
+    use super::Opening;
+
+    #[test]
+    fn a_shell_opened_for_a_dropped_view_is_closed() {
+        // Opened before the view went: the view closes it.
+        let mut o = Opening::default();
+        assert!(o.opened(7));
+        assert_eq!(o.drop_view(), Some(7));
+        // Taken by the view first (Started): nothing left to close here.
+        let mut o = Opening::default();
+        assert!(o.opened(8));
+        o.id = None;
+        assert_eq!(o.drop_view(), None);
+        // The view went before the shell opened: the opening thread closes it.
+        let mut o = Opening::default();
+        assert_eq!(o.drop_view(), None);
+        assert!(!o.opened(9));
+    }
+
     use super::*;
 
     #[test]

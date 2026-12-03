@@ -16,9 +16,17 @@ fn free_images(imgs: Vec<Arc<gpui::RenderImage>>, cx: &mut App) {
     });
 }
 
+/// Whether a call of a uniform list's closure is its measuring of the rows: GPUI draws the
+/// one row `item_to_measure_index` (0 here) alone each layout (gpui 0.2.2, `measure_item`). With
+/// more than one row that's `0..1`; a list of one row is drawn in full by it either way.
+fn is_measure(range: &std::ops::Range<usize>, rows: usize) -> bool {
+    rows > 1 && *range == (0..1)
+}
+
 impl Pane {
     /// Forgets the thumbnails (another folder or device), freeing the pictures.
     pub(in crate::pane) fn clear_thumbs(&mut self, cx: &mut Context<Self>) {
+        self.thumbs_hold = true;
         let imgs = self.thumbs.clear();
         free_images(imgs, cx);
     }
@@ -26,7 +34,7 @@ impl Pane {
     /// Asks for `e`'s thumbnail, once, when its tile is drawn. Asked, they wait their turn
     /// (`pump_thumbs`).
     pub(in crate::pane) fn want_thumb(&mut self, e: &Entry, cx: &mut Context<Self>) {
-        if self.thumbs.contains(&e.path) {
+        if self.thumbs_hold || self.thumbs.contains(&e.path) {
             return;
         }
         let system = self.src == "mac" && platform::SYSTEM_THUMBS;
@@ -235,14 +243,19 @@ impl Pane {
                     "tiles",
                     rows,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        // The tiles in view are the ones whose thumbnails are still wanted.
-                        this.thumbs.new_frame();
+                        // The list draws row 0 alone to measure its rows: not a frame of the
+                        // tiles in view, so it counts for nothing (see `is_measure`).
+                        let live = !is_measure(&range, rows);
+                        if live {
+                            // The tiles in view are the ones whose thumbnails are still wanted.
+                            this.thumbs.new_frame();
+                        }
                         let rows = range
                             .map(|r| {
                                 let from = r * per;
                                 let to = (from + per).min(this.entries.len());
                                 let tiles: Vec<gpui::AnyElement> =
-                                    (from..to).map(|i| this.tile(i, cx)).collect();
+                                    (from..to).map(|i| this.tile(i, live, cx)).collect();
                                 div()
                                     .id(("tile-row", r))
                                     .h(px(TILE_H))
@@ -251,7 +264,9 @@ impl Pane {
                                     .children(tiles)
                             })
                             .collect::<Vec<_>>();
-                        this.pump_thumbs(cx);
+                        if live {
+                            this.pump_thumbs(cx);
+                        }
                         rows
                     }),
                 )
@@ -261,12 +276,22 @@ impl Pane {
             .into_any_element()
     }
 
-    pub(in crate::pane) fn tile(&mut self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// `live`: the tile is in view (not drawn only to measure), so its thumbnail is asked for.
+    pub(in crate::pane) fn tile(
+        &mut self,
+        i: usize,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let e = self.entries[i].clone();
         let (e_dir, e_path) = (e.dir, e.path.clone());
-        let got = self.thumbs.touch(&e.path).cloned();
-        if got.is_none() {
+        let got = if live {
+            self.thumbs.touch(&e.path).cloned()
+        } else {
+            self.thumbs.peek(&e.path).cloned()
+        };
+        if live && got.is_none() {
             self.want_thumb(&e, cx);
         }
         let chosen = self.selected.contains(&i);
@@ -329,5 +354,19 @@ impl Pane {
                 }),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_measure;
+
+    #[test]
+    fn the_measuring_of_row_0_is_told_from_a_real_range() {
+        assert!(is_measure(&(0..1), 10));
+        assert!(!is_measure(&(0..6), 10));
+        assert!(!is_measure(&(3..4), 10));
+        // One row: the measuring is the whole list.
+        assert!(!is_measure(&(0..1), 1));
     }
 }

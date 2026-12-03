@@ -254,6 +254,9 @@ pub struct Pane {
     /// Where the keyboard's selection is, and where a shift-click extends from.
     cursor: Option<usize>,
     loading: bool,
+    /// The thumbnails were let go for another folder that isn't listed yet: the old tiles still
+    /// shown ask for none, as they'd be for the folder before.
+    thumbs_hold: bool,
     /// The folder shown may have changed (or was never listed) while the tab was out of sight.
     stale: bool,
     /// The device and folder `all` was listed from, to keep the scroll when the same one is
@@ -410,6 +413,7 @@ impl Pane {
             typed_at: None,
             cursor: None,
             loading: false,
+            thumbs_hold: false,
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,

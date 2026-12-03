@@ -83,7 +83,9 @@ impl Ferry {
                     (d, connect::connections(&st))
                 })
                 .await;
-            let Ok(shares) = this.update(cx, |this, _| this.share_addrs()) else {
+            let Ok((shares, auto)) =
+                this.update(cx, |this, cx| (this.share_addrs(), prefs(cx).auto_connect))
+            else {
                 break;
             };
             // The mount table is read only when there are shares to match it against.
@@ -95,7 +97,8 @@ impl Ferry {
                     .await
             };
             // Nothing is drawn again when nothing changed (a disconnection is always acted on).
-            let now = format!("{:?}", (&found.0, &found.1, &mounts));
+            // `found` reads the automatic connecting choice too: turning it on acts on what is listed.
+            let now = format!("{:?}", (&found.0, &found.1, &mounts, auto));
             let changed = now != last || !found.0.gone.is_empty();
             last = now;
             let Ok(active) = this.update(cx, |this, cx| {

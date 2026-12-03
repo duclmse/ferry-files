@@ -77,6 +77,7 @@ impl Pane {
                 }
                 this.columns = left;
                 this.loading = false;
+                this.thumbs_hold = false;
                 // An open folder that can't be read now (gone) closes.
                 for (k, es) in kids {
                     match es {

@@ -429,6 +429,10 @@ pub struct Ferry {
     _subs: Vec<Subscription>,
     /// The panes' events, dropped with the panes when a workspace is opened.
     watches: Vec<Subscription>,
+    /// Whether the launch has settled (the session is in): not remembered before.
+    started: bool,
+    /// The newest workspace opening.
+    apply_gen: workspaces::Latest,
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
@@ -522,19 +526,11 @@ impl Ferry {
         // width, dragged, isn't one of them.
         let mut seen = crate::settings::prefs(cx);
         let prefs_sub = cx.observe_global::<Prefs>(move |_, cx| {
-            let now = crate::settings::prefs(cx);
-            let (a, b) = (
-                Prefs {
-                    sidebar_w: 0.,
-                    ..now.clone()
-                },
-                Prefs {
-                    sidebar_w: 0.,
-                    ..seen.clone()
-                },
-            );
-            seen = now;
-            if a != b {
+            let now = crate::settings::prefs_ref(cx);
+            // The width alone (a drag) is kept in step, with no redraw of the panes.
+            seen.sidebar_w = now.sidebar_w;
+            if *now != seen {
+                seen = now.clone();
                 cx.refresh_windows();
             }
         });
@@ -564,7 +560,13 @@ impl Ferry {
             });
         }
         left.truncate(2);
-        let check: Vec<String> = left.iter().map(|p| p.path.clone()).collect();
+        // A folder asked for (the command line) is opened as it is, a file included: only the
+        // folders left last time are looked at.
+        let check: Vec<Option<String>> = left
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i > 0 || start_none).then(|| p.path.clone()))
+            .collect();
         let opened: Vec<Entity<Pane>> = left
             .iter()
             .map(|sp| {
@@ -647,38 +649,47 @@ impl Ferry {
                 Self::script_keys(cx),
             ],
             watches: vec![],
+            started: false,
+            apply_gen: Default::default(),
         };
         for p in opened {
             this.add_pane(p, cx);
         }
-        // Every tab, when they were kept and no folder was asked for.
-        if let Some(w) = saved
+        this.activate(0, window, cx);
+        // Every tab, when they were kept and no folder was asked for. Folders left last time that
+        // are gone since are looked at off the UI thread (a network path can take a minute to
+        // answer), all at once; nothing is remembered before that's done, so the stand-in panes
+        // never replace the session.
+        let session = saved
             .session
             .clone()
-            .filter(|w| saved.prefs.restore && start_none && w.sides.iter().any(|s| s.len() > 1))
-        {
-            this.apply(w, window, cx);
+            .filter(|w| saved.prefs.restore && start_none && w.sides.iter().any(|s| s.len() > 1));
+        let mut paths: Vec<String> = check.iter().flatten().cloned().collect();
+        if let Some(w) = &session {
+            paths.extend(w.sides.iter().flatten().map(|p| p.path.clone()));
         }
-        this.activate(0, window, cx);
-        // A folder left last time that's gone since: its pane goes home, once looked at off the
-        // UI thread.
-        cx.spawn(async move |this, cx| {
-            let paths = check.clone();
+        cx.spawn_in(window, async move |this, cx| {
             let gone = cx
                 .background_executor()
                 .spawn(async move { workspaces::gone_paths(paths) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 for (i, path) in check.iter().enumerate() {
-                    let Some(p) = this.panes.get(i).filter(|_| gone.contains(path)) else {
+                    let Some(path) = path.as_ref().filter(|p| gone.contains(*p)) else {
                         continue;
                     };
+                    let Some(p) = this.panes.get(i) else { continue };
                     p.update(cx, |p, cx| {
                         if p.src == "mac" && p.path == *path {
                             p.go("mac", places::home(), cx);
                         }
                     });
                 }
+                if let Some(w) = session {
+                    this.apply_now(w, &gone, window, cx);
+                }
+                this.started = true;
+                this.remember(cx);
             });
         })
         .detach();
