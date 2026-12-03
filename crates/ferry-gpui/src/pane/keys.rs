@@ -51,6 +51,9 @@ actions!(
         ReplaceNames,
         ArrowLeft,
         ArrowRight,
+        PathUp,
+        PathDown,
+        PathComplete,
     ]
 );
 
@@ -97,6 +100,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", ArrowLeft, c),
         KeyBinding::new("right", ArrowRight, c),
         KeyBinding::new("alt-secondary-f", ReplaceNames, c),
+    ]);
+    // In the path field, which has the keyboard while it's typed in.
+    let f = Some("PathField");
+    cx.bind_keys([
+        KeyBinding::new("up", PathUp, f),
+        KeyBinding::new("down", PathDown, f),
+        KeyBinding::new("tab", PathComplete, f),
     ]);
     // Keys that type a letter: not while a field (the filter, Go to page) has the keyboard.
     let typing = Some(KEYS_CONTEXT);

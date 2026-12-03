@@ -278,40 +278,6 @@ impl Pane {
         self.load(cx);
     }
 
-    /// A box in place of the folder's buttons, to type a path to go to (⌘L): on the computer
-    /// as the system writes it, with ~ and variables; elsewhere as the device's own.
-    pub(super) fn type_path(&mut self, _: &TypePath, window: &mut Window, cx: &mut Context<Self>) {
-        let now = if self.src == "mac" {
-            platform::native(&self.path).display().to_string()
-        } else {
-            self.path.clone()
-        };
-        let field = cx.new(|cx| TextField::new(&now, 0..now.len(), cx));
-        let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
-            match ev {
-                FieldEvent::Submit(text) => {
-                    let text = text.trim();
-                    let to = if this.src == "mac" {
-                        let expanded = platform::expand(text);
-                        platform::app_path(std::path::Path::new(&expanded))
-                    } else {
-                        text.to_string()
-                    };
-                    this.typing = None;
-                    let src = this.src.clone();
-                    this.go(&src, to, cx);
-                }
-                FieldEvent::Cancel => this.typing = None,
-                FieldEvent::Changed(_) => return,
-            }
-            this.focus(window);
-            cx.notify();
-        });
-        window.focus(&field.focus_handle(cx));
-        self.typing = Some((field, sub));
-        cx.notify();
-    }
-
     /// Asks how much room the device has, once for each device shown.
     pub(super) fn want_space(&mut self, cx: &mut Context<Self>) {
         if self.space_of == self.src {

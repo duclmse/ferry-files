@@ -38,8 +38,8 @@ impl Pane {
                 cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
             ))
             .child(match &self.typing {
-                Some((f, _)) => div().flex_1().child(f.clone()).into_any_element(),
-                None => self.crumbs(cx).into_any_element(),
+                Some((f, _)) => self.path_field(f, cx).into_any_element(),
+                None => self.crumbs(self.bar_room, cx).into_any_element(),
             })
             .child(icon_button(
                 "view",
@@ -105,71 +105,6 @@ impl Pane {
                 t,
                 cx.listener(|this, _, w, cx| this.toggle_preview(&TogglePreview, w, cx)),
             ))
-    }
-
-    /// The folder's path, a button per folder in it.
-    pub(in crate::pane) fn crumbs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        let mut parts: Vec<(String, String)> = vec![];
-        let mut at = String::new();
-        for name in self.path.split('/').filter(|s| !s.is_empty()) {
-            at = format!("{at}/{name}");
-            parts.push((name.to_string(), at.clone()));
-        }
-        let top = if self.src == "mac" {
-            platform::COMPUTER.to_string()
-        } else {
-            self.label.clone()
-        };
-        let mut all = vec![(top, "/".to_string())];
-        // A deep folder shows its top and its last few folders; "…" goes to the one above them.
-        const KEEP: usize = 4;
-        if parts.len() > KEEP + 1 {
-            let cut = parts.len() - KEEP;
-            all.push(("…".to_string(), parts[cut - 1].1.clone()));
-            all.extend(parts.into_iter().skip(cut));
-        } else {
-            all.extend(parts);
-        }
-        let n = all.len();
-        div()
-            .id("crumbs")
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            // The end shows when they don't all fit: the folder itself is what matters.
-            .justify_end()
-            .overflow_hidden()
-            .children(all.into_iter().enumerate().map(|(i, (name, path))| {
-                let last = i + 1 == n;
-                let src = self.src.clone();
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .when(i > 0, |d| d.child(icon(Icon::Forward, t.disabled)))
-                    .child(
-                        div()
-                            .id(("crumb", i))
-                            .px_1p5()
-                            .h(px(crate::theme::size::CTL_XS))
-                            .flex()
-                            .items_center()
-                            .rounded(crate::theme::size::r4())
-                            .when(last, |d| {
-                                d.text_color(t.text).font_weight(gpui::FontWeight::MEDIUM)
-                            })
-                            .when(!last, |d| d.text_color(t.muted))
-                            .hover(|s| s.bg(t.hover_strong).text_color(t.text))
-                            .child(name)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.go(&src, path.clone(), cx)),
-                            ),
-                    )
-            }))
     }
 
     /// The list's columns after the name as shown, in order, with their widths. The columns

@@ -36,6 +36,7 @@ mod keys;
 mod load;
 mod menu;
 mod nav;
+mod pathbar;
 mod shown;
 mod terminal;
 mod view;
@@ -210,7 +211,11 @@ pub struct Pane {
     space: Vec<ferry_core::device::Space>,
     space_of: String,
     /// The path typed in place of the folder's buttons (⌘L).
-    typing: Option<(Entity<TextField>, Subscription)>,
+    typing: Option<(Entity<TextField>, Vec<Subscription>)>,
+    /// The list under the path field, and what it's read from.
+    path_ui: pathbar::PathUi,
+    /// About how wide the folder's path may be, set as the pane is drawn.
+    bar_room: f32,
     /// The Editor view, shown in place of the files while a text file is open: the files open in
     /// its tabs, the one shown, and the folders open in its tree, by path, with their items
     /// (`None` while being read).
@@ -351,6 +356,8 @@ impl Pane {
             space: vec![],
             space_of: String::new(),
             typing: None,
+            path_ui: Default::default(),
+            bar_room: 400.,
             thumbs: HashMap::new(),
             columns: vec![],
             view_width: Rc::new(Cell::new(0.0)),
@@ -522,6 +529,8 @@ impl Pane {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        // The path gets about what's left of half the window after the toolbar's buttons.
+        self.bar_room = (f32::from(window.viewport_size().width) / 2. - 380.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).
         if let Some(act) = self.act_now.take() {
             if self.selected.len() == 1 {

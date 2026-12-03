@@ -24,7 +24,12 @@ feature. The root `AGENTS.md` applies here too.
   ferry-core); the Tauri app keeps its own in the web view's storage, so the
   two lists aren't shared.
 - **Panes**: one, or two side by side, each with tabs. Each tab has its own
-  history (back, forward, up), the path as buttons (or typed, ⌘L), and a list,
+  history (back, forward, up), the path as buttons from the left (the middle
+  folders become "…" when it's too long, the folder itself always shows;
+  pressing the space after them, or ⌘L, makes it a text field with the whole
+  path selected: `~` expands, a list under it shows the subfolders matching
+  what's typed (↑ ↓ to move, Tab to complete, Enter to go, Escape or clicking
+  away to cancel), on the computer, phones and servers alike; `pane/pathbar.rs`), and a list,
   thumbnails or columns. Sorting by column or from the folder's menu (Sort by),
   selection with the mouse and keys, typing the start of a name to pick it,
   Escape to clear. Every tab comes back at launch; named workspaces keep sets
@@ -217,7 +222,7 @@ it back to the workspace.
 | `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
 | `app_icon.rs`                    | The app's icon on each system (the Dock on macOS; the exe's resource on Windows; the app id on Linux). |
 | `split.rs`                       | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go. |
-| `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
+| `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
 | `preview.rs`, `preview/`, `pdf.rs`, `pdf/` | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`). |
 | `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file`, `mouse`, `text`, `draw` and `input` (the IME input handler). |
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel). |
