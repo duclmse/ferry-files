@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ferry Files (GPUI)
+Comment=Browse, read and edit files on a phone, a server or the computer
+Exec=ferry-gpui %f
+Icon=ferry-gpui
+StartupWMClass=ferry-gpui
+Categories=Utility;FileManager;
+Terminal=false

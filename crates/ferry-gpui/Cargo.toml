@@ -2,6 +2,7 @@
 name = "ferry-gpui"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 description = "Ferry's file browser drawn with GPUI, Zed's GPU UI framework, on ferry-core: an experiment"
 
 [[bin]]
@@ -13,6 +14,16 @@ path = "src/main.rs"
 # them change, as in the Tauri app. On unless built with --no-default-features.
 default = ["fsd"]
 fsd = ["ferry-core/fsd"]
+
+[build-dependencies]
+# The app's icon in the Windows exe (build.rs).
+winresource = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The app's icon on the Dock (app_icon.rs); the versions GPUI already uses.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 [dependencies]
 # Pinned: GPUI is before 1.0, and its API changes between releases.

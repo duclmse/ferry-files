@@ -3,6 +3,7 @@
 //! `docs/gpui.md` ("Not ported yet").
 
 mod app;
+mod app_icon;
 mod backups;
 mod batch;
 mod books;
@@ -79,6 +80,7 @@ fn main() {
             })
             .detach();
             let options = WindowOptions {
+                app_id: Some(app_icon::APP_ID.into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Ferry Files".into()),
                     ..Default::default()
@@ -102,6 +104,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            app_icon::show();
             cx.activate(true);
         });
 }

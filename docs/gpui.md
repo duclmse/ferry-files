@@ -174,6 +174,17 @@ PDFium and ffmpeg are found as the Tauri app finds them: a debug build looks in
 `src-tauri/libs/pdfium` and `src-tauri/libs/ffmpeg` (the `scripts/fetch-*.sh`
 scripts), a release build beside the program. ffmpeg on the PATH works too.
 
+The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
+`icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch on
+macOS, built into the exe on Windows (`build.rs`, with `winresource`; mingw-w64's
+`windres` when cross-building), and found through the app id `ferry-gpui` on
+Linux, once the desktop file and icon are installed:
+
+```sh
+install -Dm644 assets/ferry-gpui.desktop ~/.local/share/applications/ferry-gpui.desktop
+install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-gpui.png
+```
+
 On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
 Xcode's command-line tools with the Metal toolchain
 (`xcodebuild -downloadComponent MetalToolchain`); without it, build with
@@ -200,6 +211,7 @@ it back to the workspace.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
 | `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`tabs`, `places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
+| `app_icon.rs`                    | The app's icon on each system (the Dock on macOS; the exe's resource on Windows; the app id on Linux). |
 | `split.rs`                       | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go. |
 | `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
 | `preview.rs`, `preview/`, `pdf.rs`, `pdf/` | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`). |
