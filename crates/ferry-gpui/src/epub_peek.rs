@@ -457,8 +457,7 @@ impl EpubPeek {
                     })
             }));
         div()
-            .flex_none()
-            .w(px(260.))
+            .size_full()
             .flex()
             .flex_col()
             .border_r_1()
@@ -723,7 +722,10 @@ impl Render for EpubPeek {
                 })
             }
         };
-        let find = self.finding.then(|| self.find_panel(t, cx));
+        let find = self
+            .finding
+            .then(|| self.find_panel(t, cx).into_any_element())
+            .map(|f| crate::split::column(&FIND, 260., f, cx));
         div()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
@@ -739,6 +741,8 @@ impl Render for EpubPeek {
                     .min_h_0()
                     .flex()
                     .flex_row()
+                    .on_drag_move(crate::split::follow(FIND))
+                    .on_drop(crate::split::done)
                     .children(find)
                     .child(
                         div()
@@ -756,3 +760,11 @@ impl Render for EpubPeek {
             )
     }
 }
+
+/// Find in the book, down the left of its page.
+const FIND: crate::split::Part = crate::split::Part {
+    key: "epub-find",
+    from: crate::split::From::Left,
+    min: 180.,
+    rest: 280.,
+};

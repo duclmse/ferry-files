@@ -234,14 +234,41 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Closes tab `tab` of side `side`, as its × does.
+    pub(super) fn close_tab_at(
+        &mut self,
+        side: usize,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.tabs.get(side).and_then(|t| t.get(tab)).cloned() else {
+            return;
+        };
+        self.tab_on[side] = tab;
+        self.panes[side] = p;
+        self.active = side;
+        self.close_tab(&CloseTab, window, cx);
+    }
+
     pub(super) fn split(&mut self, _: &Split, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_split(window, cx);
     }
 
-    /// A side's tabs, when it has more than one: each the folder's name, with Close.
+    /// The sidebar's Tabs section is in view: shown, and not folded away.
+    pub(super) fn tabs_in_sidebar(&self, cx: &gpui::App) -> bool {
+        let p = prefs(cx);
+        self.sidebar_on
+            && !self.search_on
+            && !p.side_hidden.contains("tabs")
+            && !p.side_folded.contains("tabs")
+    }
+
+    /// A side's tabs above it, when it has more than one and the sidebar isn't listing them:
+    /// each the folder's name, with Close.
     pub(super) fn tab_bar(&self, side: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let tabs = self.tabs.get(side)?;
-        if tabs.len() < 2 {
+        if tabs.len() < 2 || self.tabs_in_sidebar(cx) {
             return None;
         }
         let t = theme(cx);
@@ -284,10 +311,7 @@ impl Ferry {
                             true,
                             t,
                             cx.listener(move |this, _, window, cx| {
-                                this.tab_on[side] = i;
-                                this.panes[side] = this.tabs[side][i].clone();
-                                this.active = side;
-                                this.close_tab(&CloseTab, window, cx);
+                                this.close_tab_at(side, i, window, cx)
                             }),
                         ))
                         .on_click(cx.listener(move |this, _, window, cx| {

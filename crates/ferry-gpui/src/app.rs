@@ -338,7 +338,8 @@ pub struct Ferry {
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
-pub const SECTIONS: [(&str, &str); 6] = [
+pub const SECTIONS: [(&str, &str); 7] = [
+    ("tabs", "Tabs"),
     ("workspaces", "Workspaces"),
     ("favs", "Favourites"),
     ("mac", ferry_core::platform::COMPUTER),
@@ -597,6 +598,14 @@ fn files(n: u32) -> &'static str {
     }
 }
 
+/// The two sides' split: the first side's share, each side at least 280 px.
+const PANES: crate::split::Part = crate::split::Part {
+    key: "panes",
+    from: crate::split::From::Share,
+    min: 280.,
+    rest: 0.,
+};
+
 impl Render for Ferry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -629,6 +638,7 @@ impl Render for Ferry {
             .on_action(cx.listener(Self::split))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::undo_last))
+            .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
             .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
             .on_action(cx.listener(|this, _: &CompareMarks, _, cx| this.compare(cx)))
@@ -740,41 +750,62 @@ impl Render for Ferry {
                         d.child(paper(false).child(self.history(cx)))
                     })
                     .when(self.panel.is_none() && !self.history_on, |d| {
+                        // The first side's share of the width, as its edge was dragged.
+                        let share = crate::split::size(PANES.key, 0.5, cx);
+                        let sides = self
+                            .panes
+                            .iter()
+                            .zip(bars)
+                            .enumerate()
+                            .map(|(i, (p, bar))| {
+                                // With two panes, the active one's sheet is edged
+                                // with the accent.
+                                let lit = n > 1 && i == self.active;
+                                let grow = match (n, i) {
+                                    (1, _) => 1.,
+                                    (_, 0) => share,
+                                    _ => 1. - share,
+                                };
+                                div()
+                                    .id(("side", i))
+                                    .flex_1()
+                                    .map(|mut d| {
+                                        d.style().flex_grow = Some(grow);
+                                        d
+                                    })
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    // A tab dropped on the other side goes last there.
+                                    .on_drop(cx.listener(
+                                        move |this, d: &DraggedTab, window, cx| {
+                                            let end = this.tabs[i].len();
+                                            this.move_tab((d.side, d.i), (i, end), window, cx)
+                                        },
+                                    ))
+                                    .children(bar)
+                                    .child(paper(lit).child(p.clone()))
+                                    .into_any_element()
+                            });
+                        // The gap between the sides is their edge, dragged to share the
+                        // width another way.
+                        let mut row: Vec<gpui::AnyElement> = vec![];
+                        for (i, side) in sides.enumerate() {
+                            if i > 0 {
+                                row.push(crate::split::edge(&PANES).into_any_element());
+                            }
+                            row.push(side);
+                        }
                         d.child(
                             div()
                                 .flex_1()
                                 .min_h_0()
                                 .flex()
                                 .flex_row()
-                                .gap(px(inset))
-                                .children(self.panes.iter().zip(bars).enumerate().map(
-                                    |(i, (p, bar))| {
-                                        // With two panes, the active one's sheet is edged
-                                        // with the accent.
-                                        let lit = n > 1 && i == self.active;
-                                        div()
-                                            .id(("side", i))
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h_full()
-                                            .flex()
-                                            .flex_col()
-                                            // A tab dropped on the other side goes last there.
-                                            .on_drop(cx.listener(
-                                                move |this, d: &DraggedTab, window, cx| {
-                                                    let end = this.tabs[i].len();
-                                                    this.move_tab(
-                                                        (d.side, d.i),
-                                                        (i, end),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                },
-                                            ))
-                                            .children(bar)
-                                            .child(paper(lit).child(p.clone()))
-                                    },
-                                )),
+                                .on_drag_move(crate::split::follow(PANES))
+                                .on_drop(crate::split::done)
+                                .children(row),
                         )
                     })
                     .children(self.progress(cx)),
@@ -857,16 +888,40 @@ mod tests {
         let o = super::section_order(&stored);
         assert_eq!(
             o,
-            ["servers", "favs", "workspaces", "mac", "pairs", "devices"]
+            [
+                "servers",
+                "favs",
+                "tabs",
+                "workspaces",
+                "mac",
+                "pairs",
+                "devices"
+            ]
         );
         // Dropped on a heading below, it goes there and that one moves up; above, it moves down.
         assert_eq!(
             super::moved_section(&o, "servers", "mac"),
-            ["favs", "workspaces", "mac", "servers", "pairs", "devices"]
+            [
+                "favs",
+                "tabs",
+                "workspaces",
+                "mac",
+                "servers",
+                "pairs",
+                "devices"
+            ]
         );
         assert_eq!(
             super::moved_section(&o, "devices", "favs"),
-            ["servers", "devices", "favs", "workspaces", "mac", "pairs"]
+            [
+                "servers",
+                "devices",
+                "favs",
+                "tabs",
+                "workspaces",
+                "mac",
+                "pairs"
+            ]
         );
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }

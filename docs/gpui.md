@@ -29,7 +29,15 @@ feature. The root `AGENTS.md` applies here too.
   selection with the mouse and keys, typing the start of a name to pick it,
   Escape to clear. Every tab comes back at launch; named workspaces keep sets
   of tabs. Closing a tab, a side, a workspace or the window with unsaved edits
-  stops at the tab that has them.
+  stops at the tab that has them. The sidebar's Tabs section lists every side's
+  tabs, as Arke does: click to show one, × to close, drag to move one along or
+  to the other side, + for a new tab. Only while that section can't be seen
+  (the sidebar hidden, or the section hidden or folded) does a strip of tabs
+  show above a side that has more than one.
+- **Resizing**: the gap between the two sides is dragged to share the width
+  another way; the terminal's top edge, and the left columns of a book, a
+  database, the PDF reader and the EPUB preview's Find, are dragged too. Sizes
+  are kept in settings (`Prefs::sizes`, `split.rs`).
 - **Filter and search** (⌘F): the folder filtered by name as you type, with
   kind, size and date; Enter searches the subfolders too (an Everything
   server's own index when it has one), each found file showing the folder it's
@@ -191,11 +199,12 @@ it back to the workspace.
 | File                             | What it does                                                                                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
-| `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). |
-| `pane.rs`, `pane/`               | A pane: its state, going to a folder and listing it, and drawing, in `pane.rs`; by subject in `pane/` (`nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`). |
-| `preview.rs`, `pdf.rs`           | The preview beside a pane's list; the PDF reader.                                                                                                                               |
-| `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file` and `mouse`. |
-| `player.rs`, `books.rs`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player, a book (and the Library panel, `books/library.rs`), a database (and the connection panel).                                |
+| `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`tabs`, `places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
+| `split.rs`                       | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go. |
+| `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
+| `preview.rs`, `preview/`, `pdf.rs`, `pdf/` | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`). |
+| `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file`, `mouse`, `text`, `draw` and `input` (the IME input handler). |
+| `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel). |
 | `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
 | `settings.rs`, `settings/`       | Settings (`Prefs`, a global kept in `gpui.json`): General, Files, Search (fsd), Keyboard.                                                                                       |
@@ -204,7 +213,7 @@ it back to the workspace.
 | `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
-| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; its colour tokens, light and dark.                                                           |
+| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; colours by role, light and dark, in Arke's neutral greys and orange accent. |
 | `folder.rs`, `places.rs`, `store.rs` | Reading and sorting a folder and its words; the usual folders; `gpui.json`. No GPUI in them, so they're unit-tested.                                                       |
 
 ### The window, panes and what goes where

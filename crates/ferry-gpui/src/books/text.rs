@@ -1,0 +1,209 @@
+//! A chapter's XHTML as blocks of text, and its pictures: what the reading page shows.
+
+use super::*;
+
+/// The level `blocks` gives a picture; its words are the picture's address, as written.
+pub const PICTURE: u8 = u8::MAX;
+
+/// A chapter's body as text, block by block: (heading level, 0 for others; its words), and its
+/// pictures (`PICTURE`). Other tags are dropped, the usual entities written out.
+pub fn blocks(html: &str) -> Vec<(u8, String)> {
+    const BLOCKS: &[&str] = &[
+        "p",
+        "div",
+        "li",
+        "br",
+        "blockquote",
+        "tr",
+        "section",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "dt",
+        "dd",
+        "pre",
+        "figcaption",
+        "td",
+        "th",
+    ];
+    let mut out: Vec<(u8, String)> = vec![];
+    let mut cur = String::new();
+    let mut level = 0u8;
+    let mut rest = html;
+    let flush = |cur: &mut String, level: u8, out: &mut Vec<(u8, String)>| {
+        let words = cur.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !words.is_empty() {
+            out.push((level, words));
+        }
+        cur.clear();
+    };
+    while let Some(i) = rest.find('<') {
+        cur.push_str(&entities(&rest[..i]));
+        let Some(j) = rest[i..].find('>') else {
+            rest = "";
+            break;
+        };
+        let tag = &rest[i + 1..i + j];
+        let closing = tag.starts_with('/');
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
+        if !closing && (name == "img" || name == "image") {
+            flush(&mut cur, level, &mut out);
+            if let Some(src) = attr(tag, &["src", "xlink:href", "href"]) {
+                out.push((PICTURE, entities(src)));
+            }
+        } else if BLOCKS.contains(&name.as_str()) {
+            flush(&mut cur, level, &mut out);
+            level = match (closing, name.as_bytes()) {
+                (false, [b'h', d]) if d.is_ascii_digit() => d - b'0',
+                _ => 0,
+            };
+        }
+        rest = &rest[i + j + 1..];
+    }
+    cur.push_str(&entities(rest));
+    flush(&mut cur, level, &mut out);
+    out
+}
+
+/// The value of the first of `names` the tag (what's between < and >) has.
+fn attr<'a>(tag: &'a str, names: &[&str]) -> Option<&'a str> {
+    for n in names {
+        let mut from = 0;
+        while let Some(k) = tag[from..].find(n) {
+            let at = from + k;
+            from = at + n.len();
+            if !tag[..at].ends_with(char::is_whitespace) {
+                continue;
+            }
+            let Some(rest) = tag[from..].trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            if let Some(q) = rest.chars().next().filter(|q| *q == '"' || *q == '\'') {
+                let v = &rest[1..];
+                return v.find(q).map(|e| &v[..e]);
+            }
+        }
+    }
+    None
+}
+
+/// `blocks`' pictures in the chapter at `chapter`, with their addresses turned into paths in the
+/// book (those outside it dropped); and those paths.
+pub fn picture_paths(chapter: &str, blocks: Vec<(u8, String)>) -> (Vec<(u8, String)>, Vec<String>) {
+    let mut paths = vec![];
+    let blocks = blocks
+        .into_iter()
+        .filter_map(|(h, w)| {
+            if h != PICTURE {
+                return Some((h, w));
+            }
+            let p = ferry_core::books::epub::resolve(chapter, &w)?;
+            paths.push(p.clone());
+            Some((h, p))
+        })
+        .collect();
+    (blocks, paths)
+}
+
+/// A picture of a chapter, read: as wide as the text at most.
+pub fn picture_block(image: Option<&Arc<gpui::Image>>) -> gpui::AnyElement {
+    match image {
+        Some(i) => div()
+            .flex()
+            .justify_center()
+            .child(gpui::img(i.clone()).max_w_full())
+            .into_any_element(),
+        None => div().into_any_element(),
+    }
+}
+
+/// A picture's bytes, read as its type (by its name) says, if GPUI can show it.
+pub fn picture_of(path: &str, bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
+    let f = crate::epub_peek::picture_format(media_guess(path))?;
+    Some(Arc::new(gpui::Image::from_bytes(f, bytes)))
+}
+
+fn entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let Some(j) = after.find(';').filter(|j| *j <= 10) else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let name = &after[..j];
+        let c = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some('\u{a0}'),
+            n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
+            n if n.starts_with('#') => n[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match c {
+            Some(c) => out.push(c),
+            None => out.push_str(&rest[i..i + j + 2]),
+        }
+        rest = &after[j + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_chapter_becomes_blocks_of_text() {
+        let b = super::blocks(
+            "<p>a</p><img alt=\"x\" src=\"../i/one.png\"/><svg><image width=\"2\" xlink:href='two.jpg'/></svg><p>b</p>",
+        );
+        let pic = super::PICTURE;
+        assert_eq!(
+            b,
+            vec![
+                (0, "a".into()),
+                (pic, "../i/one.png".into()),
+                (pic, "two.jpg".into()),
+                (0, "b".into())
+            ]
+        );
+        let (b, paths) = super::picture_paths("t/ch.xhtml", b);
+        assert_eq!(
+            paths,
+            vec!["i/one.png".to_string(), "t/two.jpg".to_string()]
+        );
+        assert_eq!(b[1], (pic, "i/one.png".into()));
+        let b = super::blocks(
+            "<h1 class=\"t\">One &amp; only</h1>\n<p>First  <em>line</em>.</p><p>Second&#x2014;more&nbsp;x</p>",
+        );
+        assert_eq!(
+            b,
+            vec![
+                (1, "One & only".to_string()),
+                (0, "First line.".to_string()),
+                // A no-break space is a space between words like the others.
+                (0, "Second\u{2014}more x".to_string())
+            ]
+        );
+    }
+}

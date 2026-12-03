@@ -1,0 +1,376 @@
+//! The player's playing: the clock, ffmpeg's start and seeking, speed and volume, full screen and pop-out.
+
+use super::*;
+
+impl PlayerView {
+    /// Where playing is now, in seconds.
+    pub(super) fn at(&self) -> f64 {
+        self.from
+            + self
+                .since
+                .map_or(0.0, |s| s.elapsed().as_secs_f64() * self.rate)
+    }
+
+    pub(super) fn duration(&self) -> f64 {
+        self.info.as_ref().map_or(0.0, |i| i.duration)
+    }
+
+    /// Plays from `at` seconds: ffmpeg is started again there.
+    pub(super) fn start(&mut self, at: f64, cx: &mut Context<Self>) {
+        let (Some(input), Some(info)) = (self.input.clone(), self.info.clone()) else {
+            return;
+        };
+        self.run = None;
+        let at = at.clamp(0.0, (self.duration() - 0.1).max(0.0));
+        let mut run = Run {
+            children: vec![],
+            frames: None,
+            sound: None,
+        };
+        let (w, h) = self.size;
+        if info.size.is_some() && w > 0 {
+            match decode::frames(&input, at, w, h) {
+                Ok(mut child) => {
+                    if let Some(mut out) = child.stdout.take() {
+                        // A few frames ahead at most: ffmpeg waits while they're unshown.
+                        let (tx, rx): (SyncSender<(image::RgbaImage, u8)>, _) =
+                            mpsc::sync_channel(6);
+                        let n = (w * h * 4) as usize;
+                        let turns = self.turns.clone();
+                        std::thread::spawn(move || loop {
+                            let mut buf = vec![0u8; n];
+                            if out.read_exact(&mut buf).is_err() {
+                                break;
+                            }
+                            let Some(f) = image::RgbaImage::from_raw(w, h, buf) else {
+                                break;
+                            };
+                            let q = turns.load(Ordering::Relaxed) % 4;
+                            if tx.send((turned(f, q), q)).is_err() {
+                                break;
+                            }
+                        });
+                        run.frames = Some(rx);
+                    }
+                    run.children.push(child);
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        if info.sound {
+            match decode::sound(&input, at) {
+                Ok(mut child) => {
+                    if let Some(out) = child.stdout.take() {
+                        let (tx, rx) = mpsc::channel();
+                        let (volume, rate) = (self.volume, self.rate as f32);
+                        std::thread::spawn(move || play_sound(out, rx, volume, rate));
+                        run.sound = Some(tx);
+                    }
+                    run.children.push(child);
+                }
+                Err(e) => self.error = Some(e),
+            }
+        }
+        self.run = Some(run);
+        self.origin = at;
+        self.from = at;
+        self.shown = 0;
+        self.since = Some(Instant::now());
+        self.tick(cx);
+        cx.notify();
+    }
+
+    /// While playing: the frame due now is shown, about each frame's time.
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(1000 / FPS as u64 / 2))
+                .await;
+            let more = this
+                .update(cx, |this, cx| {
+                    let on = this.since.is_some();
+                    if on {
+                        if this.noted.elapsed() > Duration::from_secs(5) {
+                            this.note_place();
+                        }
+                        if this.resumed.is_some_and(|r| this.at() > r + 10.0) {
+                            this.resumed = None;
+                        }
+                        this.next_frame();
+                        if this.at() >= this.duration() && this.duration() > 0.0 {
+                            this.pause();
+                        }
+                        cx.notify();
+                    }
+                    if !on {
+                        this.ticking = false;
+                    }
+                    on
+                })
+                .unwrap_or(false);
+            if !more {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn next_frame(&mut self) {
+        if self.since.is_none() {
+            return;
+        }
+        let due = ((self.at() - self.origin) * FPS as f64) as u64;
+        let Some(rx) = self.run.as_ref().and_then(|r| r.frames.as_ref()) else {
+            return;
+        };
+        let mut last = None;
+        while self.shown <= due {
+            match rx.try_recv() {
+                Ok(f) => {
+                    self.shown += 1;
+                    last = Some(f);
+                }
+                Err(_) => break,
+            }
+        }
+        if let Some(f) = last {
+            self.last = Some(f);
+            self.show_last();
+        }
+    }
+
+    /// Shows the last frame, turned as the player is now.
+    pub(super) fn show_last(&mut self) {
+        let want = self.turns.load(Ordering::Relaxed) % 4;
+        let Some((f, q)) = self.last.take() else {
+            return;
+        };
+        let f = if q == want {
+            f
+        } else {
+            turned(f, (want + 4 - q) % 4)
+        };
+        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+            f.clone(),
+        )])));
+        self.last = Some((f, want));
+    }
+
+    /// Turns the video `by` quarter turns (to the left when below 0); the next video is turned
+    /// the same.
+    pub(super) fn turn(&mut self, by: i8, cx: &mut Context<Self>) {
+        let q = (self.turns.load(Ordering::Relaxed) as i8 + by).rem_euclid(4) as u8;
+        self.turns.store(q, Ordering::Relaxed);
+        VIDEO_TURNS.store(q, Ordering::Relaxed);
+        self.show_last();
+        cx.notify();
+    }
+
+    /// Sets how fast the clock (and the sound) runs, from where it is now.
+    pub(super) fn set_rate(&mut self, r: f64) {
+        if self.since.is_some() {
+            self.from = self.at();
+            self.since = Some(Instant::now());
+        }
+        self.rate = r;
+        if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
+            let _ = s.send(SoundCtl::Speed(r as f32));
+        }
+    }
+
+    /// Plays at the speed in Settings > Video, from paused too, till `stop_fast`.
+    pub(super) fn start_fast(&mut self, cx: &mut Context<Self>) {
+        if self.fast.is_some() || self.run.is_none() {
+            return;
+        }
+        let paused = self.since.is_none();
+        self.fast = Some(paused);
+        self.set_rate(crate::settings::prefs(cx).hold_speed);
+        if paused {
+            self.toggle(cx);
+        }
+        cx.notify();
+    }
+
+    /// Back to the usual speed, and paused again if it was.
+    pub(super) fn stop_fast(&mut self, cx: &mut Context<Self>) {
+        let Some(paused) = self.fast.take() else {
+            return;
+        };
+        self.set_rate(1.0);
+        if paused {
+            self.pause();
+        }
+        cx.notify();
+    }
+
+    /// Starts waiting to see whether a press is held: the mouse's, or a key's.
+    pub(super) fn wait(&mut self, key: bool, cx: &mut Context<Self>) {
+        self.waits += 1;
+        let n = self.waits;
+        if key {
+            self.key_wait = Some(n);
+        } else {
+            self.mouse_wait = Some(n);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD).await;
+            let _ = this.update(cx, |this, cx| {
+                let slot = if key {
+                    &mut this.key_wait
+                } else {
+                    &mut this.mouse_wait
+                };
+                if *slot == Some(n) {
+                    *slot = None;
+                    this.start_fast(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Remembers where it is, to go on from there next time.
+    pub(super) fn note_place(&mut self) {
+        self.noted = Instant::now();
+        if self.run.is_some() {
+            remember(&self.media.key(), self.at(), self.duration());
+        }
+    }
+
+    pub(super) fn set_full(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on == self.full {
+            return;
+        }
+        self.full = on;
+        if on {
+            self.full_os = !window.is_fullscreen();
+            if self.full_os {
+                window.toggle_fullscreen();
+            }
+        } else if std::mem::take(&mut self.full_os) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    /// Opens this file in a window of its own, at the moment it's at, and closes it here.
+    pub(super) fn pop_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (m, at) = (self.media.clone(), self.at());
+        let title = m.name.clone();
+        let bounds = Bounds::centered(None, gpui::size(px(960.), px(600.)), cx);
+        let opened = cx.open_window(
+            gpui::WindowOptions {
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    ..Default::default()
+                }),
+                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let v = cx.new(|cx| PlayerView::new(m, Some(at), true, cx));
+                window.focus(&v.read(cx).focus);
+                v
+            },
+        );
+        match opened {
+            Ok(_) => self.close(window, cx),
+            Err(e) => {
+                self.error = Some(format!("Couldn't open a window for it: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn pause(&mut self) {
+        if self.since.is_none() {
+            return;
+        }
+        self.from = self.at();
+        self.since = None;
+        self.noted = Instant::now();
+        if self.run.is_some() {
+            remember(&self.media.key(), self.from, self.duration());
+        }
+        if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
+            let _ = s.send(SoundCtl::Pause);
+        }
+    }
+
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        if self.since.is_some() {
+            self.pause();
+        } else if self.run.is_none() || self.at() >= self.duration() - 0.2 {
+            let at = if self.at() >= self.duration() - 0.2 {
+                0.0
+            } else {
+                self.from
+            };
+            self.start(at, cx);
+        } else {
+            // Going on from where it paused: the frames waiting are timed from now.
+            self.from = self.origin + self.shown as f64 / FPS as f64;
+            self.since = Some(Instant::now());
+            if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
+                let _ = s.send(SoundCtl::Play);
+            }
+            self.tick(cx);
+        }
+        cx.notify();
+    }
+
+    /// Sound off, or back on at the volume it had.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let v = match self.unmuted.take() {
+            Some(v) => v,
+            None if self.volume > 0.0 => {
+                self.unmuted = Some(self.volume);
+                0.0
+            }
+            None => 1.0,
+        };
+        self.set_volume(v, cx);
+    }
+
+    /// Goes `by` seconds on (back when below 0), playing or paused as it was.
+    pub fn skip(&mut self, by: f64, cx: &mut Context<Self>) {
+        if self.run.is_none() {
+            return;
+        }
+        self.resumed = None;
+        let playing = self.since.is_some();
+        self.start(self.at() + by, cx);
+        if !playing {
+            self.pause();
+        }
+    }
+
+    pub(super) fn set_volume(&mut self, v: f32, cx: &mut Context<Self>) {
+        self.volume = v.clamp(0.0, 1.0);
+        if self.volume > 0.0 {
+            self.unmuted = None;
+        }
+        if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
+            let _ = s.send(SoundCtl::Volume(self.volume));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_place();
+        self.set_full(false, window, cx);
+        self.run = None;
+        self.since = None;
+        if self.popped {
+            window.remove_window();
+        } else {
+            cx.emit(PlayerEvent::Close);
+        }
+    }
+}

@@ -25,6 +25,7 @@ mod scripts;
 mod search;
 mod servers;
 mod settings;
+mod split;
 mod store;
 mod sync;
 mod terminal;

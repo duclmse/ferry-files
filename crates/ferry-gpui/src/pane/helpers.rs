@@ -1,0 +1,157 @@
+//! Plain helpers: filtering names, sorting and counting, and finding the next item.
+
+use super::*;
+
+/// The entries whose names the filter lets through (`ferry_core::find::NameFilter`: text in
+/// them, any case; a pattern with * and ?; or as the find options say). A pattern that doesn't
+/// work filters nothing out, and says why.
+pub(super) fn filtered(
+    all: &[Entry],
+    text: &str,
+    o: ferry_core::find::FindOpts,
+) -> (Vec<Entry>, Option<String>) {
+    match ferry_core::find::NameFilter::new(text, o) {
+        Ok(ferry_core::find::NameFilter::All) => (all.to_vec(), None),
+        Ok(f) => (
+            all.iter().filter(|e| f.fits(&e.name)).cloned().collect(),
+            None,
+        ),
+        Err(e) => (all.to_vec(), Some(e)),
+    }
+}
+
+/// Where `dir` is under `top`, as a search result shows it: "photos/2024", or "." for `top` itself.
+pub(super) fn within(top: &str, dir: &str) -> String {
+    let rest = dir
+        .strip_prefix(top)
+        .map(|r| r.trim_start_matches('/'))
+        .unwrap_or(dir);
+    if rest.is_empty() {
+        ".".into()
+    } else {
+        rest.into()
+    }
+}
+
+/// The item to go to for what's typed: the next name after `at` starting with it, the one at
+/// `at` while more letters still fit it, or, for the same letter typed again, the next with it.
+/// The background menu's Sort by part: what by, then which way, with a tick by the ones now.
+pub(super) fn sort_items(
+    now: Sort,
+    item: &impl Fn(
+        &'static str,
+        Icon,
+        &'static str,
+        &'static str,
+        bool,
+        Box<dyn gpui::Action>,
+        &mut Context<Pane>,
+    ) -> gpui::AnyElement,
+    cx: &mut Context<Pane>,
+) -> Vec<gpui::AnyElement> {
+    let tick = |on: bool| if on { Icon::Check } else { Icon::Blank };
+    let keys: [(&'static str, SortKey, &'static str, Box<dyn gpui::Action>); 4] = [
+        ("m-sort-name", SortKey::Name, "Name", Box::new(SortByName)),
+        ("m-sort-kind", SortKey::Kind, "Kind", Box::new(SortByKind)),
+        (
+            "m-sort-date",
+            SortKey::Date,
+            "Date modified",
+            Box::new(SortByDate),
+        ),
+        ("m-sort-size", SortKey::Size, "Size", Box::new(SortBySize)),
+    ];
+    let mut v: Vec<gpui::AnyElement> = keys
+        .into_iter()
+        .map(|(id, k, label, act)| item(id, tick(now.key == k), label, "", true, act, cx))
+        .collect();
+    v.push(item(
+        "m-sort-up",
+        tick(!now.down),
+        "Ascending",
+        "",
+        true,
+        Box::new(SortAscending),
+        cx,
+    ));
+    v.push(item(
+        "m-sort-down",
+        tick(now.down),
+        "Descending",
+        "",
+        true,
+        Box::new(SortDescending),
+        cx,
+    ));
+    v
+}
+
+/// A count with its thousands set apart: 12,345.
+pub(super) fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Where the cursor goes `by` items on, among `len`: the first item when there's none yet, and
+/// no further than either end.
+pub(super) fn stepped(cursor: Option<usize>, by: isize, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(match cursor {
+        None => 0,
+        Some(i) => i.saturating_add_signed(by).min(last),
+    })
+}
+
+/// The index of the picture `by` pictures on from `from` in a folder (`pics`: whether each item
+/// is a picture), or None past either end.
+pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usize> {
+    let pics: Vec<usize> = (0..pics.len()).filter(|&i| pics[i]).collect();
+    let at = match from {
+        Some(f) => match pics.binary_search(&f) {
+            Ok(k) => k as isize + by,
+            // Not on a picture: the next one that way.
+            Err(k) => k as isize + if by > 0 { by - 1 } else { by },
+        },
+        None if by > 0 => by - 1,
+        None => return None,
+    };
+    usize::try_from(at).ok().and_then(|k| pics.get(k).copied())
+}
+
+pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
+    let typed = typed.to_lowercase();
+    let first = typed.chars().next()?;
+    let n = names.len();
+    let find = |prefix: &str, from: usize| {
+        (0..n)
+            .map(|k| (from + k) % n)
+            .find(|&i| names[i].to_lowercase().starts_with(prefix))
+    };
+    let next = at.map_or(0, |i| i + 1);
+    if typed.chars().count() == 1 {
+        return find(&typed, next);
+    }
+    find(&typed, at.unwrap_or(0)).or_else(|| {
+        typed
+            .chars()
+            .all(|c| c == first)
+            .then(|| find(&first.to_string(), next))
+            .flatten()
+    })
+}
+
+/// The words for a folder in other messages: its name, or the device's for its top.
+pub fn folder_name(label: &str, path: &str) -> SharedString {
+    if path == "/" {
+        label.to_string().into()
+    } else {
+        basename(path).to_string().into()
+    }
+}

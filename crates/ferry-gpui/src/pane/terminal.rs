@@ -1,0 +1,97 @@
+//! The terminal under the files, and the row of files above it.
+
+use super::*;
+
+/// The terminal under the files: its height, as its top edge was dragged.
+pub(super) const TERM: crate::split::Part = crate::split::Part {
+    key: "terminal",
+    from: crate::split::From::Bottom,
+    min: 80.,
+    rest: 120.,
+};
+
+impl Pane {
+    /// Shows the terminal in the folder `path` on `src`, going there first when it's on another
+    /// device: a sidebar folder's Open in terminal.
+    pub fn terminal_at(
+        &mut self,
+        src: &str,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if src != self.src {
+            self.go(src, path.clone(), cx);
+        }
+        if !self.term_on {
+            self.toggle_terminal(&ToggleTerminal, window, cx);
+        }
+        if let Some((t, _, _)) = &self.term {
+            t.update(cx, |t, cx| t.cd(&path, cx));
+        }
+    }
+
+    /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
+    pub(super) fn term_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
+        let term = self.term.as_ref().filter(|_| self.term_on)?.0.clone();
+        let strip = div().relative().flex_none().child(term);
+        let strip = match crate::split::dragged(TERM.key, cx) {
+            Some(h) => strip.h(px(h)),
+            None => strip.h(gpui::relative(0.4)),
+        };
+        Some(strip.child(crate::split::edge(&TERM)).into_any_element())
+    }
+
+    /// The files, with the columns or the tree on their left and the preview on their right.
+    pub(super) fn files_row(
+        &self,
+        left: Vec<gpui::AnyElement>,
+        files: gpui::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_row()
+            .children(left)
+            .child(files)
+            .on_drag_move(
+                cx.listener(|_, e: &gpui::DragMoveEvent<PreviewEdge>, _, cx| {
+                    let room = f32::from(e.bounds.size.width);
+                    let w = f32::from(e.bounds.right() - e.event.position.x);
+                    let mut p = crate::settings::prefs(cx);
+                    p.preview_w = crate::settings::preview_width(w, room);
+                    cx.set_global(p);
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|_, _: &PreviewEdge, _, cx| cx.emit(PaneEvent::Moved)))
+            .when(self.preview_on, |d| {
+                let wide = self.preview.read(cx).wide;
+                let w = crate::settings::prefs(cx).preview_w;
+                d.child(
+                    div()
+                        .relative()
+                        .when(wide, |d| d.flex_1())
+                        .when(!wide, |d| d.w(px(w)).flex_none())
+                        .min_w_0()
+                        .child(self.preview.clone())
+                        // Its left edge, dragged to make it wider or narrower.
+                        .when(!wide, |d| {
+                            d.child(
+                                div()
+                                    .id("preview-edge")
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w(px(6.))
+                                    .cursor_col_resize()
+                                    .on_drag(PreviewEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                            )
+                        }),
+                )
+            })
+    }
+}

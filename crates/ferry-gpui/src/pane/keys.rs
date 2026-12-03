@@ -1,0 +1,107 @@
+//! The pane's key actions, and the keys bound to them.
+
+use super::*;
+
+actions!(
+    pane,
+    [
+        ToggleView,
+        Back,
+        Forward,
+        Up,
+        Refresh,
+        Open,
+        SelectNext,
+        SelectPrev,
+        ExtendNext,
+        ExtendPrev,
+        SelectAll,
+        Rename,
+        NewFolder,
+        NewTextFile,
+        Delete,
+        Copy,
+        Cut,
+        Paste,
+        CopyToOther,
+        MoveToOther,
+        TogglePreview,
+        Upload,
+        Download,
+        Find,
+        AddFav,
+        OpenInTab,
+        EditText,
+        ToggleHidden,
+        DeleteForever,
+        TypePath,
+        ToggleTerminal,
+        QuickLook,
+        OpenInApp,
+        CopyName,
+        CopyPath,
+        GetInfo,
+        ClearSelection,
+        SortByName,
+        SortByKind,
+        SortByDate,
+        SortBySize,
+        SortAscending,
+        SortDescending,
+        ReplaceNames,
+        ArrowLeft,
+        ArrowRight,
+    ]
+);
+
+pub const CONTEXT: &str = "Pane";
+/// Where the pane's keys that type a letter work: not in a text field inside it.
+pub const KEYS_CONTEXT: &str = "Pane && !TextField";
+
+pub fn bind_keys(cx: &mut App) {
+    let c = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("alt-left", Back, c),
+        KeyBinding::new("secondary-[", Back, c),
+        KeyBinding::new("alt-right", Forward, c),
+        KeyBinding::new("secondary-]", Forward, c),
+        KeyBinding::new("alt-up", Up, c),
+        KeyBinding::new("secondary-up", Up, c),
+        KeyBinding::new("backspace", Up, c),
+        KeyBinding::new("enter", Open, c),
+        KeyBinding::new("secondary-down", Open, c),
+        KeyBinding::new("down", SelectNext, c),
+        KeyBinding::new("up", SelectPrev, c),
+        KeyBinding::new("shift-down", ExtendNext, c),
+        KeyBinding::new("shift-up", ExtendPrev, c),
+        KeyBinding::new("secondary-a", SelectAll, c),
+        KeyBinding::new("f2", Rename, c),
+        KeyBinding::new("secondary-shift-n", NewFolder, c),
+        KeyBinding::new("delete", Delete, c),
+        KeyBinding::new("secondary-backspace", Delete, c),
+        KeyBinding::new("secondary-c", Copy, c),
+        KeyBinding::new("secondary-x", Cut, c),
+        KeyBinding::new("secondary-v", Paste, c),
+        KeyBinding::new("f5", CopyToOther, c),
+        KeyBinding::new("f6", MoveToOther, c),
+        KeyBinding::new("secondary-f", Find, c),
+        KeyBinding::new("secondary-.", ToggleHidden, c),
+        KeyBinding::new("shift-delete", DeleteForever, c),
+        KeyBinding::new("shift-backspace", DeleteForever, c),
+        KeyBinding::new("secondary-l", TypePath, c),
+        KeyBinding::new("secondary-2", ToggleView, c),
+        KeyBinding::new("ctrl-`", ToggleTerminal, c),
+        KeyBinding::new("secondary-i", GetInfo, c),
+        KeyBinding::new("escape", ClearSelection, c),
+        KeyBinding::new("secondary-r", ReplaceNames, c),
+        KeyBinding::new("left", ArrowLeft, c),
+        KeyBinding::new("right", ArrowRight, c),
+        KeyBinding::new("alt-secondary-f", ReplaceNames, c),
+    ]);
+    // Keys that type a letter: not while a field (the filter, Go to page) has the keyboard.
+    let typing = Some(KEYS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("space", TogglePreview, typing),
+        KeyBinding::new("/", Find, typing),
+    ]);
+}

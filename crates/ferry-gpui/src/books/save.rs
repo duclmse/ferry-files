@@ -1,0 +1,132 @@
+//! Saving a book: over itself (the old file is backed up) or as a copy.
+
+use super::*;
+
+impl BookView {
+    /// Puts the chapter being edited into the book, saves the book, and closes it once saved.
+    pub(super) fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) {
+            ed.update(cx, |ed, cx| {
+                if ed.is_dirty() {
+                    ed.keep(window, cx)
+                }
+            });
+            if ed.read(cx).is_dirty() {
+                // The chapter didn't go into the book (its note says why).
+                self.leaving = false;
+                cx.notify();
+                return;
+            }
+        }
+        self.leaving = false;
+        if self.book.as_ref().is_some_and(|b| b.borrow().dirty) {
+            self.close_after_save = true;
+            self.save(cx);
+        } else {
+            cx.emit(BookEvent::Close);
+        }
+    }
+
+    /// Save a copy on the computer…: the book as it is now, edits and all, written where it's
+    /// saved; the book itself isn't changed.
+    pub(super) fn save_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        let bytes = match book.borrow().to_bytes() {
+            Ok(b) => b,
+            Err(e) => {
+                self.note = Some((e.to_string(), true));
+                cx.notify();
+                return;
+            }
+        };
+        let home = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let to = cx.prompt_for_new_path(&home, Some(&self.name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dest))) = to.await else {
+                return;
+            };
+            let done = cx
+                .background_executor()
+                .spawn({
+                    let dest = dest.clone();
+                    async move { std::fs::write(&dest, bytes) }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.note = Some(match done {
+                    Ok(()) => (format!("Copy saved to {}.", dest.display()), false),
+                    Err(e) => (format!("Couldn't write {}: {e}", dest.display()), true),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        if self.saving {
+            return;
+        }
+        let (bytes, version) = {
+            let b = book.borrow();
+            (b.to_bytes(), b.version.clone())
+        };
+        let bytes = match bytes {
+            Ok(b) => b,
+            Err(e) => {
+                self.note = Some((e.to_string(), true));
+                cx.notify();
+                return;
+            }
+        };
+        self.saving = true;
+        self.note = Some(("Saving…".into(), false));
+        cx.notify();
+        let (dev, path) = (self.dev.clone(), self.path.clone());
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move { dev.write(&path, &bytes, Some(&version), false) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match done {
+                    Ok(w) => {
+                        if let Some(b) = &this.book {
+                            let mut b = b.borrow_mut();
+                            b.version = w.version;
+                            b.dirty = false;
+                        }
+                        this.note = Some((
+                            format!(
+                                "Saved. The old one is backed up on {}.",
+                                ferry_core::platform::COMPUTER
+                            ),
+                            false,
+                        ));
+                        cx.emit(BookEvent::Saved);
+                        if this.close_after_save {
+                            cx.emit(BookEvent::Close);
+                        }
+                    }
+                    Err(e) => {
+                        this.close_after_save = false;
+                        this.note = Some((e.to_string(), true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

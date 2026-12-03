@@ -70,3 +70,30 @@ impl Pane {
         });
     }
 }
+
+/// Items dragged from a pane: what's on the move, and its picture under the pointer.
+#[derive(Clone)]
+pub struct Dragged {
+    pub src: String,
+    pub paths: Vec<String>,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let words = match self.paths.as_slice() {
+            [one] => basename(one).to_string(),
+            many => format!("{} items", many.len()),
+        };
+        div()
+            .px_2()
+            .py_1()
+            .rounded(crate::theme::size::r8())
+            .bg(t.overlay)
+            .shadow(t.floating())
+            .border_1()
+            .border_color(t.accent)
+            .text_color(t.text)
+            .child(words)
+    }
+}

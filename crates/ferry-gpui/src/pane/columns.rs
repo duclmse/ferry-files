@@ -1,0 +1,107 @@
+//! The list's columns: the header, their order, widths and cells.
+
+use super::*;
+
+/// The list's columns besides Name, as the header's menu lists them.
+pub(super) const LIST_COLS: [(&str, &str); 3] =
+    [("kind", "Kind"), ("date", "Modified"), ("size", "Size")];
+
+/// A group's heading in the list, with how many are in it.
+pub(super) fn head_row(name: String, count: usize, cx: &mut Context<Pane>) -> gpui::AnyElement {
+    let t = theme(cx);
+    div()
+        .w_full()
+        .h(px(ROW_H))
+        .px_3()
+        .flex()
+        .flex_row()
+        .items_end()
+        .pb_1()
+        .gap_2()
+        .text_xs()
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.muted)
+                .child(name),
+        )
+        .child(div().text_color(t.subtle).child(grouped(count as u64)))
+        .into_any_element()
+}
+
+/// The list's columns after the name, by key, with their widths before any is dragged; their names are in
+/// `LIST_COLS`.
+pub(super) const COL_WIDTHS: [(&str, f32); 3] =
+    [("kind", KIND_W), ("date", DATE_W), ("size", SIZE_W)];
+/// The narrowest and widest a column is dragged to.
+pub(super) const COL_MIN: f32 = 50.0;
+pub(super) const COL_MAX: f32 = 400.0;
+
+/// The columns in the order dragged to (`stored`), then any it doesn't name.
+pub(super) fn list_order(stored: &[String]) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = vec![];
+    for k in stored {
+        if let Some(c) = LIST_COLS.iter().find(|c| c.0 == k) {
+            if !v.contains(&c.0) {
+                v.push(c.0);
+            }
+        }
+    }
+    v.extend(
+        LIST_COLS
+            .iter()
+            .map(|c| c.0)
+            .filter(|k| !v.contains(k))
+            .collect::<Vec<_>>(),
+    );
+    v
+}
+
+/// Column `key`'s width: as dragged, or its default.
+pub(super) fn col_w(p: &crate::settings::Prefs, key: &str) -> f32 {
+    p.list_w
+        .get(key)
+        .copied()
+        .or_else(|| COL_WIDTHS.iter().find(|c| c.0 == key).map(|c| c.1))
+        .unwrap_or(KIND_W)
+        .clamp(COL_MIN, COL_MAX)
+}
+
+/// A column header being dragged to another place: its key and label.
+#[derive(Clone)]
+pub(super) struct DraggedCol(pub(super) &'static str, pub(super) &'static str);
+
+impl Render for DraggedCol {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_2()
+            .py_0p5()
+            .rounded(crate::theme::size::r4())
+            .bg(t.overlay)
+            .shadow(t.floating())
+            .text_xs()
+            .text_color(t.text)
+            .child(self.1)
+    }
+}
+
+/// A column's left edge being dragged (`Pane::resizing` says which).
+pub(super) struct ColResize;
+
+/// Shows a hidden column or hides a shown one.
+pub(super) fn toggle_col(hidden: &mut BTreeSet<String>, key: &str) {
+    if !hidden.remove(key) {
+        hidden.insert(key.to_string());
+    }
+}
+
+pub(super) fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
+    div()
+        .w(px(w))
+        .flex_none()
+        .px_2()
+        .truncate()
+        .text_color(t.muted)
+        .child(text)
+}

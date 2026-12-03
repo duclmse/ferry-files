@@ -518,10 +518,12 @@ impl Render for DbView {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(
+                    .on_drag_move(crate::split::follow(TABLES))
+                    .on_drop(crate::split::done)
+                    .child(crate::split::column(&TABLES, 200.,
                         div()
                             .id("db-tables")
-                            .w(px(200.))
+                            .w_full()
                             .flex_none()
                             .h_full()
                             .overflow_y_scroll()
@@ -546,8 +548,7 @@ impl Render for DbView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open_table(tb2.clone(), cx)
                                     }))
-                            })),
-                    )
+                            })), cx))
                     .when(self.tab != Tab::Rows, |d| {
                         d.child(div().flex_1().min_w_0().h_full().child(
                             if self.tab == Tab::Structure {
@@ -734,6 +735,14 @@ impl DbView {
             })
     }
 }
+
+/// The database's tables, down the left of its grid.
+const TABLES: crate::split::Part = crate::split::Part {
+    key: "db-tables",
+    from: crate::split::From::Left,
+    min: 140.,
+    rest: 300.,
+};
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,256 @@
+//! The sidebar's rows, and folders opening out under them as a tree.
+
+use super::*;
+
+impl Ferry {
+    /// A row of the sidebar that opens its folder in the active pane (a phone or server's at
+    /// `depth` 0: where that side was last in it). In a `tree`, an arrow before it shows the
+    /// folders in it.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn side_item(
+        &self,
+        id: SharedString,
+        i: Icon,
+        name: String,
+        src: String,
+        path: String,
+        depth: usize,
+        tree: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let t = theme(cx);
+        let here = {
+            let p = self.active_pane().read(cx);
+            p.src == src && p.path == path
+        };
+        let twisty = tree.then(|| {
+            let state = self.side_open.get(&(src.clone(), path.clone()));
+            let open = state.is_some();
+            // Nothing to show under it once listed and empty.
+            let leaf = matches!(state, Some(Some(k)) if k.is_empty());
+            let tip = if open { "Hide folders" } else { "Show folders" };
+            let (s, p) = (src.clone(), path.clone());
+            div()
+                .id(SharedString::from(format!("{id}-fold")))
+                .size(px(16.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(crate::theme::size::r4())
+                .when(!leaf, |d| {
+                    d.child(crate::widgets::sized_icon(
+                        if open { Icon::ChevDown } else { Icon::Forward },
+                        12.,
+                        t.subtle,
+                    ))
+                    .hover(|s| s.bg(t.hover_strong))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.side_toggle(s.clone(), p.clone(), cx);
+                    }))
+                })
+        });
+        div()
+            .id(id)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .mx_1p5()
+            .pl(px(8. + depth as f32 * 14.))
+            .pr_2()
+            .h(px(crate::theme::size::ROW))
+            .rounded(crate::theme::size::r8())
+            .when(here, |d| d.bg(t.selected))
+            .when(!here, |d| {
+                d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
+            })
+            .when(tree, |d| d.ml(px(-6.)).gap_1())
+            .children(twisty)
+            .child(icon(i, if here { t.accent } else { t.muted }))
+            .child(div().flex_1().truncate().child(name))
+            .on_mouse_down(gpui::MouseButton::Right, {
+                let (src, path) = (src.clone(), path.clone());
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.side_menu = None;
+                    this.place_menu = Some((ev.position, src.clone(), path.clone()));
+                    cx.notify();
+                })
+            })
+            // Items dragged from a list drop into it.
+            .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| s.bg(theme(cx).selected))
+            .on_drop({
+                let (src, path) = (src.clone(), path.clone());
+                cx.listener(move |this, d: &crate::pane::Dragged, window, cx| {
+                    this.side_drop(d, src.clone(), path.clone(), window, cx)
+                })
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // A phone or server: where this side was last in it.
+                if depth == 0 && src != "mac" {
+                    this.go_device(&src, path.clone(), cx);
+                    this.active_pane().read(cx).focus(window);
+                } else {
+                    this.go(src.clone(), path.clone(), window, cx)
+                }
+            }))
+    }
+
+    /// Items dropped on a sidebar folder: moved on the same device, else copied, with the
+    /// list's keys for copying or moving instead.
+    pub(in crate::app) fn side_drop(
+        &mut self,
+        d: &crate::pane::Dragged,
+        src: String,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Not into one of the dragged folders, nor into the folder they're already in.
+        if d.src == src
+            && d.paths
+                .iter()
+                .any(|p| dir == *p || dir.starts_with(&format!("{p}/")) || dirname(p) == dir)
+        {
+            return;
+        }
+        let m = window.modifiers();
+        let (copy, mv) = if cfg!(target_os = "macos") {
+            (m.alt, m.platform)
+        } else {
+            (m.control, m.shift)
+        };
+        let moving = !copy && (mv || d.src == src);
+        let to = self.active_pane();
+        self.transfer_with(
+            d.src.clone(),
+            d.paths.clone(),
+            to,
+            Some((src, dir)),
+            moving,
+            false,
+            cx,
+        );
+    }
+
+    /// The rows under an open sidebar folder, and under those open in it, and so on down.
+    pub(in crate::app) fn side_kids(
+        &self,
+        id: &str,
+        src: &str,
+        path: &str,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut out = vec![];
+        let Some(Some(kids)) = self.side_open.get(&(src.to_string(), path.to_string())) else {
+            return out;
+        };
+        for (name, p) in kids.clone() {
+            let row = format!("{id}/{name}");
+            out.push(
+                self.side_item(
+                    row.clone().into(),
+                    Icon::Folder,
+                    name,
+                    src.into(),
+                    p.clone(),
+                    depth + 1,
+                    true,
+                    cx,
+                )
+                .into_any_element(),
+            );
+            out.extend(self.side_kids(&row, src, &p, depth + 1, cx));
+        }
+        out
+    }
+
+    /// Opens a sidebar folder, listing the folders in it, or closes it.
+    pub(in crate::app) fn side_toggle(
+        &mut self,
+        src: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .side_open
+            .remove(&(src.clone(), path.clone()))
+            .is_none()
+        {
+            self.side_list(src, path, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lists the folders in a sidebar folder in the background, by name; one that can't be
+    /// listed shows nothing under it.
+    pub(in crate::app) fn side_list(&mut self, src: String, path: String, cx: &mut Context<Self>) {
+        let Ok(dev) = self.st.source(Some(&src)) else {
+            return;
+        };
+        self.side_open.insert((src.clone(), path.clone()), None);
+        let hidden = prefs(cx).hidden;
+        cx.spawn(async move |this, cx| {
+            let read = {
+                let path = path.clone();
+                cx.background_executor()
+                    .spawn(async move { crate::folder::read_with(&dev, &path, hidden) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                let key = (src, path);
+                // Closed meanwhile.
+                if !matches!(this.side_open.get(&key), Some(None)) {
+                    return;
+                }
+                let mut dirs: Vec<(String, String)> = read
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|e| e.dir)
+                    .map(|e| (e.name, e.path))
+                    .collect();
+                dirs.sort_by_key(|(n, _)| n.to_lowercase());
+                this.side_open.insert(key, Some(dirs));
+                this.side_follow(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Showing the current folder: opens the sidebar's folders the active pane is inside (never
+    /// closing any for that), down to it as each is listed.
+    pub(in crate::app) fn side_follow(&mut self, cx: &mut Context<Self>) {
+        if !prefs(cx).follow_folder {
+            return;
+        }
+        let (src, cwd) = {
+            let p = self.active_pane().read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        let mut shown: Vec<String> = self
+            .side_open
+            .iter()
+            .filter(|((s, _), _)| *s == src)
+            .flat_map(|(_, k)| k.iter().flatten().map(|(_, p)| p.clone()))
+            .collect();
+        if src == "mac" {
+            shown.extend(self.favs.iter().cloned());
+            shown.extend(self.places.iter().map(|p| p.path.clone()));
+            shown.extend(self.devices.drives.iter().map(|d| d.1.clone()));
+        } else {
+            for i in self.conns.iter().filter(|c| c.id == src) {
+                shown.extend(i.quick_dirs.iter().map(|d| d.1.clone()));
+            }
+        }
+        for p in shown {
+            if inside(&p, &cwd) && !self.side_open.contains_key(&(src.clone(), p.clone())) {
+                self.side_list(src.clone(), p, cx);
+            }
+        }
+    }
+}

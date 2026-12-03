@@ -26,70 +26,30 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod code;
+mod columns;
 mod commands;
 mod compare;
 mod drag;
 mod filter;
+mod helpers;
+mod keys;
+mod load;
 mod menu;
 mod nav;
 mod shown;
+mod terminal;
 mod view;
+mod words;
 
-actions!(
-    pane,
-    [
-        ToggleView,
-        Back,
-        Forward,
-        Up,
-        Refresh,
-        Open,
-        SelectNext,
-        SelectPrev,
-        ExtendNext,
-        ExtendPrev,
-        SelectAll,
-        Rename,
-        NewFolder,
-        NewTextFile,
-        Delete,
-        Copy,
-        Cut,
-        Paste,
-        CopyToOther,
-        MoveToOther,
-        TogglePreview,
-        Upload,
-        Download,
-        Find,
-        AddFav,
-        OpenInTab,
-        EditText,
-        ToggleHidden,
-        DeleteForever,
-        TypePath,
-        ToggleTerminal,
-        QuickLook,
-        OpenInApp,
-        CopyName,
-        CopyPath,
-        GetInfo,
-        ClearSelection,
-        SortByName,
-        SortByKind,
-        SortByDate,
-        SortBySize,
-        SortAscending,
-        SortDescending,
-        ReplaceNames,
-        ArrowLeft,
-        ArrowRight,
-    ]
-);
+use self::columns::*;
+pub use self::drag::Dragged;
+use self::helpers::*;
+pub use self::helpers::{folder_name, next_picture, typed_match};
+pub use self::keys::*;
+use self::terminal::*;
+use self::words::*;
+pub use self::words::{keys, trash_name, PROPERTIES, QUICK_LOOK};
 
-pub const CONTEXT: &str = "Pane";
-/// Where the pane's keys that type a letter work: not in a text field inside it.
-pub const KEYS_CONTEXT: &str = "Pane && !TextField";
 /// Most a search of the subfolders finds, and how long it looks.
 const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
@@ -104,61 +64,6 @@ const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
 const TILE_H: f32 = 150.0;
 const PICTURE: f32 = 112.0;
-/// Kinds of file that open in the editor, as in the Tauri app (`src/app/util.rs`), with code.
-const TEXT_EXTS: &[&str] = &[
-    "txt",
-    "md",
-    "markdown",
-    "json",
-    "xml",
-    "html",
-    "htm",
-    "xhtml",
-    "css",
-    "js",
-    "ts",
-    "csv",
-    "tsv",
-    "log",
-    "ini",
-    "conf",
-    "cfg",
-    "yaml",
-    "yml",
-    "toml",
-    "properties",
-    "opf",
-    "ncx",
-    "svg",
-    "srt",
-    "vtt",
-    "sh",
-    "rs",
-    "py",
-    "c",
-    "h",
-    "cpp",
-    "hpp",
-    "java",
-    "kt",
-    "go",
-    "rb",
-    "php",
-    "lua",
-    "sql",
-    "swift",
-    "cs",
-    "jsx",
-    "tsx",
-    "vue",
-    "scss",
-    "less",
-    "bat",
-    "ps1",
-    "gradle",
-];
-/// Files bigger than this get no thumbnail (unless the system makes it), as in the Tauri app.
-const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"];
 
 /// How the files are shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,54 +84,6 @@ const ROW_H: f32 = crate::theme::size::ROW;
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
 const SIZE_W: f32 = 80.0;
-
-pub fn bind_keys(cx: &mut App) {
-    let c = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("alt-left", Back, c),
-        KeyBinding::new("secondary-[", Back, c),
-        KeyBinding::new("alt-right", Forward, c),
-        KeyBinding::new("secondary-]", Forward, c),
-        KeyBinding::new("alt-up", Up, c),
-        KeyBinding::new("secondary-up", Up, c),
-        KeyBinding::new("backspace", Up, c),
-        KeyBinding::new("enter", Open, c),
-        KeyBinding::new("secondary-down", Open, c),
-        KeyBinding::new("down", SelectNext, c),
-        KeyBinding::new("up", SelectPrev, c),
-        KeyBinding::new("shift-down", ExtendNext, c),
-        KeyBinding::new("shift-up", ExtendPrev, c),
-        KeyBinding::new("secondary-a", SelectAll, c),
-        KeyBinding::new("f2", Rename, c),
-        KeyBinding::new("secondary-shift-n", NewFolder, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("secondary-backspace", Delete, c),
-        KeyBinding::new("secondary-c", Copy, c),
-        KeyBinding::new("secondary-x", Cut, c),
-        KeyBinding::new("secondary-v", Paste, c),
-        KeyBinding::new("f5", CopyToOther, c),
-        KeyBinding::new("f6", MoveToOther, c),
-        KeyBinding::new("secondary-f", Find, c),
-        KeyBinding::new("secondary-.", ToggleHidden, c),
-        KeyBinding::new("shift-delete", DeleteForever, c),
-        KeyBinding::new("shift-backspace", DeleteForever, c),
-        KeyBinding::new("secondary-l", TypePath, c),
-        KeyBinding::new("secondary-2", ToggleView, c),
-        KeyBinding::new("ctrl-`", ToggleTerminal, c),
-        KeyBinding::new("secondary-i", GetInfo, c),
-        KeyBinding::new("escape", ClearSelection, c),
-        KeyBinding::new("secondary-r", ReplaceNames, c),
-        KeyBinding::new("left", ArrowLeft, c),
-        KeyBinding::new("right", ArrowRight, c),
-        KeyBinding::new("alt-secondary-f", ReplaceNames, c),
-    ]);
-    // Keys that type a letter: not while a field (the filter, Go to page) has the keyboard.
-    let typing = Some(KEYS_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("space", TogglePreview, typing),
-        KeyBinding::new("/", Find, typing),
-    ]);
-}
 
 /// What a pane tells the window.
 /// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
@@ -274,35 +131,6 @@ pub enum PaneEvent {
 
 /// The preview's left edge, being dragged.
 struct PreviewEdge;
-
-/// Items dragged from a pane: what's on the move, and its picture under the pointer.
-#[derive(Clone)]
-pub struct Dragged {
-    pub src: String,
-    pub paths: Vec<String>,
-}
-
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        let words = match self.paths.as_slice() {
-            [one] => basename(one).to_string(),
-            many => format!("{} items", many.len()),
-        };
-        div()
-            .px_2()
-            .py_1()
-            .rounded(crate::theme::size::r8())
-            .bg(t.overlay)
-            .shadow(t.floating())
-            .border_1()
-            .border_color(t.accent)
-            .text_color(t.text)
-            .child(words)
-    }
-}
-
-/// A file open in a tab of the Editor view.
 enum Doc {
     Text {
         ed: Entity<Editor>,
@@ -619,141 +447,6 @@ impl Pane {
         }
     }
 
-    /// Lists the folder again, away from the UI thread.
-    pub fn load(&mut self, cx: &mut Context<Self>) {
-        cx.emit(PaneEvent::Moved);
-        // Gone to another folder: the marks were for the one before.
-        if self.cmp.as_ref().is_some_and(|c| c.0 != self.path) {
-            self.cmp = None;
-            self.diff_only = false;
-            cx.emit(PaneEvent::CompareStop);
-        }
-        self.asked += 1;
-        let asked = self.asked;
-        let (dev, path) = (self.dev.clone(), self.path.clone());
-        let columns = self.view == View::Columns;
-        let hidden = self.hidden;
-        let sort = self.sort;
-        // Gone to another folder: the tree's open folders were in the one before. Here still,
-        // they're listed again with it.
-        if self.kids_of != self.path {
-            self.kids.clear();
-            self.kids_of = self.path.clone();
-        }
-        let open: Vec<String> = self.kids.keys().cloned().collect();
-        self.relist_tree(cx);
-        self.want_space(cx);
-        self.loading = true;
-        self.loading_more = false;
-        self.menu = None;
-        self.col_menu = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let (read, left, kids) = cx
-                .background_executor()
-                .spawn(async move {
-                    // The column view also lists the folders this one is in, up to COLUMNS.
-                    let mut left = vec![];
-                    if columns {
-                        let mut at = path.clone();
-                        while at != "/" && left.len() < COLUMNS {
-                            at = dirname(&at);
-                            let mut es = folder::read(&dev, &at).unwrap_or_default();
-                            folder::sort(&mut es, Sort::default());
-                            left.push((at.clone(), es));
-                        }
-                        left.reverse();
-                    }
-                    let kids: Vec<(String, Option<Vec<Entry>>)> = open
-                        .into_iter()
-                        .map(|k| {
-                            let es = folder::read_with(&dev, &k, hidden).ok().map(|mut es| {
-                                folder::sort(&mut es, sort);
-                                es
-                            });
-                            (k, es)
-                        })
-                        .collect();
-                    (
-                        folder::read_page(&dev, &path, hidden, 0, PAGE, sort),
-                        left,
-                        kids,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.asked != asked {
-                    return;
-                }
-                this.columns = left;
-                this.loading = false;
-                // An open folder that can't be read now (gone) closes.
-                for (k, es) in kids {
-                    match es {
-                        Some(es) if this.kids.contains_key(&k) => {
-                            this.kids.insert(k, Some(es));
-                        }
-                        Some(_) => {}
-                        None => folder::close_kids(&mut this.kids, &k),
-                    }
-                }
-                let chosen: Vec<String> = match this.pending_select.take() {
-                    Some(p) => {
-                        this.act_now = this.pending_act.take();
-                        vec![p]
-                    }
-                    None => this.chosen().into_iter().map(|e| e.path).collect(),
-                };
-                let fell_back = this.fallback.take();
-                match read {
-                    Ok(page) => {
-                        let mut entries = page.entries;
-                        (this.got, this.total) = (page.read, page.total);
-                        folder::sort(&mut entries, this.sort);
-                        this.all = entries;
-                        this.found = None;
-                        this.global = None;
-                        this.refilter();
-                        if let Some((q, found, complete)) = this.pending_found.take() {
-                            this.put_found(q, found, complete);
-                        }
-                        if matches!(this.notice, Some(Notice::Error(_))) {
-                            this.notice = None;
-                        }
-                    }
-                    // The folder last shown there has gone: its home folder instead.
-                    Err(_) if fell_back.is_some() => {
-                        this.path = fell_back.unwrap_or_default();
-                        this.load(cx);
-                        return;
-                    }
-                    Err(e) => {
-                        (this.got, this.total) = (0, 0);
-                        this.all.clear();
-                        this.entries.clear();
-                        this.notice = Some(Notice::Error(e));
-                    }
-                }
-                // What was selected stays selected, where it still is.
-                this.selected = this
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| chosen.contains(&e.path))
-                    .map(|(i, _)| i)
-                    .collect();
-                this.cursor = this.selected.iter().next().copied();
-                match this.cursor {
-                    Some(i) => this.scroll_to(i, ScrollStrategy::Center),
-                    None => this.scroll.scroll_to_item(0, ScrollStrategy::Top),
-                }
-                this.show_preview(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn chosen(&self) -> Vec<Entry> {
         self.selected
             .iter()
@@ -775,26 +468,6 @@ impl Pane {
     /// Whether hidden files are shown.
     pub fn hidden(&self) -> bool {
         self.hidden
-    }
-
-    /// Shows the terminal in the folder `path` on `src`, going there first when it's on another
-    /// device: a sidebar folder's Open in terminal.
-    pub fn terminal_at(
-        &mut self,
-        src: &str,
-        path: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if src != self.src {
-            self.go(src, path.clone(), cx);
-        }
-        if !self.term_on {
-            self.toggle_terminal(&ToggleTerminal, window, cx);
-        }
-        if let Some((t, _, _)) = &self.term {
-            t.update(cx, |t, cx| t.cd(&path, cx));
-        }
     }
 
     /// Picks the folder `path` on `src` in its parent folder, then renames or deletes it there:
@@ -838,134 +511,6 @@ impl Pane {
             Notice::Done(words)
         });
         cx.notify();
-    }
-}
-
-/// The list's columns besides Name, as the header's menu lists them.
-const LIST_COLS: [(&str, &str); 3] = [("kind", "Kind"), ("date", "Modified"), ("size", "Size")];
-
-/// A group's heading in the list, with how many are in it.
-fn head_row(name: String, count: usize, cx: &mut Context<Pane>) -> gpui::AnyElement {
-    let t = theme(cx);
-    div()
-        .w_full()
-        .h(px(ROW_H))
-        .px_3()
-        .flex()
-        .flex_row()
-        .items_end()
-        .pb_1()
-        .gap_2()
-        .text_xs()
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(t.muted)
-                .child(name),
-        )
-        .child(div().text_color(t.subtle).child(grouped(count as u64)))
-        .into_any_element()
-}
-
-/// The list's columns after the name, by key, with their widths before any is dragged; their names are in
-/// `LIST_COLS`.
-const COL_WIDTHS: [(&str, f32); 3] = [("kind", KIND_W), ("date", DATE_W), ("size", SIZE_W)];
-/// The narrowest and widest a column is dragged to.
-const COL_MIN: f32 = 50.0;
-const COL_MAX: f32 = 400.0;
-
-/// The columns in the order dragged to (`stored`), then any it doesn't name.
-fn list_order(stored: &[String]) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = vec![];
-    for k in stored {
-        if let Some(c) = LIST_COLS.iter().find(|c| c.0 == k) {
-            if !v.contains(&c.0) {
-                v.push(c.0);
-            }
-        }
-    }
-    v.extend(
-        LIST_COLS
-            .iter()
-            .map(|c| c.0)
-            .filter(|k| !v.contains(k))
-            .collect::<Vec<_>>(),
-    );
-    v
-}
-
-/// Column `key`'s width: as dragged, or its default.
-fn col_w(p: &crate::settings::Prefs, key: &str) -> f32 {
-    p.list_w
-        .get(key)
-        .copied()
-        .or_else(|| COL_WIDTHS.iter().find(|c| c.0 == key).map(|c| c.1))
-        .unwrap_or(KIND_W)
-        .clamp(COL_MIN, COL_MAX)
-}
-
-/// A column header being dragged to another place: its key and label.
-#[derive(Clone)]
-struct DraggedCol(&'static str, &'static str);
-
-impl Render for DraggedCol {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        div()
-            .px_2()
-            .py_0p5()
-            .rounded(crate::theme::size::r4())
-            .bg(t.overlay)
-            .shadow(t.floating())
-            .text_xs()
-            .text_color(t.text)
-            .child(self.1)
-    }
-}
-
-/// A column's left edge being dragged (`Pane::resizing` says which).
-struct ColResize;
-
-/// Shows a hidden column or hides a shown one.
-fn toggle_col(hidden: &mut BTreeSet<String>, key: &str) {
-    if !hidden.remove(key) {
-        hidden.insert(key.to_string());
-    }
-}
-
-fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
-    div()
-        .w(px(w))
-        .flex_none()
-        .px_2()
-        .truncate()
-        .text_color(t.muted)
-        .child(text)
-}
-
-/// Keys as each system writes them: the Mac's signs there, words elsewhere.
-pub const fn keys(mac: &'static str, other: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") {
-        mac
-    } else {
-        other
-    }
-}
-
-/// Download's words: where the file goes.
-const DOWNLOAD: &str = if cfg!(target_os = "macos") {
-    "Download to the Mac…"
-} else if cfg!(windows) {
-    "Download to the PC…"
-} else {
-    "Download to the computer…"
-};
-
-pub fn trash_name() -> &'static str {
-    if cfg!(windows) {
-        "Recycle Bin"
-    } else {
-        "Trash"
     }
 }
 
@@ -1025,13 +570,9 @@ impl Render for Pane {
                 )
                 .children(self.notice_line(cx))
                 .child(self.code_view(cx))
-                .when_some(
-                    self.term
-                        .as_ref()
-                        .filter(|_| self.term_on)
-                        .map(|t| t.0.clone()),
-                    |d, term| d.child(div().h(gpui::relative(0.4)).flex_none().child(term)),
-                )
+                .children(self.term_strip(cx))
+                .on_drag_move(crate::split::follow(TERM))
+                .on_drop(crate::split::done)
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
@@ -1138,55 +679,11 @@ impl Render for Pane {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .flex_row()
-                    .children(left)
-                    .child(files)
-                    .on_drag_move(
-                        cx.listener(|_, e: &gpui::DragMoveEvent<PreviewEdge>, _, cx| {
-                            let room = f32::from(e.bounds.size.width);
-                            let w = f32::from(e.bounds.right() - e.event.position.x);
-                            let mut p = crate::settings::prefs(cx);
-                            p.preview_w = crate::settings::preview_width(w, room);
-                            cx.set_global(p);
-                            cx.notify();
-                        }),
-                    )
-                    .on_drop(cx.listener(|_, _: &PreviewEdge, _, cx| cx.emit(PaneEvent::Moved)))
-                    .when(self.preview_on, |d| {
-                        let wide = self.preview.read(cx).wide;
-                        let w = crate::settings::prefs(cx).preview_w;
-                        d.child(
-                            div()
-                                .relative()
-                                .when(wide, |d| d.flex_1())
-                                .when(!wide, |d| d.w(px(w)).flex_none())
-                                .min_w_0()
-                                .child(self.preview.clone())
-                                // Its left edge, dragged to make it wider or narrower.
-                                .when(!wide, |d| {
-                                    d.child(
-                                        div()
-                                            .id("preview-edge")
-                                            .absolute()
-                                            .top_0()
-                                            .bottom_0()
-                                            .left_0()
-                                            .w(px(6.))
-                                            .cursor_col_resize()
-                                            .on_drag(PreviewEdge, |_, _, _, cx| {
-                                                cx.new(|_| gpui::Empty)
-                                            }),
-                                    )
-                                }),
-                        )
-                    }),
-            )
-            .when_some(
-                self.term
-                    .as_ref()
-                    .filter(|_| self.term_on)
-                    .map(|t| t.0.clone()),
-                |d, term| d.child(div().h(gpui::relative(0.4)).flex_none().child(term)),
+                    .flex_col()
+                    .on_drag_move(crate::split::follow(TERM))
+                    .on_drop(crate::split::done)
+                    .child(self.files_row(left, files.into_any_element(), cx))
+                    .children(self.term_strip(cx)),
             )
             .child(self.status(cx))
             .children(self.context_menu(cx))
@@ -1194,256 +691,5 @@ impl Render for Pane {
             .into_any_element()
     }
 }
-
-/// The words for a folder in other messages: its name, or the device's for its top.
-pub fn folder_name(label: &str, path: &str) -> SharedString {
-    if path == "/" {
-        label.to_string().into()
-    } else {
-        basename(path).to_string().into()
-    }
-}
-
-/// The entries whose names the filter lets through (`ferry_core::find::NameFilter`: text in
-/// them, any case; a pattern with * and ?; or as the find options say). A pattern that doesn't
-/// work filters nothing out, and says why.
-fn filtered(
-    all: &[Entry],
-    text: &str,
-    o: ferry_core::find::FindOpts,
-) -> (Vec<Entry>, Option<String>) {
-    match ferry_core::find::NameFilter::new(text, o) {
-        Ok(ferry_core::find::NameFilter::All) => (all.to_vec(), None),
-        Ok(f) => (
-            all.iter().filter(|e| f.fits(&e.name)).cloned().collect(),
-            None,
-        ),
-        Err(e) => (all.to_vec(), Some(e)),
-    }
-}
-
-/// Where `dir` is under `top`, as a search result shows it: "photos/2024", or "." for `top` itself.
-fn within(top: &str, dir: &str) -> String {
-    let rest = dir
-        .strip_prefix(top)
-        .map(|r| r.trim_start_matches('/'))
-        .unwrap_or(dir);
-    if rest.is_empty() {
-        ".".into()
-    } else {
-        rest.into()
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::{col_w, list_order, COL_MAX, DATE_W};
-
-    #[test]
-    fn columns_keep_the_order_dragged_to() {
-        let stored = vec!["size".to_string(), "bogus".into(), "size".into()];
-        assert_eq!(list_order(&stored), ["size", "kind", "date"]);
-        assert_eq!(list_order(&[]), ["kind", "date", "size"]);
-        let mut p = crate::settings::Prefs::default();
-        assert_eq!(col_w(&p, "date"), DATE_W);
-        p.list_w.insert("date".into(), 9000.);
-        assert_eq!(col_w(&p, "date"), COL_MAX);
-    }
-
-    #[test]
-    fn found_files_say_where_they_are_under_the_folder() {
-        assert_eq!(super::within("/a", "/a"), ".");
-        assert_eq!(super::within("/a", "/a/b/c"), "b/c");
-        assert_eq!(super::within("/", "/b"), "b");
-    }
-}
-
-/// What Quick Look is called: elsewhere than the Mac the file opens in its default app.
-pub const QUICK_LOOK: &str = if cfg!(target_os = "macos") {
-    "Quick Look"
-} else {
-    "Open in default app"
-};
-
-/// The system's window about a file: Finder's, Explorer's, the file manager's.
-pub const PROPERTIES: &str = if cfg!(target_os = "macos") {
-    "Get Info"
-} else {
-    "Properties"
-};
-
-/// The item to go to for what's typed: the next name after `at` starting with it, the one at
-/// `at` while more letters still fit it, or, for the same letter typed again, the next with it.
-/// The background menu's Sort by part: what by, then which way, with a tick by the ones now.
-fn sort_items(
-    now: Sort,
-    item: &impl Fn(
-        &'static str,
-        Icon,
-        &'static str,
-        &'static str,
-        bool,
-        Box<dyn gpui::Action>,
-        &mut Context<Pane>,
-    ) -> gpui::AnyElement,
-    cx: &mut Context<Pane>,
-) -> Vec<gpui::AnyElement> {
-    let tick = |on: bool| if on { Icon::Check } else { Icon::Blank };
-    let keys: [(&'static str, SortKey, &'static str, Box<dyn gpui::Action>); 4] = [
-        ("m-sort-name", SortKey::Name, "Name", Box::new(SortByName)),
-        ("m-sort-kind", SortKey::Kind, "Kind", Box::new(SortByKind)),
-        (
-            "m-sort-date",
-            SortKey::Date,
-            "Date modified",
-            Box::new(SortByDate),
-        ),
-        ("m-sort-size", SortKey::Size, "Size", Box::new(SortBySize)),
-    ];
-    let mut v: Vec<gpui::AnyElement> = keys
-        .into_iter()
-        .map(|(id, k, label, act)| item(id, tick(now.key == k), label, "", true, act, cx))
-        .collect();
-    v.push(item(
-        "m-sort-up",
-        tick(!now.down),
-        "Ascending",
-        "",
-        true,
-        Box::new(SortAscending),
-        cx,
-    ));
-    v.push(item(
-        "m-sort-down",
-        tick(now.down),
-        "Descending",
-        "",
-        true,
-        Box::new(SortDescending),
-        cx,
-    ));
-    v
-}
-
-/// A count with its thousands set apart: 12,345.
-fn grouped(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Where the cursor goes `by` items on, among `len`: the first item when there's none yet, and
-/// no further than either end.
-fn stepped(cursor: Option<usize>, by: isize, len: usize) -> Option<usize> {
-    let last = len.checked_sub(1)?;
-    Some(match cursor {
-        None => 0,
-        Some(i) => i.saturating_add_signed(by).min(last),
-    })
-}
-
-/// The index of the picture `by` pictures on from `from` in a folder (`pics`: whether each item
-/// is a picture), or None past either end.
-pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usize> {
-    let pics: Vec<usize> = (0..pics.len()).filter(|&i| pics[i]).collect();
-    let at = match from {
-        Some(f) => match pics.binary_search(&f) {
-            Ok(k) => k as isize + by,
-            // Not on a picture: the next one that way.
-            Err(k) => k as isize + if by > 0 { by - 1 } else { by },
-        },
-        None if by > 0 => by - 1,
-        None => return None,
-    };
-    usize::try_from(at).ok().and_then(|k| pics.get(k).copied())
-}
-
-pub fn typed_match(names: &[&str], at: Option<usize>, typed: &str) -> Option<usize> {
-    let typed = typed.to_lowercase();
-    let first = typed.chars().next()?;
-    let n = names.len();
-    let find = |prefix: &str, from: usize| {
-        (0..n)
-            .map(|k| (from + k) % n)
-            .find(|&i| names[i].to_lowercase().starts_with(prefix))
-    };
-    let next = at.map_or(0, |i| i + 1);
-    if typed.chars().count() == 1 {
-        return find(&typed, next);
-    }
-    find(&typed, at.unwrap_or(0)).or_else(|| {
-        typed
-            .chars()
-            .all(|c| c == first)
-            .then(|| find(&first.to_string(), next))
-            .flatten()
-    })
-}
-
-#[cfg(test)]
-mod typed_tests {
-    #[test]
-    fn columns_toggle() {
-        use super::toggle_col;
-        use std::collections::BTreeSet;
-        let mut hidden = BTreeSet::new();
-        toggle_col(&mut hidden, "date");
-        assert!(hidden.contains("date"));
-        toggle_col(&mut hidden, "date");
-        assert!(hidden.is_empty());
-    }
-
-    #[test]
-    fn counts_are_grouped() {
-        use super::grouped;
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1000), "1,000");
-        assert_eq!(grouped(1234567), "1,234,567");
-    }
-
-    #[test]
-    fn steps_stop_at_the_ends() {
-        use super::stepped;
-        assert_eq!(stepped(None, 1, 5), Some(0));
-        assert_eq!(stepped(Some(1), 4, 10), Some(5));
-        assert_eq!(stepped(Some(1), -4, 10), Some(0));
-        assert_eq!(stepped(Some(8), 4, 10), Some(9));
-        assert_eq!(stepped(Some(0), 1, 0), None);
-    }
-
-    #[test]
-    fn arrows_step_over_what_isnt_a_picture() {
-        // folder, a.jpg, notes.txt, b.png, c.gif
-        let pics = [false, true, false, true, true];
-        assert_eq!(super::next_picture(&pics, Some(1), 1), Some(3));
-        assert_eq!(super::next_picture(&pics, Some(3), -1), Some(1));
-        assert_eq!(super::next_picture(&pics, Some(4), 1), None);
-        assert_eq!(super::next_picture(&pics, Some(1), -1), None);
-        assert_eq!(super::next_picture(&pics, Some(2), 1), Some(3));
-        assert_eq!(super::next_picture(&pics, Some(2), -1), Some(1));
-        assert_eq!(super::next_picture(&pics, None, 1), Some(1));
-    }
-
-    use super::typed_match;
-
-    #[test]
-    fn finds_by_start() {
-        let names = ["Apple", "banana", "Berry", "bread", "cherry"];
-        assert_eq!(typed_match(&names, None, "b"), Some(1));
-        assert_eq!(typed_match(&names, Some(1), "b"), Some(2));
-        assert_eq!(typed_match(&names, Some(3), "b"), Some(1));
-        assert_eq!(typed_match(&names, Some(1), "br"), Some(3));
-        assert_eq!(typed_match(&names, Some(2), "be"), Some(2));
-        assert_eq!(typed_match(&names, Some(1), "bb"), Some(2));
-        assert_eq!(typed_match(&names, Some(0), "CH"), Some(4));
-        assert_eq!(typed_match(&names, Some(0), "x"), None);
-        assert_eq!(typed_match(&[], None, "a"), None);
-    }
-}
+mod tests;

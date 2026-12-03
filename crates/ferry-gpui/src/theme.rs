@@ -6,6 +6,9 @@
 //! overlay (menus, tooltips, dialogs), the ink and the accent. The rest are ink or accent laid
 //! over them at a set strength, so text, lines and hover washes look right on any surface. A
 //! state (hovered, pressed, off) is always its own colour, never the element made see-through.
+//!
+//! The colours follow Arke's (github.com/Koimsurai/Arke): neutral greys, a near-black frame and
+//! its orange accent. Only the values were taken, sampled from its screenshots; no code.
 
 use gpui::{point, px, rgb, App, BoxShadow, Global, Hsla, Pixels, Rgba, WindowAppearance};
 
@@ -68,12 +71,12 @@ impl Theme {
     pub fn for_appearance(a: WindowAppearance) -> Theme {
         match a {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => {
-                let ink = 0xe4e6eb;
-                let accent = 0x5b8cff;
+                let ink = 0xe6e6e8;
+                let accent = 0xfb923c;
                 Theme {
-                    bg: rgb(0x1a1c21),
-                    side: rgb(0x111317),
-                    overlay: rgb(0x24272d),
+                    bg: rgb(0x18191b),
+                    side: rgb(0x0f0f11),
+                    overlay: rgb(0x222325),
                     text: rgb(ink),
                     muted: at(ink, 0.72),
                     subtle: at(ink, 0.52),
@@ -82,12 +85,12 @@ impl Theme {
                     line_strong: at(ink, 0.18),
                     hover: at(ink, 0.05),
                     hover_strong: at(ink, 0.09),
-                    selected: at(accent, 0.20),
+                    selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.08),
                     accent: rgb(accent),
-                    accent_hover: rgb(0x7099ff),
-                    accent_pressed: rgb(0x4a78e6),
-                    on_accent: rgb(0x0b0f17),
+                    accent_hover: rgb(0xfdab6b),
+                    accent_pressed: rgb(0xf97316),
+                    on_accent: rgb(0x1c0d03),
                     danger: rgb(0xff6b5e),
                     danger_wash: at(0xff6b5e, 0.12),
                     ok: rgb(0x4cc38a),
@@ -108,11 +111,11 @@ impl Theme {
                 }
             }
             WindowAppearance::Light | WindowAppearance::VibrantLight => {
-                let ink = 0x1a1d23;
-                let accent = 0x2f6fed;
+                let ink = 0x1b1b1f;
+                let accent = 0xc2410c;
                 Theme {
-                    bg: rgb(0xfcfcfd),
-                    side: rgb(0xeef0f3),
+                    bg: rgb(0xffffff),
+                    side: rgb(0xf3f3f3),
                     overlay: rgb(0xffffff),
                     text: rgb(ink),
                     muted: at(ink, 0.72),
@@ -122,11 +125,11 @@ impl Theme {
                     line_strong: at(ink, 0.18),
                     hover: at(ink, 0.045),
                     hover_strong: at(ink, 0.08),
-                    selected: at(accent, 0.13),
+                    selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.07),
                     accent: rgb(accent),
-                    accent_hover: rgb(0x2560d6),
-                    accent_pressed: rgb(0x1f53bb),
+                    accent_hover: rgb(0xa8380a),
+                    accent_pressed: rgb(0x9a3412),
                     on_accent: rgb(0xffffff),
                     danger: rgb(0xc4372b),
                     danger_wash: at(0xc4372b, 0.10),

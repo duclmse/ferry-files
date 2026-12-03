@@ -1,0 +1,154 @@
+//! The sidebar's devices: phones and cameras, and how they're connecting.
+
+use super::*;
+
+impl Ferry {
+    /// Devices: each phone, its folders, and the ones being connected.
+    pub(in crate::app) fn devices_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let mut devs = div().flex().flex_col();
+        let phones = |i: &&Info| matches!(i.transport, "adb" | "mtp" | "iphone");
+        let follow = prefs(cx).follow_folder;
+        let (here_src, here_path) = {
+            let p = self.active_pane().read(cx);
+            (p.src.clone(), p.path.clone())
+        };
+        for c in self.conns.iter().filter(phones) {
+            let id = c.id.clone();
+            // Its folders fold away under its name, remembered for the device; showing the
+            // current folder, they show while the active pane is in one of them.
+            let fold = format!("dev:{}:{}", c.transport, c.label);
+            let in_one = here_src == c.id
+                && c.quick_dirs
+                    .iter()
+                    .any(|(_, p)| *p == here_path || inside(p, &here_path));
+            let folded = prefs(cx).side_folded.contains(&fold) && !(follow && in_one);
+            let fold_button = (!c.quick_dirs.is_empty()).then(|| {
+                icon_button(
+                    SharedString::from(format!("fold-{}", c.id)),
+                    if folded {
+                        Icon::Forward
+                    } else {
+                        Icon::ChevDown
+                    },
+                    if folded {
+                        "Show folders"
+                    } else {
+                        "Hide folders"
+                    },
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        let mut p = prefs(cx);
+                        if !p.side_folded.remove(&fold) {
+                            p.side_folded.insert(fold.clone());
+                        }
+                        cx.set_global(p);
+                        this.remember(cx);
+                        cx.notify();
+                    }),
+                )
+            });
+            devs = devs.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(self.side_item(
+                        format!("dev-{}", c.id).into(),
+                        Icon::Phone,
+                        format!("{} ({})", c.label, c.transport),
+                        c.id.clone(),
+                        c.default_dir.clone(),
+                        0,
+                        false,
+                        cx,
+                    )))
+                    .children(fold_button)
+                    .child(icon_button(
+                        SharedString::from(format!("disconnect-{}", c.id)),
+                        Icon::Eject,
+                        format!("Disconnect {}", c.label),
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
+                    )),
+            );
+            for (j, (name, path)) in c.quick_dirs.iter().enumerate().filter(|_| !folded) {
+                let id = format!("dev-{}-{j}", c.id);
+                devs = devs.child(self.side_item(
+                    id.clone().into(),
+                    Icon::Folder,
+                    name.clone(),
+                    c.id.clone(),
+                    path.clone(),
+                    1,
+                    true,
+                    cx,
+                ));
+                devs = devs.children(self.side_kids(&id, &c.id, path, 1, cx));
+            }
+        }
+        for f in &self.devices.found {
+            let busy = self.connecting.contains(&f.usb);
+            let (transport, which, serial) =
+                (f.transport.to_string(), f.which.clone(), f.serial.clone());
+            devs = devs.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .mx_1()
+                    .px_2()
+                    .h(px(30.))
+                    .child(icon(Icon::Phone, t.line))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(t.muted)
+                            .child(format!("{} ({})", f.name, f.transport)),
+                    )
+                    .child(word_button(
+                        SharedString::from(format!("connect-{}", f.usb)),
+                        Some(Icon::Plug),
+                        if busy { "Connecting…" } else { "Connect" },
+                        !busy,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.connect(transport.clone(), which.clone(), serial.clone(), cx)
+                        }),
+                    )),
+            );
+        }
+        if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
+            devs = devs.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(t.subtle)
+                    .child("Plug in a phone with a USB cable to see it here."),
+            );
+        }
+        if self.devices.adb_waiting {
+            devs =
+                devs.child(div().px_3().py_1().text_xs().text_color(t.text).child(
+                    "A phone is asking whether to allow this computer: allow it on the phone.",
+                ));
+        }
+        if let Some((words, bad)) = &self.note {
+            devs = devs.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(if *bad { t.danger } else { t.text })
+                    .child(words.clone()),
+            );
+        }
+        devs
+    }
+}

@@ -112,6 +112,9 @@ pub struct Prefs {
     /// Scripts' shortcuts: a script's app path → its key, as `KeyBinding` takes it.
     #[serde(default)]
     pub script_keys: std::collections::BTreeMap<String, String>,
+    /// The parts dragged to another size, by their key (`split::Part`): px, or a share.
+    #[serde(default)]
+    pub sizes: std::collections::BTreeMap<String, f32>,
 }
 
 fn sidebar_w() -> f32 {
@@ -184,6 +187,7 @@ impl Default for Prefs {
             hold_speed: two(),
             script_folder: String::new(),
             script_keys: Default::default(),
+            sizes: Default::default(),
         }
     }
 }
