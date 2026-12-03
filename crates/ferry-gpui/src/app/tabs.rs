@@ -179,41 +179,31 @@ impl Ferry {
     }
 
     /// Moves tab `i` of side `side` to place `to` of side `into`: along the strip, or across to
-    /// the other side, where it's then shown. A side keeps one tab at least.
+    /// another side, where it's then shown; `into` past the last side makes a new one. A side
+    /// left without tabs closes, with no question: the tab moved, it wasn't closed.
     pub(super) fn move_tab(
         &mut self,
-        (side, i): (usize, usize),
-        (into, to): (usize, usize),
+        from: (usize, usize),
+        into: (usize, usize),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let n = self.tabs.get(side).map_or(0, Vec::len);
-        if i >= n || into >= self.tabs.len() {
-            return;
-        }
-        if side == into {
-            let (to, now) = reorder(i, to, self.tab_on[side], n);
-            if to == i {
-                return;
+        match move_between(&mut self.tabs, &mut self.tab_on, from, into) {
+            None => {}
+            Some(Moved::Along) => {
+                self.remember(cx);
+                cx.notify();
             }
-            let tab = self.tabs[side].remove(i);
-            self.tabs[side].insert(to, tab);
-            self.tab_on[side] = now;
-            self.remember(cx);
-            cx.notify();
-            return;
+            Some(Moved::Across { side, tab }) => {
+                self.panes = self
+                    .tabs
+                    .iter()
+                    .zip(&self.tab_on)
+                    .map(|(t, &on)| t[on].clone())
+                    .collect();
+                self.show_tab(side, tab, window, cx);
+            }
         }
-        if n < 2 {
-            return;
-        }
-        let tab = self.tabs[side].remove(i);
-        let on = self.tab_on[side];
-        let on = if i < on { on - 1 } else { on.min(n - 2) };
-        self.tab_on[side] = on;
-        self.panes[side] = self.tabs[side][on].clone();
-        let to = to.min(self.tabs[into].len());
-        self.tabs[into].insert(to, tab);
-        self.show_tab(into, to, window, cx);
     }
 
     pub(super) fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -273,31 +263,34 @@ impl Ferry {
         self.toggle_split(window, cx);
     }
 
-    /// The sidebar's Tabs section is in view: shown, and not folded away.
-    pub(super) fn tabs_in_sidebar(&self, cx: &gpui::App) -> bool {
-        let p = crate::settings::prefs_ref(cx);
-        self.sidebar_on
-            && !self.search_on
-            && !p.side_hidden.contains("tabs")
-            && !p.side_folded.contains("tabs")
+    /// Whether a tab is being dragged now (not some other drag), for the split zone.
+    pub(super) fn tab_dragging(&self, cx: &mut Context<Self>) -> bool {
+        let on = cx.has_active_drag();
+        let flag = cx.try_global::<TabDrag>().is_some_and(|g| g.0);
+        if flag && !on {
+            cx.set_global(TabDrag(false));
+        }
+        flag && on
     }
 
-    /// A side's tabs above it, when it has more than one and the sidebar isn't listing them:
-    /// each the folder's name, with Close.
+    /// A side's tabs above it, always, even with one: each the folder's name and a Close, then
+    /// New tab. Tabs are dragged along the strip (dropped on a tab, they go there; on the empty
+    /// end, last) or to another side's strip, with an accent line where they land.
     pub(super) fn tab_bar(&self, side: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let tabs = self.tabs.get(side)?;
-        if tabs.len() < 2 || self.tabs_in_sidebar(cx) {
-            return None;
-        }
         let t = theme(cx);
         let on = self.tab_on[side];
+        let lit = side == self.active;
+        // The very last tab can't be closed: the app always shows a folder.
+        let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
+        let none = gpui::transparent_black();
         Some(
             div()
                 .id(("tabs", side))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_1()
+                .gap_0p5()
                 .h(px(34.))
                 .pb_1()
                 .overflow_x_scroll()
@@ -318,34 +311,56 @@ impl Ferry {
                         .pl_3()
                         .pr_0p5()
                         .max_w(px(200.))
+                        .flex_none()
                         .rounded(crate::theme::size::r8())
-                        .when(shown, |d| d.bg(t.hover_strong).text_color(t.text))
+                        .border_l_2()
+                        .border_r_2()
+                        .border_color(none)
+                        .when(shown, |d| {
+                            d.bg(t.hover_strong)
+                                .text_color(t.text)
+                                .border_b_2()
+                                .border_color(if lit { t.accent } else { t.line })
+                        })
                         .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                         .child(div().truncate().child(name.clone()))
-                        .child(icon_button(
-                            SharedString::from(format!("close-tab-{side}-{i}")),
-                            Icon::Close,
-                            "Close tab",
-                            true,
-                            t,
-                            cx.listener(move |this, _, window, cx| {
-                                // Not the tab's own click, which would show it.
-                                cx.stop_propagation();
-                                this.close_tab_at(side, i, window, cx)
-                            }),
-                        ))
+                        .when(!only, |d| {
+                            d.child(icon_button(
+                                SharedString::from(format!("close-tab-{side}-{i}")),
+                                Icon::Close,
+                                "Close tab",
+                                true,
+                                t,
+                                cx.listener(move |this, _, window, cx| {
+                                    // Not the tab's own click, which would show it.
+                                    cx.stop_propagation();
+                                    this.close_tab_at(side, i, window, cx)
+                                }),
+                            ))
+                        })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.show_tab(side, i, window, cx)
                         }))
-                        // Dragged along the strip, or to the other side.
+                        // Dragged along the strip, or to another side.
                         .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
-                            cx.new(|_| d.clone())
+                            start_drag(d, cx)
                         })
-                        .drag_over::<DraggedTab>(move |s, _, _, cx| {
-                            s.border_l_2().border_color(theme(cx).accent)
+                        // The line is on the edge the tab will land at.
+                        .drag_over::<DraggedTab>(move |s, d, _, cx| {
+                            let c = theme(cx).accent;
+                            if drop_after(d.side, d.i, side, i) {
+                                s.border_r_2().border_color(c)
+                            } else {
+                                s.border_l_2().border_color(c)
+                            }
                         })
                         .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
-                            this.move_tab((d.side, d.i), (side, i), window, cx)
+                            let to = if drop_after(d.side, d.i, side, i) {
+                                i + 1
+                            } else {
+                                i
+                            };
+                            this.move_tab((d.side, d.i), (side, to), window, cx)
                         }))
                 }))
                 .child(icon_button(
@@ -358,7 +373,22 @@ impl Ferry {
                         this.active = side;
                         this.open_tab(None, window, cx)
                     }),
-                )),
+                ))
+                // The strip's empty end: a tab dropped here goes last.
+                .child(
+                    div()
+                        .id(("tabs-end", side))
+                        .flex_1()
+                        .min_w(px(24.))
+                        .h_full()
+                        .border_l_2()
+                        .border_color(none)
+                        .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
+                        .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
+                            let end = this.tabs[side].len();
+                            this.move_tab((d.side, d.i), (side, end), window, cx)
+                        })),
+                ),
         )
     }
 
@@ -407,4 +437,16 @@ impl Ferry {
             self.activate(1, window, cx);
         }
     }
+}
+
+/// Whether a drag is on, and from where: set when a tab starts to be dragged, so the split zone
+/// shows for tabs and not for other drags.
+pub(super) struct TabDrag(pub bool);
+
+impl gpui::Global for TabDrag {}
+
+fn start_drag(d: &DraggedTab, cx: &mut gpui::App) -> Entity<DraggedTab> {
+    cx.set_global(TabDrag(true));
+    cx.refresh_windows();
+    cx.new(|_| d.clone())
 }

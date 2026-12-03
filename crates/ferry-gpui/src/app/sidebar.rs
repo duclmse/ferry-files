@@ -6,7 +6,6 @@ mod devices;
 mod places;
 mod saved;
 mod servers;
-mod tabs;
 mod tree;
 
 impl Ferry {
@@ -111,18 +110,6 @@ impl Ferry {
             );
         let mut buttons: HashMap<&str, gpui::AnyElement> = HashMap::from([
             (
-                "tabs",
-                icon_button(
-                    "side-new-tab",
-                    Icon::Plus,
-                    format!("New tab ({})", crate::pane::keys("⌘T", "Ctrl+T")),
-                    true,
-                    t,
-                    cx.listener(|this, _, window, cx| this.open_tab(None, window, cx)),
-                )
-                .into_any_element(),
-            ),
-            (
                 "workspaces",
                 icon_button(
                     "ws-save",
@@ -166,7 +153,6 @@ impl Ferry {
             ("mac", self.mac_section(cx)),
             ("devices", self.devices_section(cx)),
             ("servers", self.servers_section(cx)),
-            ("tabs", self.tabs_section(cx)),
         ]);
         let prefs = prefs(cx);
         for key in section_order(&prefs.side_order) {

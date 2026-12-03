@@ -267,6 +267,77 @@ fn reorder(i: usize, to: usize, shown: usize, n: usize) -> (usize, usize) {
     (to, now)
 }
 
+/// Whether a tab dragged from place `i` of side `from` and dropped on tab `at` of side `side`
+/// lands after it: moving along to the right takes the dropped-on tab's place.
+fn drop_after(from: usize, i: usize, side: usize, at: usize) -> bool {
+    from == side && i < at
+}
+
+/// What `move_between` did.
+#[derive(Debug, PartialEq)]
+enum Moved {
+    /// Along its strip: the same tab stays shown.
+    Along,
+    /// To another side (made when `into` is past the last), now at `tab` of `side`; a side left
+    /// empty is gone, so `side` counts without it.
+    Across { side: usize, tab: usize },
+}
+
+/// Moves tab `i` of side `side` to before place `to` of side `into`, keeping each side's shown
+/// tab (`on`) shown. `into` equal to the number of sides makes a new one, and a side whose last
+/// tab leaves is removed; a lone tab can't make a new side (it would only swap places).
+/// None when nothing changes.
+fn move_between<T>(
+    tabs: &mut Vec<Vec<T>>,
+    on: &mut Vec<usize>,
+    (side, i): (usize, usize),
+    (into, to): (usize, usize),
+) -> Option<Moved> {
+    let n = tabs.get(side)?.len();
+    if i >= n || into > tabs.len() {
+        return None;
+    }
+    if side == into {
+        let (to, now) = reorder(i, to, on[side], n);
+        if to == i {
+            return None;
+        }
+        let tab = tabs[side].remove(i);
+        tabs[side].insert(to, tab);
+        on[side] = now;
+        return Some(Moved::Along);
+    }
+    if into == tabs.len() {
+        if n < 2 {
+            return None;
+        }
+        tabs.push(vec![]);
+        on.push(0);
+    }
+    let tab = tabs[side].remove(i);
+    let shown = on[side];
+    on[side] = if i < shown {
+        shown - 1
+    } else {
+        shown.min(n.saturating_sub(2))
+    };
+    let to = to.min(tabs[into].len());
+    tabs[into].insert(to, tab);
+    on[into] = to;
+    let mut into = into;
+    if tabs[side].is_empty() {
+        tabs.remove(side);
+        on.remove(side);
+        if into > side {
+            into -= 1;
+        }
+    }
+    Some(Moved::Across {
+        side: into,
+        tab: to,
+    })
+}
+
 /// What Copy or Cut put on the app's clipboard: paths on a device, to paste into a folder.
 struct Clip {
     src: String,
@@ -352,8 +423,7 @@ pub struct Ferry {
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
-pub const SECTIONS: [(&str, &str); 7] = [
-    ("tabs", "Tabs"),
+pub const SECTIONS: [(&str, &str); 6] = [
     ("workspaces", "Workspaces"),
     ("favs", "Favourites"),
     ("mac", ferry_core::platform::COMPUTER),
@@ -646,6 +716,7 @@ impl Render for Ferry {
                 .shadow(t.raised())
                 .overflow_hidden()
         };
+        let split_zone = n == 1 && self.tabs[0].len() > 1 && self.tab_dragging(cx);
         let bars: Vec<Option<gpui::AnyElement>> = (0..n)
             .map(|i| self.tab_bar(i, cx).map(|b| b.into_any_element()))
             .collect();
@@ -810,11 +881,21 @@ impl Render for Ferry {
                                     .h_full()
                                     .flex()
                                     .flex_col()
-                                    // A tab dropped on the other side goes last there.
+                                    // A tab dropped on another side's body goes last there,
+                                    // shown; the side's own tabs stay as they are.
+                                    .drag_over::<DraggedTab>(move |s, d, _, cx| {
+                                        if d.side == i {
+                                            s
+                                        } else {
+                                            s.bg(gpui::Hsla::from(theme(cx).accent).opacity(0.08))
+                                        }
+                                    })
                                     .on_drop(cx.listener(
                                         move |this, d: &DraggedTab, window, cx| {
-                                            let end = this.tabs[i].len();
-                                            this.move_tab((d.side, d.i), (i, end), window, cx)
+                                            if d.side != i {
+                                                let end = this.tabs[i].len();
+                                                this.move_tab((d.side, d.i), (i, end), window, cx)
+                                            }
                                         },
                                     ))
                                     .children(bar)
@@ -836,9 +917,39 @@ impl Render for Ferry {
                                 .min_h_0()
                                 .flex()
                                 .flex_row()
+                                .relative()
                                 .on_drag_move(crate::split::follow(PANES))
                                 .on_drop(crate::split::done)
-                                .children(row),
+                                .children(row)
+                                // With one pane, a tab dragged to the right edge splits.
+                                .when(split_zone, |d| {
+                                    d.child(
+                                        div()
+                                            .id("split-zone")
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .right_0()
+                                            .w(px(96.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(crate::theme::size::r12())
+                                            .border_2()
+                                            .border_color(t.accent)
+                                            .bg(gpui::Hsla::from(t.accent).opacity(0.12))
+                                            .text_color(t.text)
+                                            .child("Split here")
+                                            .drag_over::<DraggedTab>(|s, _, _, cx| {
+                                                s.bg(gpui::Hsla::from(theme(cx).accent).opacity(0.3))
+                                            })
+                                            .on_drop(cx.listener(
+                                                |this, d: &DraggedTab, window, cx| {
+                                                    this.move_tab((d.side, d.i), (1, 0), window, cx)
+                                                },
+                                            )),
+                                    )
+                                }),
                         )
                     })
                     .children(self.progress(cx))
@@ -931,45 +1042,87 @@ mod tests {
         let o = super::section_order(&stored);
         assert_eq!(
             o,
-            [
-                "servers",
-                "favs",
-                "tabs",
-                "workspaces",
-                "mac",
-                "pairs",
-                "devices"
-            ]
+            ["servers", "favs", "workspaces", "mac", "pairs", "devices"]
         );
         // Dropped on a heading below, it goes there and that one moves up; above, it moves down.
         assert_eq!(
             super::moved_section(&o, "servers", "mac"),
-            [
-                "favs",
-                "tabs",
-                "workspaces",
-                "mac",
-                "servers",
-                "pairs",
-                "devices"
-            ]
+            ["favs", "workspaces", "mac", "servers", "pairs", "devices"]
         );
         assert_eq!(
             super::moved_section(&o, "devices", "favs"),
-            [
-                "servers",
-                "devices",
-                "favs",
-                "tabs",
-                "workspaces",
-                "mac",
-                "pairs"
-            ]
+            ["servers", "devices", "favs", "workspaces", "mac", "pairs"]
         );
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }
 
-    use super::reorder;
+    use super::{drop_after, move_between, reorder, Moved};
+
+    /// Sides of tab names, and the one shown on each.
+    fn sides(t: &[&[&'static str]], on: &[usize]) -> (Vec<Vec<&'static str>>, Vec<usize>) {
+        (t.iter().map(|s| s.to_vec()).collect(), on.to_vec())
+    }
+
+    #[test]
+    fn a_tab_dropped_on_one_to_its_right_takes_its_place() {
+        assert!(drop_after(0, 0, 0, 2));
+        assert!(!drop_after(0, 2, 0, 0));
+        assert!(!drop_after(1, 0, 0, 2));
+    }
+
+    #[test]
+    fn a_tab_moved_across_is_shown_and_the_side_keeps_its_own() {
+        let (mut t, mut on) = sides(&[&["a", "b", "c"], &["x"]], &[1, 0]);
+        let m = move_between(&mut t, &mut on, (0, 0), (1, 0));
+        assert_eq!(m, Some(Moved::Across { side: 1, tab: 0 }));
+        assert_eq!(t, [vec!["b", "c"], vec!["a", "x"]]);
+        assert_eq!(on, [0, 0]);
+        // Dropped past the end, it goes last.
+        let m = move_between(&mut t, &mut on, (0, 1), (1, 9));
+        assert_eq!(m, Some(Moved::Across { side: 1, tab: 2 }));
+        assert_eq!(t, [vec!["b"], vec!["a", "x", "c"]]);
+        assert_eq!((on[0], on[1]), (0, 2));
+    }
+
+    #[test]
+    fn the_last_tab_moved_out_closes_its_side() {
+        let (mut t, mut on) = sides(&[&["a", "b"], &["x"]], &[0, 0]);
+        let m = move_between(&mut t, &mut on, (1, 0), (0, 2));
+        assert_eq!(m, Some(Moved::Across { side: 0, tab: 2 }));
+        assert_eq!(t, [vec!["a", "b", "x"]]);
+        assert_eq!(on, [2]);
+        // The first side emptied: the other one is the only, and moves up.
+        let (mut t, mut on) = sides(&[&["a"], &["x", "y"]], &[0, 1]);
+        let m = move_between(&mut t, &mut on, (0, 0), (1, 0));
+        assert_eq!(m, Some(Moved::Across { side: 0, tab: 0 }));
+        assert_eq!(t, [vec!["a", "x", "y"]]);
+        assert_eq!(on, [0]);
+    }
+
+    #[test]
+    fn a_tab_dragged_to_the_edge_splits_unless_it_is_alone() {
+        let (mut t, mut on) = sides(&[&["a", "b", "c"]], &[2]);
+        let m = move_between(&mut t, &mut on, (0, 1), (1, 0));
+        assert_eq!(m, Some(Moved::Across { side: 1, tab: 0 }));
+        assert_eq!(t, [vec!["a", "c"], vec!["b"]]);
+        assert_eq!(on, [1, 0]);
+        let (mut t, mut on) = sides(&[&["a"]], &[0]);
+        assert_eq!(move_between(&mut t, &mut on, (0, 0), (1, 0)), None);
+        assert_eq!(t, [vec!["a"]]);
+    }
+
+    #[test]
+    fn a_tab_moved_along_is_a_reorder_or_nothing() {
+        let (mut t, mut on) = sides(&[&["a", "b", "c"]], &[0]);
+        assert_eq!(
+            move_between(&mut t, &mut on, (0, 0), (0, 3)),
+            Some(Moved::Along)
+        );
+        assert_eq!(t, [vec!["b", "c", "a"]]);
+        assert_eq!(on, [2]);
+        assert_eq!(move_between(&mut t, &mut on, (0, 2), (0, 3)), None);
+        assert_eq!(move_between(&mut t, &mut on, (0, 7), (0, 0)), None);
+    }
 
     #[test]
     fn a_tab_moved_along_keeps_the_shown_one_shown() {

@@ -29,11 +29,15 @@ feature. The root `AGENTS.md` applies here too.
   selection with the mouse and keys, typing the start of a name to pick it,
   Escape to clear. Every tab comes back at launch; named workspaces keep sets
   of tabs. Closing a tab, a side, a workspace or the window with unsaved edits
-  stops at the tab that has them. The sidebar's Tabs section lists every side's
-  tabs, as Arke does: click to show one, × to close, drag to move one along or
-  to the other side, + for a new tab. Only while that section can't be seen
-  (the sidebar hidden, or the section hidden or folded) does a strip of tabs
-  show above a side that has more than one.
+  stops at the tab that has them. Each pane has its tab strip at its top, even
+  with one tab: the folder's name, × to close, + at the end for a new tab. Drag a
+  tab along the strip (dropped on a tab it goes there, on the empty end it goes
+  last) or to the other pane's strip or body, where it's shown last; an accent
+  line shows where it lands. With one pane, dragging a tab to the right edge
+  (a zone that shows while dragging) splits: the new pane has that tab. A pane
+  whose last tab is dragged out closes, with no question, as the tab moved
+  (`move_between` in `app.rs`); × on the last tab of the second pane closes
+  it too. The one tab left of the only pane has no ×.
 - **Resizing**: the gap between the two sides is dragged to share the width
   another way; the terminal's top edge, and the left columns of a book, a
   database, the PDF reader and the EPUB preview's Find, are dragged too. Sizes
@@ -210,7 +214,7 @@ it back to the workspace.
 | File                             | What it does                                                                                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
-| `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`tabs`, `places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
+| `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
 | `app_icon.rs`                    | The app's icon on each system (the Dock on macOS; the exe's resource on Windows; the app id on Linux). |
 | `split.rs`                       | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go. |
 | `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
