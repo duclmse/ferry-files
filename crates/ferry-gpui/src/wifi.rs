@@ -231,11 +231,11 @@ impl Render for WifiView {
                             )
                             .into_any_element()
                         } else {
-                            word_button(
+                            icon_button(
                                 ("wifi-connect-found", i),
-                                None,
+                                Icon::Plug,
                                 "Connect",
-                                false,
+                                true,
                                 t,
                                 cx.listener(move |this, _, _, cx| this.connect(a.clone(), cx)),
                             )
@@ -337,9 +337,9 @@ impl Render for WifiView {
                             .items_center()
                             .gap_2()
                             .child(div().flex_1().flex().flex_col().child(self.address.clone()))
-                            .child(word_button(
+                            .child(icon_button(
                                 "wifi-connect",
-                                Some(Icon::Plug),
+                                Icon::Plug,
                                 "Connect",
                                 true,
                                 t,
@@ -366,11 +366,11 @@ impl Render for WifiView {
                                             .text_color(t.muted)
                                             .child(a.clone()),
                                     )
-                                    .child(word_button(
+                                    .child(icon_button(
                                         ("wifi-again", i),
-                                        None,
+                                        Icon::Plug,
                                         "Connect",
-                                        false,
+                                        true,
                                         t,
                                         cx.listener(move |this, _, _, cx| {
                                             this.connect(a1.clone(), cx)

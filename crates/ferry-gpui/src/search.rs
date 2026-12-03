@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{icon, icon_button};
 use ferry_core::device::{dirname, Entry};
 use gpui::{
     div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, Focusable, SharedString,
@@ -201,11 +201,11 @@ impl Render for SearchView {
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().flex_1().text_xs().text_color(t.muted).child(count))
-                    .child(word_button(
+                    .child(icon_button(
                         "search-tab",
-                        Some(Icon::Plus),
+                        Icon::Plus,
                         "Open in a new tab",
-                        false,
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| {
                             if !this.found.is_empty() {

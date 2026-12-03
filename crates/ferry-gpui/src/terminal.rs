@@ -6,7 +6,7 @@
 
 use crate::icons::Icon;
 use crate::theme::{theme, Theme, MONO};
-use crate::widgets::{icon_button, word_button};
+use crate::widgets::icon_button;
 use ferry_core::device::Device;
 use ferry_core::terminal;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
@@ -657,11 +657,11 @@ impl Render for TermView {
                                 cx.listener(|this, _, _, cx| this.end_shell(cx)),
                             ))
                         } else {
-                            d.child(word_button(
+                            d.child(icon_button(
                                 "term-new",
-                                None,
+                                Icon::Plus,
                                 "New shell",
-                                false,
+                                true,
                                 t,
                                 cx.listener(|_, _, _, cx| cx.emit(TermEvent::New)),
                             ))

@@ -668,19 +668,19 @@ impl Render for LibraryView {
                         n => format!("{n} picked"),
                     }))
                     .child(div().flex_1())
-                    .child(word_button(
+                    .child(icon_button(
                         "library-check",
-                        Some(Icon::Check),
+                        Icon::Check,
                         "Check",
-                        false,
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| this.check_picked(cx)),
                     ))
-                    .child(word_button(
+                    .child(icon_button(
                         "library-change",
-                        Some(Icon::Edit),
-                        "Change info…",
-                        false,
+                        Icon::Edit,
+                        "Change info",
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| this.open_form(false, cx)),
                     ))
@@ -704,11 +704,11 @@ impl Render for LibraryView {
                         .px_3()
                         .py_1()
                         .child(div().flex_1().truncate().text_color(t.muted).child(words))
-                        .child(word_button(
+                        .child(icon_button(
                             "library-stop",
-                            Some(Icon::Stop),
+                            Icon::Stop,
                             "Stop",
-                            false,
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 this.stop = true;
@@ -819,11 +819,11 @@ impl Render for LibraryView {
                                                 )
                                             }),
                                     )
-                                    .child(word_button(
+                                    .child(icon_button(
                                         ("book-check", i),
-                                        None,
+                                        Icon::Check,
                                         "Check",
-                                        false,
+                                        true,
                                         t,
                                         cx.listener(move |this, _, _, cx| {
                                             this.check(p1.clone(), cx)
@@ -839,9 +839,9 @@ impl Render for LibraryView {
                                             this.shrink(p2.clone(), cx)
                                         }),
                                     ))
-                                    .child(word_button(
+                                    .child(icon_button(
                                         ("book-open", i),
-                                        Some(Icon::FileText),
+                                        Icon::FileText,
                                         "Open",
                                         true,
                                         t,

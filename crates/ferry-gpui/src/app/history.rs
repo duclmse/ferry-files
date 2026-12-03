@@ -107,11 +107,11 @@ impl Ferry {
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().flex_1().truncate().child(what.clone()))
-                    .child(word_button(
+                    .child(icon_button(
                         ("undo", i),
-                        Some(Icon::Restore),
+                        Icon::Restore,
                         "Undo",
-                        false,
+                        true,
                         t,
                         cx.listener(move |this, _, _, cx| this.undo_at(i, cx)),
                     ))

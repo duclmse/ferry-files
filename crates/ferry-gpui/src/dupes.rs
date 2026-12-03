@@ -398,20 +398,20 @@ impl DupesView {
                     }))
             }))
             .child(if searching {
-                word_button(
+                icon_button(
                     "dupes-stop",
-                    Some(Icon::Stop),
+                    Icon::Stop,
                     "Stop",
-                    false,
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| this.stop(cx)),
                 )
                 .into_any_element()
             } else {
-                word_button(
+                icon_button(
                     "dupes-find",
-                    Some(Icon::Search),
-                    "Find",
+                    Icon::Search,
+                    "Find duplicates",
                     true,
                     t,
                     cx.listener(|this, _, _, cx| this.search(cx)),
@@ -645,11 +645,11 @@ impl Render for DupesView {
                                                 .text_color(t.muted)
                                                 .child(crate::folder::date(f.mtime)),
                                         )
-                                        .child(word_button(
+                                        .child(icon_button(
                                             ("dupe-show", i),
-                                            None,
-                                            "Show",
-                                            false,
+                                            Icon::Folder,
+                                            "Show in its folder",
+                                            true,
                                             t,
                                             cx.listener(move |_, _, _, cx| {
                                                 cx.emit(DupesEvent::Show {

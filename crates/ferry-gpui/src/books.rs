@@ -384,9 +384,9 @@ impl Render for BookView {
                     .child(tab(Mode::Info, "Info", cx))
                     .child(tab(Mode::Find, "Find and replace", cx))
                     .child(tab(Mode::Check, "Check", cx))
-                    .child(word_button(
+                    .child(icon_button(
                         "book-save",
-                        Some(Icon::Save),
+                        Icon::Save,
                         "Save the book",
                         dirty,
                         t,

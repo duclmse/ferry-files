@@ -78,11 +78,11 @@ impl SettingsView {
                             .child("Sections, in the order the sidebar shows them"),
                     )
                     .when(!usual, |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "side-reset",
-                            Some(Icon::Restore),
+                            Icon::Restore,
                             "Reset",
-                            false,
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| this.set(|p| p.side_order.clear(), cx)),
                         ))

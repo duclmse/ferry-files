@@ -421,9 +421,9 @@ impl Render for Editor {
                 t,
                 cx.listener(|this, _, w, cx| this.open_find(&Find, w, cx)),
             ))
-            .child(word_button(
+            .child(icon_button(
                 "editor-save",
-                Some(Icon::Save),
+                Icon::Save,
                 "Save",
                 self.dirty,
                 t,

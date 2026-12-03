@@ -479,12 +479,7 @@ impl Render for DbView {
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().flex_1().flex().flex_col().font_family(MONO).child(self.sql.clone()))
-                    .child(word_button(
-                        "db-run",
-                        None,
-                        "Run",
-                        true,
-                        t,
+                    .child(icon_button("db-run", Icon::Play, "Run", true, t,
                         cx.listener(|this, _, _, cx| {
                             let s = this.sql.read(cx).text().trim().to_string();
                             this.run_sql(s, false, cx)
@@ -719,11 +714,11 @@ impl DbView {
                 ))
             })
             .when(self.can_edit(), |d| {
-                d.child(word_button(
+                d.child(icon_button(
                     "db-add",
-                    Some(Icon::Plus),
+                    Icon::Plus,
                     "New row",
-                    false,
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| this.add_row(cx)),
                 ))

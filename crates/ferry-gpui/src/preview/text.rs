@@ -271,11 +271,11 @@ impl Preview {
                 .text_color(t.muted)
                 .children(foot)
                 .when(failed, |d| {
-                    d.child(crate::widgets::word_button(
+                    d.child(crate::widgets::icon_button(
                         "text-again",
-                        None,
+                        Icon::Refresh,
                         "Try again",
-                        false,
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| {
                             if let Shown::Text { error, .. } = &mut this.shown {

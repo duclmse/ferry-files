@@ -393,9 +393,9 @@ impl ScriptsView {
                         t,
                         cx.listener(move |this, _, _, cx| this.run(s1.clone(), true, cx)),
                     ))
-                    .child(word_button(
+                    .child(icon_button(
                         ("script-run", i),
-                        Some(Icon::Plug),
+                        Icon::Play,
                         "Run",
                         true,
                         t,
@@ -450,21 +450,21 @@ impl ScriptsView {
                             .child(state),
                     )
                     .when(r.done.is_none(), |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "script-stop",
-                            Some(Icon::Stop),
+                            Icon::Stop,
                             "Stop",
-                            false,
+                            true,
                             t,
                             cx.listener(|_, _, _, _| scripts::stop()),
                         ))
                     })
                     .when(r.done.is_some(), |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "script-back",
-                            None,
+                            Icon::Back,
                             "Back to the scripts",
-                            false,
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 this.running = None;
@@ -580,11 +580,11 @@ impl Render for ScriptsView {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().flex().flex_col().child(self.name.clone()))
-                        .child(word_button(
+                        .child(icon_button(
                             "script-new",
-                            Some(Icon::Plus),
-                            "Make it",
-                            false,
+                            Icon::Plus,
+                            "New script",
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| this.new_script(cx)),
                         )),
@@ -607,11 +607,11 @@ impl Render for ScriptsView {
                             cx.listener(move |this, _, _, cx| this.remove_place(&gone, cx)),
                         ))
                 }))
-                .child(div().flex().flex_row().gap_2().child(word_button(
+                .child(div().flex().flex_row().gap_2().child(icon_button(
                     "place-add",
-                    Some(Icon::FolderPlus),
-                    "The pane's folder",
-                    false,
+                    Icon::FolderPlus,
+                    "Add the pane's folder",
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| this.add_place(cx)),
                 )))
@@ -648,11 +648,11 @@ impl Render for ScriptsView {
                             .child("Lua scripts; each change is checked and backed up."),
                     )
                     .child(div().flex_1())
-                    .child(word_button(
+                    .child(icon_button(
                         "scripts-guide",
-                        Some(Icon::FileText),
+                        Icon::FileText,
                         "Scripting guide",
-                        false,
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| this.guide(cx)),
                     ))

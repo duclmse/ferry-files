@@ -111,11 +111,11 @@ impl Ferry {
                             .text_color(t.muted)
                             .child(format!("{} ({})", f.name, f.transport)),
                     )
-                    .child(word_button(
+                    .child(icon_button(
                         SharedString::from(format!("connect-{}", f.usb)),
-                        Some(Icon::Plug),
+                        Icon::Plug,
                         if busy { "Connecting…" } else { "Connect" },
-                        false,
+                        !busy,
                         t,
                         cx.listener(move |this, _, _, cx| {
                             this.connect(transport.clone(), which.clone(), serial.clone(), cx)

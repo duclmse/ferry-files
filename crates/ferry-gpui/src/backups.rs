@@ -261,11 +261,11 @@ impl Render for BackupsView {
                         crate::folder::human_size(total)
                     )))
                     .child(div().flex_1())
-                    .child(word_button(
+                    .child(icon_button(
                         "backups-show",
-                        Some(Icon::Folder),
+                        Icon::Folder,
                         "Show the folder",
-                        false,
+                        true,
                         t,
                         cx.listener(move |_, _, _, cx| cx.emit(BackupsEvent::Show(dir.clone()))),
                     ))
@@ -380,11 +380,11 @@ impl Render for BackupsView {
                                             .text_color(t.muted)
                                             .child(crate::folder::human_size(b.size)),
                                     )
-                                    .child(word_button(
+                                    .child(icon_button(
                                         ("restore", i),
-                                        Some(Icon::Restore),
+                                        Icon::Restore,
                                         "Restore",
-                                        false,
+                                        true,
                                         t,
                                         cx.listener(move |this, _, _, cx| {
                                             if can {

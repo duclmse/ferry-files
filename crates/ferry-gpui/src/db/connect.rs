@@ -353,12 +353,7 @@ impl Render for ConnectView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().flex().flex_row().child(word_button(
-                        "dbc-connect",
-                        Some(Icon::Plug),
-                        if self.busy { "Connecting…" } else { "Connect" },
-                        true,
-                        t,
+                    .child(div().flex().flex_row().child(icon_button("dbc-connect", Icon::Plug, if self.busy { "Connecting…" } else { "Connect" }, !self.busy, t,
                         cx.listener(|this, _, _, cx| this.connect(cx)),
                     )))
                     .when_some(self.note.clone(), |d, (w, bad)| {
