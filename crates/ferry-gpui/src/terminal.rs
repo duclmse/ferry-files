@@ -18,11 +18,21 @@ use gpui::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 const CONTEXT: &str = "Terminal";
 const SCROLLBACK: usize = 5000;
 const FONT: f32 = 13.;
+/// Output waiting for the screen, at most about this much: the shell's reader waits for room, so
+/// a flood (`yes`) pushes back on the shell instead of piling up in memory.
+const PENDING_MAX: usize = 1 << 20;
+/// How much is parsed between two looks at the clock, and how long one turn on the UI thread
+/// may parse before it lets the window draw.
+const CHUNK: usize = 4096;
+const BUDGET: Duration = Duration::from_millis(4);
+/// The PTY is told of a new size when the window has stopped changing it for this long.
+const RESIZE_AFTER: Duration = Duration::from_millis(50);
 
 actions!(terminal, [TermPaste]);
 
@@ -87,9 +97,105 @@ fn nz(v: u16) -> std::num::NonZeroU16 {
     std::num::NonZeroU16::new(v).unwrap_or(std::num::NonZeroU16::MIN)
 }
 
+/// What the shell prints, from its reader thread to the screen, bounded by `PENDING_MAX`.
+struct Inbox {
+    st: Mutex<InboxState>,
+    room: Condvar,
+}
+
+#[derive(Default)]
+struct InboxState {
+    data: Vec<u8>,
+    /// A `Msg::Wake` is on its way (or the screen will look anyway).
+    woken: bool,
+    closed: bool,
+}
+
+impl Inbox {
+    fn new() -> Arc<Inbox> {
+        Arc::new(Inbox {
+            st: Mutex::new(InboxState::default()),
+            room: Condvar::new(),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, InboxState> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Adds `d`, waiting while `max` or more is pending. Gives true when the screen has to be
+    /// woken (it isn't already on its way to look).
+    fn push(&self, d: &[u8], max: usize) -> bool {
+        let mut st = self.lock();
+        while st.data.len() >= max && !st.closed {
+            st = self.room.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+        if st.closed {
+            return false;
+        }
+        st.data.extend_from_slice(d);
+        !std::mem::replace(&mut st.woken, true)
+    }
+
+    /// Everything pending, which lets the reader go on.
+    fn take(&self) -> Vec<u8> {
+        let mut st = self.lock();
+        st.woken = false;
+        let d = std::mem::take(&mut st.data);
+        self.room.notify_all();
+        d
+    }
+
+    /// Nothing more is wanted: a reader that waits goes on, and what it sends is dropped.
+    fn close(&self) {
+        self.lock().closed = true;
+        self.room.notify_all();
+    }
+}
+
+/// Which of the terminal's questions a stretch of output holds.
+#[derive(Debug, Default, PartialEq)]
+struct Asked {
+    /// Where is the cursor (`ESC [ 6 n`).
+    cursor: bool,
+    /// What terminal is this (`ESC [ c`, `ESC [ 0 c`).
+    device: bool,
+}
+
+/// Looks for the questions in `data`, which follows what `tail` kept of the output before it, so
+/// one split between two reads is found; `tail` is left with what could start the next one.
+fn scan_asked(tail: &mut Vec<u8>, data: &[u8]) -> Asked {
+    const KEEP: usize = 3;
+    let old = tail.len();
+    tail.extend_from_slice(data);
+    let mut a = Asked::default();
+    let found = |needle: &[u8]| {
+        tail.windows(needle.len())
+            .enumerate()
+            // A match counts when it ends in `data`: one wholly in the tail was counted before.
+            .any(|(i, w)| w == needle && i + needle.len() > old)
+    };
+    a.cursor = found(b"\x1b[6n");
+    a.device = found(b"\x1b[c") || found(b"\x1b[0c");
+    let keep = tail.len().min(KEEP);
+    tail.drain(..tail.len() - keep);
+    a
+}
+
+/// Whole lines a wheel or trackpad moved, by `dy` pixels of `line_h` each; what's less than a
+/// line stays in `rem` for the next turn.
+fn wheel_lines(rem: &mut f32, dy: f32, line_h: f32) -> isize {
+    let line_h = line_h.max(1.);
+    let total = *rem + dy;
+    let lines = (total / line_h).trunc();
+    *rem = total - lines * line_h;
+    lines as isize
+}
+
 /// What the shell's thread sends.
 enum Msg {
-    Out(Vec<u8>),
+    /// Output is waiting in the `Inbox`.
+    Wake,
     /// The shell that ended (its id), and its code.
     Exit(u32, Option<u32>),
     Failed(String),
@@ -123,6 +229,19 @@ pub struct TermView {
     /// Where the screen was drawn, for its size.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     tx: Option<UnboundedSender<Msg>>,
+    inbox: Arc<Inbox>,
+    /// Output taken from the inbox that isn't parsed yet, from `backlog_at`.
+    backlog: Vec<u8>,
+    backlog_at: usize,
+    /// The end of the output so far, for questions split between reads.
+    tail: Vec<u8>,
+    /// A shell was started once: the terminal doesn't start another by itself.
+    started_once: bool,
+    line_h: f32,
+    /// Part of a line the wheel moved, in pixels.
+    wheel_rem: f32,
+    /// The PTY's new size, when the screen's has stopped changing.
+    resize: Option<gpui::Task<()>>,
     /// What's typed, to the one writer that sends it in order.
     wtx: UnboundedSender<(u32, Vec<u8>)>,
 }
@@ -154,9 +273,19 @@ impl TermView {
             })
             .detach();
         cx.spawn(async move |this, cx| {
-            while let Some(m) = rx.next().await {
-                if this.update(cx, |this, cx| this.got(m, cx)).is_err() {
+            'outer: while let Some(m) = rx.next().await {
+                let Ok(mut more) = this.update(cx, |this, cx| this.got(m, cx)) else {
                     break;
+                };
+                // Parsing goes on in turns, so the window draws and takes keys in between.
+                while more {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1))
+                        .await;
+                    match this.update(cx, |this, cx| this.step(cx)) {
+                        Ok(m) => more = m,
+                        Err(_) => break 'outer,
+                    }
                 }
             }
         })
@@ -175,6 +304,14 @@ impl TermView {
             char_w: 8.,
             bounds: Rc::new(Cell::new(None)),
             tx: Some(tx),
+            inbox: Inbox::new(),
+            backlog: vec![],
+            backlog_at: 0,
+            tail: vec![],
+            started_once: false,
+            line_h: (FONT * 1.35).round(),
+            wheel_rem: 0.,
+            resize: None,
             wtx,
         }
     }
@@ -183,20 +320,58 @@ impl TermView {
         window.focus(&self.focus);
     }
 
-    fn got(&mut self, m: Msg, cx: &mut Context<Self>) {
-        match m {
-            Msg::Out(b) => {
-                self.parser.process(&b);
-                // Asked where the cursor is (Windows' ConPTY asks before it shows anything):
-                // answered as a terminal would.
-                if contains(&b, b"[6n") {
-                    let (r, c) = self.parser.screen().cursor_position();
-                    self.answer(format!("[{};{}R", r + 1, c + 1).into_bytes());
-                }
-                if contains(&b, b"[c") || contains(&b, b"[0c") {
-                    self.answer(b"[?1;2c".to_vec());
+    /// Parses what's waiting for up to `BUDGET`, answering the shell's questions. Gives true
+    /// when more is left for the next turn.
+    fn pump(&mut self) -> bool {
+        let began = Instant::now();
+        loop {
+            if self.backlog_at >= self.backlog.len() {
+                self.backlog = self.inbox.take();
+                self.backlog_at = 0;
+                if self.backlog.is_empty() {
+                    return false;
                 }
             }
+            let end = (self.backlog_at + CHUNK).min(self.backlog.len());
+            let chunk = &self.backlog[self.backlog_at..end];
+            self.parser.process(chunk);
+            let asked = scan_asked(&mut self.tail, chunk);
+            self.backlog_at = end;
+            // Asked where the cursor is (Windows' ConPTY asks before it shows anything):
+            // answered as a terminal would.
+            if asked.cursor {
+                let (r, c) = self.parser.screen().cursor_position();
+                self.answer(format!("\x1b[{};{}R", r + 1, c + 1).into_bytes());
+            }
+            if asked.device {
+                self.answer(b"\x1b[?1;2c".to_vec());
+            }
+            if began.elapsed() >= BUDGET {
+                return self.backlog_at < self.backlog.len();
+            }
+        }
+    }
+
+    /// Text of our own for the screen, after what the shell printed.
+    fn say(&mut self, text: &[u8]) {
+        self.backlog.drain(..self.backlog_at);
+        self.backlog_at = 0;
+        let waiting = self.inbox.take();
+        self.backlog.extend(waiting);
+        self.backlog.extend_from_slice(text);
+    }
+
+    /// Another turn of parsing; one redraw for it.
+    fn step(&mut self, cx: &mut Context<Self>) -> bool {
+        let more = self.pump();
+        cx.notify();
+        more
+    }
+
+    /// Handles one message; gives true when parsing has more to do.
+    fn got(&mut self, m: Msg, cx: &mut Context<Self>) -> bool {
+        let more = match m {
+            Msg::Wake => return self.step(cx),
             Msg::Started(id) => {
                 self.starting = false;
                 self.id = Some(id);
@@ -204,16 +379,17 @@ impl TermView {
                 if !typed.is_empty() {
                     self.type_in(typed, cx);
                 }
+                false
             }
             Msg::Failed(e) => {
                 self.starting = false;
-                self.parser
-                    .process(format!("\x1b[0;31m{e}\x1b[0m\r\n").as_bytes());
+                self.say(format!("\x1b[0;31m{e}\x1b[0m\r\n").as_bytes());
+                self.pump()
             }
             Msg::Exit(id, code) => {
                 // An old shell's end: the one running now is another.
                 if self.id.is_some_and(|now| now != id) {
-                    return;
+                    return false;
                 }
                 self.id = None;
                 let words = match code {
@@ -226,10 +402,13 @@ impl TermView {
                          one.]\x1b[0m\r\n"
                     ),
                 };
-                self.parser.process(words.as_bytes());
+                // After what it printed last, which may still be waiting.
+                self.say(words.as_bytes());
+                self.pump()
             }
-        }
+        };
         cx.notify();
+        more
     }
 
     /// Starts a shell, unless one runs or is starting.
@@ -239,6 +418,8 @@ impl TermView {
         }
         let Some(tx) = self.tx.clone() else { return };
         self.starting = true;
+        self.started_once = true;
+        let inbox = self.inbox.clone();
         let (dev, dir, (rows, cols)) = (self.dev.clone(), self.dir.clone(), self.size);
         cx.background_executor()
             .spawn(async move {
@@ -248,8 +429,11 @@ impl TermView {
                     &dir,
                     rows,
                     cols,
+                    // Waits while a megabyte is pending: the shell then waits too.
                     move |_, data| {
-                        let _ = out.unbounded_send(Msg::Out(data.to_vec()));
+                        if inbox.push(data, PENDING_MAX) {
+                            let _ = out.unbounded_send(Msg::Wake);
+                        }
                     },
                     move |id, code| {
                         let _ = exit.unbounded_send(Msg::Exit(id, code));
@@ -334,12 +518,12 @@ impl TermView {
         self.type_in(data.into_bytes(), cx);
     }
 
-    fn wheel(&mut self, ev: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.parser.screen().alternate_screen() {
             return;
         }
-        let dy: f32 = ev.delta.pixel_delta(window.line_height()).y.into();
-        let lines = (dy / 16.).round() as isize;
+        let dy: f32 = ev.delta.pixel_delta(px(self.line_h)).y.into();
+        let lines = wheel_lines(&mut self.wheel_rem, dy, self.line_h);
         let screen = self.parser.screen_mut();
         let at = screen.scrollback() as isize + lines;
         screen.set_scrollback(at.max(0) as usize);
@@ -363,7 +547,7 @@ impl TermView {
     }
 
     /// Fits the screen (and the shell) to the room it has.
-    fn fit(&mut self, line_h: f32) {
+    fn fit(&mut self, line_h: f32, cx: &mut Context<Self>) {
         let Some(b) = self.bounds.get() else { return };
         let (w, h): (f32, f32) = (b.size.width.into(), b.size.height.into());
         let cols = ((w - 16.) / self.char_w).floor().clamp(10., 1000.) as u16;
@@ -371,8 +555,18 @@ impl TermView {
         if (rows, cols) != self.size {
             self.size = (rows, cols);
             self.parser.screen_mut().set_size(nz(rows), nz(cols));
-            if let Some(id) = self.id {
-                let _ = terminal::resize(id, rows, cols);
+            // The shell hears of it once the size has settled: each step would redraw its
+            // prompt. Another step replaces the wait.
+            if self.id.is_some() {
+                self.resize = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(RESIZE_AFTER).await;
+                    let _ = this.update(cx, |this, _| {
+                        if let Some(id) = this.id {
+                            let (rows, cols) = this.size;
+                            let _ = terminal::resize(id, rows, cols);
+                        }
+                    });
+                }));
             }
         }
     }
@@ -380,14 +574,12 @@ impl TermView {
 
 impl Drop for TermView {
     fn drop(&mut self) {
+        // A reader waiting for room goes on, and ends with its shell.
+        self.inbox.close();
         if let Some(id) = self.id {
             terminal::close(id);
         }
     }
-}
-
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// The bytes a key sends to the shell, or None for keys left to the app (⌘ shortcuts).
@@ -539,13 +731,13 @@ fn runs(
             fg = t.on_accent;
         }
         let text = match cell.contents() {
-            "" => " ".to_string(),
-            s => s.to_string(),
+            "" => " ",
+            s => s,
         };
         let bold = cell.bold();
         match out.last_mut() {
-            Some(last) if last.1 == fg && last.2 == bg && last.3 == bold => last.0.push_str(&text),
-            _ => out.push((text, fg, bg, bold)),
+            Some(last) if last.1 == fg && last.2 == bg && last.3 == bold => last.0.push_str(text),
+            _ => out.push((text.to_string(), fg, bg, bold)),
         }
     }
     // Spaces at the end of a row, with no background, aren't drawn.
@@ -579,14 +771,15 @@ impl Render for TermView {
         );
         self.char_w = f32::from(m.width).max(1.);
         let line_h = (FONT * 1.35).round();
-        self.fit(line_h);
+        self.line_h = line_h;
+        self.fit(line_h, cx);
         if self.bounds.get().is_none() {
             // Its size is known once drawn: then the shell starts, that size.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         if self.id.is_none() && !self.starting && self.bounds.get().is_some() && self.tx.is_some() {
             // A shell starts when the terminal is first shown.
-            if self.parser.screen().contents().is_empty() {
+            if !self.started_once {
                 self.start(cx);
             }
         }
@@ -740,6 +933,129 @@ mod tests {
         assert_eq!(k("a").unwrap(), b"a");
         assert_eq!(k("f5").unwrap(), b"\x1b[15~");
         assert!(k("cmd-c").is_none());
+    }
+
+    #[test]
+    fn questions_are_found_across_reads() {
+        let mut tail = vec![];
+        let a = scan_asked(&mut tail, b"abc\x1b[");
+        assert_eq!(a, Asked::default());
+        let a = scan_asked(&mut tail, b"6nxyz");
+        assert!(a.cursor && !a.device);
+        // Not counted a second time.
+        assert_eq!(scan_asked(&mut tail, b"more"), Asked::default());
+        // Split at every place, byte by byte.
+        let mut tail = vec![];
+        let (mut cursor, mut device) = (0, 0);
+        for b in b"x\x1b[6ny\x1b[0cz\x1b[c" {
+            let a = scan_asked(&mut tail, &[*b]);
+            cursor += a.cursor as u32;
+            device += a.device as u32;
+        }
+        assert_eq!((cursor, device), (1, 2));
+        // Plain text that looks like one isn't.
+        assert_eq!(scan_asked(&mut vec![], b"[6n [c"), Asked::default());
+    }
+
+    #[test]
+    fn small_wheel_steps_add_up() {
+        let mut rem = 0.;
+        let mut total = 0;
+        for _ in 0..10 {
+            total += wheel_lines(&mut rem, 3., 17.);
+        }
+        // 30 px of 17 is one line, 13 px left.
+        assert_eq!(total, 1);
+        assert!((rem - 13.).abs() < 1e-4);
+        // The other way: it counts back before it goes further.
+        assert_eq!(wheel_lines(&mut rem, -30., 17.), -1);
+        assert_eq!(wheel_lines(&mut rem, 40., 17.), 2);
+    }
+
+    #[test]
+    fn a_flood_waits_for_the_screen() {
+        let inbox = Inbox::new();
+        let max = 64 * 1024;
+        let sent = 2 * 1024 * 1024;
+        let i2 = inbox.clone();
+        let reader = std::thread::spawn(move || {
+            for _ in 0..sent / 16384 {
+                i2.push(&[b'y'; 16384], max);
+            }
+        });
+        let (mut got, mut most) = (0, 0);
+        while got < sent {
+            most = most.max(inbox.lock().data.len());
+            got += inbox.take().len();
+            std::thread::yield_now();
+        }
+        reader.join().unwrap();
+        assert_eq!(got, sent);
+        assert!(most < max + 16384, "{most} pending");
+    }
+
+    #[test]
+    fn a_closed_inbox_lets_the_reader_go() {
+        let inbox = Inbox::new();
+        let i2 = inbox.clone();
+        let reader = std::thread::spawn(move || {
+            for _ in 0..100 {
+                i2.push(&[0; 1024], 2048);
+            }
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        inbox.close();
+        reader.join().unwrap();
+    }
+
+    /// Timing of a flood through the bounded inbox into the parser, as the screen does it:
+    /// `cargo test --release flood_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn flood_timing() {
+        let inbox = Inbox::new();
+        let i2 = inbox.clone();
+        let line =
+            b"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\n";
+        let total = 32 << 20;
+        let began = Instant::now();
+        let reader = std::thread::spawn(move || {
+            let chunk: Vec<u8> = line.iter().copied().cycle().take(16384).collect();
+            for _ in 0..total / chunk.len() {
+                i2.push(&chunk, PENDING_MAX);
+            }
+        });
+        let mut p = vt100::Parser::new(nz(60), nz(200), SCROLLBACK);
+        let (mut got, mut most, mut turns, mut worst) = (0, 0, 0, Duration::ZERO);
+        // As `pump` does: what a turn leaves stays here, and nothing new is taken meanwhile.
+        let (mut backlog, mut at) = (vec![], 0);
+        while got < total {
+            if at >= backlog.len() {
+                most = most.max(inbox.lock().data.len());
+                backlog = inbox.take();
+                at = 0;
+            }
+            let turn = Instant::now();
+            while at < backlog.len() {
+                let end = (at + CHUNK).min(backlog.len());
+                p.process(&backlog[at..end]);
+                got += end - at;
+                at = end;
+                if turn.elapsed() >= BUDGET {
+                    break;
+                }
+            }
+            worst = worst.max(turn.elapsed());
+            turns += 1;
+        }
+        reader.join().unwrap();
+        let s = began.elapsed().as_secs_f64();
+        println!(
+            "{} MB in {s:.2} s = {:.1} MB/s, {turns} turns, longest {worst:?}, \
+             most pending {most} bytes",
+            total >> 20,
+            (total >> 20) as f64 / s
+        );
     }
 
     #[test]
