@@ -36,16 +36,12 @@ pub struct Part {
 
 /// The part's size: as last dragged, else `default`.
 pub fn size(key: &str, default: f32, cx: &App) -> f32 {
-    crate::settings::prefs(cx)
-        .sizes
-        .get(key)
-        .copied()
-        .unwrap_or(default)
+    dragged(key, cx).unwrap_or(default)
 }
 
 /// The part's size, if it has been dragged.
 pub fn dragged(key: &str, cx: &App) -> Option<f32> {
-    crate::settings::prefs(cx).sizes.get(key).copied()
+    crate::settings::prefs_ref(cx).sizes.get(key).copied()
 }
 
 /// The size for a pointer at `at` in `bounds`, kept where both the part and the rest stay

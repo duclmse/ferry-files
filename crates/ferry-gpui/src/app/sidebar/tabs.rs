@@ -74,6 +74,8 @@ impl Ferry {
                             true,
                             t,
                             cx.listener(move |this, _, window, cx| {
+                                // Not the row's own click, which would show the tab.
+                                cx.stop_propagation();
                                 this.close_tab_at(side, i, window, cx)
                             }),
                         )),

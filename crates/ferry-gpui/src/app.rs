@@ -13,7 +13,7 @@ use crate::places::{self, Place};
 use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, ServerRow, SettingsEvent, SettingsView};
-use crate::store::{self, Saved, SavedPane, Workspace};
+use crate::store::{Saved, SavedPane, Workspace};
 use crate::sync::{Pair, SyncEvent, SyncView};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
@@ -146,7 +146,7 @@ impl Ferry {
     fn script_keys(cx: &mut Context<Self>) -> Subscription {
         let me = cx.entity().downgrade();
         cx.intercept_keystrokes(move |ev, window, cx| {
-            let keys = &prefs(cx).script_keys;
+            let keys = &crate::settings::prefs_ref(cx).script_keys;
             if keys.is_empty() || crate::keys::only_modifiers(&ev.keystroke) {
                 return;
             }
@@ -241,6 +241,16 @@ impl Render for DraggedTab {
     }
 }
 
+/// The tab shown once tab `closed` is gone, of `left` tabs: the same one unless it was the one
+/// closed, then its neighbour.
+fn shown_after_close(shown: usize, closed: usize, left: usize) -> usize {
+    match closed.cmp(&shown) {
+        std::cmp::Ordering::Less => shown - 1,
+        std::cmp::Ordering::Equal => shown.min(left - 1),
+        std::cmp::Ordering::Greater => shown,
+    }
+}
+
 /// A tab moved along its strip from `i` to before place `to` (counted before it left): its new
 /// place, and where the tab shown (`shown`) is then, as it stays shown.
 fn reorder(i: usize, to: usize, shown: usize, n: usize) -> (usize, usize) {
@@ -288,6 +298,8 @@ pub struct Ferry {
     /// The files the last Copy put on the system clipboard: when it holds others, they were
     /// copied in Finder since, and Paste pastes them instead.
     wrote: Vec<String>,
+    /// The server connection Remove was pressed on, waiting for the answer.
+    removing: Option<String>,
     /// The server connections kept (`conns::file()`), and how those not connected are doing.
     servers: Vec<Conn>,
     server_state: HashMap<String, Server>,
@@ -335,6 +347,8 @@ pub struct Ferry {
     /// A sidebar folder's menu: where it was opened, and the folder (device, path).
     place_menu: Option<(gpui::Point<gpui::Pixels>, String, String)>,
     _subs: Vec<Subscription>,
+    /// The panes' events, dropped with the panes when a workspace is opened.
+    watches: Vec<Subscription>,
 }
 
 /// The sidebar's sections, top to bottom: (key, title). The computer's title is its name.
@@ -421,7 +435,7 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
-            cx.set_global(look(&prefs(cx), window.appearance()));
+            cx.set_global(look(crate::settings::prefs_ref(cx), window.appearance()));
             cx.refresh_windows();
         });
         // The folders left last time, unless one was asked for; those gone since are skipped.
@@ -462,7 +476,11 @@ impl Ferry {
                 })
             })
             .collect();
-        let release = cx.on_release(|this: &mut Ferry, cx| this.remember(cx));
+        let release = cx.on_release(|this: &mut Ferry, cx| this.remember_now(cx));
+        let quit = cx.on_app_quit(|this: &mut Ferry, cx| {
+            this.remember_now(cx);
+            async {}
+        });
         // The window stays open while a tab has changes not saved.
         let me = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -473,6 +491,8 @@ impl Ferry {
             Ok(list) => (list, None),
             Err(e) => (vec![], Some((e, true))),
         };
+        // A settings file that couldn't be read is said so, before a server list's problem.
+        let note = saved.warning.clone().map(|w| (w, true)).or(note);
         let mut this = Ferry {
             st,
             panes: vec![],
@@ -490,6 +510,7 @@ impl Ferry {
             next_job: 1,
             clip: None,
             wrote: vec![],
+            removing: None,
             servers,
             server_state: HashMap::new(),
             mounts: vec![],
@@ -513,7 +534,8 @@ impl Ferry {
             side_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
-            _subs: vec![appearance, release, Self::script_keys(cx)],
+            _subs: vec![appearance, release, quit, Self::script_keys(cx)],
+            watches: vec![],
         };
         for p in opened {
             this.add_pane(p, cx);
@@ -686,6 +708,17 @@ impl Render for Ferry {
                 }),
             )
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, cx| this.remember(cx)))
+            // A drag let go anywhere, over its edge or not, keeps the sizes it left.
+            .capture_any_mouse_up(|_, window, cx| {
+                if cx.has_active_drag() {
+                    window.dispatch_action(Box::new(crate::split::Remember), cx);
+                }
+            })
+            .on_mouse_up_out(gpui::MouseButton::Left, |_, window, cx| {
+                if cx.has_active_drag() {
+                    window.dispatch_action(Box::new(crate::split::Remember), cx);
+                }
+            })
             .relative()
             .size_full()
             .flex()
@@ -701,7 +734,7 @@ impl Render for Ferry {
                         .flex()
                         .flex_none()
                         .flex_col()
-                        .w(px(prefs(cx).sidebar_w))
+                        .w(px(crate::settings::prefs_ref(cx).sidebar_w))
                         .h_full()
                         .child(match self.search.as_ref().filter(|_| self.search_on) {
                             Some((v, _)) => div()
@@ -808,7 +841,8 @@ impl Render for Ferry {
                                 .children(row),
                         )
                     })
-                    .children(self.progress(cx)),
+                    .children(self.progress(cx))
+                    .children(self.confirm_remove(cx)),
             )
             .when_some(self.palette.as_ref().map(|p| p.0.clone()), |d, pal| {
                 d.child(
@@ -875,6 +909,15 @@ mod tests {
         assert!(super::inside("/", "/Users"));
         assert!(!super::inside("/Users/a", "/Users/a"));
         assert!(!super::inside("/Users/a", "/Users/ab"));
+    }
+
+    #[test]
+    fn closing_a_tab_behind_keeps_the_shown_one() {
+        // Three tabs, the second shown.
+        assert_eq!(super::shown_after_close(1, 0, 2), 0);
+        assert_eq!(super::shown_after_close(1, 2, 2), 1);
+        assert_eq!(super::shown_after_close(1, 1, 2), 1);
+        assert_eq!(super::shown_after_close(2, 2, 2), 1);
     }
 
     #[test]

@@ -7,7 +7,7 @@ impl Ferry {
         let sub = cx.subscribe(pane, |this, pane, ev: &PaneEvent, cx| {
             this.pane_event(pane, ev, cx)
         });
-        self._subs.push(sub);
+        self.watches.push(sub);
     }
 
     /// A new side, showing `pane`.
@@ -140,14 +140,35 @@ impl Ferry {
     /// Closes the shown tab; the last tab of the second side closes that side.
     pub(super) fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.active.min(self.panes.len() - 1);
-        if self.keeps_unsaved(vec![(side, self.tab_on[side])], window, cx) {
+        self.close_tab_of(side, self.tab_on[side], window, cx);
+    }
+
+    /// Closes tab `tab` of `side`. A tab behind the shown one closes without changing which is
+    /// shown; the last tab of the second side closes that side.
+    fn close_tab_of(
+        &mut self,
+        side: usize,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.get(side).is_none_or(|t| tab >= t.len()) {
+            return;
+        }
+        if self.keeps_unsaved(vec![(side, tab)], window, cx) {
             return;
         }
         if self.tabs[side].len() > 1 {
             let on = self.tab_on[side];
-            self.tabs[side].remove(on);
-            let next = on.min(self.tabs[side].len() - 1);
-            self.show_tab(side, next, window, cx);
+            self.tabs[side].remove(tab);
+            let next = shown_after_close(on, tab, self.tabs[side].len());
+            if tab == on {
+                self.show_tab(side, next, window, cx);
+            } else {
+                self.tab_on[side] = next;
+                self.remember(cx);
+                cx.notify();
+            }
         } else if self.panes.len() > 1 {
             self.tabs.remove(side);
             self.tab_on.remove(side);
@@ -227,10 +248,13 @@ impl Ferry {
     pub(super) fn toggle_sidebar(
         &mut self,
         _: &ToggleSidebar,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.sidebar_on = !self.sidebar_on;
+        if !self.sidebar_on {
+            self.cancel_workspace_name(window, cx);
+        }
         cx.notify();
     }
 
@@ -242,13 +266,7 @@ impl Ferry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(p) = self.tabs.get(side).and_then(|t| t.get(tab)).cloned() else {
-            return;
-        };
-        self.tab_on[side] = tab;
-        self.panes[side] = p;
-        self.active = side;
-        self.close_tab(&CloseTab, window, cx);
+        self.close_tab_of(side, tab, window, cx);
     }
 
     pub(super) fn split(&mut self, _: &Split, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,7 +275,7 @@ impl Ferry {
 
     /// The sidebar's Tabs section is in view: shown, and not folded away.
     pub(super) fn tabs_in_sidebar(&self, cx: &gpui::App) -> bool {
-        let p = prefs(cx);
+        let p = crate::settings::prefs_ref(cx);
         self.sidebar_on
             && !self.search_on
             && !p.side_hidden.contains("tabs")
@@ -311,6 +329,8 @@ impl Ferry {
                             true,
                             t,
                             cx.listener(move |this, _, window, cx| {
+                                // Not the tab's own click, which would show it.
+                                cx.stop_propagation();
                                 this.close_tab_at(side, i, window, cx)
                             }),
                         ))

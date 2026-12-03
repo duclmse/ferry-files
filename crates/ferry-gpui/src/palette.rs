@@ -146,6 +146,12 @@ impl PaletteView {
             self.find(q, cx);
             return;
         }
+        // Not finding any more: what an earlier `:` asked for is dropped, and its answer with it.
+        self.asked += 1;
+        self.finding = None;
+        self.found.clear();
+        self.next = None;
+        self.more_busy = false;
         let (only_acts, rest) = match text.strip_prefix('>') {
             Some(r) => (true, r),
             None => (false, text),

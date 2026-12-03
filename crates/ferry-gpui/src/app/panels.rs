@@ -296,12 +296,7 @@ impl Ferry {
                 }
             }
         });
-        self.panel = Some(Panel {
-            view: v.into(),
-            tool: "",
-            _sub: sub,
-        });
-        cx.notify();
+        self.show_panel(v.into(), sub, cx);
         self.tool("backups");
     }
 
@@ -357,12 +352,7 @@ impl Ferry {
                 cx.notify();
             }
         });
-        self.panel = Some(Panel {
-            view: v.into(),
-            tool: "",
-            _sub: sub,
-        });
-        cx.notify();
+        self.show_panel(v.into(), sub, cx);
         self.tool("settings");
     }
 }

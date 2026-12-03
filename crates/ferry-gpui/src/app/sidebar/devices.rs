@@ -115,7 +115,7 @@ impl Ferry {
                         SharedString::from(format!("connect-{}", f.usb)),
                         Some(Icon::Plug),
                         if busy { "Connecting…" } else { "Connect" },
-                        !busy,
+                        false,
                         t,
                         cx.listener(move |this, _, _, cx| {
                             this.connect(transport.clone(), which.clone(), serial.clone(), cx)

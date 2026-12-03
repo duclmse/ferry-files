@@ -99,6 +99,10 @@ impl Ferry {
                 });
             }
             PaneEvent::Changed { src, dir } => {
+                // The sidebar's folders open there are listed again too.
+                if self.side_open.contains_key(&(src.clone(), dir.clone())) {
+                    self.side_list(src.clone(), dir.clone(), cx);
+                }
                 for p in self.every() {
                     if p != pane {
                         let (src, dir) = (src.clone(), dir.clone());
@@ -159,10 +163,12 @@ impl Ferry {
                     return;
                 };
                 let (src, paths, moving) = (clip.src.clone(), clip.paths.clone(), clip.moving);
-                if moving {
+                // A cut is used up once its move has started; a refused one stays for another try.
+                let before = self.next_job;
+                self.transfer(src, paths, pane, moving, cx);
+                if moving && self.next_job != before {
                     self.clip = None;
                 }
-                self.transfer(src, paths, pane, moving, cx);
             }
             PaneEvent::ToOther { paths, moving } => {
                 let Some(other) = self

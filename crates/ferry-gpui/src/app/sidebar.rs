@@ -247,10 +247,13 @@ impl Ferry {
                     ))
                     .child(div().truncate().child(title.clone()))
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         let mut p = prefs(cx);
                         if !p.side_folded.remove(key) {
                             p.side_folded.insert(key.to_string());
+                            if key == "workspaces" {
+                                this.cancel_workspace_name(window, cx);
+                            }
                         }
                         cx.set_global(p);
                         this.remember(cx);
@@ -303,10 +306,13 @@ impl Ferry {
                 "",
                 true,
                 t,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     let mut p = prefs(cx);
                     if !p.side_hidden.remove(key) {
                         p.side_hidden.insert(key.to_string());
+                        if key == "workspaces" {
+                            this.cancel_workspace_name(window, cx);
+                        }
                     }
                     cx.set_global(p);
                     this.side_menu = None;

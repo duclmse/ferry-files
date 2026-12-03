@@ -194,8 +194,17 @@ impl Default for Prefs {
 
 impl Global for Prefs {}
 
+/// The choices made, as a copy: to change and `set_global` again. To only read them (render
+/// paths, key handlers), `prefs_ref` doesn't copy.
 pub fn prefs(cx: &App) -> Prefs {
-    cx.try_global::<Prefs>().cloned().unwrap_or_default()
+    prefs_ref(cx).clone()
+}
+
+/// The choices made, borrowed.
+pub fn prefs_ref(cx: &App) -> &Prefs {
+    static NONE: std::sync::OnceLock<Prefs> = std::sync::OnceLock::new();
+    cx.try_global::<Prefs>()
+        .unwrap_or_else(|| NONE.get_or_init(Prefs::default))
 }
 
 /// The shortcuts, as the Keyboard tab lists them: the Tauri app's (`src/app/keymap.rs`), those

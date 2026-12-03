@@ -42,6 +42,9 @@ impl Ferry {
         let mut sides = vec![];
         let mut on = vec![];
         for (i, side) in w.sides.iter().take(2).enumerate() {
+            // The shown tab's number is counted before the missing folders are left out: it's
+            // the first kept tab from there on.
+            let shown = w.on.get(i).copied().unwrap_or(0);
             let tabs: Vec<Entity<Pane>> = side
                 .iter()
                 .filter(|p| there(p))
@@ -57,7 +60,8 @@ impl Ferry {
                 })
                 .collect();
             if !tabs.is_empty() {
-                let at = w.on.get(i).copied().unwrap_or(0).min(tabs.len() - 1);
+                let before = side.iter().take(shown).filter(|p| there(p)).count();
+                let at = before.min(tabs.len() - 1);
                 on.push(at);
                 sides.push(tabs);
             }
@@ -72,6 +76,8 @@ impl Ferry {
             });
             return;
         }
+        // The old panes are let go of, with their subscriptions.
+        self.watches.clear();
         for t in sides.iter().flatten() {
             self.watch(t, cx);
         }
@@ -83,6 +89,14 @@ impl Ferry {
         self.activate(0, window, cx);
         self.remember(cx);
         cx.notify();
+    }
+
+    /// Drops the field for a new workspace's name, as the Cancel key does: its section is no
+    /// longer in view, and a field out of sight mustn't keep the keyboard.
+    pub(super) fn cancel_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws_name.take().is_some() {
+            self.active_pane().read(cx).focus(window);
+        }
     }
 
     /// The field in the sidebar for the new workspace's name.
@@ -125,6 +139,15 @@ impl Ferry {
     /// Keeps what's remembered between runs: the favourites and the panes' folders (those on
     /// the computer).
     pub(super) fn remember(&self, cx: &gpui::App) {
+        crate::store::save_soon(self.to_save(cx), cx);
+    }
+
+    /// Remembers it now, for quitting.
+    pub(super) fn remember_now(&self, cx: &gpui::App) {
+        crate::store::save_now(self.to_save(cx));
+    }
+
+    fn to_save(&self, cx: &gpui::App) -> Saved {
         let panes = self
             .panes
             .iter()
@@ -143,7 +166,7 @@ impl Ferry {
                 group: p.group,
             })
             .collect();
-        let saved = Saved {
+        Saved {
             favs: self.favs.clone(),
             panes,
             prefs: prefs(cx),
@@ -153,9 +176,7 @@ impl Ferry {
             last: self.last.clone(),
             session: Some(self.snapshot(String::new(), cx)),
             workspaces: self.workspaces.clone(),
-        };
-        if let Err(e) = store::save(&store::file(), &saved) {
-            eprintln!("{e}");
+            warning: None,
         }
     }
 }
