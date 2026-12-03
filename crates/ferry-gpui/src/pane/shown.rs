@@ -156,7 +156,15 @@ impl Pane {
     }
 
     pub(super) fn show_preview(&mut self, cx: &mut Context<Self>) {
+        // In columns, a ZIP picked gets its columns, and a file picked in them is what's shown.
+        let from_zip = self.follow_zip(cx).then(|| self.zip_shown()).flatten();
         if !self.preview_on {
+            return;
+        }
+        if let Some(e) = from_zip {
+            let mac = self.st.mac.clone();
+            self.preview
+                .update(cx, |p, cx| p.show("mac".into(), mac, Some(e), cx));
             return;
         }
         if self.selected.len() > 1 {

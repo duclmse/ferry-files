@@ -1,4 +1,4 @@
-//! The thumbnails (made as their tiles come into view) and the column view's columns.
+//! The thumbnails, made as their tiles come into view.
 
 use super::*;
 
@@ -128,92 +128,6 @@ impl Pane {
         .detach();
     }
 
-    /// The column view's columns to the left of the files: each folder the shown one is in,
-    /// with the one on the way here marked. A click on a folder goes there; on a file, to its
-    /// folder. Each is a list drawing only the rows in view.
-    pub(in crate::pane) fn left_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let t = theme(cx);
-        (0..self.columns.len())
-            .map(|c| {
-                let n = self.columns[c].1.len();
-                let scroll = self.col_scrolls.get(c).cloned().unwrap_or_default();
-                div()
-                    .w(px(COLUMN_W))
-                    .flex_none()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(t.line)
-                    .py_1()
-                    .child(
-                        uniform_list(
-                            ("column", c),
-                            n,
-                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                let t = theme(cx);
-                                let Some((dir, es)) = this.columns.get(c) else {
-                                    return vec![];
-                                };
-                                // The folder on the way to the one shown.
-                                let next = match this.columns.get(c + 1) {
-                                    Some((d, _)) => d.clone(),
-                                    None => this.path.clone(),
-                                };
-                                let shown: Vec<(usize, Entry)> = range
-                                    .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
-                                    .collect();
-                                let (src, dir) = (this.src.clone(), dir.clone());
-                                shown
-                                    .into_iter()
-                                    .map(|(i, e)| {
-                                        let on_way = e.path == next;
-                                        let (src, path, to_dir) =
-                                            (src.clone(), e.path.clone(), e.dir);
-                                        let dir = dir.clone();
-                                        div()
-                                            .id(("col-item", c * 100_000 + i))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .mx_1p5()
-                                            .px_2()
-                                            .h(px(ROW_H))
-                                            .rounded(crate::theme::size::r8())
-                                            .when(on_way, |d| d.bg(t.selected_idle))
-                                            .when(!on_way, |d| d.hover(|s| s.bg(t.hover)))
-                                            .child(icon(
-                                                if e.dir { Icon::Folder } else { Icon::File },
-                                                if e.dir { t.accent } else { t.muted },
-                                            ))
-                                            .child(div().flex_1().truncate().child(e.name.clone()))
-                                            .when(e.dir, |d| d.child(icon(Icon::Forward, t.subtle)))
-                                            // A folder opens; a file is shown picked in its
-                                            // folder.
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if to_dir {
-                                                    this.go(&src, path.clone(), cx)
-                                                } else {
-                                                    this.pending_select = Some(path.clone());
-                                                    this.go(&src, dir.clone(), cx)
-                                                }
-                                            }))
-                                    })
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(scroll)
-                        .size_full()
-                        // A sideways swipe scrolls the strip of columns, not this one.
-                        .map(|mut l| {
-                            l.style().restrict_scroll_to_axis = Some(true);
-                            l
-                        }),
-                    )
-                    .into_any_element()
-            })
-            .collect()
-    }
-
     /// How many tiles go in a row, for the width the view was last drawn at.
     pub(in crate::pane) fn per_row(&self) -> usize {
         ((self.view_width.get() / TILE_W).floor() as usize).max(1)
@@ -248,7 +162,7 @@ impl Pane {
                 uniform_list(
                     "tiles",
                     rows,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                         // The list also draws a row alone to measure them all, before the rows
                         // in view: so the tiles are only drawn here, and the last rows asked for
                         // in a frame (the ones in view) ask for their thumbnails once it's drawn.
@@ -263,7 +177,7 @@ impl Pane {
                                 let from = r * per;
                                 let to = (from + per).min(this.entries.len());
                                 let tiles: Vec<gpui::AnyElement> =
-                                    (from..to).map(|i| this.tile(i, cx)).collect();
+                                    (from..to).map(|i| this.tile(i, window, cx)).collect();
                                 div()
                                     .id(("tile-row", r))
                                     .h(px(TILE_H))
@@ -297,12 +211,18 @@ impl Pane {
         self.pump_thumbs(cx);
     }
 
-    pub(in crate::pane) fn tile(&mut self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(in crate::pane) fn tile(
+        &mut self,
+        i: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let e = self.entries[i].clone();
         let (e_dir, e_path) = (e.dir, e.path.clone());
         let got = self.thumbs.peek(&e.path).cloned();
         let chosen = self.selected.contains(&i);
+        let (line1, line2) = two_lines(&e.name, TILE_W - 8., window, cx);
         let about = if e.dir {
             folder::kind(&e)
         } else {
@@ -339,16 +259,16 @@ impl Pane {
                     .justify_center()
                     .child(picture),
             )
-            // A long name takes two lines, then ends in an ellipsis; its kind and size below.
+            // A long name takes two lines, the second ending in an ellipsis when the rest doesn't
+            // fit; its kind and size below.
             .child(
                 div()
                     .w_full()
                     .px_0p5()
                     .text_xs()
                     .text_center()
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(e.name.clone()),
+                    .child(div().truncate().child(line1))
+                    .children(line2.map(|l| div().truncate().child(l))),
             )
             .child(
                 div()
@@ -379,5 +299,24 @@ impl Pane {
                 }),
             )
             .into_any_element()
+    }
+}
+
+/// `name` as the tile's two lines: the first as much as fits in `width` (broken after a word
+/// when it can be), the rest for the second, which is cut with an ellipsis when drawn.
+fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Option<String>) {
+    // As drawn: the window's font at text_xs (0.75 rem).
+    let size = window.rem_size() * 0.75;
+    let mut wrapper = cx
+        .text_system()
+        .line_wrapper(window.text_style().font(), size);
+    let parts = [gpui::LineFragment::text(name)];
+    let first = wrapper.wrap_line(&parts, px(width)).next().map(|b| b.ix);
+    match first {
+        Some(ix) if ix > 0 && ix < name.len() && name.is_char_boundary(ix) => (
+            name[..ix].trim_end().to_string(),
+            Some(name[ix..].trim_start().to_string()),
+        ),
+        _ => (name.to_string(), None),
     }
 }

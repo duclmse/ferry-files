@@ -88,3 +88,41 @@ fn going_up_picks_the_folder_on_the_way() {
     assert_eq!(on_the_way("/a/b", "/a"), None);
     assert_eq!(on_the_way("/a", "/a"), None);
 }
+
+#[test]
+fn a_zip_folder_lists_its_folders_first_made_up_from_names_too() {
+    use super::strip::zip_items;
+    use ferry_core::preview::archive::Packed;
+    let p = |name: &str, size| Packed {
+        name: name.into(),
+        size,
+        dir: name.ends_with('/'),
+        stored: false,
+    };
+    let items = [
+        p("b.txt", 3),
+        p("a/x.txt", 1),
+        p("a/y/z.txt", 2),
+        p("C/", 0),
+        p("a.txt", 4),
+    ];
+    let top: Vec<_> = zip_items(&items, "")
+        .into_iter()
+        .map(|i| (i.path, i.dir))
+        .collect();
+    assert_eq!(
+        top,
+        [
+            ("a/".to_string(), true),
+            ("C/".to_string(), true),
+            ("a.txt".to_string(), false),
+            ("b.txt".to_string(), false),
+        ]
+    );
+    let a: Vec<_> = zip_items(&items, "a/")
+        .into_iter()
+        .map(|i| i.name)
+        .collect();
+    assert_eq!(a, ["y", "x.txt"]);
+    assert!(zip_items(&items, "C/").is_empty());
+}

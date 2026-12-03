@@ -275,6 +275,7 @@ impl Pane {
         if self.view == View::Columns {
             self.load(cx);
         } else {
+            self.close_zip();
             self.rearrange();
         }
         cx.emit(PaneEvent::Moved);

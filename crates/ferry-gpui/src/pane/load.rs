@@ -198,6 +198,8 @@ impl Pane {
         if self.view == View::Columns {
             self.col_strip.scroll_to_item(self.columns.len());
         }
+        // Gone to another folder: the folders' widths dragged to stay, not the ZIP's.
+        self.col_ws.retain(|k, _| !k.starts_with("zip:"));
     }
 }
 

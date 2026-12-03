@@ -38,6 +38,7 @@ mod menu;
 mod nav;
 mod pathbar;
 mod shown;
+mod strip;
 mod terminal;
 mod thumbcache;
 mod view;
@@ -257,6 +258,12 @@ pub struct Pane {
     /// brought to its right end.
     col_scrolls: Vec<UniformListScrollHandle>,
     col_strip: gpui::ScrollHandle,
+    /// Each column's width dragged to, by its folder (`zip:n` for a ZIP's).
+    col_ws: HashMap<String, f32>,
+    /// The ZIP picked in the column view, with its columns; and the last read or unpack asked
+    /// for it, so an older one is let go.
+    zip: Option<strip::ZipCols>,
+    zip_asked: usize,
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
@@ -430,6 +437,9 @@ impl Pane {
             columns_stale: false,
             col_scrolls: vec![],
             col_strip: gpui::ScrollHandle::new(),
+            col_ws: HashMap::new(),
+            zip: None,
+            zip_asked: 0,
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
             typed: String::new(),
@@ -689,11 +699,6 @@ impl Render for Pane {
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
-        let left = if self.view == View::Columns {
-            self.left_columns(cx)
-        } else {
-            vec![]
-        };
         // Clipped: the header's columns keep their widths, so in a pane narrowed by the preview
         // they would run on under it.
         let columns = self.view == View::Columns;
@@ -703,31 +708,16 @@ impl Render for Pane {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .when(columns, |d| d.min_w(px(COLUMN_W)).py_1())
+            .when(columns, |d| d.py_1())
             .when(!columns, |d| {
                 d.children((self.view != View::Thumbs).then(|| self.header(cx)))
             })
             .child(self.list(cx))
             .children(self.more_bar(cx));
         // In columns, the folders on the way and the one shown are a strip that scrolls sideways
-        // when they don't fit, kept at its right end.
+        // when they don't fit.
         let files = if columns {
-            div()
-                .id("col-strip")
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .overflow_x_scroll()
-                .track_scroll(&self.col_strip)
-                // Up and down scroll a column, not the strip sideways.
-                .map(|mut d| {
-                    d.style().restrict_scroll_to_axis = Some(true);
-                    d
-                })
-                .children(left)
-                .child(files)
-                .into_any_element()
+            self.strip(files.into_any_element(), cx)
         } else {
             files.into_any_element()
         };

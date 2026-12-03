@@ -45,6 +45,11 @@ pub enum As {
     Zip,
 }
 
+/// Whether a file of this name is shown as a ZIP's contents.
+pub(crate) fn is_zip(name: &str) -> bool {
+    ZIP_EXTS.contains(&loading::ext(name).as_str())
+}
+
 /// Packed files' names that make a file shown as a ZIP's contents.
 const ZIP_EXTS: &[&str] = &[
     "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
