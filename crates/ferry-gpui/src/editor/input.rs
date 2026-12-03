@@ -10,10 +10,9 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let text: Vec<u16> = self.text().encode_utf16().collect();
-        let r = range.start.min(text.len())..range.end.min(text.len());
-        actual.replace(r.clone());
-        Some(String::from_utf16_lossy(&text[r]))
+        let (text, r) = text::slice_utf16(&self.lines, range);
+        actual.replace(r);
+        Some(text)
     }
 
     fn selected_text_range(

@@ -57,10 +57,12 @@ impl PdfView {
 
     /// Lets go of every page drawn, to be drawn again (turned, or night turned on or off), on
     /// the page the reader was on.
-    pub(super) fn redraw(&mut self) {
+    pub(super) fn redraw(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top();
         self.redraws += 1;
-        self.pages.clear();
+        for (_, (_, img)) in self.pages.drain() {
+            cx.drop_image(img, None);
+        }
         self.wanted.clear();
         self.list.reset(self.sizes.len());
         self.list.scroll_to(top);
@@ -68,7 +70,7 @@ impl PdfView {
 
     pub(super) fn turn(&mut self, by: u8, cx: &mut Context<Self>) {
         self.turns = (self.turns + by) % 4;
-        self.redraw();
+        self.redraw(cx);
         cx.notify();
     }
 

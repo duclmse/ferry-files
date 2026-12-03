@@ -130,6 +130,10 @@ pub struct Preview {
     zoom: Option<f32>,
     turns: u8,
     turned: Option<(u8, Arc<gpui::RenderImage>)>,
+    /// The turn being made in the background.
+    turning: Option<u8>,
+    /// The picture shown as decoded, to free when another is shown.
+    pic_render: Option<Arc<gpui::RenderImage>>,
     stage: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     shown: Shown,
     /// Counts the files asked for, so a slow one doesn't replace a later one.
@@ -174,7 +178,27 @@ impl Preview {
             zoom: None,
             turns: 0,
             turned: None,
+            turning: None,
+            pic_render: None,
             stage: Default::default(),
+        }
+    }
+
+    /// Frees the picture shown (and its turned copy) before something else is shown.
+    pub(super) fn free_picture(&mut self, cx: &mut Context<Self>) {
+        if let Shown::Picture(_, image, _) = &self.shown {
+            image.clone().remove_asset(cx);
+        }
+        if let Some(r) = self.pic_render.take() {
+            cx.drop_image(r, None);
+        }
+    }
+
+    /// Forgets the turned copy, freeing its picture.
+    fn clear_turned(&mut self, cx: &mut Context<Self>) {
+        self.turning = None;
+        if let Some((_, old)) = self.turned.take() {
+            cx.drop_image(old, None);
         }
     }
 
@@ -183,6 +207,7 @@ impl Preview {
         self.showing = None;
         self.last = None;
         self.asked += 1;
+        self.free_picture(cx);
         self.shown = Shown::Several(n, bytes);
         cx.notify();
     }
@@ -204,7 +229,11 @@ impl Preview {
         cx: &mut Context<Self>,
     ) {
         let Some(e) = e else {
+            // A file still being read is no longer wanted.
+            self.asked += 1;
             self.showing = None;
+            self.last = None;
+            self.free_picture(cx);
             self.shown = Shown::Nothing;
             cx.notify();
             return;
@@ -217,7 +246,7 @@ impl Preview {
             self.forced = None;
             self.zoom = None;
             self.turns = 0;
-            self.turned = None;
+            self.clear_turned(cx);
         }
         self.last = Some((key, dev, e));
         self.load(cx);
@@ -240,23 +269,56 @@ impl Render for Preview {
         if let Shown::Picture(_, image, dims) = &self.shown {
             let (image, dims) = (image.clone(), *dims);
             let decoded = image.use_render_image(window, cx);
+            self.pic_render = decoded.clone();
             let own = dims.map(|(w, h)| (w as f32, h as f32)).or_else(|| {
                 decoded.as_ref().map(|r| {
                     let s = r.size(0);
                     (s.width.0 as f32, s.height.0 as f32)
                 })
             });
-            natural = own.map(|s| turned_size(s, self.turns));
             if self.turns == 0 {
-                self.turned = None;
-            } else if self.turned.as_ref().map(|x| x.0) != Some(self.turns) {
-                self.turned = decoded
-                    .and_then(|r| turn(&r, self.turns))
-                    .map(|r| (self.turns, Arc::new(r)));
+                self.turning = None;
+                if let Some((_, old)) = self.turned.take() {
+                    cx.drop_image(old, Some(window));
+                }
+            } else if self.turned.as_ref().map(|x| x.0) != Some(self.turns)
+                && self.turning != Some(self.turns)
+            {
+                // Turned off the UI thread; until it's done the picture shows as it was.
+                if let Some(r) = decoded {
+                    self.turning = Some(self.turns);
+                    let (turns, asked) = (self.turns, self.asked);
+                    cx.spawn(async move |this, cx| {
+                        let out = cx
+                            .background_executor()
+                            .spawn(async move { turn(&r, turns) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.asked != asked || this.turns != turns {
+                                return;
+                            }
+                            if let Some(img) = out {
+                                if let Some((_, old)) = this.turned.take() {
+                                    cx.drop_image(old, None);
+                                }
+                                this.turned = Some((turns, Arc::new(img)));
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
             }
+            let drawn_turns = match &self.turned {
+                Some((t, _)) => *t,
+                None => 0,
+            };
+            natural = own.map(|s| turned_size(s, drawn_turns));
         }
-        // Full screen only while a picture is shown.
-        if self.full && !matches!(self.shown, Shown::Picture(..)) {
+        // Full screen only while a picture is shown, or the next one is being read.
+        let next_is_picture = matches!(self.shown, Shown::Loading(_))
+            && self.last.as_ref().is_some_and(|l| is_picture(&l.2.name));
+        if self.full && !matches!(self.shown, Shown::Picture(..)) && !next_is_picture {
             self.set_full(false, window, cx);
         }
         let full = self.full;
@@ -288,6 +350,37 @@ impl Render for Preview {
                 t,
             )
             .into_any_element(),
+            // The next picture is being read: stay full screen, on black, and keep the keys.
+            Shown::Loading(name) if full => {
+                let vp = window.viewport_size();
+                let shown = div()
+                    .id("picture-full")
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::full_keys))
+                    .w(vp.width)
+                    .h(vp.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::black())
+                    .text_color(t.muted)
+                    .child(format!("Reading {name}…"));
+                div()
+                    .flex_1()
+                    .child(note(
+                        "Shown full screen (F or Esc to leave).".into(),
+                        t.muted,
+                    ))
+                    .child(
+                        gpui::deferred(
+                            gpui::anchored()
+                                .position(gpui::point(px(0.), px(0.)))
+                                .child(shown),
+                        )
+                        .with_priority(2),
+                    )
+                    .into_any_element()
+            }
             Shown::Loading(name) => note(format!("Reading {name}…"), t.muted),
             Shown::Bytes(_, view) => div()
                 .flex_1()

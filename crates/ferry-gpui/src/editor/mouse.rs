@@ -39,6 +39,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.focus(window);
+        self.marked = None;
         let at = self.pos_at(ev.position);
         if ev.click_count >= 2 {
             self.anchor = Some(self.word_edge(at, false));
@@ -71,7 +72,8 @@ impl Editor {
     }
 
     /// The text's flat UTF-16 offset of `p`, as input methods count.
-    pub(super) fn utf16_of(&self, (l, b): Pos) -> usize {
+    pub(super) fn utf16_of(&self, p: Pos) -> usize {
+        let (l, b) = text::clamp_pos(&self.lines, p);
         let before: usize = self.lines[..l]
             .iter()
             .map(|s| s.encode_utf16().count() + 1)

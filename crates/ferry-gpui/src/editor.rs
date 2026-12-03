@@ -25,12 +25,14 @@ mod draw;
 mod edits;
 mod file;
 mod find;
+mod history;
 mod input;
 mod mouse;
 mod moves;
 mod text;
 
-use self::text::{byte_at_column, column, shown};
+use self::history::History;
+use self::text::{byte_at_column, column, shown, Eol};
 pub use self::text::{language, selected, to_lf};
 
 actions!(
@@ -57,6 +59,7 @@ actions!(
         Delete,
         Newline,
         Indent,
+        Outdent,
         Copy,
         Cut,
         Paste,
@@ -119,6 +122,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, c),
         KeyBinding::new("enter", Newline, c),
         KeyBinding::new("tab", Indent, c),
+        KeyBinding::new("shift-tab", Outdent, c),
         KeyBinding::new("secondary-c", Copy, c),
         KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
@@ -162,8 +166,8 @@ pub struct Editor {
     pub name: String,
     /// What the file was when opened (or last saved), so a change made elsewhere is noticed.
     version: String,
-    /// Lines end in CRLF in the file (they're LF here); it had both endings.
-    crlf: bool,
+    /// How lines end in the file (they're LF here); it had more than one kind of ending.
+    eol: Eol,
     mixed: bool,
     lines: Vec<String>,
     cursor: Pos,
@@ -172,8 +176,11 @@ pub struct Editor {
     /// Text being composed by an input method, as a range in the cursor's line.
     marked: Option<Range<usize>>,
     dirty: bool,
-    undo: Vec<(Vec<String>, Pos)>,
-    redo: Vec<(Vec<String>, Pos)>,
+    history: History,
+    /// Counts finds started, so a result for older text or words is dropped.
+    find_gen: u64,
+    /// The text changed and the matches aren't found again yet.
+    find_stale: bool,
     /// Each line's coloured runs: byte ranges and their kind.
     colours: Vec<Vec<(Range<usize>, u8)>>,
     /// Counts edits, so colours made for an older text are dropped.
@@ -244,7 +251,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = ferry_core::device::basename(&path).to_string();
-        let (text, crlf, mixed) = to_lf(text);
+        let (text, eol, mixed) = to_lf(text);
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
         let mut this = Editor {
             focus: cx.focus_handle(),
@@ -253,15 +260,16 @@ impl Editor {
             path,
             name,
             version,
-            crlf,
+            eol,
             mixed,
             lines,
             cursor: (0, 0),
             anchor: None,
             marked: None,
             dirty: false,
-            undo: vec![],
-            redo: vec![],
+            history: History::default(),
+            find_gen: 0,
+            find_stale: false,
             colours: vec![],
             edits: 0,
             scroll: UniformListScrollHandle::new(),
@@ -321,7 +329,7 @@ impl Editor {
 
     /// The text as it's saved: with the file's line endings.
     fn saved_text(&self) -> String {
-        self.lines.join(if self.crlf { "\r\n" } else { "\n" })
+        self.lines.join(self.eol.as_str())
     }
 
     fn selection(&self) -> Option<(Pos, Pos)> {
@@ -605,6 +613,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::indent))
+            .on_action(cx.listener(Self::outdent))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -642,18 +651,68 @@ mod tests {
 
     #[test]
     fn line_endings_selections_and_languages() {
-        assert_eq!(to_lf("a\nb".into()), ("a\nb".into(), false, false));
-        assert_eq!(to_lf("a\r\nb\r\n".into()), ("a\nb\n".into(), true, false));
+        assert_eq!(to_lf("a\nb".into()), ("a\nb".into(), Eol::Lf, false));
+        assert_eq!(
+            to_lf("a\r\nb\r\n".into()),
+            ("a\nb\n".into(), Eol::Crlf, false)
+        );
         assert_eq!(
             to_lf("a\r\nb\nc\r\n".into()),
-            ("a\nb\nc\n".into(), true, true)
+            ("a\nb\nc\n".into(), Eol::Crlf, true)
         );
+        // Old Mac files end lines in CR alone; they're kept that way.
+        assert_eq!(to_lf("a\rb\rc".into()), ("a\nb\nc".into(), Eol::Cr, false));
+        assert_eq!(to_lf("a\rb\nc".into()), ("a\nb\nc".into(), Eol::Lf, true));
+        assert_eq!(Eol::Cr.as_str(), "\r");
+        assert_eq!(Eol::Cr.label(), "CR");
         assert_eq!(selected(""), (0, 0));
         assert_eq!(selected("ab\ncd\n"), (2, 6));
         assert_eq!(selected("é"), (1, 1));
         assert_eq!(language("main.RS"), Some("Rust"));
         assert_eq!(language("Dockerfile.dev"), Some("Dockerfile"));
         assert_eq!(language("notes.txt"), None);
+    }
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn places_are_clamped_to_the_text() {
+        let lines = v(&["aé", "b"]);
+        assert_eq!(text::clamp_pos(&lines, (0, 2)), (0, 1));
+        assert_eq!(text::clamp_pos(&lines, (0, 99)), (0, 3));
+        assert_eq!(text::clamp_pos(&lines, (9, 9)), (1, 1));
+        assert_eq!(text::clamp_pos(&[], (1, 1)), (0, 0));
+        // A column in the middle of a character doesn't panic.
+        assert_eq!(column("aé", 2), 1);
+    }
+
+    #[test]
+    fn indent_and_outdent_each_line() {
+        let mut lines = v(&["a", "", "\tb", "      c", "d"]);
+        let d = text::shift_lines(&mut lines, 0, 3, false);
+        assert_eq!(d, [4, 0, 4, 4]);
+        assert_eq!(lines, v(&["    a", "", "    \tb", "          c", "d"]));
+        let d = text::shift_lines(&mut lines, 0, 3, true);
+        assert_eq!(d, [-4, 0, -4, -4]);
+        assert_eq!(lines, v(&["a", "", "\tb", "      c", "d"]));
+        let d = text::shift_lines(&mut lines, 1, 4, true);
+        assert_eq!(d, [0, -1, -4, 0]);
+        assert_eq!(text::shift_pos((3, 2), 1, &d), (3, 0));
+        assert_eq!(text::shift_pos((2, 5), 1, &d), (2, 4));
+        assert_eq!(text::shift_pos((0, 3), 1, &d), (0, 3));
+        assert_eq!(text::shift_pos((9, 3), 1, &d), (9, 3));
+    }
+
+    #[test]
+    fn utf16_slices_cover_only_what_is_asked() {
+        let lines = v(&["a😀", "bc", ""]);
+        // a, two units for the emoji, a break, b, c, a break
+        assert_eq!(text::slice_utf16(&lines, 0..3), ("a😀".into(), 0..3));
+        assert_eq!(text::slice_utf16(&lines, 3..6), ("\nbc".into(), 3..6));
+        assert_eq!(text::slice_utf16(&lines, 4..99), ("bc\n".into(), 4..7));
+        assert_eq!(text::slice_utf16(&lines, 50..60), (String::new(), 7..7));
     }
 
     #[test]

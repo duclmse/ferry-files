@@ -1,5 +1,7 @@
 //! Find and replace.
 
+use super::history::Kind;
+use super::text::clamp_pos;
 use super::*;
 
 impl Editor {
@@ -87,6 +89,8 @@ impl Editor {
     /// Finds every match of what's typed in the find box, with the options set.
     pub(super) fn find_all(&mut self, cx: &mut Context<Self>) {
         let q = self.find_text(cx);
+        self.find_gen += 1;
+        self.find_stale = false;
         self.hits.clear();
         self.find_err = None;
         if !q.is_empty() {
@@ -104,8 +108,31 @@ impl Editor {
         cx.notify();
     }
 
+    /// After the text changed: the matches are dropped now (their places are out of date) and
+    /// found again once typing pauses, so each key doesn't search the whole text.
+    pub(super) fn find_soon(&mut self, cx: &mut Context<Self>) {
+        self.hits.clear();
+        self.find_stale = true;
+        self.find_gen += 1;
+        let gen = self.find_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find_gen == gen {
+                    this.find_all(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// "3 of 12" when a match is selected, else how many there are.
     pub(super) fn hit_count(&self) -> String {
+        if self.find_stale {
+            return "Finding…".into();
+        }
         let n = self.hits.len();
         let more = if n >= FIND_MAX { "+" } else { "" };
         let at = self
@@ -121,8 +148,10 @@ impl Editor {
 
     fn go_to_hit(&mut self, h: Option<(Pos, Pos)>, cx: &mut Context<Self>) {
         if let Some((a, b)) = h {
-            self.anchor = Some(a);
-            self.cursor = b;
+            // The places are checked against the text now, whatever they were found in.
+            self.anchor = Some(clamp_pos(&self.lines, a));
+            self.cursor = clamp_pos(&self.lines, b);
+            self.marked = None;
             self.reveal();
             cx.notify();
         }
@@ -175,6 +204,8 @@ impl Editor {
             );
             if let Some(put) = put {
                 self.type_text(&put, cx);
+                // The next match is looked for in the new text, not after a pause.
+                self.find_all(cx);
             }
         }
         self.next_hit(cx);
@@ -193,7 +224,7 @@ impl Editor {
         else {
             return;
         };
-        self.before_edit();
+        self.before_edit(0, self.lines.len() - 1, Kind::Other);
         self.lines = text.split('\n').map(str::to_string).collect();
         // The cursor stays on its line, or the last one, at a character's start.
         let l = self.cursor.0.min(self.lines.len() - 1);

@@ -71,6 +71,7 @@ impl Editor {
             self.anchor = None;
         }
         self.cursor = to;
+        self.marked = None;
         self.reveal();
         cx.notify();
     }
@@ -178,6 +179,7 @@ impl Editor {
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         let l = self.lines.len() - 1;
         self.anchor = Some((0, 0));
+        self.marked = None;
         self.cursor = (l, self.lines[l].len());
         cx.notify();
     }

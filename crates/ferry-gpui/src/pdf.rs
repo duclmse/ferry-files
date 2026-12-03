@@ -275,7 +275,7 @@ impl Render for PdfView {
         let night = crate::settings::prefs(cx).pdf_night;
         if night != self.night {
             self.night = night;
-            self.redraw();
+            self.redraw(cx);
         }
         let now = self.page_now().min(n);
         // Where the pages are is found again as they're drawn.

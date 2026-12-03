@@ -1,25 +1,33 @@
 //! Typing, deleting, the clipboard, undo and redo.
 
+use super::history::Kind;
+use super::text::{clamp_pos, shift_lines, shift_pos};
 use super::*;
 
 impl Editor {
-    /// Remembers the text for Undo, before a change.
-    pub(super) fn before_edit(&mut self) {
-        self.undo.push((self.lines.clone(), self.cursor));
-        if self.undo.len() > 200 {
-            self.undo.remove(0);
+    /// Remembers the lines `lo..=hi` for Undo, before a change that stays among them.
+    pub(super) fn before_edit(&mut self, lo: usize, hi: usize, kind: Kind) {
+        self.history.begin(&self.lines, lo, hi, self.cursor, kind);
+    }
+
+    /// The lines the selection covers, or the cursor's line.
+    pub(super) fn span(&self) -> (usize, usize) {
+        match self.selection() {
+            Some(((l0, _), (l1, _))) => (l0, l1),
+            None => (self.cursor.0, self.cursor.0),
         }
-        self.redo.clear();
     }
 
     pub(super) fn after_edit(&mut self, cx: &mut Context<Self>) {
+        self.history.finish(&self.lines, self.cursor);
         self.dirty = true;
         self.leaving = false;
         self.edits += 1;
         self.anchor = None;
+        self.marked = None;
         self.reveal();
         if self.find.is_some() {
-            self.find_all(cx);
+            self.find_soon(cx);
         }
         self.recolour(cx);
         cx.notify();
@@ -58,34 +66,48 @@ impl Editor {
     }
 
     pub(super) fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.before_edit();
-        self.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let (lo, hi) = self.span();
+        // One letter typed with nothing selected joins the typing before it in one undo step.
+        let typing = self.selection().is_none()
+            && text.chars().count() == 1
+            && !text.contains(char::is_whitespace);
+        self.before_edit(lo, hi, if typing { Kind::Typing } else { Kind::Other });
+        self.insert(&text);
         self.after_edit(cx);
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        self.before_edit();
-        if !self.delete_selection() {
+        let (lo, hi) = if self.selection().is_some() {
+            self.span()
+        } else {
             let from = self.prev_char(self.cursor);
             if from == self.cursor {
-                self.undo.pop();
                 return;
             }
-            self.anchor = Some(from);
+            (from.0, self.cursor.0)
+        };
+        self.before_edit(lo, hi, Kind::Other);
+        if !self.delete_selection() {
+            self.anchor = Some(self.prev_char(self.cursor));
             self.delete_selection();
         }
         self.after_edit(cx);
     }
 
     pub(super) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        self.before_edit();
-        if !self.delete_selection() {
+        let (lo, hi) = if self.selection().is_some() {
+            self.span()
+        } else {
             let to = self.next_char(self.cursor);
             if to == self.cursor {
-                self.undo.pop();
                 return;
             }
-            self.anchor = Some(to);
+            (self.cursor.0, to.0)
+        };
+        self.before_edit(lo, hi, Kind::Other);
+        if !self.delete_selection() {
+            self.anchor = Some(self.next_char(self.cursor));
             self.delete_selection();
         }
         self.after_edit(cx);
@@ -101,8 +123,39 @@ impl Editor {
         self.type_text(&format!("\n{indent}"), cx);
     }
 
+    /// Tab: spaces at the cursor, or every selected line indented.
     pub(super) fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
-        self.type_text(&" ".repeat(TAB), cx);
+        if self.selection().is_some() {
+            self.shift_selected(false, cx);
+        } else {
+            self.type_text(&" ".repeat(TAB), cx);
+        }
+    }
+
+    /// Shift-Tab: a step of indent off the cursor's line or every selected line.
+    pub(super) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+        self.shift_selected(true, cx);
+    }
+
+    /// Indents or outdents the lines the selection touches as one undo step, keeping it selected.
+    fn shift_selected(&mut self, out: bool, cx: &mut Context<Self>) {
+        let (lo, mut hi) = self.span();
+        // A selection that ends at the start of a line doesn't take that line in.
+        if let Some(((l0, _), (l1, 0))) = self.selection() {
+            if l1 > l0 {
+                hi = l1 - 1;
+            }
+        }
+        self.before_edit(lo, hi, Kind::Other);
+        let deltas = shift_lines(&mut self.lines, lo, hi, out);
+        if deltas.iter().all(|d| *d == 0) {
+            self.history.cancel();
+            return;
+        }
+        let anchor = self.anchor.map(|a| shift_pos(a, lo, &deltas));
+        self.cursor = shift_pos(self.cursor, lo, &deltas);
+        self.after_edit(cx);
+        self.anchor = anchor;
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -114,7 +167,8 @@ impl Editor {
     pub(super) fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {
         if self.selection().is_some() {
             self.copy(&Copy, w, cx);
-            self.before_edit();
+            let (lo, hi) = self.span();
+            self.before_edit(lo, hi, Kind::Other);
             self.delete_selection();
             self.after_edit(cx);
         }
@@ -127,30 +181,29 @@ impl Editor {
     }
 
     pub(super) fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((lines, cur)) = self.undo.pop() {
-            self.redo
-                .push((std::mem::replace(&mut self.lines, lines), self.cursor));
-            self.cursor = cur;
-            self.dirty = true;
-            self.edits += 1;
-            self.anchor = None;
-            self.reveal();
-            self.recolour(cx);
-            cx.notify();
+        if let Some(cur) = self.history.undo(&mut self.lines) {
+            self.restored(cur, cx);
         }
     }
 
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((lines, cur)) = self.redo.pop() {
-            self.undo
-                .push((std::mem::replace(&mut self.lines, lines), self.cursor));
-            self.cursor = cur;
-            self.dirty = true;
-            self.edits += 1;
-            self.anchor = None;
-            self.reveal();
-            self.recolour(cx);
-            cx.notify();
+        if let Some(cur) = self.history.redo(&mut self.lines) {
+            self.restored(cur, cx);
         }
+    }
+
+    /// After Undo or Redo changed the lines: the cursor, and what depends on the text.
+    fn restored(&mut self, cur: Pos, cx: &mut Context<Self>) {
+        self.cursor = clamp_pos(&self.lines, cur);
+        self.dirty = true;
+        self.edits += 1;
+        self.anchor = None;
+        self.marked = None;
+        self.reveal();
+        if self.find.is_some() {
+            self.find_soon(cx);
+        }
+        self.recolour(cx);
+        cx.notify();
     }
 }

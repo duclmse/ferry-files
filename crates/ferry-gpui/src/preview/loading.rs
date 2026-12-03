@@ -14,6 +14,8 @@ impl Preview {
         }
         self.showing = Some(id);
         self.asked += 1;
+        self.turning = None;
+        self.free_picture(cx);
         let asked = self.asked;
         if e.dir {
             self.shown = Shown::About(e);

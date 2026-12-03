@@ -5,8 +5,8 @@ use super::*;
 impl Editor {
     /// Colours the text again, in the background, a moment after the last edit.
     pub(super) fn recolour(&mut self, cx: &mut Context<Self>) {
-        let text = self.text();
-        if text.len() > COLOUR_MAX || !crate::settings::prefs(cx).colour {
+        let size: usize = self.lines.iter().map(|l| l.len() + 1).sum();
+        if size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
             self.colours.clear();
             return;
         }
@@ -19,12 +19,14 @@ impl Editor {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(250))
                 .await;
-            if this
-                .update(cx, |this, _| this.edits != edits)
-                .unwrap_or(true)
-            {
+            // The text is joined once typing has paused, not on every key.
+            let Some(text) = this
+                .update(cx, |this, _| (this.edits == edits).then(|| this.text()))
+                .ok()
+                .flatten()
+            else {
                 return;
-            }
+            };
             let runs = cx
                 .background_executor()
                 .spawn(async move {
@@ -224,9 +226,9 @@ impl Editor {
                 "ed-caret",
             ))
             .child(seg(
-                if self.crlf { "CRLF" } else { "LF" }.into(),
+                self.eol.label().into(),
                 Some(if self.mixed {
-                    "Line endings. The file had both LF and CRLF: it's saved with one."
+                    "Line endings. The file had more than one kind: it's saved with this one."
                 } else {
                     "Line endings"
                 }),
