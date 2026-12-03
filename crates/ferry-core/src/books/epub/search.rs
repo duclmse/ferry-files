@@ -175,6 +175,12 @@ impl Book {
     }
 
     pub fn find(&self, q: &Query) -> Result<Found> {
+        // Nothing to look for needs no chapters (and no readable package).
+        if q.find.trim().is_empty() {
+            return Ok(Found::default());
+        }
+        // A bad pattern is reported before the package is read, as `find_in` would.
+        Self::regex(q)?;
         let chapters = self.chapters()?;
         Self::find_in(
             chapters.into_iter().map(|ch| {

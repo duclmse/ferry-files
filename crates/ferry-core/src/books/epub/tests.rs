@@ -203,6 +203,29 @@ fn edits_meta() {
 }
 
 #[test]
+fn an_empty_search_needs_no_readable_package() {
+    // The package is gone, so the chapters can't be listed.
+    let mut b = sample();
+    b.files.retain(|(n, _)| n != "OEBPS/content.opf");
+    b.opf.clear();
+    let q = |find: &str, regex| Query {
+        find: find.into(),
+        replace: String::new(),
+        match_case: false,
+        whole_word: false,
+        regex,
+        preserve_case: false,
+    };
+    let f = b.find(&q("  ", false)).unwrap();
+    assert_eq!(f.total, 0);
+    assert!(
+        b.find(&q("(", true)).is_err(),
+        "a bad pattern is still told"
+    );
+    assert!(b.find(&q("cat", false)).is_err());
+}
+
+#[test]
 fn finds_and_replaces_text_only() {
     let mut b = sample();
     let q = Query {
