@@ -15,8 +15,11 @@ cargo build --target wasm32-unknown-unknown   # frontend type-check, fast
 cargo test -p ferry-core                      # the backend (and with --features fsd)
 cd src-tauri && cargo build && cargo test --lib
 cd .. && cargo tauri build --debug            # full app bundle
-cargo check --target x86_64-pc-windows-gnu      # in src-tauri: Windows type-check (needs the target; CI builds it for real)
+TAURI_CONFIG='{"bundle":{"resources":null}}' cargo check --target x86_64-pc-windows-gnu --features fsd   # in src-tauri: Windows type-check (needs the target and mingw-w64; CI builds it for real)
+cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
 ```
+
+The Windows check drops the bundle's files (`TAURI_CONFIG`), as tauri-build refuses to build without them and only CI fetches the Windows ones. `with_a_real_fsd` builds fsd as the bundle does (`target/ferry-fsd`), so it's left out of the usual tests.
 
 fsd searches are the `fsd` cargo feature. `cargo tauri dev` and `cargo tauri build` turn it on (`build.features` in `tauri.conf.json`); plain `cargo build` and `cargo test --lib` leave it off, so add `--features fsd` there to build and test them. Keep both ways building without warnings.
 
