@@ -22,8 +22,9 @@ impl Pane {
 
     pub(super) fn put_found(&mut self, query: String, found: Vec<Entry>, complete: bool) {
         let n = found.len();
-        self.entries = found;
         self.found = Some((query.clone(), complete));
+        // Rows too, or the list would index past a shorter result.
+        self.place(found);
         self.selected.clear();
         self.cursor = None;
         self.notice = Some(Notice::Done(format!(
@@ -268,11 +269,17 @@ impl Pane {
             |this, _, ev: &FieldEvent, window, cx| match ev {
                 FieldEvent::Changed(text) => {
                     this.filter_text = text.clone();
+                    // A search running is for the words before: its answer is dropped.
+                    if this.searching {
+                        this.asked += 1;
+                        this.searching = false;
+                    }
                     this.found = None;
                     this.refilter();
                     this.selected.clear();
                     this.cursor = None;
                     this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.show_preview(cx);
                     cx.notify();
                 }
                 FieldEvent::Submit(text) => this.search(text.trim().to_string(), cx),
@@ -308,6 +315,9 @@ impl Pane {
         }
         let (dev, dir) = (self.dev.clone(), self.path.clone());
         self.searching = true;
+        // This one is the current request: the listing it overtakes won't clear its flags.
+        self.loading = false;
+        self.loading_more = false;
         self.asked += 1;
         let asked = self.asked;
         cx.notify();

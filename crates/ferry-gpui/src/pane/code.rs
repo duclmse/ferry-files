@@ -139,6 +139,7 @@ impl Pane {
 
     /// Opens or closes a folder of the tree, reading what's in it each time it's opened.
     fn toggle_code_dir(&mut self, path: String, cx: &mut Context<Self>) {
+        self.code_rows = None;
         if self.code_open.remove(&path).is_some() {
             cx.notify();
             return;
@@ -173,6 +174,7 @@ impl Pane {
                 // One that can't be read shows nothing in it.
                 this.code_open
                     .insert(path, Some(tree_order(&read.unwrap_or_default())));
+                this.code_rows = None;
                 cx.notify();
             });
         })
@@ -212,6 +214,7 @@ impl Pane {
                 }
             });
         }
+        self.code_rows = None;
         let was_open = self.code_open.contains_key(old);
         self.code_open
             .retain(|p, _| p != old && !p.starts_with(&inside));
@@ -464,7 +467,10 @@ impl Pane {
                         Icon::ChevDown,
                         "Collapse all folders",
                         !self.code_open.is_empty(),
-                        |this, _, _| this.code_open.clear(),
+                        |this, _, _| {
+                            this.code_open.clear();
+                            this.code_rows = None;
+                        },
                         cx,
                     ))
                     .child(self.tree_item(
@@ -560,7 +566,10 @@ impl Pane {
     }
 
     /// The tree's rows, top to bottom: each item and how deep it is.
-    fn code_rows(&self) -> Vec<(Entry, usize)> {
+    fn code_rows(&mut self) -> Rc<Vec<(Entry, usize)>> {
+        if let Some(rows) = &self.code_rows {
+            return rows.clone();
+        }
         fn add(
             out: &mut Vec<(Entry, usize)>,
             es: &[Entry],
@@ -576,6 +585,8 @@ impl Pane {
         }
         let mut out = vec![];
         add(&mut out, &tree_order(&self.all), 0, &self.code_open);
+        let out = Rc::new(out);
+        self.code_rows = Some(out.clone());
         out
     }
 
@@ -597,88 +608,85 @@ impl Pane {
             Some((Edit::NewFile(f) | Edit::NewFolder(f), _)) => Some(f.clone()),
             _ => None,
         };
-        let rows = self
-            .code_rows()
-            .into_iter()
-            .enumerate()
-            .map(|(i, (e, depth))| {
-                let text = e.dir || Self::edits_as_text(&e.name);
-                let open = self.code_open.contains_key(&e.path);
-                let active = shown.as_deref() == Some(e.path.as_str());
-                let path = e.path.clone();
-                let dragged = Dragged {
-                    src: self.src.clone(),
-                    paths: vec![e.path.clone()],
-                };
-                let tip: SharedString = if text {
-                    e.path.clone().into()
-                } else {
-                    format!(
-                        "{}\nNot a text file: shown in the preview tab; double-click to open it",
-                        e.path
-                    )
-                    .into()
-                };
-                div()
-                    .id(("code-row", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .h(px(24.))
-                    .pl(px(6. + 14. * depth as f32))
-                    .pr_2()
-                    .rounded_md()
-                    .text_sm()
-                    .when(active, |d| d.bg(t.selected))
-                    .when(!text, |d| d.text_color(t.muted))
-                    .hover(|s| s.bg(t.hover))
-                    .child(div().size(px(16.)).flex_none().when(e.dir, |d| {
-                        d.child(icon(
-                            if open { Icon::ChevDown } else { Icon::Forward },
-                            t.muted,
-                        ))
-                    }))
-                    .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
-                        Some((_, f)) => d.child(div().flex_1().min_w_0().child(f.clone())),
-                        None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
-                    })
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    // Dragged as a pane's items are, and a folder takes what's dropped on it.
-                    .on_drag(dragged, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
-                    .when(e.dir, |d| {
-                        let target = e.path.clone();
-                        d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
-                            .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
-                                cx.stop_propagation();
-                                this.dropped(d, target.clone(), window, cx)
-                            }))
-                    })
-                    .on_mouse_down(MouseButton::Right, {
-                        let e = e.clone();
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+        let rows = self.code_rows();
+        let rows = rows.iter().cloned().enumerate().map(|(i, (e, depth))| {
+            let text = e.dir || Self::edits_as_text(&e.name);
+            let open = self.code_open.contains_key(&e.path);
+            let active = shown.as_deref() == Some(e.path.as_str());
+            let path = e.path.clone();
+            let dragged = Dragged {
+                src: self.src.clone(),
+                paths: vec![e.path.clone()],
+            };
+            let tip: SharedString = if text {
+                e.path.clone().into()
+            } else {
+                format!(
+                    "{}\nNot a text file: shown in the preview tab; double-click to open it",
+                    e.path
+                )
+                .into()
+            };
+            div()
+                .id(("code-row", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .h(px(24.))
+                .pl(px(6. + 14. * depth as f32))
+                .pr_2()
+                .rounded_md()
+                .text_sm()
+                .when(active, |d| d.bg(t.selected))
+                .when(!text, |d| d.text_color(t.muted))
+                .hover(|s| s.bg(t.hover))
+                .child(div().size(px(16.)).flex_none().when(e.dir, |d| {
+                    d.child(icon(
+                        if open { Icon::ChevDown } else { Icon::Forward },
+                        t.muted,
+                    ))
+                }))
+                .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
+                    Some((_, f)) => d.child(div().flex_1().min_w_0().child(f.clone())),
+                    None => d.child(div().flex_1().min_w_0().truncate().child(e.name.clone())),
+                })
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                // Dragged as a pane's items are, and a folder takes what's dropped on it.
+                .on_drag(dragged, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+                .when(e.dir, |d| {
+                    let target = e.path.clone();
+                    d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                        .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
                             cx.stop_propagation();
-                            this.tree_menu = Some((ev.position, Some(e.clone())));
-                            cx.notify();
-                        })
+                            this.dropped(d, target.clone(), window, cx)
+                        }))
+                })
+                .on_mouse_down(MouseButton::Right, {
+                    let e = e.clone();
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.tree_menu = Some((ev.position, Some(e.clone())));
+                        cx.notify();
                     })
-                    .on_click({
-                        let e = e.clone();
-                        cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                            if e.dir {
-                                if ev.click_count() < 2 {
-                                    this.toggle_code_dir(path.clone(), cx);
-                                }
-                            } else if text {
-                                this.open_editor(path.clone(), cx);
-                            } else if ev.click_count() >= 2 {
-                                this.open_file(e.clone(), cx);
-                            } else {
-                                this.peek_doc(e.clone(), cx);
+                })
+                .on_click({
+                    let e = e.clone();
+                    cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if e.dir {
+                            if ev.click_count() < 2 {
+                                this.toggle_code_dir(path.clone(), cx);
                             }
-                        })
+                        } else if text {
+                            this.open_editor(path.clone(), cx);
+                        } else if ev.click_count() >= 2 {
+                            this.open_file(e.clone(), cx);
+                        } else {
+                            this.peek_doc(e.clone(), cx);
+                        }
                     })
-            });
+                })
+        });
         let tree_w = crate::settings::prefs(cx).tree_w;
         let tree = div()
             .relative()

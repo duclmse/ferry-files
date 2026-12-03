@@ -21,6 +21,11 @@ impl Pane {
         if !wanted || !allowed || self.thumbs.contains_key(&e.path) {
             return;
         }
+        // Kept to a few screens' worth; what's dropped is asked for again (and read from the disk
+        // cache) when its tile comes back.
+        if self.thumbs.len() >= THUMBS_KEPT {
+            self.thumbs.clear();
+        }
         self.thumbs.insert(e.path.clone(), Thumb::Asked);
         let (st, dev, key, phone) = (
             self.st.clone(),
@@ -29,6 +34,7 @@ impl Pane {
             self.src != "mac",
         );
         let (path, size, mtime) = (e.path.clone(), e.size, e.mtime);
+        let asked_key = key.clone();
         cx.spawn(async move |this, cx| {
             let p = path.clone();
             let made = cx
@@ -43,6 +49,10 @@ impl Pane {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // The pane went to another device meanwhile: the picture is for its path there.
+                if this.cache_key() != asked_key {
+                    return;
+                }
                 let got = match made {
                     ferry_core::preview::thumbs::Thumb::Image(bytes, mime) => {
                         let format = if mime == "image/png" {

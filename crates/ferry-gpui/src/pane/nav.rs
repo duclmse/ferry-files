@@ -107,7 +107,7 @@ impl Pane {
             return;
         }
         let (dev, mac) = (self.dev.clone(), self.src == "mac");
-        self.work(
+        self.work_quiet(
             format!("Opening {}", e.name),
             move || {
                 let local = ferry_core::files::local_copy(&dev, mac, &e.path)?;
@@ -309,6 +309,7 @@ impl Pane {
                         let chosen: Vec<String> =
                             this.chosen().into_iter().map(|e| e.path).collect();
                         this.all.extend(page.entries);
+                        this.code_rows = None;
                         folder::sort(&mut this.all, this.sort);
                         this.refilter();
                         this.selected = this
@@ -374,6 +375,7 @@ impl Pane {
             return;
         }
         folder::sort(&mut self.all, self.sort);
+        self.code_rows = None;
         for es in self.kids.values_mut().flatten() {
             folder::sort(es, self.sort);
         }

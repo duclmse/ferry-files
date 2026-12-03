@@ -23,12 +23,15 @@ impl Pane {
         if self.kids_of != self.path {
             self.kids.clear();
             self.kids_of = self.path.clone();
+            self.thumbs.clear();
         }
         let open: Vec<String> = self.kids.keys().cloned().collect();
         self.relist_tree(cx);
         self.want_space(cx);
         self.loading = true;
         self.loading_more = false;
+        // A search it overtakes won't clear its flag.
+        self.searching = false;
         self.menu = None;
         self.col_menu = None;
         cx.notify();
@@ -95,6 +98,7 @@ impl Pane {
                         (this.got, this.total) = (page.read, page.total);
                         folder::sort(&mut entries, this.sort);
                         this.all = entries;
+                        this.code_rows = None;
                         this.found = None;
                         this.global = None;
                         this.refilter();
@@ -114,6 +118,7 @@ impl Pane {
                     Err(e) => {
                         (this.got, this.total) = (0, 0);
                         this.all.clear();
+                        this.code_rows = None;
                         this.entries.clear();
                         this.notice = Some(Notice::Error(e));
                     }

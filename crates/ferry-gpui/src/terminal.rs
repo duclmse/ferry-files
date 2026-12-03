@@ -90,7 +90,8 @@ fn nz(v: u16) -> std::num::NonZeroU16 {
 /// What the shell's thread sends.
 enum Msg {
     Out(Vec<u8>),
-    Exit(Option<u32>),
+    /// The shell that ended (its id), and its code.
+    Exit(u32, Option<u32>),
     Failed(String),
     Started(u32),
 }
@@ -122,6 +123,8 @@ pub struct TermView {
     /// Where the screen was drawn, for its size.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     tx: Option<UnboundedSender<Msg>>,
+    /// What's typed, to the one writer that sends it in order.
+    wtx: UnboundedSender<(u32, Vec<u8>)>,
 }
 
 impl EventEmitter<TermEvent> for TermView {}
@@ -141,6 +144,15 @@ impl TermView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (tx, mut rx) = unbounded::<Msg>();
+        // One writer, so what's typed reaches the shell in the order it was typed.
+        let (wtx, mut wrx) = unbounded::<(u32, Vec<u8>)>();
+        cx.background_executor()
+            .spawn(async move {
+                while let Some((id, bytes)) = wrx.next().await {
+                    let _ = terminal::write(id, &bytes);
+                }
+            })
+            .detach();
         cx.spawn(async move |this, cx| {
             while let Some(m) = rx.next().await {
                 if this.update(cx, |this, cx| this.got(m, cx)).is_err() {
@@ -163,6 +175,7 @@ impl TermView {
             char_w: 8.,
             bounds: Rc::new(Cell::new(None)),
             tx: Some(tx),
+            wtx,
         }
     }
 
@@ -178,10 +191,10 @@ impl TermView {
                 // answered as a terminal would.
                 if contains(&b, b"[6n") {
                     let (r, c) = self.parser.screen().cursor_position();
-                    self.answer(format!("[{};{}R", r + 1, c + 1).into_bytes(), cx);
+                    self.answer(format!("[{};{}R", r + 1, c + 1).into_bytes());
                 }
                 if contains(&b, b"[c") || contains(&b, b"[0c") {
-                    self.answer(b"[?1;2c".to_vec(), cx);
+                    self.answer(b"[?1;2c".to_vec());
                 }
             }
             Msg::Started(id) => {
@@ -197,7 +210,11 @@ impl TermView {
                 self.parser
                     .process(format!("\x1b[0;31m{e}\x1b[0m\r\n").as_bytes());
             }
-            Msg::Exit(code) => {
+            Msg::Exit(id, code) => {
+                // An old shell's end: the one running now is another.
+                if self.id.is_some_and(|now| now != id) {
+                    return;
+                }
                 self.id = None;
                 let words = match code {
                     Some(0) | None => {
@@ -234,8 +251,8 @@ impl TermView {
                     move |_, data| {
                         let _ = out.unbounded_send(Msg::Out(data.to_vec()));
                     },
-                    move |_, code| {
-                        let _ = exit.unbounded_send(Msg::Exit(code));
+                    move |id, code| {
+                        let _ = exit.unbounded_send(Msg::Exit(id, code));
                     },
                 );
                 let _ = tx.unbounded_send(match got {
@@ -267,13 +284,9 @@ impl TermView {
     }
 
     /// Sends the shell an answer to what it asked of the terminal.
-    fn answer(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+    fn answer(&mut self, bytes: Vec<u8>) {
         if let Some(id) = self.id {
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = terminal::write(id, &bytes);
-                })
-                .detach();
+            let _ = self.wtx.unbounded_send((id, bytes));
         } else {
             self.typed.extend(bytes);
         }
@@ -284,11 +297,7 @@ impl TermView {
         self.parser.screen_mut().set_scrollback(0);
         match self.id {
             Some(id) => {
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = terminal::write(id, &bytes);
-                    })
-                    .detach();
+                let _ = self.wtx.unbounded_send((id, bytes));
             }
             None => {
                 self.typed.extend(bytes);

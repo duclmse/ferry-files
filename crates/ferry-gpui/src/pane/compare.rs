@@ -17,6 +17,9 @@ impl Pane {
             self.diff_only = false;
         }
         self.refilter();
+        // The rows may be others now (differences only, other marks): the picked ones are stale.
+        self.selected.clear();
+        self.cursor = None;
         cx.notify();
     }
 

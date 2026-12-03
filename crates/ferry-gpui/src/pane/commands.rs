@@ -27,6 +27,23 @@ impl Pane {
         self.work_after(doing, job, select, |_, _| {}, cx);
     }
 
+    /// As `work`, for a job that changes nothing in the folder (opening a file): no relisting.
+    pub(super) fn work_quiet(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.work_run(
+            doing,
+            move || job().map(|m| (m, None)),
+            None,
+            |_, _| {},
+            false,
+            cx,
+        );
+    }
+
     /// As `work_then`, then `after` runs here when the job worked.
     #[allow(clippy::type_complexity)]
     pub(super) fn work_after(
@@ -37,6 +54,22 @@ impl Pane {
         after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.work_run(doing, job, select, after, true, cx);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn work_run(
+        &mut self,
+        doing: String,
+        job: impl FnOnce() -> Result<(Option<String>, Option<(String, Undo)>), String> + Send + 'static,
+        select: Option<String>,
+        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        relist: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The folder the job was started in: if the pane moves on before it's done, that's the
+        // one that changed.
+        let dir = (self.src.clone(), self.path.clone());
         self.notice = Some(Notice::Working(doing));
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -59,7 +92,11 @@ impl Pane {
                 if worked {
                     after(this, cx);
                 }
-                this.changed(cx);
+                if relist {
+                    this.changed_in(dir, cx);
+                } else {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -67,10 +104,17 @@ impl Pane {
 
     /// The folder changed: list it again, and tell the panes that show it.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        let dir = (self.src.clone(), self.path.clone());
+        self.changed_in(dir, cx);
+    }
+
+    /// As `changed`, for the folder `dir` (device, path) the work was done in: the other panes
+    /// are told that one, though this pane may be somewhere else by now.
+    fn changed_in(&mut self, dir: (String, String), cx: &mut Context<Self>) {
         self.load(cx);
         cx.emit(PaneEvent::Changed {
-            src: self.src.clone(),
-            dir: self.path.clone(),
+            src: dir.0,
+            dir: dir.1,
         });
     }
 
@@ -285,8 +329,8 @@ impl Pane {
     }
 
     /// Deletes each item in turn, stopping at the first error, as the Tauri app does: on the
-    /// computer to the Trash, or where there's none, as on a phone: files backed up first,
-    /// folders only when empty (`Device::remove`).
+    /// computer to the Trash (a file that can't go there is left, not deleted), elsewhere, as on
+    /// a phone: files backed up first, folders only when empty (`Device::remove`).
     pub(super) fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
         let (dev, mac, place) = (self.dev.clone(), self.src == "mac", self.label.clone());
         let src = self.src.clone();
@@ -298,20 +342,47 @@ impl Pane {
                 // What was deleted with a backup can be put back (what went to the Trash comes
                 // back from there).
                 let mut gone: Vec<(String, bool, Option<String>)> = vec![];
+                // The first that failed: what was done before it is still told and can be undone.
+                let mut failed: Option<String> = None;
                 for e in &items {
-                    if mac && dev.trash(&e.path).map_err(|e| e.to_string())? {
-                        trashed += 1;
-                        continue;
+                    let done = if mac {
+                        // The user was asked to move to the Trash, so nothing else is done to a
+                        // file that can't go there: Delete permanently is a choice of its own.
+                        match dev.trash(&e.path) {
+                            Ok(true) => {
+                                trashed += 1;
+                                Ok(())
+                            }
+                            Ok(false) => Err(format!(
+                                "{} can't be moved to the {} (this disk has none). Use Delete permanently to remove it.",
+                                e.name,
+                                trash_name()
+                            )),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    } else {
+                        dev.remove(&e.path)
+                            .map(|b| gone.push((e.path.clone(), e.dir, b)))
+                            .map_err(|e| e.to_string())
+                    };
+                    if let Err(e) = done {
+                        failed = Some(e);
+                        break;
                     }
-                    let b = dev.remove(&e.path).map_err(|e| e.to_string())?;
-                    gone.push((e.path.clone(), e.dir, b));
+                }
+                if let Some(e) = &failed {
+                    if trashed == 0 && gone.is_empty() {
+                        return Err(e.clone());
+                    }
                 }
                 let what = match items.as_slice() {
                     [e] => e.name.clone(),
                     _ => format!("{n} items"),
                 };
                 let backed = gone.iter().any(|g| g.2.is_some());
-                let note = if trashed == n {
+                let mut note = if let Some(e) = &failed {
+                    format!("Stopped after {} of {n}: {e}", trashed + gone.len())
+                } else if trashed == n {
                     format!("Moved {what} to the {}.", trash_name())
                 } else if backed {
                     format!(
@@ -321,9 +392,16 @@ impl Pane {
                 } else {
                     format!("Deleted {what} from {place}.")
                 };
+                if failed.is_some() && trashed > 0 {
+                    note.push_str(&format!(" {trashed} went to the {}.", trash_name()));
+                }
+                let undone = match items.as_slice() {
+                    [e] => e.name.clone(),
+                    _ => format!("{} items", gone.len()),
+                };
                 let undo = (!gone.is_empty()).then(|| {
                     (
-                        format!("Deleted {what} from {place}"),
+                        format!("Deleted {undone} from {place}"),
                         Undo::Delete { src, items: gone },
                     )
                 });

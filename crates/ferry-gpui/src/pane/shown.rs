@@ -140,6 +140,7 @@ impl Pane {
                         // A file opened from the list starts the tree at its folder again.
                         if this.docs.is_empty() && this.peek.is_none() {
                             this.code_open.clear();
+                            this.code_rows = None;
                         }
                         this.docs.push(Doc::Text { ed, _sub: sub });
                         this.doc_at = this.docs.len() - 1;

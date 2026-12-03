@@ -221,6 +221,8 @@ pub struct Pane {
     peek: Option<(Entry, Entity<Preview>)>,
     peek_on: bool,
     code_open: HashMap<String, Option<Vec<Entry>>>,
+    /// The tree's rows, kept until the files or the open folders change (`code_rows`).
+    code_rows: Option<Rc<Vec<(Entry, usize)>>>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
     tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
     /// A database file open, shown in place of the files.
@@ -338,6 +340,7 @@ impl Pane {
             peek: None,
             peek_on: false,
             code_open: HashMap::new(),
+            code_rows: None,
             tree_menu: None,
             term: None,
             term_on: false,
@@ -425,6 +428,8 @@ impl Pane {
                     self.label = dev.label();
                     self.dev = dev;
                     self.src = src.to_string();
+                    // The pictures were for the other device's files.
+                    self.thumbs.clear();
                 }
                 self.path = path;
                 self.load(cx);

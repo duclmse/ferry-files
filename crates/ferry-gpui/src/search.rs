@@ -3,6 +3,8 @@
 //! It's shown in the sidebar's place; a result shows in the active pane, and Open in a new tab
 //! puts them all in a tab of their own.
 
+use std::sync::Arc;
+
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
@@ -34,7 +36,8 @@ pub enum SearchEvent {
 pub struct SearchView {
     field: Entity<TextField>,
     query: String,
-    found: Vec<Entry>,
+    /// Shared with the list being drawn, so a render doesn't copy it.
+    found: Arc<Vec<Entry>>,
     /// Where fsd's next page starts; None when there's no more.
     next: Option<u32>,
     note: Option<(String, bool)>,
@@ -63,7 +66,7 @@ impl SearchView {
         SearchView {
             field,
             query: String::new(),
-            found: vec![],
+            found: Arc::new(vec![]),
             next: None,
             note: None,
             asked: 0,
@@ -79,10 +82,13 @@ impl SearchView {
             return;
         }
         self.query = q.clone();
-        self.found.clear();
+        self.found = Arc::new(vec![]);
         self.next = None;
         self.note = None;
         if q.is_empty() {
+            // Whatever was asked before is dropped when it comes in, and isn't waited for.
+            self.asked += 1;
+            self.busy = false;
             cx.notify();
             return;
         }
@@ -107,7 +113,7 @@ impl SearchView {
                 this.busy = false;
                 match got {
                     Ok((entries, next)) => {
-                        this.found.extend(entries);
+                        Arc::make_mut(&mut this.found).extend(entries);
                         this.next = next;
                         if this.found.is_empty() {
                             this.note = Some(("Nothing found.".into(), false));
@@ -152,7 +158,7 @@ impl Render for SearchView {
         if std::mem::take(&mut self.focus_first) {
             window.focus(&self.field.focus_handle(cx));
         }
-        let found = self.found.clone();
+        let found = Arc::clone(&self.found);
         let n = found.len();
         let count = match (n, self.next.is_some(), self.busy) {
             (_, _, true) => "Finding…".to_string(),
@@ -205,7 +211,7 @@ impl Render for SearchView {
                             if !this.found.is_empty() {
                                 cx.emit(SearchEvent::OpenTab {
                                     query: this.query.clone(),
-                                    found: this.found.clone(),
+                                    found: this.found.to_vec(),
                                     complete: this.next.is_none(),
                                 })
                             }
