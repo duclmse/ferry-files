@@ -1,7 +1,7 @@
 #!/bin/bash
 # Puts an LGPL build of ffmpeg (BtbN/FFmpeg-Builds, release 8.1, shared libraries) in
-# src-tauri/libs/ffmpeg, for the preview to play videos and sounds the web view can't
-# (crates/ferry-core/src/preview/ffmpeg.rs). The Windows and Linux bundles carry it (tauri.<os>.conf.json);
+# libs/ffmpeg, for the preview to play videos and sounds
+# (crates/ferry-core/src/preview/ffmpeg.rs). scripts/build-ferry.sh puts it in the app's bundle;
 # a debug build run from the source tree finds it there too. Without it, the app uses an ffmpeg
 # on the PATH, if there is one.
 #
@@ -13,7 +13,7 @@
 set -euo pipefail
 series="${FFMPEG_SERIES:-8.1}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/src-tauri/libs/ffmpeg"
+out="$root/libs/ffmpeg"
 base="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
 case "$(uname -s)" in
   Linux)

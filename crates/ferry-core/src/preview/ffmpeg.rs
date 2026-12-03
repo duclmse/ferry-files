@@ -42,9 +42,9 @@ fn dirs() -> Vec<PathBuf> {
         out.push(dir.join("../lib/Ferry Files/ffmpeg/bin"));
         out.push(dir.join("ffmpeg/bin"));
     }
-    // The Tauri app's libs folder (scripts/fetch-ffmpeg.sh), for debug builds run from the tree.
+    // The repo's libs folder (scripts/fetch-ffmpeg.sh), for debug builds run from the tree.
     #[cfg(debug_assertions)]
-    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/libs/ffmpeg/bin"));
+    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../libs/ffmpeg/bin"));
     out
 }
 

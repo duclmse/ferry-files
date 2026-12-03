@@ -1,12 +1,3 @@
-# Runs the app from a small bundle on macOS, so dev runs are named Ferry Files (see the script).
-[target.'cfg(target_os = "macos")']
-runner = "scripts/mac-dev-run.sh"
-
-# The UI's debug build needs more than wasm's default 1 MiB stack: Leptos views make large
-# stack frames, and running out shows as "memory access out of bounds" and a blank window.
-[target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-arg=-zstack-size=8388608"]
-
 # From fs. Bundled SQLite (libsqlite3-sys) counts every allocation under one global
 # mutex by default. Searches that allocate per row (`LOWER(name) GLOB ...` for `*.ext`)
 # then serialise across the read pool: on C:\Windows, 8 concurrent `*.toml` searches ran
@@ -15,7 +6,7 @@ rustflags = ["-C", "link-arg=-zstack-size=8388608"]
 [env]
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
 
-# The fs crates alone; `--workspace` takes in Ferry too. `cargo fs-test`, `cargo fs-clippy -- -D warnings`.
+# The fs crates alone; `--workspace` takes in ferry-core too. `cargo fs-test`, `cargo fs-clippy -- -D warnings`.
 [alias]
 fs-build = "build -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
 fs-check = "check -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"

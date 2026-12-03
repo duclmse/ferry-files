@@ -3,15 +3,15 @@ name = "ferry-gpui"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Ferry's file browser drawn with GPUI, Zed's GPU UI framework, on ferry-core: an experiment"
+description = "Ferry, a file browser drawn with GPUI (Zed's GPU UI framework) on ferry-core"
 
 [[bin]]
-name = "ferry-gpui"
+name = "Ferry"
 path = "src/main.rs"
 
 [features]
 # fsd's search of the computer (the palette's `:`) and folders that list again when fsd sees
-# them change, as in the Tauri app. On unless built with --no-default-features.
+# them change. On unless built with --no-default-features.
 default = ["fsd"]
 fsd = ["ferry-core/fsd"]
 
@@ -30,7 +30,7 @@ resvg = { version = "0.45", default-features = false }
 [dependencies]
 # Pinned: GPUI is before 1.0, and its API changes between releases.
 gpui = "=0.2.2"
-# Ferry's backend, shared with the Tauri app.
+# Ferry's backend.
 ferry-core = { path = "../ferry-core" }
 dirs = "7"
 # What's remembered between runs (store.rs).
@@ -45,12 +45,14 @@ vt100 = "0.18.1"
 rodio = { version = "0.20", default-features = false }
 # The shell's output reaches the terminal's view through a channel.
 futures = "0.3"
-# Files on the system clipboard, for Finder and File Explorer (as the Tauri app does).
+# Files on the system clipboard, for Finder and File Explorer.
 arboard = { version = "3.7", default-features = false }
 # A font file's family name, to draw the preview's samples in it.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # WOFF and WOFF2 fonts made plain OpenType again, which GPUI can load (pure Rust).
 wuff = "0.2.10"
+# The editor moves over a character as it is seen (é, 👍🏽, a flag), not a code point of it.
+unicode-segmentation = "1"
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]

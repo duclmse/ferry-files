@@ -40,10 +40,24 @@ impl Editor {
     ) {
         self.focus(window);
         self.marked = None;
+        self.goal = None;
         let at = self.pos_at(ev.position);
-        if ev.click_count >= 2 {
-            self.anchor = Some(self.word_edge(at, false));
-            self.cursor = self.word_edge(at, true);
+        // Three clicks: the line, with its break; two: the word (or spaces, or signs) under it.
+        if ev.click_count >= 3 {
+            let l = at.0;
+            self.anchor = Some((l, 0));
+            self.cursor = if l + 1 < self.lines.len() {
+                (l + 1, 0)
+            } else {
+                (l, self.lines[l].len())
+            };
+            cx.notify();
+            return;
+        }
+        if ev.click_count == 2 {
+            let r = text::word_range(&self.lines[at.0], at.1);
+            self.anchor = Some((at.0, r.start));
+            self.cursor = (at.0, r.end);
             cx.notify();
             return;
         }

@@ -76,7 +76,14 @@ actions!(
         FindPrev,
         Close,
         WordLeft,
-        WordRight
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectDocStart,
+        SelectDocEnd,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteLineLeft
     ]
 );
 
@@ -119,6 +126,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", WordRight, c),
         KeyBinding::new("ctrl-left", WordLeft, c),
         KeyBinding::new("ctrl-right", WordRight, c),
+        KeyBinding::new("shift-alt-left", SelectWordLeft, c),
+        KeyBinding::new("shift-alt-right", SelectWordRight, c),
+        KeyBinding::new("shift-ctrl-left", SelectWordLeft, c),
+        KeyBinding::new("shift-ctrl-right", SelectWordRight, c),
+        KeyBinding::new("shift-secondary-home", SelectDocStart, c),
+        KeyBinding::new("shift-secondary-end", SelectDocEnd, c),
+        KeyBinding::new("shift-secondary-up", SelectDocStart, c),
+        KeyBinding::new("shift-secondary-down", SelectDocEnd, c),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, c),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, c),
+        KeyBinding::new("alt-delete", DeleteWordRight, c),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, c),
         KeyBinding::new("secondary-a", SelectAll, c),
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("delete", Delete, c),
@@ -131,12 +150,24 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-z", Undo, c),
         KeyBinding::new("secondary-shift-z", Redo, c),
         KeyBinding::new("secondary-y", Redo, c),
-        KeyBinding::new("secondary-s", Save, c),
-        KeyBinding::new("secondary-f", Find, c),
         KeyBinding::new("escape", Close, c),
     ]);
+    // On a Mac, ⌘← and ⌘→ go to the line's ends and ⌘⌫ deletes back to its start (elsewhere
+    // Ctrl with them is by words, above).
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-left", Home, c),
+        KeyBinding::new("cmd-right", End, c),
+        KeyBinding::new("shift-cmd-left", SelectHome, c),
+        KeyBinding::new("shift-cmd-right", SelectEnd, c),
+        KeyBinding::new("cmd-backspace", DeleteLineLeft, c),
+    ]);
+    // Keys that work in the find bar too. The text's own keys (arrows, Undo…) are bound in
+    // CONTEXT only, which the find bar isn't in, so its fields keep them.
     for c in [Some(CONTEXT), Some(FIND_CONTEXT)] {
         cx.bind_keys([
+            KeyBinding::new("secondary-s", Save, c),
+            KeyBinding::new("secondary-f", Find, c),
             KeyBinding::new("alt-secondary-c", FindCase, c),
             KeyBinding::new("alt-secondary-w", FindWord, c),
             KeyBinding::new("alt-secondary-r", FindRegex, c),
@@ -173,14 +204,23 @@ pub struct Editor {
     /// How lines end in the file (they're LF here); it had more than one kind of ending.
     eol: Eol,
     mixed: bool,
+    /// The file starts with a byte order mark: it's kept out of the lines and put back on save.
+    bom: bool,
     lines: Vec<String>,
     cursor: Pos,
     /// Where the selection started; the cursor is its other end.
     anchor: Option<Pos>,
     /// Text being composed by an input method, as a range in the cursor's line.
     marked: Option<Range<usize>>,
-    dirty: bool,
+    /// The history's state when last saved (or opened): the text differs when it's not this.
+    saved_at: u64,
     history: History,
+    /// The column Up and Down keep to while going through shorter lines.
+    goal: Option<usize>,
+    /// Save was refused because the file changed on the device: Overwrite or Reload are offered.
+    conflict: bool,
+    /// The caret's column as the status bar shows it, for the place and edit count it was for.
+    caret_col: Cell<Option<(Pos, u64, usize)>>,
     /// Counts finds started, so a result for older text or words is dropped.
     find_gen: u64,
     /// The text changed and the matches aren't found again yet.
@@ -275,6 +315,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = ferry_core::device::basename(&path).to_string();
+        let (text, bom) = match text.strip_prefix('\u{feff}') {
+            Some(t) => (t.to_string(), true),
+            None => (text, false),
+        };
         let (text, eol, mixed) = to_lf(text);
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
         let size = bytes_of(&lines);
@@ -287,12 +331,16 @@ impl Editor {
             version,
             eol,
             mixed,
+            bom,
             lines,
             cursor: (0, 0),
             anchor: None,
             marked: None,
-            dirty: false,
+            saved_at: 0,
             history: History::default(),
+            goal: None,
+            conflict: false,
+            caret_col: Cell::new(None),
             find_gen: 0,
             find_stale: false,
             size,
@@ -330,10 +378,21 @@ impl Editor {
         window.focus(&self.focus);
     }
 
-    /// Save gives the text to `f` instead of writing the file.
     /// Whether there are changes not saved.
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty()
+    }
+
+    /// The text isn't the one saved last (undoing back to it makes it so again).
+    fn dirty(&self) -> bool {
+        self.history.state() != self.saved_at
+    }
+
+    /// The text as it is now is the one saved; typing on is a new undo step, so undoing it comes
+    /// back to this.
+    fn mark_saved(&mut self) {
+        self.history.seal();
+        self.saved_at = self.history.state();
     }
 
     /// Saves as ⌘S does: into the book, for a chapter (`save_to`).
@@ -344,15 +403,16 @@ impl Editor {
     /// Puts changes not saved where `save_to` keeps them (a chapter into its book), quietly:
     /// before the chapter shown changes. Err says why they couldn't be.
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(f) = self.save_to.as_ref().filter(|_| self.dirty) else {
+        let Some(f) = self.save_to.as_ref().filter(|_| self.dirty()) else {
             return Ok(());
         };
         f(&self.saved_text())?;
-        self.dirty = false;
+        self.mark_saved();
         cx.notify();
         Ok(())
     }
 
+    /// Save gives the text to `f` instead of writing the file.
     pub fn save_to(&mut self, f: impl Fn(&str) -> Result<(), String> + 'static) {
         self.save_to = Some(Box::new(f));
     }
@@ -361,9 +421,14 @@ impl Editor {
         self.lines.join("\n")
     }
 
-    /// The text as it's saved: with the file's line endings.
+    /// The text as it's saved: with the file's line endings, and its byte order mark if it had one.
     fn saved_text(&self) -> String {
-        self.lines.join(self.eol.as_str())
+        let text = self.lines.join(self.eol.as_str());
+        if self.bom {
+            format!("\u{feff}{text}")
+        } else {
+            text
+        }
     }
 
     fn selection(&self) -> Option<(Pos, Pos)> {
@@ -409,7 +474,33 @@ impl Editor {
         n
     }
 
+    /// Scrolls the caret's line into view, if it isn't: just far enough when it's next to the
+    /// lines shown, else to the middle.
     fn reveal(&self) {
+        let l = self.cursor.0;
+        let (lo, hi) = {
+            let d = self.drawn.borrow();
+            let lo = d.iter().map(|(i, _)| *i).min();
+            (lo, d.iter().map(|(i, _)| *i).max())
+        };
+        let near = self.rows.get().max(1);
+        let how = match (lo, hi) {
+            (Some(lo), Some(hi)) if l + near >= lo && l <= hi + near => {
+                if l <= lo {
+                    ScrollStrategy::Top
+                } else {
+                    ScrollStrategy::Bottom
+                }
+            }
+            _ => ScrollStrategy::Center,
+        };
+        // Not strict: a line already wholly in view doesn't move.
+        self.scroll.scroll_to_item(l, how);
+        self.reveal_x();
+    }
+
+    /// Scrolls the caret's line to the middle when it isn't in view (a match gone to).
+    fn reveal_center(&self) {
         self.scroll
             .scroll_to_item(self.cursor.0, ScrollStrategy::Center);
         self.reveal_x();
@@ -519,7 +610,7 @@ impl Render for Editor {
             .child(div().flex_1().truncate().child(format!(
                 "{}{}",
                 self.name,
-                if self.dirty { " •" } else { "" }
+                if self.dirty() { " •" } else { "" }
             )))
             .child(icon_button(
                 "editor-find",
@@ -533,7 +624,7 @@ impl Render for Editor {
                 "editor-save",
                 Icon::Save,
                 "Save",
-                self.dirty,
+                self.dirty(),
                 t,
                 cx.listener(|this, _, w, cx| this.save(&Save, w, cx)),
             ));
@@ -704,8 +795,7 @@ impl Render for Editor {
                     l
                 }),
             );
-        div()
-            .key_context(CONTEXT)
+        let body = body
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
@@ -735,6 +825,15 @@ impl Render for Editor {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_doc_start))
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_line_left));
+        // The editing actions are on the text alone (above); these work from the find bar too.
+        div()
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.prev_hit(cx)))
@@ -920,5 +1019,46 @@ mod tests {
         assert_eq!(column("\tab", 2), 5);
         assert_eq!(byte_at_column("\tab", 5), 2);
         assert_eq!(byte_at_column("abc", 9), 3);
+    }
+
+    #[test]
+    fn a_double_click_takes_a_run_of_one_kind() {
+        let l = "let foo_1 =  bar;";
+        assert_eq!(&l[text::word_range(l, 5)], "foo_1");
+        assert_eq!(&l[text::word_range(l, 4)], "foo_1");
+        assert_eq!(&l[text::word_range(l, 11)], "  ");
+        assert_eq!(&l[text::word_range(l, l.len())], ";");
+        assert_eq!(text::word_range("", 0), 0..0);
+        assert_eq!(&"héllo wörld"[text::word_range("héllo wörld", 8)], "wörld");
+    }
+
+    #[test]
+    fn colours_on_a_line_move_with_its_edit() {
+        let mut runs = vec![(0..3, 'a'), (4..7, 'b'), (8..10, 'c')];
+        // Two bytes typed at 5, in the middle of b.
+        text::shift_runs(&mut runs, 5, 2);
+        assert_eq!(runs, vec![(0..3, 'a'), (4..9, 'b'), (10..12, 'c')]);
+        // Typed where a run ends: it doesn't grow.
+        text::shift_runs(&mut runs, 3, 1);
+        assert_eq!(runs, vec![(0..3, 'a'), (5..10, 'b'), (11..13, 'c')]);
+        // Bytes 5 to 11 deleted: b goes, c starts where the deletion did.
+        text::shift_runs(&mut runs, 5, -6);
+        assert_eq!(runs, vec![(0..3, 'a'), (5..7, 'c')]);
+    }
+
+    #[test]
+    fn columns_count_on_from_a_known_place() {
+        let l = "ab\tcd\té";
+        for b in [0, 2, 3, 5, 6, l.len()] {
+            for from in [0, 2, 3] {
+                if from <= b {
+                    assert_eq!(
+                        text::column_from(l, from, column(l, from), b),
+                        column(l, b),
+                        "{from} {b}"
+                    );
+                }
+            }
+        }
     }
 }

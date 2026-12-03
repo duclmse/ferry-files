@@ -2,9 +2,8 @@
 //! picture at the width it's shown at, and the text on a page with where each letter is, for
 //! finding text, marking what's found and laying the text over the page to select.
 //!
-//! PDFium is loaded when first needed, from the app bundle (or `src-tauri/libs/pdfium`, put there
-//! by `scripts/fetch-pdfium.sh`, in a debug build). Without it the preview falls back to the web
-//! view's own PDF viewer, with no outline or search.
+//! PDFium is loaded when first needed, from the app bundle (or `libs/pdfium`, put there
+//! by `scripts/fetch-pdfium.sh`, in a debug build). Without it there's no PDF preview.
 
 use pdfium_render::prelude::*;
 use std::path::PathBuf;
@@ -31,7 +30,7 @@ fn candidates() -> Vec<PathBuf> {
     #[cfg(debug_assertions)]
     out.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src-tauri/libs/pdfium")
+            .join("../../libs/pdfium")
             .join(&name),
     );
     out.push(PathBuf::from(name));

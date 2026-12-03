@@ -1,2 +1,2 @@
-# rustfmt defaults, for both crates (the frontend and src-tauri).
+# rustfmt defaults, for every crate.
 edition = "2021"

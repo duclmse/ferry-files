@@ -320,6 +320,76 @@ pub(super) fn shown(line: &str, mut col: usize) -> (String, Vec<usize>) {
     (out, at)
 }
 
+/// A line's colour runs after an edit at byte `at` that made it `delta` bytes longer: runs past
+/// it move with the text, a run across it grows or shrinks, and runs in what was deleted go.
+pub(super) fn shift_runs<T>(runs: &mut Vec<(Range<usize>, T)>, at: usize, delta: isize) {
+    if delta == 0 {
+        return;
+    }
+    let shift = |b: usize| {
+        if b < at {
+            b
+        } else if delta > 0 {
+            b + delta as usize
+        } else {
+            b.saturating_sub(delta.unsigned_abs()).max(at)
+        }
+    };
+    for (r, _) in runs.iter_mut() {
+        // A run that ends where text was typed doesn't take it in.
+        let end = if r.end == at { r.end } else { shift(r.end) };
+        *r = shift(r.start)..end;
+    }
+    runs.retain(|(r, _)| r.start < r.end);
+}
+
+/// Where a run of characters of one kind (word, space, or other) is in `line` around byte `b`:
+/// what a double click selects.
+pub(super) fn word_range(line: &str, b: usize) -> Range<usize> {
+    let kind = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let Some(k) = line[b..]
+        .chars()
+        .next()
+        .or_else(|| line[..b].chars().next_back())
+        .map(kind)
+    else {
+        return b..b;
+    };
+    let start = line[..b]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| kind(*c) == k)
+        .last()
+        .map_or(b, |(i, _)| i);
+    let end = line[b..]
+        .char_indices()
+        .find(|(_, c)| kind(*c) != k)
+        .map_or(line.len(), |(i, _)| b + i);
+    start..end
+}
+
+/// The column of byte `b` of `line`, counted on from byte `from` at column `col` (tab stops still
+/// count from the line's start), so a place on a long line costs only the bytes between.
+pub(super) fn column_from(line: &str, from: usize, col: usize, b: usize) -> usize {
+    let mut col = col;
+    let mut b = b.min(line.len());
+    while !line.is_char_boundary(b) {
+        b -= 1;
+    }
+    for c in line[from.min(b)..b].chars() {
+        col += if c == '\t' { TAB - col % TAB } else { 1 };
+    }
+    col
+}
+
 /// How many characters across byte `b` of `line` is shown (tabs as spaces).
 pub(super) fn column(line: &str, b: usize) -> usize {
     let mut b = b.min(line.len());

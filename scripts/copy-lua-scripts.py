@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copies the example Lua scripts (docs/scripts/*.lua) into Ferry Files' scripts folder.
 
-The folder is the app's own (platform::scripts_dir in src-tauri/src/platform.rs):
+The folder is the app's own (platform::scripts_dir in crates/ferry-core/src/platform.rs):
   Windows  %APPDATA%\\ferry-files\\scripts
   macOS    ~/Library/Application Support/ferry-files/scripts
   Linux    $XDG_DATA_HOME/ferry-files/scripts (~/.local/share/ferry-files/scripts)

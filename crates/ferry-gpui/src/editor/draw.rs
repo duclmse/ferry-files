@@ -115,7 +115,16 @@ impl Editor {
         highlights.retain(|(r, _)| r.start < r.end);
         // The text starts at its first whole character; marks and the caret go by column.
         let pad = first_col.saturating_sub(from) as f32 * cw;
-        let x_of = |b: usize| (column(full, b) as f32 - from as f32) * cw;
+        // Columns are counted from the first byte drawn, not the line's start; places before it
+        // are left of the view, and after it right of it.
+        let x_of = |b: usize| {
+            if b < vis.start {
+                return -cw;
+            }
+            let c = text::column_from(full, vis.start, first_col, b.min(vis.end));
+            let past = usize::from(b > vis.end);
+            (c as f32 + past as f32 - from as f32) * cw
+        };
         let mut marks: Vec<(f32, f32, gpui::Rgba)> = self
             .hits
             .iter()
@@ -218,19 +227,24 @@ impl Editor {
         let trailer = self.trailer.clone().map(|f| f(cx));
         let (words, bad) = match &self.note {
             Some((w, bad)) => (w.clone(), *bad),
-            None if self.dirty => ("Unsaved changes".to_string(), false),
+            None if self.dirty() => ("Unsaved changes".to_string(), false),
             None => ("Saved".to_string(), false),
         };
         let (l, b) = self.cursor;
-        let col = self
-            .lines
-            .get(l)
-            .map_or(0, |s| s[..b.min(s.len())].chars().count());
+        // Counted once per place and text, not on every frame (a line can be megabytes).
+        let col = match self.caret_col.get() {
+            Some((p, e, c)) if p == self.cursor && e == self.edits => c,
+            _ => {
+                let c = self
+                    .lines
+                    .get(l)
+                    .map_or(0, |s| s[..b.min(s.len())].chars().count());
+                self.caret_col.set(Some((self.cursor, self.edits, c)));
+                c
+            }
+        };
         let picked = self.picked_counts();
-        let bom = self
-            .lines
-            .first()
-            .is_some_and(|s| s.starts_with('\u{feff}'));
+        let bom = self.bom;
         let seg = |text: String, tip: Option<&'static str>, id: &'static str| {
             div()
                 .id(id)
@@ -259,6 +273,24 @@ impl Editor {
                     .text_color(if bad { t.danger } else { t.muted })
                     .child(words),
             )
+            .when(self.conflict, |d| {
+                d.child(word_button(
+                    "ed-overwrite",
+                    None,
+                    "Overwrite",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.write(false, cx)),
+                ))
+                .child(word_button(
+                    "ed-reload",
+                    None,
+                    "Reload",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| this.reload(cx)),
+                ))
+            })
             .when(self.size > COLOUR_MAX, |d| {
                 d.child(seg(
                     "Plain: big file".into(),

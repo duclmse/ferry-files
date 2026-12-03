@@ -5,15 +5,22 @@ use super::Pos;
 
 /// Steps kept for Undo.
 const DEPTH: usize = 200;
+/// At most about this many bytes of text kept for Undo and Redo: a step that changed a line of
+/// megabytes keeps all of it, so fewer such steps are kept (the last one always is).
+const BYTES_MAX: usize = if cfg!(test) { 1 << 20 } else { 64 << 20 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
     /// One letter typed: joins the typing before it.
     Typing,
+    /// Text an input method is composing: each change joins the one before, until it's done.
+    Composing,
     Other,
 }
 
 struct Edit {
+    /// Names the text this step leaves (`History::state`).
+    id: u64,
     /// The first line changed.
     start: usize,
     old: Vec<String>,
@@ -25,6 +32,8 @@ struct Edit {
 
 /// What an edit did to the lines: `removed` lines from `start` became `added` lines, taking
 /// `old_bytes` and then `new_bytes` (counting each line's break). Colours and the size follow it.
+/// When one line became one, `inline` is where in it the change began and how many bytes it
+/// grew by, so its colours after that point move with the text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Splice {
     pub start: usize,
@@ -32,6 +41,27 @@ pub(super) struct Splice {
     pub added: usize,
     pub old_bytes: usize,
     pub new_bytes: usize,
+    pub inline: Option<(usize, isize)>,
+}
+
+impl Splice {
+    fn of(start: usize, from: &[String], to: &[String]) -> Splice {
+        let inline = match (from, to) {
+            ([a], [b]) => {
+                let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+                Some((same, b.len() as isize - a.len() as isize))
+            }
+            _ => None,
+        };
+        Splice {
+            start,
+            removed: from.len(),
+            added: to.len(),
+            old_bytes: bytes_of(from),
+            new_bytes: bytes_of(to),
+            inline,
+        }
+    }
 }
 
 /// The bytes of `lines`, each with its line break.
@@ -42,18 +72,15 @@ pub(super) fn bytes_of(lines: &[String]) -> usize {
 impl Edit {
     /// What undoing (`back`) or redoing this step did to the lines.
     fn splice(&self, back: bool) -> Splice {
-        let (from, to) = if back {
-            (&self.new, &self.old)
+        if back {
+            Splice::of(self.start, &self.new, &self.old)
         } else {
-            (&self.old, &self.new)
-        };
-        Splice {
-            start: self.start,
-            removed: from.len(),
-            added: to.len(),
-            old_bytes: bytes_of(from),
-            new_bytes: bytes_of(to),
+            Splice::of(self.start, &self.old, &self.new)
         }
+    }
+
+    fn bytes(&self) -> usize {
+        bytes_of(&self.old) + bytes_of(&self.new)
     }
 }
 
@@ -70,6 +97,12 @@ pub(super) struct History {
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     pending: Option<Pending>,
+    /// The last step's id given out.
+    ids: u64,
+    /// The state of the text when nothing is left to undo (a step dropped off the end had it).
+    base: u64,
+    /// The next edit doesn't join the last step (it was saved, or composing ended).
+    sealed: bool,
 }
 
 fn apply(lines: &mut Vec<String>, start: usize, remove: usize, with: &[String]) {
@@ -92,12 +125,12 @@ impl History {
         });
     }
 
-    /// The edit begun turned out to change nothing.
     /// Whether an edit was begun and not finished.
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
 
+    /// The edit begun turned out to change nothing.
     pub fn cancel(&mut self) {
         self.pending = None;
     }
@@ -114,30 +147,30 @@ impl History {
         if new == p.old {
             return None;
         }
-        let splice = Splice {
-            start: p.start,
-            removed: p.old.len(),
-            added: new.len(),
-            old_bytes: bytes_of(&p.old),
-            new_bytes: bytes_of(&new),
-        };
+        let splice = Splice::of(p.start, &p.old, &new);
         self.redo.clear();
-        if p.kind == Kind::Typing {
-            if let Some(prev) = self.undo.last_mut() {
-                if prev.kind == Kind::Typing
-                    && prev.start == p.start
-                    && prev.new.len() == 1
-                    && p.old.len() == 1
-                    && new.len() == 1
-                    && prev.after == p.before
-                {
-                    prev.new = new;
-                    prev.after = cursor;
-                    return Some(splice);
-                }
+        let sealed = std::mem::take(&mut self.sealed);
+        if let Some(prev) = self.undo.last_mut().filter(|_| !sealed) {
+            let one_line =
+                prev.start == p.start && prev.new.len() == 1 && p.old.len() == 1 && new.len() == 1;
+            let joins = match p.kind {
+                Kind::Typing => prev.kind == Kind::Typing && prev.after == p.before,
+                // The input method replaces what it marked, wherever its caret is in it.
+                Kind::Composing => prev.kind == Kind::Composing,
+                Kind::Other => false,
+            };
+            if one_line && joins {
+                prev.new = new;
+                prev.after = cursor;
+                // A step changed in place leaves another text: it's named again.
+                self.ids += 1;
+                prev.id = self.ids;
+                return Some(splice);
             }
         }
+        self.ids += 1;
         self.undo.push(Edit {
+            id: self.ids,
             start: p.start,
             old: p.old,
             new,
@@ -145,15 +178,39 @@ impl History {
             after: cursor,
             kind: p.kind,
         });
-        if self.undo.len() > DEPTH {
-            self.undo.remove(0);
-        }
+        self.trim();
         Some(splice)
+    }
+
+    /// Drops the oldest steps past `DEPTH`, or past `BYTES_MAX` (keeping the last).
+    fn trim(&mut self) {
+        let mut bytes: usize = self.undo.iter().map(Edit::bytes).sum();
+        let mut drop = 0;
+        while drop + 1 < self.undo.len() && (self.undo.len() - drop > DEPTH || bytes > BYTES_MAX) {
+            bytes -= self.undo[drop].bytes();
+            drop += 1;
+        }
+        if drop > 0 {
+            self.base = self.undo[drop - 1].id;
+            self.undo.drain(..drop);
+        }
+    }
+
+    /// Names the text as the steps have left it: the same name means the same text, so a text
+    /// saved and then changed and changed back is known to be the one saved.
+    pub fn state(&self) -> u64 {
+        self.undo.last().map_or(self.base, |e| e.id)
+    }
+
+    /// The next edit is a step of its own, even typing after typing.
+    pub fn seal(&mut self) {
+        self.sealed = true;
     }
 
     /// Takes back the last step; where the cursor was before it.
     pub fn undo(&mut self, lines: &mut Vec<String>) -> Option<(Pos, Splice)> {
         self.pending = None;
+        self.sealed = true;
         let e = self.undo.pop()?;
         apply(lines, e.start, e.new.len(), &e.old);
         let at = (e.before, e.splice(true));
@@ -164,6 +221,7 @@ impl History {
     /// Does the step taken back again; where the cursor was after it.
     pub fn redo(&mut self, lines: &mut Vec<String>) -> Option<(Pos, Splice)> {
         self.pending = None;
+        self.sealed = true;
         let e = self.redo.pop()?;
         apply(lines, e.start, e.old.len(), &e.new);
         let at = (e.after, e.splice(false));
@@ -204,7 +262,8 @@ mod tests {
                     removed: 3,
                     added: 2,
                     old_bytes: 6,
-                    new_bytes: 4
+                    new_bytes: 4,
+                    inline: None,
                 }
             ))
         );
@@ -261,5 +320,57 @@ mod tests {
             h.finish(&lines, (0, 0));
         }
         assert_eq!(h.depth().0, DEPTH);
+    }
+
+    #[test]
+    fn the_state_names_the_text() {
+        let mut lines = v(&["a"]);
+        let mut h = History::default();
+        assert_eq!(h.state(), 0);
+        h.begin(&lines, 0, 0, (0, 1), Kind::Typing);
+        lines[0].push('b');
+        h.finish(&lines, (0, 2));
+        let saved = h.state();
+        h.seal();
+        // Typing on after a save is a step of its own, so undoing it comes back to the saved text.
+        h.begin(&lines, 0, 0, (0, 2), Kind::Typing);
+        lines[0].push('c');
+        assert!(h.finish(&lines, (0, 3)).is_some());
+        assert_ne!(h.state(), saved);
+        h.undo(&mut lines);
+        assert_eq!((h.state(), lines[0].as_str()), (saved, "ab"));
+        h.undo(&mut lines);
+        assert_eq!(h.state(), 0);
+    }
+
+    #[test]
+    fn composing_joins_and_a_line_edit_says_where() {
+        let mut lines = v(&["xy"]);
+        let mut h = History::default();
+        for (i, t) in ["k", "ka", "か"].iter().enumerate() {
+            h.begin(&lines, 0, 0, (0, 1 + i), Kind::Composing);
+            lines[0] = format!("x{t}y");
+            let sp = h.finish(&lines, (0, 9)).unwrap();
+            assert!(sp.inline.is_some_and(|(at, _)| at >= 1));
+        }
+        assert_eq!(h.depth(), (1, 0));
+        let (_, sp) = h.undo(&mut lines).unwrap();
+        assert_eq!(sp.inline, Some((1, -3)));
+        assert_eq!(lines, v(&["xy"]));
+    }
+
+    #[test]
+    fn big_steps_are_dropped_first_by_bytes() {
+        let big = "x".repeat(BYTES_MAX / 3);
+        let mut lines = v(&[""]);
+        let mut h = History::default();
+        for i in 0..4 {
+            h.begin(&lines, 0, 0, (0, 0), Kind::Other);
+            lines[0] = format!("{i}{big}");
+            h.finish(&lines, (0, 0));
+        }
+        // Each step keeps two copies of the line: only one fits.
+        assert_eq!(h.depth().0, 1);
+        assert_ne!(h.base, 0);
     }
 }

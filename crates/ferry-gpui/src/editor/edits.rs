@@ -1,7 +1,7 @@
 //! Typing, deleting, the clipboard, undo and redo.
 
 use super::history::{bytes_of, Kind, Splice};
-use super::text::{clamp_pos, shift_colours, shift_lines, shift_pos};
+use super::text::{clamp_pos, shift_colours, shift_lines, shift_pos, shift_runs};
 use super::*;
 
 impl Editor {
@@ -28,11 +28,11 @@ impl Editor {
             self.size = bytes_of(&self.lines);
             self.colours.clear();
         }
-        self.dirty = true;
         self.leaving = false;
         self.edits += 1;
         self.anchor = None;
         self.marked = None;
+        self.goal = None;
         self.reveal();
         if self.find.is_some() {
             // The text changed: a jump to a match asked for was for the old text.
@@ -47,6 +47,11 @@ impl Editor {
     fn spliced(&mut self, sp: Splice) {
         self.size = (self.size + sp.new_bytes).saturating_sub(sp.old_bytes);
         shift_colours(&mut self.colours, sp.start, sp.removed, sp.added);
+        // Within a line, the colours after the change move with the text until it's coloured
+        // again, rather than staying on the bytes they were on.
+        if let (Some((at, delta)), Some(runs)) = (sp.inline, self.colours.get_mut(sp.start)) {
+            shift_runs(runs, at, delta);
+        }
     }
 
     /// Takes out the selection, leaving the cursor where it was.
@@ -82,14 +87,19 @@ impl Editor {
     }
 
     pub(super) fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let (lo, hi) = self.span();
+        let text = lf(text);
         // One letter typed with nothing selected joins the typing before it in one undo step.
         let typing = self.selection().is_none()
             && text.chars().count() == 1
             && !text.contains(char::is_whitespace);
-        self.before_edit(lo, hi, if typing { Kind::Typing } else { Kind::Other });
-        self.insert(&text);
+        self.put(&text, if typing { Kind::Typing } else { Kind::Other }, cx);
+    }
+
+    /// Puts `text` (with LF line breaks) over the selection as an undo step of `kind`.
+    pub(super) fn put(&mut self, text: &str, kind: Kind, cx: &mut Context<Self>) {
+        let (lo, hi) = self.span();
+        self.before_edit(lo, hi, kind);
+        self.insert(text);
         self.after_edit(cx);
     }
 
@@ -129,23 +139,76 @@ impl Editor {
         self.after_edit(cx);
     }
 
-    /// A new line, indented as the one it's split from.
+    /// A new line, indented as the one it's split from (as far as the split, when that's in the
+    /// indent).
     pub(super) fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
-        let line = &self.lines[self.cursor.0];
-        let indent: String = line
+        let (l, b) = self.selection().map_or(self.cursor, |(a, _)| a);
+        let indent: String = self.lines[l][..b]
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         self.type_text(&format!("\n{indent}"), cx);
     }
 
-    /// Tab: spaces at the cursor, or every selected line indented.
+    /// Tab: spaces to the next tab stop, or every selected line indented.
     pub(super) fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
         if self.selection().is_some() {
             self.shift_selected(false, cx);
         } else {
-            self.type_text(&" ".repeat(TAB), cx);
+            let (l, b) = self.cursor;
+            let n = TAB - column(&self.lines[l], b) % TAB;
+            self.type_text(&" ".repeat(n), cx);
         }
+    }
+
+    /// Takes out from the cursor to `to` (or the selection, when there is one) as one step.
+    fn delete_to(&mut self, to: Pos, cx: &mut Context<Self>) {
+        if self.selection().is_none() {
+            if to == self.cursor {
+                return;
+            }
+            self.anchor = Some(to);
+        }
+        let (lo, hi) = self.span();
+        self.before_edit(lo, hi, Kind::Other);
+        self.delete_selection();
+        self.after_edit(cx);
+    }
+
+    /// ⌥⌫ (Ctrl+Backspace): the word before the cursor.
+    pub(super) fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_to(self.word_edge(self.cursor, false), cx);
+    }
+
+    /// ⌥⌦ (Ctrl+Delete): the word after the cursor.
+    pub(super) fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_to(self.word_edge(self.cursor, true), cx);
+    }
+
+    /// ⌘⌫: back to the start of the line (or the line break before, at its start).
+    pub(super) fn delete_line_left(
+        &mut self,
+        _: &DeleteLineLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (l, b) = self.cursor;
+        let to = if b == 0 {
+            self.prev_char((l, b))
+        } else {
+            (l, 0)
+        };
+        self.delete_to(to, cx);
     }
 
     /// Shift-Tab: a step of indent off the cursor's line or every selected line.
@@ -213,10 +276,11 @@ impl Editor {
     /// After Undo or Redo changed the lines: the cursor, and what depends on the text.
     fn restored(&mut self, cur: Pos, cx: &mut Context<Self>) {
         self.cursor = clamp_pos(&self.lines, cur);
-        self.dirty = true;
+        self.leaving = false;
         self.edits += 1;
         self.anchor = None;
         self.marked = None;
+        self.goal = None;
         self.reveal();
         if self.find.is_some() {
             // The text changed: a jump to a match asked for was for the old text.
@@ -225,5 +289,14 @@ impl Editor {
         }
         self.recolour(cx);
         cx.notify();
+    }
+}
+
+/// `text` with every line break an LF, as the lines are kept.
+pub(super) fn lf(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n").into()
+    } else {
+        text.into()
     }
 }

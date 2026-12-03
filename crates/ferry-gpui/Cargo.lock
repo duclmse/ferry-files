@@ -2146,6 +2146,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ttf-parser 0.25.1",
+ "unicode-segmentation",
  "vt100",
  "winresource",
  "wuff",

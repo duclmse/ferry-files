@@ -1,5 +1,7 @@
 //! The system's text input: what it asks of the editor (selection, marked text, replacing).
 
+use super::edits::lf;
+use super::history::Kind;
 use super::*;
 
 impl EntityInputHandler for Editor {
@@ -36,6 +38,7 @@ impl EntityInputHandler for Editor {
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
         self.marked = None;
+        self.history.seal();
     }
 
     fn replace_text_in_range(
@@ -45,38 +48,50 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(r) = range {
-            self.anchor = Some(self.pos_of_utf16(r.start));
-            self.cursor = self.pos_of_utf16(r.end);
-        } else if let Some(m) = self.marked.take() {
-            let l = self.cursor.0;
-            self.anchor = Some((l, m.start));
-            self.cursor = (l, m.end);
-        }
+        let composing = self.marked.is_some();
+        self.pick_for_input(range);
         self.marked = None;
-        self.type_text(text, cx);
+        if composing {
+            // What was composed, as one undo step with the composing that led to it.
+            self.put(&lf(text), Kind::Composing, cx);
+            self.history.seal();
+        } else {
+            self.type_text(text, cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: Option<Range<usize>>,
+        new_selected: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(r) = range {
-            self.anchor = Some(self.pos_of_utf16(r.start));
-            self.cursor = self.pos_of_utf16(r.end);
-        } else if let Some(m) = self.marked.take() {
-            let l = self.cursor.0;
-            self.anchor = Some((l, m.start));
-            self.cursor = (l, m.end);
-        }
+        self.pick_for_input(range);
+        let text = lf(text);
         let start = self.selection().map_or(self.cursor, |(a, _)| a);
-        self.type_text(text, cx);
-        self.marked =
-            (!text.is_empty() && !text.contains('\n')).then(|| start.1..start.1 + text.len());
+        self.put(&text, Kind::Composing, cx);
+        if text.is_empty() || text.contains('\n') {
+            return;
+        }
+        self.marked = Some(start.1..start.1 + text.len());
+        // The input method's caret (or selection) in what it's composing, in UTF-16 units of it.
+        if let Some(sel) = new_selected {
+            let at = |u: usize| {
+                let mut n = 0;
+                for (i, c) in text.char_indices() {
+                    if n >= u {
+                        return i;
+                    }
+                    n += c.len_utf16();
+                }
+                text.len()
+            };
+            let (a, b) = (start.1 + at(sel.start), start.1 + at(sel.end));
+            self.anchor = (a != b).then_some((start.0, a));
+            self.cursor = (start.0, b);
+        }
     }
 
     fn bounds_for_range(
@@ -104,5 +119,19 @@ impl EntityInputHandler for Editor {
     ) -> Option<usize> {
         let at = self.pos_at(p);
         Some(self.utf16_of(at))
+    }
+}
+
+impl Editor {
+    /// Selects what the input method replaces: `range` (UTF-16), else the text it marked.
+    fn pick_for_input(&mut self, range: Option<Range<usize>>) {
+        if let Some(r) = range {
+            self.anchor = Some(self.pos_of_utf16(r.start));
+            self.cursor = self.pos_of_utf16(r.end);
+        } else if let Some(m) = self.marked.take() {
+            let l = self.cursor.0;
+            self.anchor = Some((l, m.start));
+            self.cursor = (l, m.end);
+        }
     }
 }

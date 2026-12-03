@@ -1,93 +1,9 @@
-[package]
-name = "ferry-files-ui"
-version = "0.1.0"
-edition = "2021"
-license = "MIT OR Apache-2.0"
-
-[dependencies]
-leptos = { version = "0.8", features = ["csr"] }
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-# Find in the editor: regular expressions, any case, whole words.
-regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
-web-sys = { version = "0.3", features = [
-    "KeyboardEvent",
-    "Selection",
-    "Navigator",
-    "HtmlTextAreaElement",
-    "HtmlInputElement",
-    "HtmlIFrameElement",
-    "Document",
-    "HtmlDocument",
-    "Node",
-    "NodeList",
-    "Element",
-    "HtmlElement",
-    "XmlSerializer",
-    "Event",
-    "EventTarget",
-    "Storage",
-    "MouseEvent",
-    "DragEvent",
-    "DragEventInit",
-    "DataTransfer",
-    "ScrollIntoViewOptions",
-    "ScrollLogicalPosition",
-    "DomRect",
-    "Range",
-    "DomTokenList",
-    "HtmlMediaElement",
-    "HtmlImageElement",
-    "IntersectionObserver",
-    "MutationObserver",
-    "MutationObserverInit",
-    "IntersectionObserverEntry",
-    "HtmlVideoElement",
-    "ResizeObserver",
-    "CssStyleDeclaration",
-    "ClipboardEvent",
-    "WheelEvent",
-    "PointerEvent",
-    "Blob",
-    "BlobPropertyBag",
-    "Url",
-    "HtmlCanvasElement",
-    "CanvasRenderingContext2d",
-    "ImageData",
-    "MediaQueryList",
-    "TextMetrics",
-    "Response",
-    "MediaSource",
-    "MediaSourceReadyState",
-    "SourceBuffer",
-    "TimeRanges",
-    "ReadableStream",
-    "ReadableStreamDefaultReader",
-    "AbortController",
-    "AbortSignal",
-    "RequestInit",
-    "Headers",
-    "AddEventListenerOptions",
-    "DomException",
-    "MediaError",
-] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde-wasm-bindgen = "0.6"
-console_error_panic_hook = "0.1"
-vt100 = "0.18.1"
-base64 = "0.23"
-
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/*"]
-# GPUI pins versions (core-foundation, proc-macro-crate) below what Ferry's lock has: the GPUI
-# experiment keeps its own Cargo.lock and target/, so it can't move Ferry's.
+members = ["crates/*"]
+# GPUI pins versions (core-foundation, proc-macro-crate) below what the fs crates' lock has:
+# the app keeps its own Cargo.lock and target/, so it can't move theirs.
 exclude = ["crates/ferry-gpui"]
-# As before the merge, plain `cargo build` at the root builds the UI only;
-# the rest builds with `-p` or `--workspace`.
-default-members = ["."]
 
 # Used by the fs crates (`{ workspace = true }`).
 [workspace.dependencies]
@@ -121,10 +37,6 @@ opt-level = 2
 [profile.release]
 lto = true
 codegen-units = 1
-
-# The UI is downloaded into the webview at each launch: optimised for size.
-[profile.release.package.ferry-files-ui]
-opt-level = "s"
 
 # fs's binaries ship stripped, as they did before the merge.
 [profile.release.package.fs-server]

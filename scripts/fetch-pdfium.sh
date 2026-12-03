@@ -1,12 +1,12 @@
 #!/bin/bash
-# Puts a prebuilt PDFium (bblanchon/pdfium-binaries) in src-tauri/libs/pdfium, for the PDF preview
-# to render pages with. The app bundle carries it (tauri.<os>.conf.json); a debug build run from
+# Puts a prebuilt PDFium (bblanchon/pdfium-binaries) in libs/pdfium, for the PDF preview
+# to render pages with. scripts/build-ferry.sh puts it in the app's bundle; a debug build run from
 # the source tree finds it there too. The version matches pdfium-render's `pdfium_8125` bindings.
 # PDFium is BSD-3-Clause (with Apache and other third-party licenses): they go in the bundle too.
 set -euo pipefail
 version="${PDFIUM_VERSION:-8125}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/src-tauri/libs/pdfium"
+out="$root/libs/pdfium"
 case "$(uname -s)" in
   Darwin) asset=pdfium-mac-univ.tgz; lib=lib/libpdfium.dylib ;;
   Linux)

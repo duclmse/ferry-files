@@ -7,14 +7,20 @@ use super::*;
 impl Editor {
     /// The find bar: what to find, what to put instead; Enter goes to the next match.
     pub(super) fn open_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((f, _, _)) = &self.find {
-            window.focus(&f.focus_handle(cx));
-            return;
-        }
         let picked = self
             .selected_text()
             .filter(|t| !t.contains('\n'))
             .unwrap_or_default();
+        if let Some((f, _, _)) = &self.find {
+            // Open already: ⌘F with words selected looks for them instead.
+            let f = f.clone();
+            if !picked.is_empty() && f.read(cx).text() != picked {
+                f.update(cx, |f, cx| f.set_text(&picked, cx));
+                self.find_all(cx);
+            }
+            window.focus(&f.focus_handle(cx));
+            return;
+        }
         let find = cx.new(|cx| {
             let mut f = TextField::new(&picked, 0..picked.len(), cx);
             f.set_hint("Find");
@@ -180,7 +186,8 @@ impl Editor {
             self.anchor = Some(clamp_pos(&self.lines, a));
             self.cursor = clamp_pos(&self.lines, b);
             self.marked = None;
-            self.reveal();
+            self.goal = None;
+            self.reveal_center();
             cx.notify();
         }
     }
@@ -264,14 +271,29 @@ impl Editor {
             return;
         };
         let q = self.find_text(cx);
-        if self.hits.is_empty() {
+        // While the matches are being found again (after typing), it replaces what's there now.
+        if q.is_empty() || (self.hits.is_empty() && !self.find_stale) {
             return;
         }
-        let Ok((text, n)) =
-            ferry_core::find::replace_all(&self.text(), &q, self.find_opts, &with, self.keep_case)
-        else {
-            return;
+        let (text, n) = match ferry_core::find::replace_all(
+            &self.text(),
+            &q,
+            self.find_opts,
+            &with,
+            self.keep_case,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                self.find_err = Some(e);
+                cx.notify();
+                return;
+            }
         };
+        if n == 0 {
+            self.note = Some(("No matches to replace.".into(), false));
+            cx.notify();
+            return;
+        }
         self.before_edit(0, self.lines.len() - 1, Kind::Other);
         self.lines = text.split('\n').map(str::to_string).collect();
         // The cursor stays on its line, or the last one, at a character's start.

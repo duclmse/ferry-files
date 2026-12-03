@@ -6,11 +6,11 @@
 # ptpcamerad, Android File Transfer, OpenMTP, mtp-* tools...), stops it so the next connect can
 # claim the phone.
 #
-# Ferry Files itself (an earlier run, or the one running now with the phone connected) is only
+# Ferry itself (an earlier run, or the one running now with the phone connected) is only
 # reported: ⏏ in its sidebar lets go of the phone. --force stops it too.
 #
 # Image Capture's helpers ignore a polite stop, so they're killed, and icdd starts ptpcamerad again
-# about 1.5 s later, when it takes the phone back. Ferry Files stops them itself as it connects;
+# about 1.5 s later, when it takes the phone back. Ferry stops them itself as it connects;
 # for another app, --watch keeps stopping them until something else has the phone (or Ctrl+C).
 #
 # usage: scripts/free-mtp.sh [--force] [--watch] [--dry-run]
@@ -136,15 +136,12 @@ while IFS=$'\t' read -r name ids pid who; do
   echo "  $cmd"
   echo "  started $started"
   case "$cmd" in
-    *ferry-files*)
+    */Ferry|*/Ferry\ *|*ferry-files*)
       pcmd="$(ps -o command= -p "$parent" 2>/dev/null)"
-      case "$pcmd" in
-        *tauri\ dev*) echo "  this is the running cargo tauri dev app (pid $parent runs it)." ;;
-        *) echo "  this is a Ferry Files app that's still running (parent: ${pcmd:-pid $parent})." ;;
-      esac
+      echo "  this is a Ferry app that's still running (parent: ${pcmd:-pid $parent})."
       if [ "$force" = 1 ]; then
         # It quits as from its menu, closing the phone's session; that can take up to 10 s.
-        stop "$pid" "Ferry Files" 12
+        stop "$pid" "Ferry" 12
         freed=1
       else
         echo "  If it has the phone connected, ⏏ next to the phone in its sidebar (or quitting it) frees it."
@@ -188,7 +185,7 @@ if [ "$freed" = 1 ] && [ "$dry" = 0 ]; then
     echo "Held again:"
     echo "$left" | awk -F'\t' '{ printf "  %s (%s) by %s, pid %s\n", $1, $2, $4, $3 }'
     if echo "$left" | cut -f4 | grep -Eq "$HELPERS"; then
-      echo "Image Capture's helper came back, as it does. Ferry Files stops it itself when it connects;"
+      echo "Image Capture's helper came back, as it does. Ferry stops it itself when it connects;"
       echo "for another app, run this with --watch and connect while it runs."
     fi
     exit 1

@@ -1,9 +1,8 @@
-# Working on the GPUI version
+# Working on Ferry (crates/ferry-gpui)
 
-`crates/ferry-gpui` is Ferry Files drawn with [GPUI](https://gpui.rs), the GPU
-UI framework Zed is built on, instead of the web view. It uses the same backend,
-`crates/ferry-core`, so a file listed, opened or copied here goes through the
-same code (and the same backups) as in the Tauri app.
+`crates/ferry-gpui` is Ferry, the app, drawn with [GPUI](https://gpui.rs), the
+GPU UI framework Zed is built on. It sits on `crates/ferry-core`, so a file
+listed, opened or copied goes through ferry-core's code, and its backups.
 
 This guide is for working on that crate: how it's built and laid out, the
 patterns it follows, the GPUI behaviour that isn't obvious, and how to add a
@@ -17,12 +16,11 @@ feature. The root `AGENTS.md` applies here too.
   address); favourites; sync pairs; workspaces. Its width is dragged at its
   right edge and remembered.
 - **Servers** in the sidebar: adding (+) and changing SFTP, SMB and NFS,
-  WebDAV, FTP, S3, Everything and fsd connections with the web view's form,
+  WebDAV, FTP, S3, Everything and fsd connections with a form,
   their passwords in the system's keychain, connecting them at launch and when
   clicked, their quick folders, unmounting shares, and removing them. The list
   is kept in `connections.json` with the app's data (`servers::conns` in
-  ferry-core); the Tauri app keeps its own in the web view's storage, so the
-  two lists aren't shared.
+  ferry-core).
 - **Panes**: one, or two side by side, each with tabs. Each tab has its own
   history (back, forward, up), the path as buttons from the left (the middle
   folders become "…" when it's too long, the folder itself always shows;
@@ -62,15 +60,14 @@ feature. The root `AGENTS.md` applies here too.
   Undo, and the list of what can be undone. From the context menu, the palette
   (⌘K) and keys, which can be changed in Settings > Keyboard.
 - **Preview** beside the list, its width dragged at its left edge and
-  remembered: pictures (big photos shrunk, as in the Tauri app) with zoom, turns
+  remembered: pictures (big photos shrunk) with zoom, turns
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
   an EPUB's cover, contents and chapters (as text and pictures, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents; any file's bytes; and what's known about the rest.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
-  tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu, as
-  the Tauri app's, renames in place, and open files follow a rename; its right edge drags to resize it, one width
-  for every pane where the Tauri app keeps one per pane; its items drag as a pane's do, onto
+  tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu renames in place, and open files follow a rename; its right edge drags to resize it, one width
+  for every pane; its items drag as a pane's do, onto
   its folders or another pane; a file that isn't text shows in the italic preview tab, which a
   double-click keeps open, and a double-click on the file opens it) and the text editor (find and replace with match case, whole word, regular expressions
   with `$1` in Replace, and preserve case (`ferry_core::find`); undo, Save through
@@ -121,19 +118,17 @@ feature. The root `AGENTS.md` applies here too.
   in settings).
 - Light and dark mode, following the system.
 
-Where it differs from the Tauri app:
+Things to know:
 
 - **A book's chapters read as text.** GPUI can't show HTML, so the reader shows
   each chapter's headings, paragraphs and pictures (`books::blocks`), without
   the book's styles (so does the EPUB preview), and editing is of
-  the chapter's XHTML in the editor. The Tauri app's visual chapter view has no
-  counterpart. The Contents tab acts on the row picked with the buttons above
+  the chapter's XHTML in the editor. There is no visual chapter view. The Contents tab acts on the row picked with the buttons above
   the list (move, a level in or out, take out, rename) instead of a menu.
 - **The player decodes with ffmpeg** (frames and samples, see
-  `ferry_core::preview::ffmpeg::decode`) instead of feeding a `<video>`. It needs
-  an ffmpeg (the app's own in `src-tauri/libs/ffmpeg`, or one on the PATH).
-  Played faster, the sound is higher (rodio's speed), where the web view keeps
-  its pitch. Its controls stay level when the video is turned: GPUI can't turn
+  `ferry_core::preview::ffmpeg::decode`). It needs
+  an ffmpeg (the app's own in `libs/ffmpeg`, or one on the PATH).
+  Played faster, the sound is higher (rodio's speed). Its controls stay level when the video is turned: GPUI can't turn
   them, so Settings > Video has no "Turn the controls with the video".
 - **Databases open in a pane**: a SQLite file from the list, or a connection
   from the Databases button (Postgres, SQLite, the extension drivers that are
@@ -143,8 +138,7 @@ Where it differs from the Tauri app:
   adding and deleting rows.
 - **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
-  `connections.json`. The Tauri app keeps its own in the web view's storage, so
-  the two don't share them.
+  `connections.json`.
 - **Saving fsd's results as `.efu`** is a button in the pane's line that says
   how many were found on the computer, not in the search line.
 - **A script's shortcut** opens Run script and runs it there, rather than in
@@ -153,13 +147,13 @@ Where it differs from the Tauri app:
 - **No screen reader names.** GPUI has no `aria-label` yet; buttons have
   tooltips only.
 
-### Not ported yet
+### Not done yet
 
-In about the order they matter, with where the Tauri app has them:
+To do, in about the order they matter:
 
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
-  picked in it (`epub.rs`, `src/epub/`).
+  picked in it (`epub.rs`).
 
 ## Build, run, test
 
@@ -169,21 +163,26 @@ Run these in `crates/ferry-gpui`:
 cargo run --release [-- FOLDER]  # run it, on FOLDER if given (a debug build draws more slowly)
 cargo test                       # its own tests
 cargo clippy --all-targets       # keep it free of warnings
-cargo fmt                        # rustfmt; there are no view! macros, so no leptosfmt
+cargo fmt                        # rustfmt
 cargo build --no-default-features  # without fsd: keep this building too
 ```
 
 fsd (the palette's `:` search, folders that list again when fsd sees them
-change, Settings > Search's index) is the `fsd` feature, on by default here
-(unlike the Tauri app's plain `cargo build`).
+change, Settings > Search's index) is the `fsd` feature, on by default here.
 
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
-with `--features fsd`). A change there must keep the Tauri app building
-(`cd src-tauri && cargo test --lib`) and this crate building.
+with `--features fsd`). A change there must keep this crate building.
 
-PDFium and ffmpeg are found as the Tauri app finds them: a debug build looks in
-`src-tauri/libs/pdfium` and `src-tauri/libs/ffmpeg` (the `scripts/fetch-*.sh`
-scripts), a release build beside the program. ffmpeg on the PATH works too.
+`scripts/build-ferry.sh [--debug] [--rebuild-fsd]` (at the repo root) builds
+the app and bundles it into `target/<profile>/bundle/` here: `Ferry.app` on
+macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd` (when missing
+or older than its crates) and carries it as `ferry-fsd`, fetches PDFium (and
+ffmpeg on Linux and Windows) into `libs/` when missing, and on macOS bundles
+libmtp and libusb.
+
+PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg/bin`
+(the `scripts/fetch-*.sh` scripts), a release build beside the program. ffmpeg
+on the PATH works too.
 
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
 `icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch on
@@ -212,7 +211,7 @@ future Rust will reject. That's GPUI's to fix.
 ferry-gpui isn't a member of the repo's workspace (`exclude` in the root
 `Cargo.toml`): it has its own `[workspace]`, `Cargo.lock` and `target/`. GPUI
 pins some dependencies below the versions in Ferry's lock, and in one workspace
-those would move for the Tauri app too. So ferry-core is resolved again in this
+those would move for the fs crates too. So ferry-core is resolved again in this
 crate's lock, and the first build compiles GPUI and all of ferry-core. Don't add
 it back to the workspace.
 
@@ -236,7 +235,7 @@ it back to the workspace.
 | `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
-| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; the web view's icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default). |
+| `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default). |
 | `folder.rs`, `places.rs`, `store.rs` | Reading and sorting a folder and its words; the usual folders; `gpui.json`. No GPUI in them, so they're unit-tested.                                                       |
 
 ### The window, panes and what goes where
@@ -267,7 +266,7 @@ it back to the workspace.
 
 ### The backend
 
-Everything that touches files goes through ferry-core, as in the Tauri app.
+Everything that touches files goes through ferry-core.
 
 - **`AppState`** (`ferry_core::state`) holds what's connected: `state.mac` is
   the computer, `state.source(Some(id))` a phone or server.
@@ -330,14 +329,11 @@ runs (`Ferry::tick`).
 
 ### Moving logic into ferry-core
 
-A Tauri command's work belongs in ferry-core: take the body (what it runs in
-`blocking(...)`) into a function with plain arguments and a `Result`, events
-becoming callbacks (`impl Fn(Progress)`, `impl FnMut(u32, &[u8])`). Leave the
-command calling it, so the Tauri app keeps working. Most of ferry-core's newer
-modules were made that way: `dupes`, `import`, `undo`, `rename`, `terminal`,
-`scripts`, `fsd_service`, `books::library`, `devices::wifi`. Logic only the web
-view has (the frontend is wasm and can't use ferry-core) is copied into
-ferry-core with the same rules, as `rename` is.
+Logic belongs in ferry-core, not in the view: a function with plain arguments
+and a `Result`, events becoming callbacks (`impl Fn(Progress)`,
+`impl FnMut(u32, &[u8])`), run off the UI thread by the caller. Modules made
+that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
+`fsd_service`, `books::library`, `devices::wifi`.
 
 ## GPUI as used here
 
@@ -403,7 +399,7 @@ made with the crate's source and examples
 - **Keys typed** arrive as key-down events with `key_char` set; an IME's text
   goes to an element's input handler (`text_field.rs`, the editor).
 
-## Rules carried over from the Tauri app
+## Rules
 
 - **User data comes first.** Writes and deletes only through `Device`. Tests and
   trials use scratch folders and clean up, backups made included (the backups
@@ -429,19 +425,14 @@ made with the crate's source and examples
    `keys::COMMANDS` if it deserves one.
 4. **Run it and look**: `cargo run -- <a scratch folder>`, in light and dark
    mode, on scratch copies only. Then `cargo fmt`, `cargo clippy --all-targets`
-   and `cargo test`, and the root's ferry-core and Tauri checks when ferry-core
-   changed.
+   and `cargo test`, and the root's ferry-core tests when ferry-core changed.
 
-## How it compares
+## How it performs
 
-A 100,000-row list scrolled 3 rows a frame on Windows (Edge's WebView2 against
-GPUI 0.2.2, the same list virtualised in both):
+A 100,000-row list on Windows with GPUI 0.2.2, scrolled 3 rows a frame:
 
-|                                | Web view     | GPUI         |
-| ------------------------------ | ------------ | ------------ |
-| Launch to first frame          | 1.3 s        | 0.54 s       |
-| Memory, all processes, private | about 256 MB | about 110 MB |
-| CPU per frame while scrolling  | 5 to 6.7 ms  | 2.1 ms       |
+- Launch to first frame: 0.54 s.
+- Memory, all processes, private: about 110 MB.
+- CPU per frame while scrolling: 2.1 ms, keeping up at 60 frames a second.
 
-Both kept up at 60 frames a second. Ferry's slow parts (phones, servers, ffmpeg,
-scans) are in ferry-core and the same in both UIs.
+Ferry's slow parts (phones, servers, ffmpeg, scans) are in ferry-core.

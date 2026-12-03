@@ -32,11 +32,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # GPUI's Linux build (Zed's list) and libmtp for phones.
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libmtp-dev
+          sudo apt-get install -y libmtp-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libssl-dev
 
       - name: libmtp (macOS)
         if: runner.os == 'macOS'
@@ -45,54 +47,33 @@ jobs:
           bash scripts/bundle-libmtp.sh
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/ferry-gpui
 
-      - name: Tools
-        run: cargo install --locked trunk tauri-cli
-
-      # The PDF preview's renderer: the Linux and Windows bundles list it as a resource, which
-      # the build checks for, and the PDFium tests need it.
+      # The PDFium tests need it; the bundle carries it.
       - name: PDFium
         shell: bash
         run: bash scripts/fetch-pdfium.sh
 
-      # ffmpeg, for playing what the web view can't: the Linux and Windows bundles carry it.
-      # macOS has no LGPL build to fetch; the app uses an ffmpeg on the PATH there.
-      - name: ffmpeg
-        shell: bash
-        run: bash scripts/fetch-ffmpeg.sh
-
-      - name: Frontend
-        run: cargo build --target wasm32-unknown-unknown
-
-      # The backend, shared by the Tauri app and the GPUI experiment.
       - name: Backend tests
         run: cargo test -p ferry-core --features fsd
 
-      - name: Unit tests
-        working-directory: src-tauri
-        run: cargo test --lib
+      - name: App tests
+        working-directory: crates/ferry-gpui
+        run: cargo test
 
-      # The app is built without fsd; its code is still built and tested here.
-      - name: With the fsd feature
-        working-directory: src-tauri
-        run: cargo test --lib --features fsd
-
+      # Builds fsd into libs/fsd and bundles it beside the app, with PDFium (and ffmpeg on
+      # Linux and Windows, libmtp on macOS).
       - name: Bundle
-        run: cargo tauri build --debug --config '{"build":{"features":[]}}'
+        shell: bash
+        run: bash scripts/build-ferry.sh --debug
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ferry-files-${{ runner.os }}
-          path: |
-            target/debug/bundle/dmg/*.dmg
-            target/debug/bundle/macos/*.app
-            target/debug/bundle/deb/*.deb
-            target/debug/bundle/rpm/*.rpm
-            target/debug/bundle/appimage/*.AppImage
-            target/debug/bundle/msi/*.msi
-            target/debug/bundle/nsis/*.exe
+          name: ferry-${{ runner.os }}
+          path: crates/ferry-gpui/target/debug/bundle/
           if-no-files-found: warn

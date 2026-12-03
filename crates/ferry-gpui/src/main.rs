@@ -62,8 +62,8 @@ fn main() {
             cx.on_action(|_: &Quit, cx| cx.quit());
             keys::bind_all(&saved.prefs.keys, cx);
             cx.set_menus(vec![Menu {
-                name: "Ferry Files".into(),
-                items: vec![MenuItem::action("Quit Ferry Files", Quit)],
+                name: "Ferry".into(),
+                items: vec![MenuItem::action("Quit Ferry", Quit)],
             }]);
             // Phones' sessions are closed when the app quits, as the Tauri app does
             // (`AppState::close_all`): an MTP phone stays busy otherwise.
@@ -82,7 +82,7 @@ fn main() {
             let options = WindowOptions {
                 app_id: Some(app_icon::APP_ID.into()),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Ferry Files".into()),
+                    title: Some("Ferry".into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

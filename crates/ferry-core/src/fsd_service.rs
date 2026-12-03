@@ -37,9 +37,8 @@ fn exe_name() -> String {
     format!("fsd{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// What the fsd the app carries is called. The bundle step builds it into src-tauri/libs/fsd
-/// (`beforeBundleCommand` in tauri.<os>.conf.json) and puts it next to the app as ferry-fsd on
-/// macOS (Contents/MacOS) and Linux (/usr/bin), and as ferry-fsd\fsd.exe on Windows.
+/// What the fsd the app carries is called. `scripts/build-ferry.sh` builds it into libs/fsd and
+/// puts it next to the app's program as ferry-fsd (in Contents/MacOS on macOS).
 fn bundled_name() -> String {
     format!("ferry-fsd{}", std::env::consts::EXE_SUFFIX)
 }
@@ -58,10 +57,9 @@ fn fsd_exe() -> Option<PathBuf> {
         found.push(d.join("ferry-fsd").join(exe_name()));
     }
     let mut dirs: Vec<PathBuf> = Vec::new();
-    // target/<profile> when run from the workspace: `cargo tauri dev` builds fsd there first.
-    // On macOS it runs the app from target/<profile>/Ferry Files.app/Contents/MacOS, so look
-    // beside that .app too (in a development build only: an installed app's folder is
-    // Applications).
+    // target/<profile> when run from the workspace. A development build run from a bundle in
+    // target/<profile> (<name>.app/Contents/MacOS) looks beside that .app too (an installed
+    // app's folder is Applications).
     let dev = here
         .as_deref()
         .filter(|d| cfg!(debug_assertions) && d.ends_with("Contents/MacOS"))
@@ -69,6 +67,9 @@ fn fsd_exe() -> Option<PathBuf> {
         .map(Path::to_path_buf);
     dirs.extend(here);
     dirs.extend(dev);
+    // The one scripts/build-ferry.sh builds, for a debug build run from the source tree.
+    #[cfg(debug_assertions)]
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libs/fsd/bin"));
     dirs.push(home.join(".cargo").join("bin"));
     if cfg!(target_os = "macos") {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));

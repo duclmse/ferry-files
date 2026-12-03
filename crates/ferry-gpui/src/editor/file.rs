@@ -6,13 +6,19 @@ impl Editor {
     /// Writes the text back through `Device::write`, which refuses when the file changed on the
     /// device since it was opened (or saved), and backs up what it replaces.
     pub(super) fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        self.write(true, cx);
+    }
+
+    /// Saves; without `check`, over a file that changed on the device since (its old contents
+    /// are backed up as on any save).
+    pub(super) fn write(&mut self, check: bool, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
         if let Some(f) = &self.save_to {
             match f(&self.saved_text()) {
                 Ok(()) => {
-                    self.dirty = false;
+                    self.mark_saved();
                     self.note =
                         Some(("Kept in the book. Save the book to write it.".into(), false));
                     cx.emit(EditorEvent::Saved);
@@ -23,7 +29,11 @@ impl Editor {
             return;
         }
         self.saving = true;
+        self.conflict = false;
         self.note = Some(("Saving…".into(), false));
+        // Typing during the save is a step of its own, so the state saved is known.
+        self.history.seal();
+        let state = self.history.state();
         cx.notify();
         let (dev, path, text, version) = (
             self.dev.clone(),
@@ -31,18 +41,22 @@ impl Editor {
             self.saved_text(),
             self.version.clone(),
         );
-        let edits = self.edits;
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
-                .spawn(async move { dev.write(&path, text.as_bytes(), Some(&version), false) })
+                .spawn(async move {
+                    let base = check.then_some(version.as_str());
+                    dev.write(&path, text.as_bytes(), base, false)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
                 match done {
                     Ok(w) => {
                         this.version = w.version;
-                        this.dirty = this.edits != edits;
+                        this.saved_at = state;
+                        // Saved with one kind of line ending now.
+                        this.mixed = false;
                         this.note = Some((
                             match w.backup {
                                 Some(_) => format!(
@@ -56,12 +70,58 @@ impl Editor {
                         cx.emit(EditorEvent::Saved);
                     }
                     Err(DevError::Conflict(m)) => {
+                        this.conflict = true;
                         this.note = Some((
-                            format!("{m} Close it and open it again to see the change."),
+                            format!("{m} Overwrite it with this text, or reload to see theirs."),
                             true,
                         ))
                     }
                     Err(e) => this.note = Some((e.to_string(), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// After a conflict: reads the file again as it is on the device, leaving the changes made
+    /// here (Undo brings them back).
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        self.note = Some(("Reloading…".into(), false));
+        cx.notify();
+        let (dev, path) = (self.dev.clone(), self.path.clone());
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { Self::read(&dev, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match read {
+                    Ok((text, version)) => {
+                        let (text, bom) = match text.strip_prefix('\u{feff}') {
+                            Some(t) => (t.to_string(), true),
+                            None => (text, false),
+                        };
+                        let (text, eol, mixed) = to_lf(text);
+                        (this.bom, this.eol, this.mixed, this.version) = (bom, eol, mixed, version);
+                        this.conflict = false;
+                        this.anchor = None;
+                        this.before_edit(0, this.lines.len() - 1, history::Kind::Other);
+                        this.lines = text.split('\n').map(str::to_string).collect();
+                        this.cursor = text::clamp_pos(&this.lines, this.cursor);
+                        this.after_edit(cx);
+                        this.mark_saved();
+                        this.note = Some((
+                            "Reloaded. Undo brings back the changes made here.".into(),
+                            false,
+                        ));
+                    }
+                    Err(e) => this.note = Some((e, true)),
                 }
                 cx.notify();
             });
@@ -87,7 +147,7 @@ impl Editor {
 
     /// Back to the folder; with changes not saved, only when asked a second time.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
-        if self.dirty && !self.leaving {
+        if self.dirty() && !self.leaving {
             self.leaving = true;
             self.note = Some((
                 "Not saved. Save, or close again to leave without saving.".into(),

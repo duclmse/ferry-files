@@ -133,6 +133,15 @@ impl Pane {
                 match read {
                     Ok((text, version)) => {
                         this.notice = None;
+                        // Opened twice before the first read was done: its tab is shown.
+                        if let Some(i) = this.docs.iter().position(
+                            |d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path),
+                        ) {
+                            this.show_editor(cx);
+                            this.show_doc(i, cx);
+                            cx.notify();
+                            return;
+                        }
                         let trailer = Self::editor_trailer(cx);
                         let ed = cx.new(|cx| {
                             let mut ed = Editor::new(dev, key, path, text, version, cx);
