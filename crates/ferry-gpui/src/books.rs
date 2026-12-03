@@ -35,7 +35,10 @@ mod save;
 mod text;
 pub use library::{LibraryEvent, LibraryView};
 pub use reading::bind_keys;
-pub use text::{blocks, picture_block, picture_of, picture_paths, PICTURE};
+pub use text::{
+    blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, Picture, COVER_PX,
+    PICTURE, PICTURE_PX,
+};
 
 pub enum BookEvent {
     Close,
@@ -69,12 +72,21 @@ pub struct BookView {
     renaming: Option<(Entity<TextField>, Subscription)>,
     /// The chapter as text: (heading level, 0 for a paragraph; its words), and its pictures by
     /// path (`PICTURE` blocks).
-    text: Vec<(u8, String)>,
-    pictures: HashMap<String, Arc<gpui::Image>>,
+    /// Shared with the list that draws it, so drawing a block doesn't copy its words.
+    text: Rc<Vec<(u8, SharedString)>>,
+    pictures: Rc<HashMap<String, Picture>>,
+    /// Pictures replaced, freed at the next render (`free_all`).
+    retired: Vec<Picture>,
+    /// Bumped by each chapter shown and each cover read, so a slow one that's been overtaken is
+    /// dropped when it arrives.
+    show_gen: u64,
+    cover_gen: u64,
+    /// Show the chapter from its end when it's in (turning back to the previous one).
+    land_at_end: bool,
     editor: Option<(Entity<Editor>, Subscription)>,
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
-    cover: Option<Arc<gpui::Image>>,
+    cover: Option<Picture>,
     stats: Option<Stats>,
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
@@ -90,8 +102,8 @@ pub struct BookView {
     leaving: bool,
     /// Close once the save asked for has worked.
     close_after_save: bool,
-    /// The reading page's scrolling and keys, and scrolling on at its edge (`reading.rs`).
-    scroll: gpui::ScrollHandle,
+    /// The reading page's list of blocks, its keys, and scrolling on at its edge (`reading.rs`).
+    list: gpui::ListState,
     read_focus: gpui::FocusHandle,
     wheel: reading::Wheel,
 }
@@ -135,8 +147,12 @@ impl BookView {
             toc: vec![],
             row: None,
             renaming: None,
-            text: vec![],
-            pictures: HashMap::new(),
+            text: Rc::new(vec![]),
+            pictures: Rc::new(HashMap::new()),
+            retired: vec![],
+            show_gen: 0,
+            cover_gen: 0,
+            land_at_end: false,
             editor: None,
             meta: vec![],
             cover: None,
@@ -151,7 +167,7 @@ impl BookView {
             saving: false,
             leaving: false,
             close_after_save: false,
-            scroll: gpui::ScrollHandle::new(),
+            list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
             read_focus: cx.focus_handle(),
             wheel: reading::Wheel::default(),
         }
@@ -211,24 +227,83 @@ impl BookView {
         let Some(ch) = self.chapters.get(i).cloned() else {
             return;
         };
-        if self.at != i {
-            self.scroll.set_offset(gpui::Point::default());
-        }
+        // The same chapter again (after an edit) keeps its place; another one starts at the top.
+        let same = self.at == i;
         self.at = i;
-        let b = book.borrow();
-        let (text, paths) = match b.body_inner(&ch.path) {
-            Ok(html) => picture_paths(&ch.path, blocks(&html)),
-            Err(e) => (vec![(0, e.to_string())], vec![]),
-        };
-        self.text = text;
-        self.pictures = paths
-            .into_iter()
-            .filter_map(|p| {
-                let i = picture_of(&p, b.file(&p)?.to_vec())?;
-                Some((p, i))
-            })
-            .collect();
-        drop(b);
+        self.show_gen += 1;
+        self.land_at_end = false;
+        let gen = self.show_gen;
+        // The book isn't `Send`: only the chapter's bytes leave the UI thread, and the reading of
+        // its HTML, the blocks and each picture's decoding happen in the background.
+        let data = book.borrow().file(&ch.path).map(<[u8]>::to_vec);
+        if !same {
+            self.set_text(vec![], false);
+        }
+        let path = ch.path.clone();
+        cx.spawn(async move |this, cx| {
+            let (text, paths) = cx
+                .background_executor()
+                .spawn(async move {
+                    let html = match data {
+                        Some(d) => Book::body_inner_alone(&path, d),
+                        None => Err(format!("{path} isn't in the book.")),
+                    };
+                    match html {
+                        Ok(html) => picture_paths(&path, blocks(&html)),
+                        Err(e) => (vec![(0, e.to_string())], vec![]),
+                    }
+                })
+                .await;
+            let Ok(Some(files)) = this.update(cx, |this, cx| {
+                if this.show_gen != gen {
+                    return None;
+                }
+                this.retired.extend(this.pictures.values().cloned());
+                this.pictures = Rc::new(HashMap::new());
+                this.set_text(text, same);
+                if std::mem::take(&mut this.land_at_end) {
+                    this.scroll_to_end();
+                }
+                cx.notify();
+                // The pictures' bytes are copied here (the book is on this thread); decoding and
+                // scaling them is not.
+                let book = this.book.clone()?;
+                let b = book.borrow();
+                Some(
+                    paths
+                        .into_iter()
+                        .filter_map(|p| Some((b.file(&p)?.to_vec(), p)))
+                        .collect::<Vec<_>>(),
+                )
+            }) else {
+                return;
+            };
+            if files.is_empty() {
+                return;
+            }
+            let pictures = cx
+                .background_executor()
+                .spawn(async move {
+                    files
+                        .into_iter()
+                        .filter_map(|(d, p)| Some((picture_of(&p, d, PICTURE_PX)?, p)))
+                        .map(|(i, p)| (p, i))
+                        .collect::<HashMap<_, _>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.show_gen != gen {
+                    // Not shown any more: its textures were never put on the screen.
+                    return;
+                }
+                this.pictures = Rc::new(pictures);
+                // The blocks are measured again, with their pictures in.
+                let n = this.list.item_count();
+                this.list.splice(0..n, n);
+                cx.notify();
+            });
+        })
+        .detach();
         self.editor = None;
         if self.mode == Mode::Source {
             self.open_source(cx);
@@ -308,7 +383,8 @@ impl BookView {
 }
 
 impl Render for BookView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        free_all(&mut self.retired, window, cx);
         let t = theme(cx);
         let tab = |m: Mode, words: &'static str, cx: &mut Context<Self>| {
             let on = self.mode == m;

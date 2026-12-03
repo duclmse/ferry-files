@@ -114,23 +114,92 @@ pub fn picture_paths(chapter: &str, blocks: Vec<(u8, String)>) -> (Vec<(u8, Stri
     (blocks, paths)
 }
 
+/// A picture ready to draw: a raster downscaled to about twice the size it's drawn at (so a
+/// 6000 px photo isn't held, uploaded and scaled whole), or an SVG, which GPUI draws itself.
+#[derive(Clone)]
+pub enum Picture {
+    Raster(Arc<gpui::RenderImage>),
+    Vector(Arc<gpui::Image>),
+}
+
+impl Picture {
+    pub fn source(&self) -> gpui::ImageSource {
+        match self {
+            Picture::Raster(r) => gpui::ImageSource::Render(r.clone()),
+            Picture::Vector(i) => gpui::ImageSource::Image(i.clone()),
+        }
+    }
+
+    /// Frees what a picture no longer shown holds: its texture, or the decode GPUI kept.
+    pub fn free(self, window: &mut Window, cx: &mut App) {
+        match self {
+            Picture::Raster(r) => cx.drop_image(r, Some(window)),
+            Picture::Vector(i) => gpui::ImageSource::Image(i).remove_asset(cx),
+        }
+    }
+}
+
+/// Pictures dropped from a view, freed at its next render (which has a window to free them in).
+pub fn free_all(retired: &mut Vec<Picture>, window: &mut Window, cx: &mut App) {
+    for p in retired.drain(..) {
+        p.free(window, cx);
+    }
+}
+
 /// A picture of a chapter, read: as wide as the text at most.
-pub fn picture_block(image: Option<&Arc<gpui::Image>>) -> gpui::AnyElement {
+pub fn picture_block(image: Option<&Picture>) -> gpui::AnyElement {
     match image {
         Some(i) => div()
             .flex()
             .justify_center()
-            .child(gpui::img(i.clone()).max_w_full())
+            .child(gpui::img(i.source()).max_w_full())
             .into_any_element(),
         None => div().into_any_element(),
     }
 }
 
-/// A picture's bytes, read as its type (by its name) says, if GPUI can show it.
-pub fn picture_of(path: &str, bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
-    let f = crate::epub_peek::picture_format(media_guess(path))?;
-    Some(Arc::new(gpui::Image::from_bytes(f, bytes)))
+/// The size of a picture `w` by `h` with its longer side at most `max`, the shape kept.
+pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
+    if w == 0 || h == 0 || (w <= max && h <= max) {
+        return (w, h);
+    }
+    let s = max as f64 / w.max(h) as f64;
+    (
+        ((w as f64 * s).round() as u32).max(1),
+        ((h as f64 * s).round() as u32).max(1),
+    )
 }
+
+/// A picture's bytes, read as its type (by its name) says, if GPUI can show it. Meant for a
+/// background thread: it decodes, and scales to `max` pixels on its longer side (an animated GIF
+/// keeps its first frame).
+pub fn picture_of(path: &str, bytes: Vec<u8>, max: u32) -> Option<Picture> {
+    picture_of_type(media_guess(path), bytes, max)
+}
+
+/// `picture_of`, with the media type known.
+pub fn picture_of_type(mime: &str, bytes: Vec<u8>, max: u32) -> Option<Picture> {
+    let f = crate::epub_peek::picture_format(mime)?;
+    if f == gpui::ImageFormat::Svg {
+        return Some(Picture::Vector(Arc::new(gpui::Image::from_bytes(f, bytes))));
+    }
+    let mut img = image::load_from_memory(&bytes).ok()?;
+    let (w, h) = fit_size(img.width(), img.height(), max);
+    if (w, h) != (img.width(), img.height()) {
+        img = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
+    }
+    let mut rgba = img.into_rgba8();
+    for p in rgba.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+    }
+    Some(Picture::Raster(Arc::new(gpui::RenderImage::new(vec![
+        image::Frame::new(rgba),
+    ]))))
+}
+
+/// The longest side chapter pictures are kept at, and the covers' (Info's and the preview's).
+pub const PICTURE_PX: u32 = 1600;
+pub const COVER_PX: u32 = 720;
 
 fn entities(s: &str) -> String {
     if !s.contains('&') {
@@ -172,6 +241,16 @@ fn entities(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pictures_are_fitted_to_a_side() {
+        use super::fit_size;
+        assert_eq!(fit_size(100, 50, 200), (100, 50));
+        assert_eq!(fit_size(4000, 2000, 1000), (1000, 500));
+        assert_eq!(fit_size(1000, 3000, 600), (200, 600));
+        assert_eq!(fit_size(10000, 1, 100), (100, 1));
+        assert_eq!(fit_size(0, 5, 100), (0, 5));
+    }
+
     #[test]
     fn a_chapter_becomes_blocks_of_text() {
         let b = super::blocks(

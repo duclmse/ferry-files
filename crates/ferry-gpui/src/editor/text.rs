@@ -206,7 +206,9 @@ pub(super) fn slice_utf16(lines: &[String], range: Range<usize>) -> (String, Ran
 }
 
 /// (lines, characters) in a selection; (0, 0) when it's empty. A last line break doesn't start a
-/// line of its own.
+/// line of its own. (`selection_counts` counts a selection without copying it; this is the same
+/// count of a string, kept as its check.)
+#[cfg(test)]
 pub fn selected(s: &str) -> (usize, usize) {
     if s.is_empty() {
         return (0, 0);

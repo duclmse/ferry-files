@@ -4,6 +4,7 @@
 //! (`books.rs`) is for editing. Find searches every chapter's text, read by range from the book,
 //! and lists the matches beside the page; the chapter shown marks them.
 
+use crate::books::Picture;
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
@@ -12,10 +13,13 @@ use ferry_core::books::epub::{find_all, ChapterRef, Found, Query};
 use ferry_core::device::Device;
 use ferry_core::preview::peek;
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, EventEmitter, Focusable, HighlightStyle, Image,
-    ImageFormat, ObjectFit, ScrollHandle, StyledText, Subscription, Window,
+    div, img, list, prelude::*, px, Context, Entity, EventEmitter, Focusable, HighlightStyle,
+    ImageFormat, ListAlignment, ListOffset, ListState, ObjectFit, ScrollHandle, SharedString,
+    StyledText, Subscription, Window,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,19 +40,25 @@ pub struct EpubPeek {
     size: u64,
     title: String,
     chapters: Vec<ChapterRef>,
-    cover: Option<Arc<Image>>,
+    cover: Option<Picture>,
     /// Reading the contents, or why they couldn't be.
     opening: bool,
     error: Option<String>,
     /// The chapter shown; None: the cover and contents.
     at: Option<usize>,
     /// The chapter's text, block by block (`books::blocks`), or why it couldn't be read; and its
-    /// pictures, by path.
-    text: Option<Result<Vec<(u8, String)>, String>>,
-    pictures: HashMap<String, Arc<Image>>,
+    /// pictures, by path. Shared with the list that draws them, so no block is copied to draw it.
+    text: Option<Result<Rc<Vec<(u8, SharedString)>>, String>>,
+    pictures: Rc<HashMap<String, Picture>>,
+    /// Pictures replaced, freed at the next render.
+    retired: Vec<Picture>,
     asked: u64,
     zoom: u32,
+    /// The cover and contents page's scrolling, and the chapter's list of blocks.
     scroll: ScrollHandle,
+    list: ListState,
+    /// The marks of the chapter shown, kept while it, the search and the Find panel stay.
+    marks: RefCell<Option<(MarksKey, Rc<Marks>)>>,
     /// The Find panel is showing.
     finding: bool,
     find: Entity<TextField>,
@@ -86,6 +96,47 @@ fn plain(find: String) -> Query {
     }
 }
 
+/// What `Marks` were made from: the chapter shown (`asked` counts each one shown), and the
+/// words and options of the search.
+#[derive(Clone, PartialEq)]
+struct MarksKey {
+    asked: u64,
+    find: String,
+    case: bool,
+    word: bool,
+}
+
+/// The matches in each block of a chapter (byte ranges), and how many matches come before each
+/// block, so a block knows which of the chapter's matches are its own without counting them.
+#[derive(Default, PartialEq, Debug)]
+struct Marks {
+    per_block: Vec<Vec<(usize, usize)>>,
+    before: Vec<usize>,
+}
+
+impl Marks {
+    fn of(blocks: &[(u8, SharedString)], find: &str, case: bool, word: bool) -> Marks {
+        let mut marks = Marks::default();
+        let mut n = 0;
+        for (h, w) in blocks {
+            let m = match *h {
+                crate::books::PICTURE => vec![],
+                _ => find_all(w, find, case, word),
+            };
+            marks.before.push(n);
+            n += m.len();
+            marks.per_block.push(m);
+        }
+        marks
+    }
+
+    /// The block holding the chapter's match number `k`.
+    fn block_of(&self, k: usize) -> Option<usize> {
+        let b = self.before.partition_point(|&n| n <= k).checked_sub(1)?;
+        (k < self.before[b] + self.per_block[b].len()).then_some(b)
+    }
+}
+
 pub fn picture_format(mime: &str) -> Option<ImageFormat> {
     Some(match mime {
         "image/png" => ImageFormat::Png,
@@ -103,17 +154,24 @@ impl EpubPeek {
         cx.spawn(async move |this, cx| {
             let got = cx
                 .background_executor()
-                .spawn(async move { peek::contents(&d, &p, size, true) })
+                .spawn(async move {
+                    // The cover is decoded and scaled down here, not on the UI thread.
+                    peek::contents(&d, &p, size, true).map(|mut c| {
+                        let cover = c.cover.take().and_then(|(bytes, mime)| {
+                            crate::books::picture_of_type(&mime, bytes, crate::books::COVER_PX)
+                        });
+                        (c, cover)
+                    })
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.opening = false;
                 match got {
-                    Ok(c) => {
+                    Ok((c, cover)) => {
                         this.title = c.title;
                         this.chapters = c.chapters;
-                        this.cover = c.cover.and_then(|(bytes, mime)| {
-                            picture_format(&mime).map(|f| Arc::new(Image::from_bytes(f, bytes)))
-                        });
+                        this.retired
+                            .extend(std::mem::replace(&mut this.cover, cover));
                     }
                     Err(e) => this.error = Some(format!("Couldn't read the book: {e}")),
                 }
@@ -157,10 +215,13 @@ impl EpubPeek {
             error: None,
             at: None,
             text: None,
-            pictures: HashMap::new(),
+            pictures: Rc::new(HashMap::new()),
+            retired: vec![],
             asked: 0,
             zoom: 100,
             scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(600.)),
+            marks: RefCell::new(None),
             finding: false,
             find,
             query: None,
@@ -245,17 +306,26 @@ impl EpubPeek {
     }
 
     /// The marks in each block of the chapter shown: the byte ranges of the matches.
-    fn marks(&self, blocks: &[(u8, String)]) -> Vec<Vec<(usize, usize)>> {
-        match (&self.query, self.finding) {
-            (Some(q), true) => blocks
-                .iter()
-                .map(|(h, w)| match *h {
-                    crate::books::PICTURE => vec![],
-                    _ => find_all(w, &q.find, q.match_case, q.whole_word),
-                })
-                .collect(),
-            _ => vec![],
+    /// Found again only when the chapter or the search changed, not on every render.
+    fn marks(&self, blocks: &[(u8, SharedString)]) -> Rc<Marks> {
+        let Some(q) = self.query.as_ref().filter(|_| self.finding) else {
+            return Rc::new(Marks::default());
+        };
+        let key = MarksKey {
+            asked: self.asked,
+            find: q.find.clone(),
+            case: q.match_case,
+            word: q.whole_word,
+        };
+        let mut cache = self.marks.borrow_mut();
+        if let Some((k, m)) = cache.as_ref() {
+            if *k == key {
+                return m.clone();
+            }
         }
+        let m = Rc::new(Marks::of(blocks, &key.find, key.case, key.word));
+        *cache = Some((key, m.clone()));
+        m
     }
 
     /// Scrolls the chapter shown to the block holding the picked match.
@@ -263,22 +333,32 @@ impl EpubPeek {
         let (Some((_, k)), Some(Ok(blocks))) = (&self.hit, &self.text) else {
             return;
         };
-        let mut seen = 0;
-        for (i, m) in self.marks(blocks).iter().enumerate() {
-            seen += m.len();
-            if seen > *k {
-                self.scroll.scroll_to_item(i);
-                return;
-            }
+        if let Some(b) = self.marks(blocks).block_of(*k) {
+            self.list.scroll_to(ListOffset {
+                item_ix: b,
+                offset_in_item: px(0.),
+            });
         }
+    }
+
+    /// The rows of a chapter's list: its blocks (or a line saying there are none), and the link
+    /// to the next chapter.
+    fn rows(&self) -> usize {
+        let blocks = match &self.text {
+            Some(Ok(b)) => b.len().max(1),
+            _ => 0,
+        };
+        blocks + usize::from(self.at.is_some_and(|i| i + 1 < self.chapters.len()))
     }
 
     /// Shows chapter `i` (None: the cover and contents), read in the background.
     fn show(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
         self.at = i;
         self.text = None;
-        self.pictures.clear();
+        self.retired.extend(self.pictures.values().cloned());
+        self.pictures = Rc::new(HashMap::new());
         self.asked += 1;
+        self.list.reset(self.rows());
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
         let Some(ch) = i.and_then(|i| self.chapters.get(i)) else {
@@ -306,7 +386,10 @@ impl EpubPeek {
                     })?;
                     let pictures = files
                         .into_iter()
-                        .filter_map(|(p, d)| Some((p.clone(), crate::books::picture_of(&p, d)?)))
+                        .filter_map(|(p, d)| {
+                            let pic = crate::books::picture_of(&p, d, crate::books::PICTURE_PX)?;
+                            Some((p, pic))
+                        })
                         .collect::<HashMap<_, _>>();
                     Ok::<_, String>((blocks, pictures))
                 })
@@ -314,10 +397,16 @@ impl EpubPeek {
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
                     let got = got.map(|(blocks, pictures)| {
-                        this.pictures = pictures;
-                        blocks
+                        this.pictures = Rc::new(pictures);
+                        Rc::new(
+                            blocks
+                                .into_iter()
+                                .map(|(h, w)| (h, SharedString::from(w)))
+                                .collect::<Vec<_>>(),
+                        )
                     });
                     this.text = Some(got);
+                    this.list.reset(this.rows());
                     if std::mem::take(&mut this.to_hit) {
                         this.scroll_to_hit();
                     }
@@ -345,6 +434,9 @@ impl EpubPeek {
 
     fn set_zoom(&mut self, z: u32, cx: &mut Context<Self>) {
         self.zoom = z.clamp(ZOOMS.0, ZOOMS.1);
+        // The blocks are measured again at the new size, the page staying where it is.
+        let n = self.list.item_count();
+        self.list.splice(0..n, n);
         cx.notify();
     }
 
@@ -497,7 +589,8 @@ impl EpubPeek {
 }
 
 impl Render for EpubPeek {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::books::free_all(&mut self.retired, window, cx);
         let t = theme(cx);
         let n = self.chapters.len();
         let base = 15.0 * self.zoom as f32 / 100.0;
@@ -609,21 +702,24 @@ impl Render for EpubPeek {
             .id("epub-peek")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .px_5()
             .py_3()
-            .flex()
-            .flex_col()
-            .gap_3()
             .text_size(px(base))
             .line_height(gpui::relative(1.55));
+        // The cover, contents and messages scroll as a page; a chapter is a list of its blocks.
+        let page = |d: gpui::Stateful<gpui::Div>| {
+            d.overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .gap_3()
+        };
         let body = match (&self.error, self.at, &self.text) {
-            (Some(e), _, _) => body.child(div().text_color(t.danger).child(e.clone())),
-            (None, None, _) => {
-                body.when_some(self.cover.clone(), |d, c| {
+            (Some(e), _, _) => page(body).child(div().text_color(t.danger).child(e.clone())),
+            (None, None, _) => page(body)
+                .when_some(self.cover.clone(), |d, c| {
                     d.child(
-                        img(c)
+                        img(c.source())
                             .max_h(px(360.))
                             .w_full()
                             .object_fit(ObjectFit::Contain),
@@ -637,33 +733,41 @@ impl Render for EpubPeek {
                             .child(self.title.clone()),
                     )
                 })
-                .child(div().flex().flex_col().children(
-                    self.chapters.iter().enumerate().map(|(i, ch)| {
-                        div()
-                            .id(("epub-ch", i))
-                            .pl(px(12. * ch.depth.saturating_sub(1) as f32 + 8.))
-                            .pr_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .truncate()
-                            .hover(|s| s.bg(t.hover))
-                            .child(if ch.label.is_empty() {
-                                ch.path.clone()
-                            } else {
-                                ch.label.clone()
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| this.show(Some(i), cx)))
-                    }),
-                ))
-            }
-            (None, Some(_), None) => body.child(div().text_color(t.muted).child("Reading…")),
-            (None, Some(_), Some(Err(e))) => body.child(
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(self.chapters.iter().enumerate().map(|(i, ch)| {
+                            div()
+                                .id(("epub-ch", i))
+                                .pl(px(12. * ch.depth.saturating_sub(1) as f32 + 8.))
+                                .pr_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .truncate()
+                                .hover(|s| s.bg(t.hover))
+                                .child(if ch.label.is_empty() {
+                                    ch.path.clone()
+                                } else {
+                                    ch.label.clone()
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| this.show(Some(i), cx)))
+                        })),
+                ),
+            (None, Some(_), None) => page(body).child(div().text_color(t.muted).child("Reading…")),
+            (None, Some(_), Some(Err(e))) => page(body).child(
                 div()
                     .text_color(t.danger)
                     .child(format!("Couldn't read the chapter: {e}")),
             ),
             (None, Some(i), Some(Ok(blocks))) => {
                 let marks = self.marks(blocks);
+                let (blocks, pictures) = (blocks.clone(), self.pictures.clone());
+                let next: Option<SharedString> = self
+                    .chapters
+                    .get(i + 1)
+                    .map(|c| format!("Next: {}", c.label).into());
+                let view = cx.entity();
                 // The picked match, counted through the chapter's matches.
                 let current = self
                     .hit
@@ -679,47 +783,70 @@ impl Render for EpubPeek {
                     color: Some(t.on_accent.into()),
                     ..Default::default()
                 };
-                let mut seen = 0;
-                body.when(blocks.is_empty(), |d| {
-                    d.child(div().text_color(t.muted).child("No text in this chapter."))
-                })
-                .children(blocks.iter().enumerate().map(|(b, (h, words))| {
-                    if *h == crate::books::PICTURE {
-                        return crate::books::picture_block(self.pictures.get(words));
-                    }
-                    let lit = marks.get(b).map_or(vec![], |m| {
-                        m.iter()
-                            .map(|&(x, y)| {
-                                let style = if current == Some(seen) { picked } else { mark };
-                                seen += 1;
-                                (x..y, style)
-                            })
-                            .collect()
-                    });
-                    div()
-                        .when(*h > 0, |d| {
-                            d.font_weight(gpui::FontWeight::BOLD).text_size(px(base
-                                * match h {
-                                    1 => 1.45,
-                                    2 => 1.25,
-                                    _ => 1.1,
-                                }))
-                        })
-                        .child(StyledText::new(words.clone()).with_highlights(lit))
+                let (accent, muted) = (t.accent, t.muted);
+                // Only the blocks in view (and some around them) are built and laid out.
+                body.child(
+                    list(self.list.clone(), move |ix, _, _| {
+                        let row = div().pb_3();
+                        let Some((h, words)) = blocks.get(ix) else {
+                            if blocks.is_empty() && ix == 0 {
+                                return row
+                                    .child(
+                                        div().text_color(muted).child("No text in this chapter."),
+                                    )
+                                    .into_any_element();
+                            }
+                            let view = view.clone();
+                            return row
+                                .child(
+                                    div()
+                                        .id("epub-on")
+                                        .mt_4()
+                                        .py_2()
+                                        .text_color(accent)
+                                        .cursor_pointer()
+                                        .child(next.clone().unwrap_or_default())
+                                        .on_click(move |_, _, cx| {
+                                            view.update(cx, |this, cx| this.go(1, cx))
+                                        }),
+                                )
+                                .into_any_element();
+                        };
+                        if *h == crate::books::PICTURE {
+                            return row
+                                .child(crate::books::picture_block(pictures.get(words.as_ref())))
+                                .into_any_element();
+                        }
+                        let first = marks.before.get(ix).copied().unwrap_or(0);
+                        let lit = marks.per_block.get(ix).map_or(vec![], |m| {
+                            m.iter()
+                                .enumerate()
+                                .map(|(j, &(x, y))| {
+                                    let style = if current == Some(first + j) {
+                                        picked
+                                    } else {
+                                        mark
+                                    };
+                                    (x..y, style)
+                                })
+                                .collect()
+                        });
+                        row.child(
+                            div()
+                                .when(*h > 0, |d| {
+                                    d.font_weight(gpui::FontWeight::BOLD).text_size(px(base
+                                        * match h {
+                                            1 => 1.45,
+                                            2 => 1.25,
+                                            _ => 1.1,
+                                        }))
+                                })
+                                .child(StyledText::new(words.clone()).with_highlights(lit)),
+                        )
                         .into_any_element()
-                }))
-                .when_some(self.chapters.get(i + 1).cloned(), |d, next| {
-                    d.child(
-                        div()
-                            .id("epub-on")
-                            .mt_4()
-                            .py_2()
-                            .text_color(t.accent)
-                            .cursor_pointer()
-                            .child(format!("Next: {}", next.label))
-                            .on_click(cx.listener(|this, _, _, cx| this.go(1, cx))),
-                    )
-                })
+                    })
+                    .size_full(),
+                )
             }
         };
         let find = self
@@ -768,3 +895,29 @@ const FIND: crate::split::Part = crate::split::Part {
     min: 180.,
     rest: 280.,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_count_the_matches_before_each_block() {
+        let blocks: Vec<(u8, SharedString)> = vec![
+            (0, "a cat and a Cat".into()),
+            (crate::books::PICTURE, "cat.png".into()),
+            (1, "no".into()),
+            (0, "cat".into()),
+        ];
+        let m = Marks::of(&blocks, "cat", false, false);
+        assert_eq!(m.per_block[0], vec![(2, 5), (12, 15)]);
+        assert!(m.per_block[1].is_empty(), "a picture's address isn't text");
+        assert_eq!(m.before, vec![0, 2, 2, 2]);
+        assert_eq!(m.block_of(0), Some(0));
+        assert_eq!(m.block_of(1), Some(0));
+        assert_eq!(m.block_of(2), Some(3));
+        assert_eq!(m.block_of(3), None);
+        let m = Marks::of(&blocks, "cat", true, false);
+        assert_eq!(m.block_of(1), Some(3));
+        assert_eq!(Marks::default().block_of(0), None);
+    }
+}

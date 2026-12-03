@@ -499,6 +499,20 @@ impl Book {
         Ok(book)
     }
 
+    /// What's inside a chapter's <body> (`body_inner`), from its own bytes alone, so it can be
+    /// read on another thread than the one the book is on.
+    pub fn body_inner_alone(path: &str, data: Vec<u8>) -> Result<String> {
+        let book = Book {
+            files: vec![(path.to_string(), data)],
+            opf: String::new(),
+            source: String::new(),
+            version: String::new(),
+            dirty: false,
+            rev: 0,
+        };
+        book.body_inner(path)
+    }
+
     /// A chapter as `visual_html` makes it, from its own bytes alone.
     pub fn chapter_alone(path: &str, data: Vec<u8>, base: &str) -> Result<String> {
         let book = Book {

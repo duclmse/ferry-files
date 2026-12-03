@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Info draws the cover 180 px high at most: twice that on its longer side.
+const INFO_COVER_PX: u32 = 360;
+
 impl BookView {
     pub(super) fn open_meta(&mut self, cx: &mut Context<Self>) {
         let Some(book) = self.book.clone() else {
@@ -26,20 +29,38 @@ impl BookView {
             ),
             ("Description", field(&m.description, cx)),
         ];
-        self.read_cover();
+        self.read_cover(cx);
     }
 
-    /// The cover picture and the counts, read from the book again.
-    pub(super) fn read_cover(&mut self) {
+    /// The cover picture and the counts, read from the book again. The picture is decoded and
+    /// scaled down in the background; the one it replaces is freed.
+    pub(super) fn read_cover(&mut self, cx: &mut Context<Self>) {
         let Some(book) = self.book.clone() else {
             return;
         };
         let b = book.borrow();
-        self.cover = b.cover_path().and_then(|p| {
-            let f = crate::epub_peek::picture_format(media_guess(&p))?;
-            Some(Arc::new(gpui::Image::from_bytes(f, b.file(&p)?.to_vec())))
-        });
+        let bytes = b.cover_path().and_then(|p| Some((b.file(&p)?.to_vec(), p)));
         self.stats = b.stats().ok();
+        drop(b);
+        self.cover_gen += 1;
+        let gen = self.cover_gen;
+        let Some((bytes, path)) = bytes else {
+            self.retired.extend(self.cover.take());
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let pic = cx
+                .background_executor()
+                .spawn(async move { picture_of(&path, bytes, INFO_COVER_PX) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.cover_gen == gen {
+                    this.retired.extend(std::mem::replace(&mut this.cover, pic));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Replace cover…: an image picked on the computer becomes the cover.
@@ -86,7 +107,7 @@ impl BookView {
                     ),
                     Err(e) => (e, true),
                 });
-                this.read_cover();
+                this.read_cover(cx);
                 cx.notify();
             });
         })

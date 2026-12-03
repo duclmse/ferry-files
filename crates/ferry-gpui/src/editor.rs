@@ -33,10 +33,9 @@ mod text;
 
 use self::history::{bytes_of, History};
 use self::text::{
-    byte_at_column, chunk_lines, column, selection_counts, shift_colours, shown, window_of, Eol,
-    PIECE,
+    byte_at_column, chunk_lines, column, selection_counts, shown, window_of, Eol, PIECE,
 };
-pub use self::text::{language, selected, to_lf};
+pub use self::text::{language, to_lf};
 
 actions!(
     editor,
@@ -682,6 +681,7 @@ impl Render for Editor {
 
 #[cfg(test)]
 mod tests {
+    use super::text::{selected, shift_colours};
     use super::*;
 
     #[test]

@@ -4,7 +4,10 @@
 //! page, and turn at the end.
 
 use super::{picture_block, BookView, PICTURE};
-use gpui::{div, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, Window};
+use gpui::{
+    div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
+};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 gpui::actions!(book_read, [NextChapter, PrevChapter, PageDown, PageUp]);
@@ -62,13 +65,49 @@ pub(super) struct Wheel {
 }
 
 impl BookView {
+    /// The blocks of the chapter, and a row at the end for the next chapter, as the list's items.
+    fn rows(&self) -> usize {
+        self.text.len() + usize::from(self.chapters.get(self.at + 1).is_some())
+    }
+
+    /// Puts a chapter's blocks in the list: from its top, or (`keep`) where it was scrolled.
+    pub(super) fn set_text(&mut self, text: Vec<(u8, String)>, keep: bool) {
+        let old = self.list.item_count();
+        self.text = Rc::new(text.into_iter().map(|(h, w)| (h, w.into())).collect());
+        let n = self.rows();
+        if keep {
+            self.list.splice(0..old, n);
+        } else {
+            self.list.reset(n);
+        }
+    }
+
+    /// Scrolls the list to its end: a huge offset in the last row is held at the bottom.
+    pub(super) fn scroll_to_end(&mut self) {
+        let n = self.list.item_count();
+        if n > 0 {
+            self.list.scroll_to(gpui::ListOffset {
+                item_ix: n - 1,
+                offset_in_item: px(1.0e7),
+            });
+        }
+    }
+
+    /// How far the end of the last row is below the page's bottom; None while it isn't drawn
+    /// (so it's more than a screen or two away).
+    fn below(&self) -> Option<Pixels> {
+        let n = self.list.item_count();
+        let last = self.list.bounds_for_item(n.checked_sub(1)?)?;
+        Some((last.bottom() - self.list.viewport_bounds().bottom()).max(Pixels::ZERO))
+    }
+
     /// Whether the page is scrolled to its end (`dir` 1) or its start (-1).
     fn at_edge(&self, dir: i32) -> bool {
-        let y = self.scroll.offset().y;
         if dir > 0 {
-            y <= -self.scroll.max_offset().height + px(2.)
+            self.below().is_some_and(|d| d <= px(2.))
         } else {
-            y >= px(-2.)
+            let top = self.list.logical_scroll_top();
+            top.item_ix == 0 && top.offset_in_item <= px(2.)
         }
     }
 
@@ -80,9 +119,8 @@ impl BookView {
         }
         self.wheel = Wheel::default();
         self.show(to as usize, cx);
-        if dir < 0 {
-            self.scroll.scroll_to_bottom();
-        }
+        // The chapter is read in the background: it's scrolled to its end when it's in.
+        self.land_at_end = dir < 0;
     }
 
     fn wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
@@ -117,24 +155,29 @@ impl BookView {
             self.turn(dir, cx);
             return;
         }
-        let h = self.scroll.bounds().size.height - px(40.);
-        let max = self.scroll.max_offset().height;
-        let mut o = self.scroll.offset();
-        o.y = (o.y - h * dir as f32).clamp(-max, Pixels::ZERO);
-        self.scroll.set_offset(o);
+        let h = self.list.viewport_bounds().size.height - px(40.);
+        // Not past the end, where the list would show a blank.
+        let by = if dir > 0 {
+            self.below().map_or(h, |d| d.min(h))
+        } else {
+            h
+        };
+        self.list.scroll_by(by * dir as f32);
         cx.notify();
     }
 
     /// The chapter's text on its page, and a line at the end to the next chapter.
     pub(super) fn read_view(&self, dark: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = page(dark);
-        let next = self.chapters.get(self.at + 1).map(|c| {
+        let next: Option<SharedString> = self.chapters.get(self.at + 1).map(|c| {
             if c.label.trim().is_empty() {
-                ferry_core::device::basename(&c.path).to_string()
+                ferry_core::device::basename(&c.path).to_string().into()
             } else {
-                c.label.clone()
+                c.label.clone().into()
             }
         });
+        let (text, pictures, total) = (self.text.clone(), self.pictures.clone(), self.rows());
+        let view = cx.entity();
         div()
             .id("book-text")
             .key_context(CONTEXT)
@@ -148,61 +191,72 @@ impl BookView {
                 cx.listener(|this, _, window: &mut Window, _| window.focus(&this.read_focus)),
             )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| this.wheel(ev, cx)))
-            .track_scroll(&self.scroll)
             .size_full()
-            .overflow_y_scroll()
             .bg(p.bg)
             .text_color(p.fg)
             .text_size(px(15.))
             .line_height(gpui::relative(1.55))
             .pt_4()
             .px(px(20.))
-            .pb(px(60.))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(self.text.iter().map(|(h, words)| {
-                if *h == PICTURE {
-                    return picture_block(self.pictures.get(words));
-                }
-                div()
-                    .when(*h > 0, |d| {
-                        d.font_weight(gpui::FontWeight::BOLD)
-                            .line_height(gpui::relative(1.3))
-                            .text_size(px(match h {
-                                1 => 22.,
-                                2 => 19.,
-                                _ => 16.,
-                            }))
-                    })
-                    .child(words.clone())
+            .child(
+                // Only the blocks in view (and a little around them) are built and laid out.
+                list(self.list.clone(), move |i, _, _| {
+                    let last = i + 1 == total;
+                    // Each row has its own space below it, as a list has no gap.
+                    let row = div().pb(px(if last { 60. } else { 12. }));
+                    if let Some((h, words)) = text.get(i) {
+                        if *h == PICTURE {
+                            return row
+                                .child(picture_block(pictures.get(words.as_ref())))
+                                .into_any_element();
+                        }
+                        return row
+                            .child(
+                                div()
+                                    .when(*h > 0, |d| {
+                                        d.font_weight(gpui::FontWeight::BOLD)
+                                            .line_height(gpui::relative(1.3))
+                                            .text_size(px(match h {
+                                                1 => 22.,
+                                                2 => 19.,
+                                                _ => 16.,
+                                            }))
+                                    })
+                                    .child(words.clone()),
+                            )
+                            .into_any_element();
+                    }
+                    let label = next.clone().unwrap_or_default();
+                    let view = view.clone();
+                    row.child(
+                        div()
+                            .mt(px(36.))
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(p.quiet)
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap_1()
+                            .text_size(px(13.))
+                            .text_color(p.quiet)
+                            .child("Next chapter:")
+                            .child(
+                                div()
+                                    .id("book-next-note")
+                                    .cursor_pointer()
+                                    .underline()
+                                    .child(label)
+                                    .on_click(move |_, _, cx| {
+                                        view.update(cx, |this, cx| this.turn(1, cx))
+                                    }),
+                            ),
+                    )
                     .into_any_element()
-            }))
-            .when_some(next, |d, label| {
-                d.child(
-                    div()
-                        .mt(px(48.))
-                        .pt_3()
-                        .border_t_1()
-                        .border_color(p.quiet)
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap_1()
-                        .text_size(px(13.))
-                        .text_color(p.quiet)
-                        .child("Next chapter:")
-                        .child(
-                            div()
-                                .id("book-next-note")
-                                .cursor_pointer()
-                                .underline()
-                                .child(label)
-                                .on_click(cx.listener(|this, _, _, cx| this.turn(1, cx))),
-                        ),
-                )
-            })
+                })
+                .size_full(),
+            )
             .into_any_element()
     }
 }

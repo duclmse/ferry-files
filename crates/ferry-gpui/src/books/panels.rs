@@ -51,7 +51,7 @@ impl BookView {
                         .gap_3()
                         .items_start()
                         .child(match self.cover.clone() {
-                            Some(c) => gpui::img(c)
+                            Some(c) => gpui::img(c.source())
                                 .w(px(120.))
                                 .max_h(px(180.))
                                 .object_fit(gpui::ObjectFit::Contain)
