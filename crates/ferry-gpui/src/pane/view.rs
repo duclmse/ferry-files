@@ -251,11 +251,20 @@ impl Pane {
     }
 
     pub(super) fn toggle_view(&mut self, _: &ToggleView, _: &mut Window, cx: &mut Context<Self>) {
-        self.view = match self.view {
+        let next = match self.view {
             View::List => View::Thumbs,
             View::Thumbs => View::Columns,
             View::Columns => View::List,
         };
+        self.set_view(next, cx);
+    }
+
+    /// Shows the folder as `view`: the status bar's view buttons.
+    pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
         if self.view == View::Columns {
             self.load(cx);
         } else {

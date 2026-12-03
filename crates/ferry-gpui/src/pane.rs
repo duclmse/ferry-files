@@ -602,7 +602,7 @@ impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
-        self.bar_room = (f32::from(window.viewport_size().width) / 2. - 380.).max(120.);
+        self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).
         if let Some(act) = self.act_now.take() {
             if self.selected.len() == 1 {

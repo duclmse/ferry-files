@@ -42,22 +42,6 @@ impl Pane {
                 None => self.crumbs(self.bar_room, cx).into_any_element(),
             })
             .child(icon_button(
-                "view",
-                match self.view {
-                    View::List => Icon::Grid,
-                    View::Thumbs => Icon::Columns,
-                    View::Columns => Icon::List,
-                },
-                match self.view {
-                    View::List => "Show thumbnails",
-                    View::Thumbs => "Show in columns",
-                    View::Columns => "Show as a list",
-                },
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.toggle_view(&ToggleView, w, cx)),
-            ))
-            .child(icon_button(
                 "find",
                 Icon::Search,
                 "Filter by name, or search the subfolders",
@@ -80,18 +64,6 @@ impl Pane {
                 true,
                 t,
                 cx.listener(|this, _, w, cx| this.refresh(&Refresh, w, cx)),
-            ))
-            .child(icon_button(
-                "terminal",
-                Icon::Terminal,
-                if self.term_on {
-                    "Hide the terminal (Ctrl+`)"
-                } else {
-                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
-                },
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.toggle_terminal(&ToggleTerminal, w, cx)),
             ))
             .child(icon_button(
                 "preview",
@@ -366,7 +338,81 @@ impl Pane {
             .border_color(t.line)
             .child(div().flex_1().child(words))
             .when_some(self.free_text(), |d, f| d.child(div().pr_3().child(f)))
-            .child(self.label.clone())
+            .child(div().pr_2().child(self.label.clone()))
+            .child(self.view_buttons(cx))
+            .child(Self::status_toggle(
+                "terminal",
+                Icon::Terminal,
+                if self.term_on {
+                    "Hide the terminal (Ctrl+`)"
+                } else {
+                    "Terminal: a shell on this device, in this folder (Ctrl+`)"
+                },
+                self.term_on,
+                cx.listener(|this, _, w, cx| this.toggle_terminal(&ToggleTerminal, w, cx)),
+                t,
+            ))
+    }
+
+    /// The three ways to show the folder, the one in use lit.
+    fn view_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_0p5()
+            .pr_1()
+            .mr_1()
+            .border_r_1()
+            .border_color(t.line)
+            .children(
+                [
+                    (View::List, "view-list", Icon::List, "Show as a list"),
+                    (View::Thumbs, "view-thumbs", Icon::Grid, "Show thumbnails"),
+                    (
+                        View::Columns,
+                        "view-columns",
+                        Icon::Columns,
+                        "Show in columns",
+                    ),
+                ]
+                .map(|(v, id, i, words)| {
+                    Self::status_toggle(
+                        id,
+                        i,
+                        words,
+                        self.view == v,
+                        cx.listener(move |this, _, _, cx| this.set_view(v, cx)),
+                        t,
+                    )
+                }),
+            )
+    }
+
+    /// A small button in the status bar, lit while `on`.
+    fn status_toggle(
+        id: &'static str,
+        i: Icon,
+        words: &'static str,
+        on: bool,
+        click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        t: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        let words: SharedString = words.into();
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .rounded(crate::theme::size::r8())
+            .when(on, |d| d.bg(t.hover_strong))
+            .child(icon(i, if on { t.accent } else { t.muted }))
+            .tooltip(move |_, cx| crate::widgets::Tip::view(words.clone(), cx))
+            .hover(|s| s.bg(t.hover_strong))
+            .on_click(click)
     }
 
     pub(in crate::pane) fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {

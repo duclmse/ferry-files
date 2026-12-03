@@ -325,24 +325,45 @@ impl Ferry {
                                 .border_color(if lit { t.accent } else { t.line })
                         })
                         .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
+                        .group(SharedString::from(format!("tab-{side}-{i}")))
                         .child(div().truncate().child(name.clone()))
+                        // The close button shows on the shown tab and on the one under the
+                        // pointer; elsewhere it keeps its room, so names don't shift.
                         .when(!only, |d| {
-                            d.child(icon_button(
-                                SharedString::from(format!("close-tab-{side}-{i}")),
-                                Icon::Close,
-                                "Close tab",
-                                true,
-                                t,
-                                cx.listener(move |this, _, window, cx| {
-                                    // Not the tab's own click, which would show it.
-                                    cx.stop_propagation();
-                                    this.close_tab_at(side, i, window, cx)
-                                }),
-                            ))
+                            d.child(
+                                div()
+                                    .when(!shown, |d| {
+                                        d.opacity(0.).group_hover(
+                                            SharedString::from(format!("tab-{side}-{i}")),
+                                            |s| s.opacity(1.),
+                                        )
+                                    })
+                                    .child(icon_button(
+                                        SharedString::from(format!("close-tab-{side}-{i}")),
+                                        Icon::Close,
+                                        "Close tab",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, window, cx| {
+                                            // Not the tab's own click, which would show it.
+                                            cx.stop_propagation();
+                                            this.close_tab_at(side, i, window, cx)
+                                        }),
+                                    )),
+                            )
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.show_tab(side, i, window, cx)
                         }))
+                        // A middle click closes it, as in a browser.
+                        .when(!only, |d| {
+                            d.on_mouse_up(
+                                gpui::MouseButton::Middle,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.close_tab_at(side, i, window, cx)
+                                }),
+                            )
+                        })
                         // Dragged along the strip, or to another side.
                         .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
                             start_drag(d, cx)
