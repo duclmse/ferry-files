@@ -29,6 +29,7 @@ impl Pane {
     }
 
     pub(super) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.columns_stale = true;
         self.load(cx);
     }
 

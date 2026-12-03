@@ -39,6 +39,7 @@ mod commands;
 mod compare;
 #[cfg(any(feature = "fsd", test))]
 mod debounce;
+mod developer;
 mod devices;
 mod events;
 mod history;
@@ -174,7 +175,7 @@ impl Ferry {
                     return;
                 }
                 cx.stop_propagation();
-                this.open_scripts_running(Some(path), cx);
+                this.open_scripts_running(Some((path, false)), cx);
             });
         })
     }
@@ -403,6 +404,8 @@ pub struct Ferry {
     /// the folders are shown again.
     search: Option<(Entity<crate::search::SearchView>, Subscription)>,
     search_on: bool,
+    /// The Developer view (databases, scripts, the terminal) in the sidebar's place.
+    dev_on: bool,
     /// Syncs kept in the sidebar, to run again.
     pairs: Vec<Pair>,
     /// Phones connected over Wi-Fi before, as (name, address), newest first.
@@ -630,6 +633,7 @@ impl Ferry {
             pairs: saved.pairs.clone(),
             search: None,
             search_on: false,
+            dev_on: false,
             wifi: saved.wifi.clone(),
             wifi_view: None,
             palette: None,
@@ -835,7 +839,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
-            .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(cx)))
+            .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(None, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
@@ -897,6 +901,13 @@ impl Render for Ferry {
                         .w(px(crate::settings::prefs_ref(cx).sidebar_w))
                         .h_full()
                         .child(match self.search.as_ref().filter(|_| self.search_on) {
+                            _ if self.dev_on => div()
+                                .flex_1()
+                                .min_h_0()
+                                .border_r_1()
+                                .border_color(t.line)
+                                .child(self.developer(cx))
+                                .into_any_element(),
                             Some((v, _)) => div()
                                 .flex_1()
                                 .min_h_0()

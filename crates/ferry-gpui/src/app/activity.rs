@@ -16,6 +16,7 @@ impl Ferry {
             _ if self.settings.is_some() => "settings",
             (Some(p), _) if !p.tool.is_empty() => p.tool,
             (_, true) => "history",
+            _ if self.dev_on && self.sidebar_on => "developer",
             _ if self.search_on && self.sidebar_on => "search",
             _ => "files",
         }
@@ -75,12 +76,13 @@ impl Ferry {
             v.update(cx, |v, cx| v.focus_field(cx));
         }
         self.search_on = true;
+        self.dev_on = false;
         self.sidebar_on = true;
         cx.notify();
     }
 
     /// The bar down the window's left edge, as in the Tauri app (and VS Code): the files (again
-    /// to show or hide the sidebar), Search, Databases and the commands at the top; backups,
+    /// to show or hide the sidebar), Search, Developer and the commands at the top; backups,
     /// history and settings at the bottom.
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -145,6 +147,7 @@ impl Ferry {
                         this.sidebar_on = true;
                     }
                     this.search_on = false;
+                    this.dev_on = false;
                     this.panel = None;
                     this.history_on = false;
                     cx.notify();
@@ -163,11 +166,11 @@ impl Ferry {
                 cx,
             ))
             .child(button(
-                "act-db",
-                Icon::Database,
-                "Databases: connect to a database".into(),
-                on == "databases",
-                Box::new(|this, _, cx| this.open_databases(cx)),
+                "act-dev",
+                Icon::Code,
+                "Developer: databases, scripts and the terminal".into(),
+                on == "developer",
+                Box::new(|this, _, cx| this.open_developer(cx)),
                 cx,
             ))
             .child(button(

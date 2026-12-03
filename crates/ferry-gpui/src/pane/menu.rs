@@ -84,7 +84,134 @@ impl Pane {
             self.show_preview(cx);
         }
         self.menu = Some((ev.position, i.is_some()));
+        self.script_sub = false;
+        // Found again for this menu's Run script, in case the scripts folder changed.
+        crate::scripts::find_again(cx);
         cx.notify();
+    }
+
+    /// Run script ▸, as in the Tauri app: the scripts, each run on what's picked with a click
+    /// or tried (changing nothing) with the eye at its end, then Scripts… for the panel. The
+    /// scripts open to the side on hover.
+    fn script_menu(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let trigger = menu_item(id, Icon::FileText, "Run script", "›", true, t, |_, _, _| {})
+            .when(self.script_sub, |d| d.bg(t.hover_strong))
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                if *on && !this.script_sub {
+                    this.script_sub = true;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.script_sub = true;
+                cx.notify();
+            }));
+        if !self.script_sub {
+            return trigger.into_any_element();
+        }
+        let keys = &crate::settings::prefs_ref(cx).script_keys;
+        let list: Vec<_> = crate::scripts::found(cx)
+            .iter()
+            .map(|s| {
+                let key = keys.get(&s.path).map(|k| crate::keys::shown(k));
+                (s.name.clone(), s.path.clone(), key)
+            })
+            .collect();
+        let mut sub = menu_box(t)
+            .max_h(px(420.))
+            .id("script-sub")
+            .overflow_y_scroll();
+        if list.is_empty() {
+            sub = sub.child(menu_item(
+                "m-no-scripts",
+                Icon::Blank,
+                "No scripts yet",
+                "",
+                false,
+                t,
+                |_, _, _| {},
+            ));
+        }
+        for (n, (name, path, key)) in list.into_iter().enumerate() {
+            let (run, try_) = (path.clone(), path);
+            sub = sub.child(
+                div()
+                    .id(("m-run", n))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2p5()
+                    .pl_2()
+                    .pr_1()
+                    .h(px(crate::theme::size::CTL_MD))
+                    .rounded(crate::theme::size::r8())
+                    .hover(|s| s.bg(t.hover_strong))
+                    .child(icon(Icon::FileText, t.muted))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .children(key.map(|k| div().text_xs().text_color(t.subtle).child(k)))
+                    .child(crate::widgets::icon_button(
+                        ("m-try", n),
+                        Icon::Eye,
+                        "Try script: say what it would do, changing nothing",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.menu = None;
+                            cx.emit(PaneEvent::RunScript {
+                                path: Some(try_.clone()),
+                                trial: true,
+                            });
+                            cx.notify();
+                        }),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        cx.emit(PaneEvent::RunScript {
+                            path: Some(run.clone()),
+                            trial: false,
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+        let sub_at = self.script_sub_at.clone();
+        let sub = sub
+            .child(separator(t))
+            .child(menu_item(
+                "m-scripts",
+                Icon::Settings,
+                "Scripts…",
+                "",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.emit(PaneEvent::RunScript {
+                        path: None,
+                        trial: false,
+                    });
+                    cx.notify();
+                }),
+            ))
+            .child(
+                // Where it is, so a click in it doesn't count as outside the menu.
+                gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+        div()
+            .relative()
+            .child(trigger)
+            .child(
+                div().absolute().top(px(-6.)).left_full().child(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.))
+                        .child(div().pl_1().child(sub.occlude())),
+                ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -115,6 +242,12 @@ impl Pane {
                     cx.notify();
                 }),
             )
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                if *on && this.script_sub {
+                    this.script_sub = false;
+                    cx.notify();
+                }
+            }))
             .into_any_element()
         };
         let mut m = menu_box(t);
@@ -272,15 +405,7 @@ impl Pane {
                     Box::new(Delete),
                     cx,
                 ))
-                .child(item(
-                    "m-script-item",
-                    Icon::FileText,
-                    "Run script…",
-                    "",
-                    true,
-                    Box::new(crate::app::RunScript),
-                    cx,
-                ))
+                .child(self.script_menu("m-script-item", cx))
                 .child(item(
                     "m-forever",
                     Icon::Trash,
@@ -447,15 +572,7 @@ impl Pane {
                     Box::new(crate::app::OpenLibrary),
                     cx,
                 ))
-                .child(item(
-                    "m-script",
-                    Icon::FileText,
-                    "Run script…",
-                    "",
-                    true,
-                    Box::new(crate::app::RunScript),
-                    cx,
-                ))
+                .child(self.script_menu("m-script", cx))
                 .child(item(
                     "m-import",
                     Icon::Down,
@@ -467,16 +584,21 @@ impl Pane {
                 ));
         }
         Some(
-            deferred(
-                anchored().position(at).snap_to_window().child(
-                    m.id("menu")
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            deferred(anchored().position(at).snap_to_window().child(
+                m.id("menu").occlude().on_mouse_down_out(cx.listener(
+                    |this, ev: &MouseDownEvent, _, cx| {
+                        let in_sub = this.script_sub
+                            && this
+                                .script_sub_at
+                                .get()
+                                .is_some_and(|b| b.contains(&ev.position));
+                        if !in_sub {
                             this.menu = None;
                             cx.notify();
-                        })),
-                ),
-            )
+                        }
+                    },
+                )),
+            ))
             .with_priority(1),
         )
     }

@@ -78,3 +78,13 @@ fn finds_by_start() {
     assert_eq!(typed_match(&names, Some(0), "x"), None);
     assert_eq!(typed_match(&[], None, "a"), None);
 }
+
+#[test]
+fn going_up_picks_the_folder_on_the_way() {
+    use super::load::on_the_way;
+    assert_eq!(on_the_way("/a", "/a/b/c"), Some("/a/b".into()));
+    assert_eq!(on_the_way("/", "/a/b"), Some("/a".into()));
+    assert_eq!(on_the_way("/a", "/ab/c"), None);
+    assert_eq!(on_the_way("/a/b", "/a"), None);
+    assert_eq!(on_the_way("/a", "/a"), None);
+}

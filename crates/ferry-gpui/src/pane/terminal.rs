@@ -31,6 +31,16 @@ impl Pane {
         }
     }
 
+    /// Whether the terminal is shown.
+    pub fn terminal_on(&self) -> bool {
+        self.term_on
+    }
+
+    /// Shows or hides the terminal: the Developer view's.
+    pub fn toggle_terminal_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_terminal(&ToggleTerminal, window, cx);
+    }
+
     /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
     pub(super) fn term_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
         let term = self.term.as_ref().filter(|_| self.term_on)?.0.clone();
@@ -42,10 +52,9 @@ impl Pane {
         Some(strip.child(crate::split::edge(&TERM)).into_any_element())
     }
 
-    /// The files, with the columns or the tree on their left and the preview on their right.
+    /// The files (in columns, the strip of them), with the preview on their right.
     pub(super) fn files_row(
         &self,
-        left: Vec<gpui::AnyElement>,
         files: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -54,7 +63,6 @@ impl Pane {
             .min_h_0()
             .flex()
             .flex_row()
-            .children(left)
             .child(files)
             .on_drag_move(
                 cx.listener(|_, e: &gpui::DragMoveEvent<PreviewEdge>, _, cx| {

@@ -58,15 +58,17 @@ pub use self::words::{keys, trash_name, PROPERTIES, QUICK_LOOK};
 const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// A tile in the thumbnail view, and the picture in it.
-const TILE_W: f32 = 132.0;
-/// Folders shown to the left in the column view, and how wide each column is.
-const COLUMNS: usize = 3;
+const TILE_W: f32 = 120.0;
+/// The most folders shown to the left in the column view (a path that deep is rare), and how
+/// wide each column is.
+const COLUMNS: usize = 64;
 /// A page of a folder listed a page at a time, as the Tauri app reads it.
 const PAGE: u64 = 1000;
 /// How near the end of what's listed the next page is read.
 const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
-const TILE_H: f32 = 150.0;
+/// The picture, a name of up to two lines and a line of its kind and size.
+const TILE_H: f32 = 172.0;
 const PICTURE: f32 = 112.0;
 
 /// How the files are shown.
@@ -127,6 +129,8 @@ pub enum PaneEvent {
         to_dir: String,
         moving: bool,
     },
+    /// Run this script (or only try it) on what's picked; None: open Run script.
+    RunScript { path: Option<String>, trial: bool },
 }
 
 /// The preview's left edge, being dragged.
@@ -244,7 +248,15 @@ pub struct Pane {
     thumb_notify: bool,
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
     /// with their files.
-    columns: Vec<(String, Vec<Entry>)>,
+    columns: Vec<(String, Arc<Vec<Entry>>)>,
+    /// Shown hidden files and the sort the columns were listed with, and whether the next
+    /// listing reads them again (a refresh) instead of keeping those still on the way.
+    columns_how: (bool, Sort),
+    columns_stale: bool,
+    /// Each left column's scroll, brought to the folder on the way; the strip of columns',
+    /// brought to its right end.
+    col_scrolls: Vec<UniformListScrollHandle>,
+    col_strip: gpui::ScrollHandle,
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
@@ -259,6 +271,9 @@ pub struct Pane {
     thumbs_hold: bool,
     /// The rows of tiles drawn last in this frame, until their thumbnails are asked for.
     tiles_seen: Option<std::ops::Range<usize>>,
+    /// The context menu's Run script ▸ is open, and where its scripts were drawn last.
+    script_sub: bool,
+    script_sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// The folder shown may have changed (or was never listed) while the tab was out of sight.
     stale: bool,
     /// The device and folder `all` was listed from, to keep the scroll when the same one is
@@ -411,6 +426,10 @@ impl Pane {
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),
             thumb_notify: false,
             columns: vec![],
+            columns_how: (false, Sort::default()),
+            columns_stale: false,
+            col_scrolls: vec![],
+            col_strip: gpui::ScrollHandle::new(),
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
             typed: String::new(),
@@ -419,6 +438,8 @@ impl Pane {
             loading: false,
             thumbs_hold: false,
             tiles_seen: None,
+            script_sub: false,
+            script_sub_at: Rc::new(Cell::new(None)),
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,
@@ -675,15 +696,42 @@ impl Render for Pane {
         };
         // Clipped: the header's columns keep their widths, so in a pane narrowed by the preview
         // they would run on under it.
+        let columns = self.view == View::Columns;
         let files = div()
             .flex_1()
             .min_w_0()
             .overflow_hidden()
             .flex()
             .flex_col()
-            .children((self.view != View::Thumbs).then(|| self.header(cx)))
+            .when(columns, |d| d.min_w(px(COLUMN_W)).py_1())
+            .when(!columns, |d| {
+                d.children((self.view != View::Thumbs).then(|| self.header(cx)))
+            })
             .child(self.list(cx))
             .children(self.more_bar(cx));
+        // In columns, the folders on the way and the one shown are a strip that scrolls sideways
+        // when they don't fit, kept at its right end.
+        let files = if columns {
+            div()
+                .id("col-strip")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .overflow_x_scroll()
+                .track_scroll(&self.col_strip)
+                // Up and down scroll a column, not the strip sideways.
+                .map(|mut d| {
+                    d.style().restrict_scroll_to_axis = Some(true);
+                    d
+                })
+                .children(left)
+                .child(files)
+                .into_any_element()
+        } else {
+            files.into_any_element()
+        };
+
         div()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
@@ -777,7 +825,7 @@ impl Render for Pane {
                     .flex_col()
                     .on_drag_move(crate::split::follow(TERM))
                     .on_drop(crate::split::done)
-                    .child(self.files_row(left, files.into_any_element(), cx))
+                    .child(self.files_row(files, cx))
                     .children(self.term_strip(cx)),
             )
             .child(self.status(cx))

@@ -93,6 +93,7 @@ icons! {
     Quieter => "quieter", r#"<path d="M2 6.5h2.5L8 3.5v9L4.5 9.5H2z"/><path d="M10.5 6.5a2.2 2.2 0 0 1 0 3"/>"#;
     Louder => "louder", r#"<path d="M2 6.5h2.5L8 3.5v9L4.5 9.5H2z"/><path d="M10.5 6.5a2.2 2.2 0 0 1 0 3M12.5 4.5a5.5 5.5 0 0 1 0 7"/>"#;
     Blank => "blank", "";
+    Code => "code", r#"<path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10"/>"#;
     List => "list", r#"<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>"#;
 }
 

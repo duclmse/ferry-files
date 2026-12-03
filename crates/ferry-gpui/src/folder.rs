@@ -58,12 +58,7 @@ impl Sort {
 }
 
 /// The files in the folder `path` (an app path: see `ferry_core::platform`) on `dev`, unsorted,
-/// without hidden ones (a leading dot, or marked hidden by the system).
-pub fn read(dev: &Device, path: &str) -> Result<Vec<Entry>, String> {
-    read_with(dev, path, false)
-}
-
-/// As `read`, with the hidden files too when `hidden`.
+/// with the hidden ones (a leading dot, or marked hidden by the system) only when `hidden`.
 pub fn read_with(dev: &Device, path: &str, hidden: bool) -> Result<Vec<Entry>, String> {
     let mut list = dev.listdir(path).map_err(|e| e.to_string())?;
     list.retain(|e| hidden || !e.is_hidden());
@@ -532,14 +527,14 @@ mod tests {
         std::fs::write(dir.join(".hidden"), b"").unwrap();
         let dev = Device::new(Box::new(ferry_core::local::Local));
         let at = ferry_core::platform::app_path(&dir);
-        let mut es = read(&dev, &at).unwrap();
+        let mut es = read_with(&dev, &at, false).unwrap();
         sort(&mut es, Sort::default());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names(&es), ["inner", "a.txt"]);
         assert!(es[0].dir);
         assert_eq!(es[1].size, 5);
         assert_eq!(es[1].path, format!("{at}/a.txt"));
-        assert!(read(&dev, &at).is_err());
+        assert!(read_with(&dev, &at, false).is_err());
     }
 
     #[test]

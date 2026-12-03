@@ -97,6 +97,7 @@ fn main() {
             let opened = cx.open_window(options, move |window, cx| {
                 cx.set_global(saved.prefs.clone());
                 cx.set_global(app::look(&saved.prefs, window.appearance()));
+                crate::scripts::find_again(cx);
                 cx.new(|cx| app::Ferry::new(st, start, saved, window, cx))
             });
             if let Err(e) = opened {

@@ -185,6 +185,8 @@ pub struct ConnectView {
     exts: Vec<ext::DbExt>,
     note: Option<(String, bool)>,
     busy: bool,
+    /// Connect with the kept connection being changed as soon as its driver's form is there.
+    connect_soon: bool,
 }
 
 impl EventEmitter<ConnectEvent> for ConnectView {}
@@ -212,6 +214,7 @@ impl ConnectView {
             saved,
             editing: None,
             exts: vec![],
+            connect_soon: false,
             note: None,
             busy: false,
         };
@@ -240,9 +243,14 @@ impl ConnectView {
                 // when there, as SQLite files open from the pane.
                 if let Some(s) = this.editing.and_then(|i| this.saved.get(i)).cloned() {
                     if let Some(at) = this.drivers.iter().position(|d| d.name == s.driver) {
-                        return this.pick(at, Some(&s), cx);
+                        this.pick(at, Some(&s), cx);
+                        if std::mem::take(&mut this.connect_soon) {
+                            this.go(Go::Connect, cx);
+                        }
+                        return;
                     }
                 }
+                this.connect_soon = false;
                 let at = this
                     .drivers
                     .iter()
@@ -325,6 +333,20 @@ impl ConnectView {
                 ));
                 cx.notify();
             }
+        }
+    }
+
+    /// Shows kept connection `i` in the form and, when `connect`, connects with it: the
+    /// Developer view's connections. Before the drivers are known, once they are.
+    pub fn open_saved(&mut self, i: usize, connect: bool, cx: &mut Context<Self>) {
+        if self.drivers.is_empty() {
+            self.editing = Some(i);
+            self.connect_soon = connect;
+            return;
+        }
+        self.edit(i, cx);
+        if connect && self.editing == Some(i) {
+            self.go(Go::Connect, cx);
         }
     }
 

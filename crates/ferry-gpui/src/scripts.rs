@@ -18,6 +18,43 @@ use gpui::{
 };
 use std::sync::Arc;
 
+/// The scripts found last (the scripts folder and the places added), for the menus and the
+/// Developer view; found again in the background each time one of them is shown.
+#[derive(Default)]
+pub struct Found(pub Vec<ScriptInfo>);
+
+impl gpui::Global for Found {}
+
+/// The scripts found last.
+pub fn found(cx: &gpui::App) -> &[ScriptInfo] {
+    cx.try_global::<Found>().map_or(&[], |f| &f.0)
+}
+
+/// Finds the scripts again, away from the UI thread; what's shown of them is drawn again if
+/// they changed.
+pub fn find_again(cx: &mut gpui::App) {
+    let p = crate::settings::prefs_ref(cx);
+    let (places, folder) = (p.script_places.clone(), p.script_folder.clone());
+    cx.spawn(async move |cx| {
+        let list = cx
+            .background_executor()
+            .spawn(async move { scripts::list(&places, Some(&folder)).unwrap_or_default() })
+            .await;
+        let _ = cx.update(|cx| {
+            let same = found(cx).len() == list.len()
+                && found(cx)
+                    .iter()
+                    .zip(&list)
+                    .all(|(a, b)| a.path == b.path && a.name == b.name);
+            if !same {
+                cx.set_global(Found(list));
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
 pub enum ScriptsEvent {
     Close,
     /// Open this file of the computer's in the editor (a script, the guide).
@@ -63,8 +100,9 @@ pub struct ScriptsView {
     places: Vec<String>,
     /// The scripts folder (an app path; empty: the app's own).
     folder: String,
-    /// The script to run once the list is read (a script's shortcut).
-    pending: Option<String>,
+    /// The script to run once the list is read (a script's shortcut, or one picked in a menu),
+    /// and whether only to try it.
+    pending: Option<(String, bool)>,
     found: Option<Result<Vec<ScriptInfo>, String>>,
     name: Entity<TextField>,
     note: Option<(String, bool)>,
@@ -94,7 +132,7 @@ impl ScriptsView {
         dev: Arc<Device>,
         dir: String,
         items: Vec<String>,
-        pending: Option<String>,
+        pending: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) -> Self {
         let p = crate::settings::prefs(cx);
@@ -140,14 +178,17 @@ impl ScriptsView {
                 .spawn(async move { scripts::list(&places, Some(&folder)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let (Some(want), Ok(list)) = (this.pending.take(), &found) {
+                if let (Some((want, trial)), Ok(list)) = (this.pending.take(), &found) {
                     match list.iter().find(|s| s.path == want) {
-                        Some(s) => this.run(s.clone(), false, cx),
+                        Some(s) => this.run(s.clone(), trial, cx),
                         None => {
                             this.note =
                                 Some((format!("The script {want} isn't there any more."), true))
                         }
                     }
+                }
+                if let Ok(list) = &found {
+                    cx.set_global(Found(list.clone()));
                 }
                 this.found = Some(found);
                 cx.notify();

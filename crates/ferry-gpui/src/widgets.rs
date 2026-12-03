@@ -212,7 +212,7 @@ pub fn menu_item(
     enabled: bool,
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let (color, ic) = if enabled {
         (t.text, t.muted)
     } else {

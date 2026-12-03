@@ -136,6 +136,7 @@ impl Pane {
         (0..self.columns.len())
             .map(|c| {
                 let n = self.columns[c].1.len();
+                let scroll = self.col_scrolls.get(c).cloned().unwrap_or_default();
                 div()
                     .w(px(COLUMN_W))
                     .flex_none()
@@ -186,16 +187,27 @@ impl Pane {
                                             ))
                                             .child(div().flex_1().truncate().child(e.name.clone()))
                                             .when(e.dir, |d| d.child(icon(Icon::Forward, t.subtle)))
+                                            // A folder opens; a file is shown picked in its
+                                            // folder.
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                let to =
-                                                    if to_dir { path.clone() } else { dir.clone() };
-                                                this.go(&src, to, cx)
+                                                if to_dir {
+                                                    this.go(&src, path.clone(), cx)
+                                                } else {
+                                                    this.pending_select = Some(path.clone());
+                                                    this.go(&src, dir.clone(), cx)
+                                                }
                                             }))
                                     })
                                     .collect::<Vec<_>>()
                             }),
                         )
-                        .size_full(),
+                        .track_scroll(scroll)
+                        .size_full()
+                        // A sideways swipe scrolls the strip of columns, not this one.
+                        .map(|mut l| {
+                            l.style().restrict_scroll_to_axis = Some(true);
+                            l
+                        }),
                     )
                     .into_any_element()
             })
@@ -291,6 +303,11 @@ impl Pane {
         let (e_dir, e_path) = (e.dir, e.path.clone());
         let got = self.thumbs.peek(&e.path).cloned();
         let chosen = self.selected.contains(&i);
+        let about = if e.dir {
+            folder::kind(&e)
+        } else {
+            format!("{} · {}", folder::kind(&e), folder::human_size(e.size))
+        };
         let picture: gpui::AnyElement = match got {
             Some(img) => gpui::img(gpui::ImageSource::Render(img))
                 .size(px(PICTURE))
@@ -306,7 +323,7 @@ impl Pane {
             .id(("tile", i))
             .w(px(TILE_W))
             .h(px(TILE_H))
-            .p_1()
+            .p_0p5()
             .flex()
             .flex_col()
             .items_center()
@@ -322,13 +339,25 @@ impl Pane {
                     .justify_center()
                     .child(picture),
             )
+            // A long name takes two lines, then ends in an ellipsis; its kind and size below.
+            .child(
+                div()
+                    .w_full()
+                    .px_0p5()
+                    .text_xs()
+                    .text_center()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(e.name.clone()),
+            )
             .child(
                 div()
                     .w_full()
                     .text_xs()
                     .text_center()
+                    .text_color(t.subtle)
                     .truncate()
-                    .child(e.name.clone()),
+                    .child(about),
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {

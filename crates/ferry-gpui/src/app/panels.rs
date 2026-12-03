@@ -68,11 +68,18 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
-    /// Connect to a database server; what's opened shows in the active pane.
-    pub(super) fn open_databases(&mut self, cx: &mut Context<Self>) {
+    /// Connect to a database server; what's opened shows in the active pane. `at`: a kept
+    /// connection to show, and whether to connect with it at once.
+    pub(super) fn open_databases(&mut self, at: Option<(usize, bool)>, cx: &mut Context<Self>) {
         let saved = prefs(cx).db_conns;
         let mac = self.st.mac.clone();
-        let v = cx.new(|cx| crate::db::connect::ConnectView::new(mac, saved, cx));
+        let v = cx.new(|cx| {
+            let mut v = crate::db::connect::ConnectView::new(mac, saved, cx);
+            if let Some((i, connect)) = at {
+                v.open_saved(i, connect, cx);
+            }
+            v
+        });
         let sub = cx.subscribe(&v, |this, _, ev: &crate::db::connect::ConnectEvent, cx| {
             use crate::db::connect::ConnectEvent as E;
             match ev {
@@ -100,7 +107,7 @@ impl Ferry {
             }
         });
         self.show_panel(v.into(), sub, cx);
-        self.tool("databases");
+        self.tool("developer");
     }
 
     /// The Library: the books under the active pane's folder.
@@ -148,7 +155,11 @@ impl Ferry {
     }
 
     /// Run script, running the script at `run` (a shortcut's) on what's picked straight away.
-    pub(super) fn open_scripts_running(&mut self, run: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn open_scripts_running(
+        &mut self,
+        run: Option<(String, bool)>,
+        cx: &mut Context<Self>,
+    ) {
         let act = self.active_pane();
         let (src, dir, items) = {
             let p = act.read(cx);

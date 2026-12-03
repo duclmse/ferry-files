@@ -71,6 +71,13 @@ impl Pane {
             )
             .track_scroll(self.scroll.clone())
             .flex_1()
+            // In columns, a sideways swipe scrolls the strip of them.
+            .map(|mut l| {
+                if self.view == View::Columns {
+                    l.style().restrict_scroll_to_axis = Some(true);
+                }
+                l
+            })
             .into_any_element()
         };
         div()

@@ -19,6 +19,20 @@ impl Pane {
         let columns = self.view == View::Columns;
         let hidden = self.hidden;
         let sort = self.sort;
+        // In columns, gone up from a folder (←, Back, a column to the left): the folder on the
+        // way back down is picked, as it's still shown.
+        if columns && self.pending_select.is_none() && self.listed_of.0 == self.src {
+            self.pending_select = on_the_way(&self.path, &self.listed_of.1);
+        }
+        // The folders still on the way keep their listing, unless refreshed or listed otherwise.
+        let keep: Vec<(String, Arc<Vec<Entry>>)> =
+            if columns && !self.columns_stale && self.columns_how == (hidden, sort) {
+                self.columns.clone()
+            } else {
+                vec![]
+            };
+        self.columns_stale = false;
+        self.columns_how = (hidden, sort);
         // Gone to another folder: the tree's open folders were in the one before. Here still,
         // they're listed again with it.
         if self.kids_of != self.path {
@@ -40,14 +54,26 @@ impl Pane {
             let (read, left, kids) = cx
                 .background_executor()
                 .spawn(async move {
-                    // The column view also lists the folders this one is in, up to COLUMNS.
+                    // The column view also lists the folders this one is in, up to the top.
                     let mut left = vec![];
                     if columns {
                         let mut at = path.clone();
                         while at != "/" && left.len() < COLUMNS {
-                            at = dirname(&at);
-                            let mut es = folder::read(&dev, &at).unwrap_or_default();
-                            folder::sort(&mut es, Sort::default());
+                            let up = dirname(&at);
+                            // Reached the top, or a path whose parent is itself.
+                            if up == at {
+                                break;
+                            }
+                            at = up;
+                            let es = match keep.iter().find(|(d, _)| *d == at) {
+                                Some((_, es)) => es.clone(),
+                                None => {
+                                    let mut es =
+                                        folder::read_with(&dev, &at, hidden).unwrap_or_default();
+                                    folder::sort(&mut es, sort);
+                                    Arc::new(es)
+                                }
+                            };
                             left.push((at.clone(), es));
                         }
                         left.reverse();
@@ -75,7 +101,7 @@ impl Pane {
                 if this.asked != asked {
                     return;
                 }
-                this.columns = left;
+                this.set_columns(left);
                 this.loading = false;
                 this.thumbs_hold = false;
                 // An open folder that can't be read now (gone) closes.
@@ -151,4 +177,38 @@ impl Pane {
         })
         .detach();
     }
+}
+
+impl Pane {
+    /// The columns to the left as listed, each scrolled to the folder on the way, and the strip
+    /// to its right end, where the folder shown is.
+    fn set_columns(&mut self, left: Vec<(String, Arc<Vec<Entry>>)>) {
+        self.columns = left;
+        self.col_scrolls
+            .resize_with(self.columns.len(), UniformListScrollHandle::new);
+        for (c, (_, es)) in self.columns.iter().enumerate() {
+            let next = match self.columns.get(c + 1) {
+                Some((d, _)) => d,
+                None => &self.path,
+            };
+            if let Some(i) = es.iter().position(|e| e.path == *next) {
+                self.col_scrolls[c].scroll_to_item(i, ScrollStrategy::Center);
+            }
+        }
+        if self.view == View::Columns {
+            self.col_strip.scroll_to_item(self.columns.len());
+        }
+    }
+}
+
+/// The folder in `dir` on the way down to `from`, when `from` is inside it.
+pub(super) fn on_the_way(dir: &str, from: &str) -> Option<String> {
+    let base = if dir.ends_with('/') {
+        dir.to_string()
+    } else {
+        format!("{dir}/")
+    };
+    let rest = from.strip_prefix(&base)?;
+    let first = rest.split('/').next().filter(|f| !f.is_empty())?;
+    Some(format!("{base}{first}"))
 }
