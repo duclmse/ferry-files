@@ -102,6 +102,22 @@ impl SettingsView {
         .detach();
     }
 
+    /// Opens Full Disk Access in System Settings and shows fsd in Finder, to be dragged in.
+    fn allow_fsd(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async { svc::allow() }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(Some(exe)) => cx.reveal_path(&exe),
+                    Ok(None) => {}
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The left-out box shows the patterns as saved (tidied: blanks and repeats gone), unless
     /// it holds changes not saved yet.
     fn fill_skip_box(&mut self, cx: &mut Context<Self>) {
@@ -331,6 +347,26 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.load_search(cx)),
                     )),
             )
+            .when_some(mac_hint(st), |d, h| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap_2()
+                        .child(div().flex_1().text_xs().text_color(t.muted).child(h))
+                        .when(!st.outdated, |d| {
+                            d.child(word_button(
+                                "fsd-allow",
+                                Some(Icon::Lock),
+                                "Open Full Disk Access",
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| this.allow_fsd(cx)),
+                            ))
+                        }),
+                )
+            })
             .when(self.search.busy, |d| {
                 d.child(div().text_color(t.muted).child("Working…"))
             })
@@ -470,5 +506,64 @@ impl SettingsView {
                 },
             )
             .into_any_element()
+    }
+}
+
+/// On macOS, what Ferry's fsd service needs to search the folders macOS keeps it out of, until it
+/// has shown it can look in them.
+fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") || !st.ours {
+        return None;
+    }
+    if st.outdated {
+        return Some(
+            "This service was installed by an older Ferry Files: it runs fsd where it was built, \
+             an older fsd that may read Desktop, Downloads and the Music library, so macOS asks \
+             about them, and again after each build. Install fsd again to update it.",
+        );
+    }
+    (st.sees_protected != Some(true)).then_some(
+        "fsd stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
+         Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To \
+         search them: open Full Disk Access, turn on fsd or drag it in from Finder, then install \
+         fsd again to restart it.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_disk_access_hint_goes_once_fsd_can_look() {
+        let mut s = FsdStatus {
+            exe: None,
+            service: Some("x".into()),
+            ours: true,
+            config: String::new(),
+            state: "ready",
+            roots: vec![],
+            entries: 0,
+            sees_protected: Some(false),
+            problem: None,
+            outdated: false,
+        };
+        let on_mac = cfg!(target_os = "macos");
+        assert_eq!(
+            mac_hint(&s).is_some_and(|h| h.contains("Full Disk Access")),
+            on_mac
+        );
+        s.outdated = true;
+        assert_eq!(
+            mac_hint(&s).is_some_and(|h| h.contains("Install fsd again")),
+            on_mac
+        );
+        s.outdated = false;
+        s.sees_protected = Some(true);
+        assert!(mac_hint(&s).is_none());
+        // Another fsd service is left as it is.
+        s.sees_protected = None;
+        s.ours = false;
+        assert!(mac_hint(&s).is_none());
     }
 }
