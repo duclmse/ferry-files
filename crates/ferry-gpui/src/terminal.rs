@@ -884,6 +884,7 @@ impl Render for TermView {
             .collect();
         let bounds = self.bounds.clone();
         let title: SharedString = format!("Terminal · {}", self.place).into();
+        let scrolled = screen.scrollback() > 0;
         div()
             .size_full()
             .flex()
@@ -900,10 +901,23 @@ impl Render for TermView {
                     .px_2()
                     .h(px(28.))
                     .child(div().flex_1().text_xs().text_color(t.muted).child(title))
+                    .when(scrolled, |d| {
+                        d.child(icon_button(
+                            "term-bottom",
+                            Icon::Down,
+                            "Back to the bottom",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.parser.screen_mut().set_scrollback(0);
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .child(icon_button(
                         "term-cd",
                         Icon::Folder,
-                        "Go to the pane's folder",
+                        "cd here: type cd and the pane's folder into the shell",
                         true,
                         t,
                         cx.listener(|_, _, _, cx| cx.emit(TermEvent::CdHere)),
