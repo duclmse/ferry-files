@@ -32,7 +32,7 @@ impl Ferry {
             let (s, p) = (src.clone(), path.clone());
             div()
                 .id(SharedString::from(format!("{id}-fold")))
-                .size(px(16.))
+                .size(px(SIDE_TWISTY))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -57,9 +57,10 @@ impl Ferry {
             .flex()
             .flex_row()
             .items_center()
-            .gap_2()
-            .mx_1p5()
-            .pl(px(8. + depth as f32 * 14.))
+            .gap(px(SIDE_GAP))
+            .mx(px(SIDE_MX))
+            // A section's rows are its level 1; `depth` counts the folders opened under them.
+            .pl(side_pl(depth + 1))
             .pr_2()
             .h(px(crate::theme::size::ROW))
             .rounded(crate::theme::size::r8())
@@ -67,8 +68,11 @@ impl Ferry {
             .when(!here, |d| {
                 d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
             })
-            .when(tree, |d| d.ml(px(-6.)).gap_1())
-            .children(twisty)
+            // Twisty room on every row, so a level's icons line up.
+            .child(match twisty {
+                Some(tw) => tw.into_any_element(),
+                None => div().size(px(SIDE_TWISTY)).flex_none().into_any_element(),
+            })
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(div().flex_1().truncate().child(name))
             .on_mouse_down(gpui::MouseButton::Right, {

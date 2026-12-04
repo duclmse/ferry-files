@@ -303,7 +303,7 @@ pub mod size {
     /// A compact word button.
     pub const CTL_XS: f32 = 24.;
     /// The activity bar's width, down the window's left edge.
-    pub const ACTIVITY: f32 = 44.;
+    pub const ACTIVITY: f32 = 36.;
     /// The sidebar's width, until it's dragged.
     pub const SIDEBAR: f32 = 232.;
     /// The preview's width beside the files, until it's dragged.

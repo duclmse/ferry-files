@@ -96,20 +96,18 @@ impl Ferry {
             let tip: SharedString = tip.into();
             div()
                 .id(id)
-                .size(px(36.))
+                .size(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_md()
                 .when(pressed, |d| d.bg(t.selected))
-                .hover(|s| s.bg(t.hover))
-                .border_l_2()
-                .border_color(if pressed { t.accent } else { t.side })
+                .when(!pressed, |d| d.hover(|s| s.bg(t.hover)))
                 .child(
                     gpui::svg()
                         .path(i.path())
                         .size(px(18.))
-                        .text_color(if pressed { t.text } else { t.muted }),
+                        .text_color(if pressed { t.accent } else { t.muted }),
                 )
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))

@@ -8,7 +8,15 @@ impl Ferry {
         let t = theme(cx);
         let mut ws = div().flex().flex_col();
         if let Some((f, _)) = &self.ws_name {
-            ws = ws.child(div().px_2().py_1().flex().flex_col().child(f.clone()));
+            ws = ws.child(
+                div()
+                    .pl(side_note_pl())
+                    .pr_2()
+                    .py_1()
+                    .flex()
+                    .flex_col()
+                    .child(f.clone()),
+            );
         }
         for (i, w) in self.workspaces.iter().enumerate() {
             let tip: SharedString = format!(
@@ -36,8 +44,9 @@ impl Ferry {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .mx_1()
-                            .px_2()
+                            .mx(px(SIDE_MX))
+                            .pl(side_icon_pl(1))
+                            .pr_2()
                             .h(px(26.))
                             .rounded_md()
                             .hover(|s| s.bg(t.hover))
@@ -96,8 +105,9 @@ impl Ferry {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .mx_1()
-                            .px_2()
+                            .mx(px(SIDE_MX))
+                            .pl(side_icon_pl(1))
+                            .pr_2()
                             .h(px(26.))
                             .rounded_md()
                             .hover(|s| s.bg(t.hover))

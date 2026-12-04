@@ -99,8 +99,9 @@ impl Ferry {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .mx_1()
-                    .px_2()
+                    .mx(px(SIDE_MX))
+                    .pl(side_icon_pl(1))
+                    .pr_2()
                     .h(px(30.))
                     .child(icon(Icon::Phone, t.line))
                     .child(
@@ -126,7 +127,8 @@ impl Ferry {
         if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
             devs = devs.child(
                 div()
-                    .px_3()
+                    .pl(side_note_pl())
+                    .pr_3()
                     .py_1()
                     .text_xs()
                     .text_color(t.subtle)
@@ -134,15 +136,23 @@ impl Ferry {
             );
         }
         if self.devices.adb_waiting {
-            devs =
-                devs.child(div().px_3().py_1().text_xs().text_color(t.text).child(
-                    "A phone is asking whether to allow this computer: allow it on the phone.",
-                ));
+            devs = devs.child(
+                div()
+                    .pl(side_note_pl())
+                    .pr_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(t.text)
+                    .child(
+                        "A phone is asking whether to allow this computer: allow it on the phone.",
+                    ),
+            );
         }
         if let Some((words, bad)) = &self.note {
             devs = devs.child(
                 div()
-                    .px_3()
+                    .pl(side_note_pl())
+                    .pr_3()
                     .py_1()
                     .text_xs()
                     .text_color(if *bad { t.danger } else { t.text })

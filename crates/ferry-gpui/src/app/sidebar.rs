@@ -8,6 +8,40 @@ mod saved;
 mod servers;
 mod tree;
 
+// Sidebar rows go in by level: a section's heading is level 0, its rows level 1, the folders
+// opened under those 2, and so on. Each row has room for a twisty first (empty when nothing
+// opens under it), then its icon and name, so rows of a level line up whether they open or not.
+// Rows sit `SIDE_MX` in from the sidebar's edges, where their highlight ends.
+pub(in crate::app) const SIDE_MX: f32 = 4.;
+const SIDE_STEP: f32 = 16.;
+const SIDE_TWISTY: f32 = 16.;
+const SIDE_GAP: f32 = 6.;
+
+/// Where a row of `level` starts, from the sidebar's edge: its twisty's room.
+fn side_at(level: usize) -> f32 {
+    8. + level as f32 * SIDE_STEP
+}
+
+/// The left padding of a row of `level` (inside its `SIDE_MX` margin), to its twisty's room.
+pub(in crate::app) fn side_pl(level: usize) -> gpui::Pixels {
+    px(side_at(level) - SIDE_MX)
+}
+
+/// The left padding of a row of `level` with no twisty's room, so its icon lines up.
+pub(in crate::app) fn side_icon_pl(level: usize) -> gpui::Pixels {
+    px(side_at(level) + SIDE_TWISTY + SIDE_GAP - SIDE_MX)
+}
+
+/// Where a note under a section's rows starts, from the sidebar's edge: under their icons.
+pub(in crate::app) fn side_note_pl() -> gpui::Pixels {
+    px(side_at(1) + SIDE_TWISTY + SIDE_GAP)
+}
+
+/// Where words under a level 1 row's name start, from the sidebar's edge.
+pub(in crate::app) fn side_under_name() -> gpui::Pixels {
+    px(side_at(1) + SIDE_TWISTY + SIDE_GAP + 16. + 8.)
+}
+
 impl Ferry {
     pub(super) fn go(
         &mut self,
@@ -215,22 +249,30 @@ impl Ferry {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_1()
-                    .pl_2()
+                    .gap(px(SIDE_GAP))
+                    .pl(px(side_at(0)))
                     .pt_4()
                     .pb_1()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .child(crate::widgets::sized_icon(
-                        if folded {
-                            Icon::Forward
-                        } else {
-                            Icon::ChevDown
-                        },
-                        12.,
-                        t.subtle,
-                    ))
+                    .child(
+                        div()
+                            .size(px(SIDE_TWISTY))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(crate::widgets::sized_icon(
+                                if folded {
+                                    Icon::Forward
+                                } else {
+                                    Icon::ChevDown
+                                },
+                                12.,
+                                t.subtle,
+                            )),
+                    )
                     .child(div().truncate().child(title.clone()))
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
                     .on_click(cx.listener(move |this, _, window, cx| {

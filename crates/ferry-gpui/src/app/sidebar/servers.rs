@@ -143,8 +143,9 @@ impl Ferry {
                                     .flex_row()
                                     .items_center()
                                     .gap_2()
-                                    .mx_1()
-                                    .px_2()
+                                    .mx(px(SIDE_MX))
+                                    .pl(side_icon_pl(1))
+                                    .pr_2()
                                     .h(px(26.))
                                     .rounded_md()
                                     .text_color(t.muted)
@@ -159,7 +160,7 @@ impl Ferry {
                     )
                     .child(
                         div()
-                            .pl(px(36.))
+                            .pl(side_under_name())
                             .pr_2()
                             .pb_1()
                             .text_xs()
@@ -171,7 +172,8 @@ impl Ferry {
         if self.servers.is_empty() {
             srv = srv.child(
                 div()
-                    .px_3()
+                    .pl(side_note_pl())
+                    .pr_3()
                     .py_1()
                     .text_xs()
                     .text_color(t.subtle)
