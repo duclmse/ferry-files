@@ -420,7 +420,7 @@ pub struct Ferry {
     settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
     undos: Vec<(String, Undo)>,
-    /// The History panel is shown in place of the panes.
+    /// The History tab of the History and Backups panel is shown in place of the panes.
     history_on: bool,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
@@ -1000,11 +1000,17 @@ impl Render for Ferry {
                     .pr(px(inset))
                     .pb(px(inset))
                     .when(!self.sidebar_on, |d| d.pl(px(inset)))
-                    .when_some(self.panel.as_ref().map(Panel::view), |d, v| {
-                        d.child(paper(false).child(v))
+                    .when_some(self.panel.as_ref(), |d, p| {
+                        if p.tool == "backups" {
+                            let v = p.view().into_any_element();
+                            d.child(paper(false).child(self.records(false, v, cx)))
+                        } else {
+                            d.child(paper(false).child(p.view()))
+                        }
                     })
                     .when(self.panel.is_none() && self.history_on, |d| {
-                        d.child(paper(false).child(self.history(cx)))
+                        let v = self.history(cx).into_any_element();
+                        d.child(paper(false).child(self.records(true, v, cx)))
                     })
                     .when(self.panel.is_none() && !self.history_on, |d| {
                         // The first side's share of the width, as its edge was dragged.

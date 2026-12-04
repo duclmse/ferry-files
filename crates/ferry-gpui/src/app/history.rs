@@ -1,4 +1,4 @@
-//! Undo (⌘Z) and the History panel.
+//! Undo (⌘Z), and the History and Backups panel.
 
 use super::*;
 
@@ -53,7 +53,84 @@ impl Ferry {
         .detach();
     }
 
-    /// The actions that can be undone, newest first, each with Undo: the History panel.
+    /// History and Backups, one panel with a tab for each, `body` under them: the History tab's
+    /// when `history`, else the Backups tab's.
+    pub(super) fn records(
+        &self,
+        history: bool,
+        body: gpui::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = theme(cx);
+        let tab = |id: &'static str, i: Icon, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_2()
+                .py_1()
+                .rounded(crate::theme::size::r6())
+                .text_sm()
+                .text_color(if on { t.text } else { t.muted })
+                .when(on, |d| d.bg(t.selected))
+                .when(!on, |d| d.hover(|s| s.bg(t.hover)))
+                .child(icon(i, if on { t.text } else { t.muted }))
+                .child(label)
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .h(px(40.))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(
+                        tab("records-history", Icon::History, "History", history).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.panel = None;
+                                this.history_on = true;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        tab("records-backups", Icon::Backups, "Backups", !history).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if this.tool_on() != "backups" {
+                                    this.open_backups(cx)
+                                }
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1())
+                    .child(icon_button(
+                        "records-close",
+                        Icon::Close,
+                        "Close",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.panel = None;
+                            this.history_on = false;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
+    /// The actions that can be undone, newest first, each with Undo: the History tab.
     pub(super) fn history(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.undos.len();
@@ -72,24 +149,10 @@ impl Ferry {
                     .h(px(40.))
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::History, t.muted))
-                    .child(div().text_base().child("History"))
                     .child(div().text_xs().text_color(t.muted).child(format!(
                         "What can be undone, newest first. {} undoes the newest.",
                         crate::pane::keys("⌘Z", "Ctrl+Z")
-                    )))
-                    .child(div().flex_1())
-                    .child(icon_button(
-                        "history-close",
-                        Icon::Close,
-                        "Close",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            this.history_on = false;
-                            cx.notify();
-                        }),
-                    )),
+                    ))),
             )
             .when(n == 0, |d| {
                 d.child(

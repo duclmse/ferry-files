@@ -267,9 +267,11 @@ it back to the workspace.
   between the files (again: the sidebar shown or hidden), Search, Databases and
   the palette, with Backups, History and Settings at the bottom. A panel it
   opens is marked with `tool(..)`, so its button shows pressed.
-- **A panel** (Backups, Find duplicates…) replaces the panes:
+- **A panel** (Find duplicates, Sync…) replaces the panes:
   `show_panel(view, subscription)`. Each panel is its own view with its own
-  event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`.
+  event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`. History and
+  Backups are one panel with a tab for each (`Ferry::records`): the tab row and
+  its Close are the app's, so `BackupsView` has no title or `Close` of its own.
 - **In a pane** (the editor, a book, the player, a database) a view replaces the
   pane's files while it's open: the pane holds `Option<(Entity<…>, Subscription)>`
   and its `render` returns that view instead.

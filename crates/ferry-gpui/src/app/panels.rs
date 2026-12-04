@@ -287,10 +287,6 @@ impl Ferry {
     pub(super) fn open_backups(&mut self, cx: &mut Context<Self>) {
         let v = cx.new(|cx| BackupsView::new(self.st.clone(), cx));
         let sub = cx.subscribe(&v, |this, _, ev: &BackupsEvent, cx| match ev {
-            BackupsEvent::Close => {
-                this.panel = None;
-                cx.notify();
-            }
             BackupsEvent::Show(dir) => {
                 this.panel = None;
                 let pane = this.active_pane();

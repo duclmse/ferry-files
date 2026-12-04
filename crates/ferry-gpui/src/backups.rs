@@ -1,12 +1,12 @@
-//! The Backups panel (the Tauri app's `src/app/safety.rs`): every file backed up before it was
-//! replaced or deleted, newest first, where it came from, and Restore, which puts it back where
-//! it was (replacing what's there now, which is backed up in turn), through ferry-core's
-//! `safety`.
+//! The Backups tab of the History and Backups panel (the Tauri app's `src/app/safety.rs`): every
+//! file backed up before it was replaced or deleted, newest first, where it came from, and
+//! Restore, which puts it back where it was (replacing what's there now, which is backed up in
+//! turn), through ferry-core's `safety`.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{icon_button, word_button};
 use ferry_core::safety::{self, Backup};
 use ferry_core::state::AppState;
 use gpui::{
@@ -34,11 +34,7 @@ pub enum BackupsEvent {
     /// Show this folder of the computer's (the backups folder) in a pane.
     Show(String),
     /// A backup went back to this folder on `src`: panes showing it list it again.
-    Restored {
-        src: String,
-        dir: String,
-    },
-    Close,
+    Restored { src: String, dir: String },
 }
 
 pub struct BackupsView {
@@ -256,8 +252,6 @@ impl Render for BackupsView {
                     .h(px(40.))
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::Backups, t.muted))
-                    .child(div().text_base().child("Backups"))
                     .child(div().text_xs().text_color(t.muted).child(format!(
                         "{} files, {}, made before a file was replaced or deleted",
                         self.all.len(),
@@ -303,15 +297,7 @@ impl Render for BackupsView {
                             t,
                             cx.listener(|this, _, _, cx| this.clear(cx)),
                         ))
-                    })
-                    .child(icon_button(
-                        "backups-close",
-                        Icon::Close,
-                        "Close",
-                        true,
-                        t,
-                        cx.listener(|_, _, _, cx| cx.emit(BackupsEvent::Close)),
-                    )),
+                    }),
             )
             .child(
                 div()
