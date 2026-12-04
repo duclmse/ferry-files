@@ -211,11 +211,7 @@ impl BackupsView {
                     Ok(()) => (
                         format!(
                             "The backups are in the {}: they can be got back from there.",
-                            if cfg!(windows) {
-                                "Recycle Bin"
-                            } else {
-                                "Trash"
-                            }
+                            TRASH
                         ),
                         false,
                     ),
@@ -227,6 +223,13 @@ impl BackupsView {
         .detach();
     }
 }
+
+/// What the computer calls its Trash.
+const TRASH: &str = if cfg!(windows) {
+    "Recycle Bin"
+} else {
+    "Trash"
+};
 
 fn when(secs: i64) -> String {
     crate::folder::date(secs)
@@ -269,18 +272,38 @@ impl Render for BackupsView {
                         t,
                         cx.listener(move |_, _, _, cx| cx.emit(BackupsEvent::Show(dir.clone()))),
                     ))
-                    .child(word_button(
-                        "backups-clear",
-                        Some(Icon::Trash),
-                        if self.clearing {
-                            "Move them all to the Trash?"
-                        } else {
-                            "Clear…"
-                        },
-                        self.clearing,
-                        t,
-                        cx.listener(|this, _, _, cx| this.clear(cx)),
-                    ))
+                    .when(self.clearing, |d| {
+                        d.child(word_button(
+                            "backups-cancel",
+                            None,
+                            "Cancel",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.clearing = false;
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .when(!self.all.is_empty(), |d| {
+                        let n = self.all.len();
+                        d.child(word_button(
+                            "backups-clear",
+                            Some(Icon::Trash),
+                            if self.clearing {
+                                format!(
+                                    "Move {n} backup{} to the {}?",
+                                    if n == 1 { "" } else { "s" },
+                                    TRASH
+                                )
+                            } else {
+                                "Clear…".to_string()
+                            },
+                            self.clearing,
+                            t,
+                            cx.listener(|this, _, _, cx| this.clear(cx)),
+                        ))
+                    })
                     .child(icon_button(
                         "backups-close",
                         Icon::Close,
