@@ -15,7 +15,7 @@ use ferry_core::preview::peek;
 use gpui::{
     div, img, list, prelude::*, px, Context, Entity, EventEmitter, Focusable, HighlightStyle,
     ImageFormat, ListAlignment, ListOffset, ListState, ObjectFit, ScrollHandle, SharedString,
-    StyledText, Subscription, Window,
+    Subscription, Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -538,7 +538,7 @@ impl EpubPeek {
                             .text_color(t.muted)
                             .when(on, |d| d.bg(t.selected))
                             .hover(|s| s.bg(t.hover))
-                            .child(StyledText::new(text).with_highlights([(at, bold)]))
+                            .child(crate::books::prose(text).with_highlights([(at, bold)]))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.pick(path.clone(), k, cx)),
                             )
@@ -846,7 +846,7 @@ impl Render for EpubPeek {
                                             _ => 1.1,
                                         }))
                                 })
-                                .child(StyledText::new(words.clone()).with_highlights(lit)),
+                                .child(crate::books::prose(words.clone()).with_highlights(lit)),
                         )
                         .into_any_element()
                     })

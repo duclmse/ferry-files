@@ -30,10 +30,12 @@ mod find;
 mod info;
 mod library;
 mod panels;
+mod prose;
 mod reading;
 mod save;
 mod text;
 pub use library::{LibraryEvent, LibraryView};
+pub use prose::prose;
 pub use reading::bind_keys;
 pub use text::{
     blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, resplice, Picture,

@@ -221,7 +221,7 @@ impl BookView {
                                                 _ => 16.,
                                             }))
                                     })
-                                    .child(words.clone()),
+                                    .child(super::prose(words.clone())),
                             )
                             .into_any_element();
                     }

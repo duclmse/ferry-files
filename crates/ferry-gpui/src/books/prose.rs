@@ -1,0 +1,295 @@
+//! A paragraph of a book, wrapped only between words. GPUI's own wrapping may break a line before
+//! any letter it doesn't know as part of a word (Vietnamese "ệ", a combining accent, the
+//! apostrophe in "don’t"), splitting words across lines; this breaks at spaces, and inside a word
+//! only when the word alone is wider than the line.
+
+use gpui::{
+    px, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle,
+    InspectorElementId, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Size, TextRun,
+    Window,
+};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// Text drawn as `StyledText` would be, with its highlights, wrapped between words.
+pub struct Prose {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    laid: Rc<RefCell<Option<Laid>>>,
+}
+
+/// The lines for the width they were laid out at.
+struct Laid {
+    width: Option<Pixels>,
+    lines: Vec<ShapedLine>,
+    line_height: Pixels,
+    size: Size<Pixels>,
+}
+
+/// `text` as a paragraph: its tabs and line breaks are spaces (same length, so highlights keep
+/// their ranges).
+pub fn prose(text: impl Into<SharedString>) -> Prose {
+    let text: SharedString = text.into();
+    let text = if text.contains(['\n', '\r', '\t']) {
+        text.replace(['\n', '\r', '\t'], " ").into()
+    } else {
+        text
+    };
+    Prose {
+        text,
+        highlights: vec![],
+        laid: Rc::default(),
+    }
+}
+
+impl Prose {
+    /// Highlights by byte range, in order and not overlapping, as `StyledText::with_highlights`.
+    pub fn with_highlights(
+        mut self,
+        highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    ) -> Self {
+        self.highlights = highlights.into_iter().collect();
+        self
+    }
+}
+
+/// The lines `text` is wrapped into at `width`, as byte ranges (the space at each break left
+/// out). `x(i)` is how far along the unwrapped line byte `i` starts. Lines break at spaces; a word
+/// wider than the line is broken where it reaches the edge.
+pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize>> {
+    let mut lines = vec![];
+    let mut start = 0;
+    let mut space: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        if c == ' ' {
+            space = Some(i);
+            continue;
+        }
+        let end = i + c.len_utf8();
+        while x(end) - x(start) > width && i > start {
+            match space.take().filter(|s| *s >= start) {
+                Some(s) => {
+                    lines.push(start..s);
+                    start = s + 1;
+                }
+                None => {
+                    lines.push(start..i);
+                    start = i;
+                }
+            }
+        }
+    }
+    if start < text.len() || lines.is_empty() {
+        lines.push(start..text.len());
+    }
+    lines
+}
+
+/// The runs of `runs` (covering the whole text) that fall in `r`, cut to it.
+fn runs_in(runs: &[TextRun], r: &Range<usize>) -> Vec<TextRun> {
+    let mut out = vec![];
+    let mut at = 0;
+    for run in runs {
+        let (s, e) = (at.max(r.start), (at + run.len).min(r.end));
+        if s < e {
+            out.push(TextRun {
+                len: e - s,
+                ..run.clone()
+            });
+        }
+        at += run.len;
+    }
+    out
+}
+
+/// Where each byte of a shaped line starts: (glyph's byte, its x), in order.
+fn starts(line: &ShapedLine) -> Vec<(usize, f32)> {
+    let mut out: Vec<(usize, f32)> = line
+        .runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter())
+        .map(|g| (g.index, f32::from(g.position.x)))
+        .collect();
+    out.sort_by_key(|g| g.0);
+    out
+}
+
+impl IntoElement for Prose {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Prose {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style
+            .line_height
+            .to_pixels(font_size.into(), window.rem_size());
+        // The runs, as StyledText makes them from its highlights.
+        let mut runs = vec![];
+        let mut at = 0;
+        for (r, h) in &self.highlights {
+            if at < r.start {
+                runs.push(style.to_run(r.start - at));
+            }
+            runs.push(style.clone().highlight(*h).to_run(r.len()));
+            at = r.end;
+        }
+        if at < self.text.len() {
+            runs.push(style.to_run(self.text.len() - at));
+        }
+        let (text, laid) = (self.text.clone(), self.laid.clone());
+        let id =
+            window.request_measured_layout(Default::default(), move |known, space, window, _| {
+                let width = known.width.or(match space.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
+                if let Some(l) = laid.borrow().as_ref().filter(|l| l.width == width) {
+                    return l.size;
+                }
+                let ts = window.text_system();
+                let whole = ts.shape_line(text.clone(), font_size, &runs, None);
+                let ranges = match width {
+                    Some(w) => {
+                        let starts = starts(&whole);
+                        let full = f32::from(whole.width);
+                        let x = |i: usize| {
+                            let k = starts.partition_point(|g| g.0 < i);
+                            starts.get(k).map_or(full, |g| g.1)
+                        };
+                        wrap(&text, f32::from(w), x)
+                    }
+                    None => std::iter::once(0..text.len()).collect(),
+                };
+                let lines: Vec<ShapedLine> = if ranges.len() == 1 && ranges[0] == (0..text.len()) {
+                    vec![whole]
+                } else {
+                    ranges
+                        .iter()
+                        .map(|r| {
+                            let line = SharedString::from(text[r.clone()].to_string());
+                            ts.shape_line(line, font_size, &runs_in(&runs, r), None)
+                        })
+                        .collect()
+                };
+                let size = Size {
+                    width: lines
+                        .iter()
+                        .map(|l| l.width)
+                        .fold(px(0.), Pixels::max)
+                        .ceil(),
+                    height: line_height * lines.len() as f32,
+                };
+                *laid.borrow_mut() = Some(Laid {
+                    width,
+                    lines,
+                    line_height,
+                    size,
+                });
+                size
+            });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let laid = self.laid.borrow();
+        let Some(laid) = laid.as_ref() else {
+            return;
+        };
+        let mut origin = bounds.origin;
+        for line in &laid.lines {
+            let _ = line.paint_background(origin, laid.line_height, window, cx);
+            let _ = line.paint(origin, laid.line_height, window, cx);
+            origin.y += laid.line_height;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every character one unit wide.
+    fn by_chars(text: &str, width: f32) -> Vec<&str> {
+        let x = |i: usize| text[..i].chars().count() as f32;
+        wrap(text, width, x).into_iter().map(|r| &text[r]).collect()
+    }
+
+    #[test]
+    fn lines_break_between_words_only() {
+        // GPUI would break before "ệ" or "’"; these lines break only at spaces.
+        assert_eq!(
+            by_chars("Tiếng Việt don’t ngắt giữa từ", 11.),
+            ["Tiếng Việt", "don’t ngắt", "giữa từ"]
+        );
+        assert_eq!(by_chars("short", 20.), ["short"]);
+        assert_eq!(by_chars("", 20.), [""]);
+        // A no-break space keeps its words together.
+        assert_eq!(by_chars("a b\u{a0}c", 3.), ["a", "b\u{a0}c"]);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_line_breaks_at_the_edge() {
+        assert_eq!(by_chars("ab cdefghij k", 4.), ["ab", "cdef", "ghij", "k"]);
+    }
+
+    #[test]
+    fn highlights_are_cut_to_each_line() {
+        let run = |len| TextRun {
+            len,
+            font: gpui::font("Helvetica"),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = [run(3), run(4), run(5)];
+        let lens = |r| runs_in(&runs, &r).iter().map(|r| r.len).collect::<Vec<_>>();
+        assert_eq!(lens(0..12), [3, 4, 5]);
+        assert_eq!(lens(2..8), [1, 4, 1]);
+        assert_eq!(lens(4..6), [2]);
+    }
+}
