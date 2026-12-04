@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A folder with up to this many items is filtered at each key; a bigger one once typing pauses
+/// for `FILTER_DELAY` ms.
+const FILTER_AT_ONCE: usize = 2000;
+const FILTER_DELAY: u64 = 180;
+/// How long typing must pause before an Everything or fsd server's index is searched: each
+/// search is a request to the server.
+const SEARCH_DELAY: u64 = 500;
+
 impl Pane {
     /// Shows what fsd found for `query` (anywhere on the computer) in place of the folder, once
     /// the folder being listed is in.
@@ -267,21 +275,7 @@ impl Pane {
             &field,
             window,
             |this, _, ev: &FieldEvent, window, cx| match ev {
-                FieldEvent::Changed(text) => {
-                    this.filter_text = text.clone();
-                    // A search running is for the words before: its answer is dropped.
-                    if this.searching {
-                        this.asked += 1;
-                        this.searching = false;
-                    }
-                    this.found = None;
-                    this.refilter();
-                    this.selected.clear();
-                    this.cursor = None;
-                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                    this.show_preview(cx);
-                    cx.notify();
-                }
+                FieldEvent::Changed(text) => this.typed(text.clone(), cx),
                 FieldEvent::Submit(text) => this.search(text.trim().to_string(), cx),
                 FieldEvent::Cancel if this.narrow_menu.take().is_some() => cx.notify(),
                 FieldEvent::Cancel => {
@@ -292,6 +286,65 @@ impl Pane {
         );
         window.focus(&field.focus_handle(cx));
         self.filter = Some((field, sub));
+        cx.notify();
+    }
+
+    /// The filter box's text changed. A big folder is filtered once typing pauses, not at each
+    /// key; on an Everything or fsd server a longer pause also searches its index under the
+    /// folder, as Enter does. Clearing the box shows the whole folder at once.
+    fn typed(&mut self, text: String, cx: &mut Context<Self>) {
+        self.filter_text = text;
+        self.filter_edits += 1;
+        let edit = self.filter_edits;
+        // A search running is for the words before: its answer is dropped.
+        if self.searching {
+            self.asked += 1;
+            self.searching = false;
+        }
+        let blank = self.filter_text.trim().is_empty();
+        let indexed = matches!(self.dev.kind(), "everything" | "fsd") && self.global.is_none();
+        if blank || self.all.len() <= FILTER_AT_ONCE {
+            self.apply_filter(cx);
+        }
+        if blank {
+            return;
+        }
+        let wait = |ms| std::time::Duration::from_millis(ms);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait(FILTER_DELAY)).await;
+            let more = this.update(cx, |this, cx| {
+                if this.filter_edits != edit {
+                    return false;
+                }
+                if this.all.len() > FILTER_AT_ONCE {
+                    this.apply_filter(cx);
+                }
+                indexed
+            });
+            if !matches!(more, Ok(true)) {
+                return;
+            }
+            cx.background_executor()
+                .timer(wait(SEARCH_DELAY - FILTER_DELAY))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.filter_edits == edit && this.filter.is_some() {
+                    let q = this.filter_text.trim().to_string();
+                    this.search(q, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows what the filter box's text matches in the folder, from the top.
+    fn apply_filter(&mut self, cx: &mut Context<Self>) {
+        self.found = None;
+        self.refilter();
+        self.selected.clear();
+        self.cursor = None;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.show_preview(cx);
         cx.notify();
     }
 

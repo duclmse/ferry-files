@@ -339,6 +339,9 @@ pub struct Pane {
     /// listed again.
     listed_of: (String, String),
     asked: u64,
+    /// Counts the filter box's edits, so a filter or search waiting for typing to pause is
+    /// dropped when more is typed.
+    filter_edits: u64,
     /// Give the keyboard to the editor (or back to the list) when next drawn.
     focus_next: bool,
     /// The view the Editor goes back to when its last tab closes.
@@ -516,6 +519,7 @@ impl Pane {
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,
+            filter_edits: 0,
             focus_next: false,
             from_view: Default::default(),
             pending_select: None,
