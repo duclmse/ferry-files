@@ -1,5 +1,6 @@
 //! The tree down the left of the database view: its schemas (when there's more than the one),
-//! their tables and views, each table's columns, and the folder of SQL scripts after them.
+//! their tables and views, each table's columns, in the Tables section, and the SQL scripts in
+//! a section after it.
 
 use super::*;
 use crate::widgets::sized_icon;
@@ -113,6 +114,55 @@ pub(super) fn tree_row(
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
+/// A section's heading in the tree (Tables, SQL scripts), as the sidebar's are: its name, which
+/// opens or closes it, and how many it holds, under a line unless it's the `first`.
+pub(super) fn section_head(
+    id: &'static str,
+    title: &'static str,
+    count: Option<usize>,
+    open: bool,
+    first: bool,
+    t: crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_none()
+        .mx_1()
+        .pl_1()
+        .pr_0p5()
+        .py_1p5()
+        .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(t.text)
+        .cursor_pointer()
+        .child(
+            div()
+                .size(px(14.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(sized_icon(
+                    if open { Icon::ChevDown } else { Icon::Forward },
+                    12.,
+                    t.subtle,
+                )),
+        )
+        .child(div().truncate().child(title))
+        .children(count.map(|n| {
+            div()
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(t.subtle)
+                .child(n.to_string())
+        }))
+        .child(div().flex_1())
+}
+
 impl DbView {
     pub(super) fn toggle_branch(&mut self, key: String, cx: &mut Context<Self>) {
         if !self.closed.remove(&key) {
@@ -156,10 +206,48 @@ impl DbView {
         .detach();
     }
 
-    /// The tree: tables and views, then the SQL scripts.
+    /// The tree: the Tables section (the tables, then a folder of the views), then the SQL
+    /// scripts section.
     pub(super) fn tree(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let mut rows: Vec<gpui::AnyElement> = vec![];
+        let open = !self.closed.contains("tables");
+        rows.push(
+            section_head(
+                "db-sec-tables",
+                "Tables",
+                self.session.is_some().then_some(self.tables.len()),
+                open,
+                true,
+                t,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("tables".into(), cx)))
+            .into_any_element(),
+        );
+        if open {
+            self.table_rows(&mut rows, cx);
+        }
+        rows.extend(self.scripts_rows(cx));
+        div()
+            .id("db-tables")
+            .w_full()
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .py_1()
+            .overflow_y_scroll()
+            .bg(t.side)
+            .border_r_1()
+            .border_color(t.line)
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// The Tables section's rows: a branch for each schema when there's more than the one, its
+    /// tables (each with its columns when shown), then a folder of its views.
+    fn table_rows(&self, rows: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+        let t = theme(cx);
         let groups = grouped(&self.tables);
         let branches = groups.len() > 1
             || groups
@@ -199,32 +287,37 @@ impl DbView {
                 if list.is_empty() {
                     continue;
                 }
-                let key = format!("k\n{schema}\n{view}");
-                let open = !self.closed.contains(&key);
-                let label = div()
-                    .flex()
-                    .flex_row()
-                    .gap_1()
-                    .child(if view { "Views" } else { "Tables" })
-                    .child(div().text_color(t.subtle).child(list.len().to_string()));
-                rows.push(
-                    tree_row(
-                        ("db-tree", next()),
-                        depth,
-                        Some(open),
-                        Icon::Folder,
-                        t.accent,
-                        label,
-                        t,
-                    )
-                    .text_color(t.muted)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_branch(key.clone(), cx)),
-                    )
-                    .into_any_element(),
-                );
-                if !open {
-                    continue;
+                // The tables are the section's own rows; the views are in a folder after them.
+                let mut depth = depth;
+                if view {
+                    let key = format!("k\n{schema}\n{view}");
+                    let open = !self.closed.contains(&key);
+                    let label = div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .child("Views")
+                        .child(div().text_color(t.subtle).child(list.len().to_string()));
+                    rows.push(
+                        tree_row(
+                            ("db-tree", next()),
+                            depth,
+                            Some(open),
+                            Icon::Folder,
+                            t.accent,
+                            label,
+                            t,
+                        )
+                        .text_color(t.muted)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_branch(key.clone(), cx)),
+                        )
+                        .into_any_element(),
+                    );
+                    if !open {
+                        continue;
+                    }
+                    depth += 1;
                 }
                 for l in list {
                     let on = self.table.as_ref() == Some(&l.t);
@@ -234,7 +327,7 @@ impl DbView {
                     let twisty = div()
                         .id(("db-cols", id))
                         .absolute()
-                        .left(px(4. + (depth + 1) as f32 * INDENT))
+                        .left(px(4. + depth as f32 * INDENT))
                         .top_0()
                         .w(px(16.))
                         .h(px(ROW))
@@ -246,7 +339,7 @@ impl DbView {
                     rows.push(
                         tree_row(
                             ("db-tree", id),
-                            depth + 1,
+                            depth,
                             Some(cols.is_some()),
                             if l.view { Icon::Eye } else { Icon::Grid },
                             t.muted,
@@ -263,17 +356,17 @@ impl DbView {
                     );
                     match cols {
                         None => {}
-                        Some(None) => rows.push(note_row("Reading…", depth + 2, t)),
-                        Some(Some(Err(e))) => rows.push(note_row(e, depth + 2, t)),
+                        Some(None) => rows.push(note_row("Reading…", depth + 1, t)),
+                        Some(Some(Err(e))) => rows.push(note_row(e, depth + 1, t)),
                         Some(Some(Ok(cols))) => {
                             if cols.is_empty() {
-                                rows.push(note_row("No columns.", depth + 2, t));
+                                rows.push(note_row("No columns.", depth + 1, t));
                             }
                             for c in cols {
                                 rows.push(
                                     tree_row(
                                         ("db-tree", next()),
-                                        depth + 2,
+                                        depth + 1,
                                         None,
                                         Icon::List,
                                         t.subtle,
@@ -298,23 +391,8 @@ impl DbView {
             }
         }
         if self.tables.is_empty() && self.session.is_some() && !self.busy {
-            rows.push(note_row("No tables.", 1, t));
+            rows.push(note_row("No tables.", 0, t));
         }
-        rows.extend(self.scripts_rows(cx));
-        div()
-            .id("db-tables")
-            .w_full()
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .py_1()
-            .overflow_y_scroll()
-            .bg(t.side)
-            .border_r_1()
-            .border_color(t.line)
-            .children(rows)
-            .into_any_element()
     }
 }
 

@@ -173,7 +173,8 @@ impl DbView {
             deleting: None,
             last_sql: None,
             mac,
-            closed: HashSet::new(),
+            // The Tables section starts closed: the first table is shown beside it anyway.
+            closed: HashSet::from(["tables".to_string()]),
             cols: HashMap::new(),
             scripts_open: HashSet::from([sql_dir.clone()]),
             sql_dir,
@@ -455,6 +456,82 @@ impl Render for DbView {
                     .child(c.clone())
             }));
         let grid_w = (ncols as f32 * COL_W + 40.).max(200.);
+        // Over the table: the SQL to run, and the question before running what changes much.
+        let sql_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .font_family(MONO)
+                    .child(self.sql.clone()),
+            )
+            .child(icon_button(
+                "db-run",
+                Icon::Play,
+                "Run",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let s = this.sql.read(cx).text().trim().to_string();
+                    this.run_sql(s, false, cx)
+                }),
+            ));
+        let confirm = self.confirm.clone().map(|(sql, why)| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(t.line)
+                .text_color(t.danger)
+                .child(div().flex_1().child(why))
+                .child(word_button(
+                    "db-confirm",
+                    None,
+                    "Run it",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.run_sql(sql.clone(), true, cx)),
+                ))
+                .child(word_button(
+                    "db-cancel",
+                    None,
+                    "Cancel",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.confirm = None;
+                        cx.notify();
+                    }),
+                ))
+        });
+        let note = self.note.clone().map(|(w, bad)| {
+            div()
+                .px_3()
+                .py_1()
+                .text_color(if bad { t.danger } else { t.ok })
+                .child(w)
+        });
+        let top = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(self.tabs_bar(cx))
+            .child(sql_row)
+            .children(confirm)
+            .children(note);
         div()
             .size_full()
             .flex()
@@ -545,66 +622,6 @@ impl Render for DbView {
             )
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(div().flex_1().flex().flex_col().font_family(MONO).child(self.sql.clone()))
-                    .child(icon_button("db-run", Icon::Play, "Run", true, t,
-                        cx.listener(|this, _, _, cx| {
-                            let s = this.sql.read(cx).text().trim().to_string();
-                            this.run_sql(s, false, cx)
-                        }),
-                    )),
-            )
-            .when_some(self.confirm.clone(), |d, (sql, why)| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .text_color(t.danger)
-                        .child(div().flex_1().child(why))
-                        .child(word_button(
-                            "db-confirm",
-                            None,
-                            "Run it",
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.run_sql(sql.clone(), true, cx)),
-                        ))
-                        .child(word_button(
-                            "db-cancel",
-                            None,
-                            "Cancel",
-                            false,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                this.confirm = None;
-                                cx.notify();
-                            }),
-                        )),
-                )
-            })
-            .child(self.tabs_bar(cx))
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
-            .child(
-                div()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -686,27 +703,17 @@ impl Render for DbView {
                                         .flex_1(),
                                     ),
                             );
-                        self.main_area(d, grid, cx)
+                        let right = div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(top);
+                        d.child(self.main_area(right, grid, cx))
                     }),
             )
-            .child(
-                div()
-                    .px_3()
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(if self.busy {
-                        "Working…".to_string()
-                    } else {
-                        format!(
-                            "{n} row{}{}",
-                            if n == 1 { "" } else { "s" },
-                            if self.done { "" } else { " so far" }
-                        )
-                    }),
-            )
+            .child(self.status_bar(cx))
     }
 }
 
@@ -715,7 +722,7 @@ impl DbView {
     /// it gave.
     fn main_area(&self, d: gpui::Div, grid: impl IntoElement, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
-        let wrap = || div().flex_1().min_w_0().h_full();
+        let wrap = || div().flex_1().min_h_0().min_w_0();
         match (self.tab, &self.script) {
             (Tab::Structure, _) => d.child(wrap().child(self.structure_view(cx))),
             (Tab::Diagram, _) => d.child(wrap().child(self.diagram_view(cx))),
@@ -741,11 +748,63 @@ impl DbView {
                             .child(grid),
                     ),
             ),
-            _ => d.child(grid),
+            _ => d.child(wrap().flex().child(grid)),
         }
     }
 
-    /// Rows, Structure and Diagram; exporting; a new row and NULL while changing a cell.
+    /// The bar along the bottom: how many rows, and exporting them to Downloads.
+    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let n = self.rows.len();
+        let shown = self.table.is_some() || self.last_sql.is_some();
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(t.line)
+            .text_xs()
+            .text_color(t.muted)
+            .child(div().flex_1().min_w_0().truncate().child(if self.busy {
+                "Working…".to_string()
+            } else {
+                format!(
+                    "{n} row{}{}",
+                    if n == 1 { "" } else { "s" },
+                    if self.done { "" } else { " so far" }
+                )
+            }))
+            .when(shown, |d| {
+                d.child(div().mr_1().child("Export to Downloads:"))
+                    .children(
+                        [
+                            ("CSV", Format::Csv),
+                            ("JSON", Format::Json),
+                            ("SQL", Format::Sql),
+                        ]
+                        .into_iter()
+                        .map(|(words, f)| {
+                            div()
+                                .id(words)
+                                .px_1p5()
+                                .h(px(20.))
+                                .flex()
+                                .items_center()
+                                .rounded(crate::theme::size::r6())
+                                .text_color(t.text)
+                                .hover(|s| s.bg(t.hover))
+                                .child(words)
+                                .on_click(cx.listener(move |this, _, _, cx| this.export(f, cx)))
+                        }),
+                    )
+            })
+    }
+
+    /// Rows, Structure and Diagram; a new row and NULL while changing a cell.
     fn tabs_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let tab = |id: &'static str, which: Tab, words: &'static str, cx: &mut Context<Self>| {
@@ -763,7 +822,6 @@ impl DbView {
                 .child(words)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(which, cx)))
         };
-        let shown = self.table.is_some() || self.last_sql.is_some();
         div()
             .flex()
             .flex_row()
@@ -885,32 +943,6 @@ impl DbView {
                                 cx,
                             )
                         }),
-                )
-            })
-            .when(shown, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("Export to Downloads:"),
-                )
-                .children(
-                    [
-                        ("CSV", Format::Csv),
-                        ("JSON", Format::Json),
-                        ("SQL", Format::Sql),
-                    ]
-                    .into_iter()
-                    .map(|(words, f)| {
-                        word_button(
-                            words,
-                            None,
-                            words,
-                            false,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.export(f, cx)),
-                        )
-                    }),
                 )
             })
     }
