@@ -2,7 +2,7 @@
 //! folder, the script files and folders added, and the scripts found, each with its shortcut,
 //! which runs it on what's picked in the active pane (`App`'s key interceptor).
 
-use super::keyboard::current;
+use super::keyboard::keys_of;
 use super::*;
 use crate::keys::{self, COMMANDS};
 use crate::text_field::{FieldEvent, TextField};
@@ -207,7 +207,7 @@ impl SettingsView {
             _ => {
                 let key = keys::as_binding(&k);
                 let p = prefs(cx);
-                if let Some(c) = COMMANDS.iter().find(|c| current(&p, c.id) == key) {
+                if let Some(c) = COMMANDS.iter().find(|c| keys_of(&p, c.id).contains(&key)) {
                     self.note = Some((
                         format!(
                             "{} is the shortcut of “{}”. Pick another, or change that one under Keyboard.",

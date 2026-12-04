@@ -61,7 +61,7 @@ fn main() {
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
-            keys::bind_all(&saved.prefs.keys, cx);
+            keys::bind_all(&saved.prefs.keys, &saved.prefs.more_keys, cx);
             cx.set_menus(vec![Menu {
                 name: "Ferry".into(),
                 items: vec![MenuItem::action("Quit Ferry", Quit)],

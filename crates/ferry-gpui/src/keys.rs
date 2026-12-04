@@ -1,7 +1,8 @@
 //! The keyboard shortcuts that can be changed in Settings > Keyboard (the Tauri app's
 //! `src/app/keymap.rs`): each command, where it works, and its key. The changes are kept in
 //! `Prefs::keys` (by command), and `bind_all` binds every module's keys again with them: the
-//! command's own key is turned off where it worked, and the new one bound there instead.
+//! command's own key is turned off where it worked, and the new one bound there instead. A
+//! command can have more keys besides (`Prefs::more_keys`), bound there too.
 
 use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
 use std::collections::BTreeMap;
@@ -237,7 +238,11 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 /// Binds every key: each module's, then the changes in `changed` (command id → key).
-pub fn bind_all(changed: &BTreeMap<String, String>, cx: &mut App) {
+pub fn bind_all(
+    changed: &BTreeMap<String, String>,
+    more: &BTreeMap<String, Vec<String>>,
+    cx: &mut App,
+) {
     cx.clear_key_bindings();
     cx.bind_keys([KeyBinding::new("secondary-q", crate::Quit, None)]);
     crate::pane::bind_keys(cx);
@@ -252,23 +257,27 @@ pub fn bind_all(changed: &BTreeMap<String, String>, cx: &mut App) {
     crate::player::bind_keys(cx);
     let mut extra = vec![];
     for cmd in COMMANDS {
-        let Some(key) = changed.get(cmd.id) else {
+        let key = changed.get(cmd.id);
+        let others = more.get(cmd.id).map_or(&[][..], |v| v.as_slice());
+        if key.is_none() && others.is_empty() {
             continue;
-        };
+        }
         let Ok(predicate) = KeyBindingContextPredicate::parse(cmd.context) else {
             continue;
         };
         let predicate: Rc<KeyBindingContextPredicate> = predicate.into();
-        // The command's own key does nothing there now.
-        if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
-            extra.push(off);
+        if key.is_some() {
+            // The command's own key does nothing there now.
+            if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
+                extra.push(off);
+            }
         }
-        if key.is_empty() {
-            continue;
-        }
-        if let Ok(action) = cx.build_action(cmd.action, None) {
-            if let Ok(on) = load(key, action, &predicate) {
-                extra.push(on);
+        // Bound after that, so its own key put back as another of its keys works again.
+        for k in key.into_iter().chain(others).filter(|k| !k.is_empty()) {
+            if let Ok(action) = cx.build_action(cmd.action, None) {
+                if let Ok(on) = load(k, action, &predicate) {
+                    extra.push(on);
+                }
             }
         }
     }

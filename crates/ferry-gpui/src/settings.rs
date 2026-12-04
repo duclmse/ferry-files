@@ -72,6 +72,10 @@ pub struct Prefs {
     /// Keys given to commands in Settings > Keyboard: command id (`keys::COMMANDS`) → key.
     #[serde(default)]
     pub keys: std::collections::BTreeMap<String, String>,
+    /// Further keys for a command besides that one (Settings > Keyboard's Add key), as the Tauri
+    /// app allowed: command id → keys.
+    #[serde(default)]
+    pub more_keys: std::collections::BTreeMap<String, Vec<String>>,
     /// Database connections used before (passwords in the keychain).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
@@ -182,6 +186,7 @@ impl Default for Prefs {
             import_pattern: by_month(),
             script_places: vec![],
             keys: Default::default(),
+            more_keys: Default::default(),
             db_conns: vec![],
             sidebar_w: sidebar_w(),
             preview_w: preview_w(),

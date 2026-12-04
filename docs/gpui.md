@@ -58,7 +58,8 @@ feature. The root `AGENTS.md` applies here too.
   cut and paste, copy or move to the other pane, drag and drop, with progress
   and Stop; Quick Look, Open in default app, Copy name, Copy path and Get Info.
   Undo, and the list of what can be undone. From the context menu, the palette
-  (⌘K) and keys, which can be changed in Settings > Keyboard.
+  (⌘K) and keys, which can be changed in Settings > Keyboard, where + gives a
+  command more keys (`more_keys` in `gpui.json`).
 - **Preview** beside the list, its width dragged at its left edge and
   remembered: pictures (big photos shrunk) with zoom, turns
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
@@ -161,8 +162,6 @@ To do, in about the order they matter:
 - **Transfers**: a queue that outlives a quit. A stopped or failed copy has
   Retry, but unfinished ones aren't kept for the next launch, as the Tauri
   app's Resume did.
-- **Keyboard**: several keys for one command (the Tauri app allowed that; here
-  each command has one, which keeps the saved settings' format).
 
 ## Build, run, test
 
