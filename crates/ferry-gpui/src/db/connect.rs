@@ -147,6 +147,8 @@ pub enum ConnectEvent {
         session: Arc<dyn Session>,
         allow: bool,
         title: String,
+        /// The driver's name ("postgres", "mysql"…), for laying out its SQL.
+        driver: String,
     },
     /// The connections kept changed.
     Kept(Vec<Saved>),
@@ -496,6 +498,7 @@ impl ConnectView {
         self.note = Some(("Connecting…".into(), false));
         cx.notify();
         let title = saved.title();
+        let driver = saved.driver.clone();
         let mac = self.mac.clone();
         cx.spawn(async move |this, cx| {
             let used = id.clone();
@@ -523,6 +526,7 @@ impl ConnectView {
                             session: Arc::from(s),
                             allow,
                             title,
+                            driver,
                         });
                     }
                     (Ok((s, _)), Go::Test) => {

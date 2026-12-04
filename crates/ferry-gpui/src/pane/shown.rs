@@ -10,10 +10,12 @@ impl Pane {
         session: std::sync::Arc<dyn ferry_core::db::Session>,
         allow: bool,
         title: String,
+        driver: String,
         cx: &mut Context<Self>,
     ) {
         let mac = self.st.mac.clone();
-        let v = cx.new(|cx| crate::db::DbView::from_session(mac, session, allow, title, cx));
+        let v =
+            cx.new(|cx| crate::db::DbView::from_session(mac, session, allow, title, driver, cx));
         let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
             this.dbv = None;
             this.focus_next = true;

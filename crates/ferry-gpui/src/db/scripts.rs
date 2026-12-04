@@ -311,6 +311,23 @@ impl DbView {
         self.run_sql(sql, false, cx);
     }
 
+    /// Format: lays out the selected SQL, or all of the script, a clause a line, in the
+    /// connection's dialect. One undo step.
+    pub(super) fn format_script(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.script else {
+            return;
+        };
+        let driver = self.driver.clone();
+        let changed = s.ed.update(cx, |ed, cx| {
+            ed.rewrite_run_text(|sql| script::format(sql, &driver), cx)
+        });
+        if !changed {
+            self.note = Some(("The SQL is laid out already.".into(), false));
+        }
+        self.focus_script = true;
+        cx.notify();
+    }
+
     /// The scripts' rows in the tree: the branch, then its folders and scripts.
     pub(super) fn scripts_rows(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let t = theme(cx);

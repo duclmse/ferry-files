@@ -97,11 +97,12 @@ impl Ferry {
                     session,
                     allow,
                     title,
+                    driver,
                 } => {
                     this.panel = None;
                     let pane = this.active_pane();
-                    let (s, a, t) = (session.clone(), *allow, title.clone());
-                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, cx));
+                    let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
+                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, cx));
                     cx.notify();
                 }
             }

@@ -66,6 +66,8 @@ pub struct DbView {
     busy: bool,
     /// A server's session, not a file's.
     server: bool,
+    /// The driver's name, for laying out SQL in its dialect: "sqlite" for a file.
+    driver: String,
     tab: Tab,
     structure: Option<Result<ferry_core::db::Structure, String>>,
     diagram: Option<Result<ferry_core::db::Diagram, String>>,
@@ -161,6 +163,7 @@ impl DbView {
             note: None,
             busy: false,
             server: false,
+            driver: "sqlite".into(),
             tab: Tab::Rows,
             structure: None,
             diagram: None,
@@ -191,10 +194,12 @@ impl DbView {
         session: Arc<dyn Session>,
         allow: bool,
         title: String,
+        driver: String,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::blank(mac.clone(), mac, title, cx);
         this.server = true;
+        this.driver = driver;
         this.allow = allow;
         this.busy = true;
         let s = session.clone();
@@ -794,6 +799,14 @@ impl DbView {
                             true,
                             t,
                             cx.listener(|this, _, _, cx| this.run_script(cx)),
+                        ))
+                        .child(icon_button(
+                            "db-script-format",
+                            Icon::Format,
+                            "Format: lay out the SQL selected, or all of it, a clause a line",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.format_script(cx)),
                         ))
                         .child(icon_button(
                             "db-script-close",

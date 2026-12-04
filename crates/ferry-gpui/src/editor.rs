@@ -463,6 +463,33 @@ impl Editor {
         self.selected_text().unwrap_or_else(|| self.text())
     }
 
+    /// Replaces what Run would run (the selection, else all of the text) with `f` of it, as one
+    /// undo step, and selects what it put in. False when `f` changed nothing.
+    pub fn rewrite_run_text(
+        &mut self,
+        f: impl FnOnce(&str) -> String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let old = self.run_text();
+        let new = edits::lf(&f(&old)).into_owned();
+        if new == old {
+            return false;
+        }
+        if self.selection().is_none() {
+            self.anchor = Some((0, 0));
+            let last = self.lines.len() - 1;
+            self.cursor = (last, self.lines[last].len());
+        }
+        let start = self.selection().map_or(self.cursor, |s| s.0);
+        self.put(&new, history::Kind::Other, cx);
+        self.anchor = Some(start);
+        // The lines are new: from the left edge again, the caret in view.
+        self.hcol.set(0);
+        self.reveal();
+        cx.notify();
+        true
+    }
+
     /// The text as it's saved: with the file's line endings, and its byte order mark if it had one.
     fn saved_text(&self) -> String {
         let text = self.lines.join(self.eol.as_str());
