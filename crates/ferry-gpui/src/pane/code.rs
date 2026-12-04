@@ -177,7 +177,12 @@ impl Pane {
         let pv = match &self.peek {
             Some((_, pv)) => pv.clone(),
             None => {
-                let pv = cx.new(Preview::new);
+                // The tree's edge is its line.
+                let pv = cx.new(|cx| {
+                    let mut p = Preview::new(cx);
+                    p.edged = false;
+                    p
+                });
                 // Edit in a book's preview opens it, as from the files.
                 cx.subscribe(&pv, |this, _, ev: &crate::preview::PreviewEvent, cx| {
                     if let crate::preview::PreviewEvent::EditBook(p) = ev {

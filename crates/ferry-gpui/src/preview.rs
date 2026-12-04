@@ -252,6 +252,9 @@ impl gpui::EventEmitter<PreviewEvent> for Preview {}
 pub struct Preview {
     /// Shown as wide as the list (the pane watches this), rather than narrow beside it.
     pub wide: bool,
+    /// Its left edge drawn as a line: off where what holds it draws one already (the Editor's
+    /// tree).
+    pub edged: bool,
     /// The picture's zoom (None: fitted to the preview) and quarter turns to the right; the
     /// turned copy, made when it's first drawn; and the room it's fitted in, as last drawn.
     zoom: Option<f32>,
@@ -340,6 +343,7 @@ impl Preview {
             zip_showing: None,
             zip_from: None,
             wide: false,
+            edged: true,
             shown: Shown::Nothing,
             asked: 0,
             showing: None,
@@ -685,8 +689,7 @@ impl Render for Preview {
             .flex()
             .flex_col()
             .bg(t.bg)
-            .border_l_1()
-            .border_color(t.line);
+            .when(self.edged, |d| d.border_l_1().border_color(t.line));
         let note = |words: String, color| {
             div()
                 .p_4()
