@@ -376,6 +376,8 @@ impl Pane {
                 crate::preview::PreviewEvent::Step(by) => this.step_picture(*by, cx),
                 crate::preview::PreviewEvent::Prefs => cx.emit(PaneEvent::Moved),
                 crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
+                crate::preview::PreviewEvent::OpenOutside(e) => this.open_outside(e.clone(), cx),
+                crate::preview::PreviewEvent::OpenDb(e) => this.open_file(e.clone(), cx),
             },
         )
         .detach();

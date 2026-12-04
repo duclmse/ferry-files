@@ -1,4 +1,4 @@
-//! The side panel's Info tab: the PDF's own details.
+//! The side panel (Contents, Search, Info), and the menus.
 
 use super::*;
 
@@ -68,5 +68,326 @@ impl PdfView {
                 col.into_any_element()
             }
         }
+    }
+
+    /// The side panel: the tabs, and what the chosen one lists.
+    pub(super) fn side_panel(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tab = |id: &'static str, label: &'static str, side: Side, cx: &mut Context<Self>| {
+            let on = self.side == side;
+            div()
+                .id(id)
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .text_xs()
+                .text_color(if on { t.text } else { t.muted })
+                .when(on, |d| d.bg(t.selected))
+                .hover(|s| s.bg(t.hover))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.side = side;
+                    if side == Side::Info {
+                        this.want_info(cx);
+                    }
+                    cx.notify();
+                }))
+        };
+        let tabs = div()
+            .flex()
+            .flex_row()
+            .gap_1()
+            .px_1()
+            .pb_1()
+            .child(tab("pdf-tab-contents", "Contents", Side::Contents, cx))
+            .child(tab("pdf-tab-search", "Search", Side::Search, cx))
+            .child(tab("pdf-tab-info", "Info", Side::Info, cx));
+        let col = div()
+            .id("pdf-contents")
+            .w_full()
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(t.line)
+            .py_1()
+            .child(tabs);
+        match self.side {
+            Side::Info => col.child(
+                div()
+                    .id("pdf-info")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.info_list(t)),
+            ),
+            Side::Search => col.child(
+                div()
+                    .id("pdf-search")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.search_list(t, cx)),
+            ),
+            Side::Contents => self.contents_list(col, t, cx),
+        }
+    }
+
+    /// The Contents tab: the headings, each with its page. Only those in view are made.
+    fn contents_list(
+        &self,
+        mut col: gpui::Stateful<gpui::Div>,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if self.outline.is_empty() {
+            col = col.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(t.subtle)
+                    .child("This PDF has no contents."),
+            );
+        }
+        col.child(
+            uniform_list(
+                "pdf-headings",
+                self.outline.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    let t = theme(cx);
+                    range
+                        .filter_map(|k| {
+                            let h = this.outline.get(k)?;
+                            let page = h.page;
+                            let indent = 8.0 + (h.level.saturating_sub(1)) as f32 * 12.0;
+                            let title = SharedString::from(h.title.clone());
+                            let tip = title.clone();
+                            Some(
+                                div()
+                                    .id(("heading", k))
+                                    .h(px(HEADING_H))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .pl(px(indent))
+                                    .pr_2()
+                                    .text_xs()
+                                    .hover(|s| s.bg(t.hover))
+                                    .child(div().flex_1().min_w_0().truncate().child(title))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(t.subtle)
+                                            .child(page.to_string()),
+                                    )
+                                    .tooltip(move |_, cx| {
+                                        crate::widgets::Tip::view(tip.clone(), cx)
+                                    })
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.go_page(page, cx)),
+                                    ),
+                            )
+                        })
+                        .collect()
+                }),
+            )
+            .flex_1()
+            .min_h_0(),
+        )
+    }
+
+    /// The Search tab: the matches page by page, each with the text round it, `listed` at a time.
+    fn search_list(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let note = |s: &str| {
+            div()
+                .px_2()
+                .text_xs()
+                .text_color(t.subtle)
+                .child(s.to_string())
+                .into_any_element()
+        };
+        if self.query.is_none() {
+            return note("Find text to list the matches here.");
+        }
+        if self.total == 0 {
+            return note("No matches.");
+        }
+        let mut col = div().flex().flex_col().text_xs();
+        let mut base = 0;
+        let mut shown = 0;
+        'pages: for h in &self.hits {
+            let mut head = false;
+            for (j, sn) in h.snippets.iter().take(h.count).enumerate() {
+                if shown >= self.listed {
+                    break 'pages;
+                }
+                if !head {
+                    head = true;
+                    col = col.child(
+                        div()
+                            .px_2()
+                            .pt_1()
+                            .text_color(t.muted)
+                            .child(format!("Page {} ({})", h.page, h.count)),
+                    );
+                }
+                let k = base + j;
+                let on = self.cur == Some(k);
+                col = col.child(
+                    div()
+                        .id(("pdf-hit", k))
+                        .px_2()
+                        .py_0p5()
+                        .flex()
+                        .flex_row()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .when(on, |d| d.bg(t.selected))
+                        .hover(|s| s.bg(t.hover))
+                        .child(div().text_color(t.muted).child(sn.before.clone()))
+                        .child(div().text_color(t.accent).child(sn.text.clone()))
+                        .child(div().text_color(t.muted).child(sn.after.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.goto_match(k, cx))),
+                );
+                shown += 1;
+            }
+            base += h.count;
+        }
+        let listable: usize = self
+            .hits
+            .iter()
+            .map(|h| h.snippets.len().min(h.count))
+            .sum();
+        if listable > shown {
+            col = col.child(
+                div()
+                    .id("pdf-hits-more")
+                    .mx_2()
+                    .my_1()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .text_color(t.accent)
+                    .hover(|s| s.bg(t.hover))
+                    .child(format!("Show more ({} more)", listable - shown))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.listed += MATCHES_AT_ONCE;
+                        cx.notify();
+                    })),
+            );
+        }
+        col.into_any_element()
+    }
+
+    /// The menu open at the pointer, if any.
+    pub(super) fn menu_view(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        use crate::widgets::{menu_box, menu_item};
+        let (at, kind) = self.menu?;
+        let mac = crate::pane::keys;
+        let body = match kind {
+            Menu::Text => {
+                let selected = self.sel_range().is_some_and(|(a, b)| a != b);
+                menu_box(t)
+                    .child(menu_item(
+                        "pdf-menu-copy",
+                        Icon::Copy,
+                        "Copy",
+                        mac("⌘C", "Ctrl+C"),
+                        selected,
+                        t,
+                        cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            this.copy_text(&CopyText, window, cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(menu_item(
+                        "pdf-menu-all",
+                        Icon::Contents,
+                        "Select all",
+                        mac("⌘A", "Ctrl+A"),
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            this.select_all(&SelectAllText, window, cx);
+                        }),
+                    ))
+            }
+            Menu::Zoom => {
+                let item = |id: &'static str,
+                            ic: Icon,
+                            label: &'static str,
+                            keys: &'static str,
+                            on: bool,
+                            z: Zoom,
+                            cx: &mut Context<Self>| {
+                    menu_item(
+                        id,
+                        if on { Icon::Check } else { ic },
+                        label,
+                        keys,
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            this.set_zoom(z, cx);
+                        }),
+                    )
+                };
+                menu_box(t)
+                    .child(item(
+                        "pdf-menu-width",
+                        Icon::FitWidth,
+                        "Fit width",
+                        mac("⌘1", "Ctrl+1"),
+                        self.zoom == Zoom::Width,
+                        Zoom::Width,
+                        cx,
+                    ))
+                    .child(item(
+                        "pdf-menu-page",
+                        Icon::FitPage,
+                        "Fit page",
+                        mac("⌘2", "Ctrl+2"),
+                        self.zoom == Zoom::Page,
+                        Zoom::Page,
+                        cx,
+                    ))
+                    .child(item(
+                        "pdf-menu-actual",
+                        Icon::ActualSize,
+                        "Actual size",
+                        mac("⌘0", "Ctrl+0"),
+                        self.zoom == Zoom::Scale(ACTUAL),
+                        Zoom::Scale(ACTUAL),
+                        cx,
+                    ))
+            }
+        };
+        Some(
+            deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window()
+                    .child(
+                        body.occlude()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.menu = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 }

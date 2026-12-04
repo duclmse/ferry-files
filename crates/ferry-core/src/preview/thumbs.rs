@@ -370,22 +370,93 @@ pub fn fitted(
     Ok(Fitted::Smaller(out, mime))
 }
 
+/// The photo `path` at its full size and upright, for zooming past what `fitted` gives. The
+/// file itself when it's upright already; else decoded, turned and written again. Not cached:
+/// it's wanted only while zoomed in.
+pub fn original(dev: &Device, path: &str, size: u64) -> Result<Fitted, String> {
+    if size > MAX_SOURCE {
+        return Err("Too big to show at full size".into());
+    }
+    let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
+    Ok(match upright_bytes(&data)? {
+        Some((out, mime)) => Fitted::Smaller(out, mime),
+        None => Fitted::Original(data),
+    })
+}
+
+/// `data` turned upright and written again (a PNG with transparency, else a JPEG), with its type,
+/// when its EXIF orientation says it's on its side or flipped; `None` when it's upright (or has
+/// no orientation), to be used as it is.
+pub fn upright_bytes(data: &[u8]) -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    let o = exif(data).map_or(1, |x| x.orientation);
+    if o <= 1 {
+        return Ok(None);
+    }
+    let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
+    to_bytes(upright(img, o), 92).map(Some)
+}
+
+/// A HEIC, HEIF or AVIF photo's first picture as a PNG, made by ffmpeg when the app has one (or
+/// the computer does); `None` without it, or when it can't read the file.
+pub fn still_from_ffmpeg(data: &[u8]) -> Option<Vec<u8>> {
+    let tools = super::ffmpeg::tools()?;
+    // ffmpeg needs a file it can seek in: HEIF keeps its index at the end of the file.
+    let dir = std::env::temp_dir();
+    let tag = format!(
+        "ferry-still-{}-{:x}",
+        std::process::id(),
+        md5::compute(data.get(..data.len().min(4096))?)
+    );
+    let src = dir.join(format!("{tag}.heif"));
+    let dst = dir.join(format!("{tag}.png"));
+    std::fs::write(&src, data).ok()?;
+    let ok = crate::platform::command(&tools.ffmpeg)
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&src)
+        .args(["-frames:v", "1"])
+        .arg(&dst)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let out = if ok { std::fs::read(&dst).ok() } else { None };
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&dst);
+    out.filter(|b| !b.is_empty())
+}
+
+/// A decoded photo's PNG for the preview: shrunk to fit FIT×FIT when it's bigger (as a JPEG, or
+/// a PNG with transparency), else as it is.
+pub fn fit_png(png: Vec<u8>) -> Result<Fitted, String> {
+    let img = image::load_from_memory(&png).map_err(|e| e.to_string())?;
+    if img.width().max(img.height()) <= FIT {
+        return Ok(Fitted::Original(png));
+    }
+    let (out, mime) = to_bytes(img.resize(FIT, FIT, FilterType::Triangle), 85)?;
+    Ok(Fitted::Smaller(out, mime))
+}
+
 /// An EPUB's cover as it is in the book, and its type, for the preview when it's bigger than the
 /// thumbnail. `None` when the book has none (or is too big to read for it).
 pub fn cover(dev: &Device, path: &str, size: u64) -> Result<Option<(Vec<u8>, String)>, String> {
     if ext(path) != "epub" || size > MAX_SOURCE {
         return Ok(None);
     }
-    let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
-    Ok(cover_in(&data, path))
+    // The zip is read a part at a time from the device, not fetched whole first.
+    let src = crate::device_reader::DeviceReader::of(dev, path, size);
+    Ok(Book::open_from(src, path.to_string(), String::new())
+        .ok()
+        .and_then(|b| cover_of(&b)))
+}
+
+fn cover_of(book: &Book) -> Option<(Vec<u8>, String)> {
+    let at = book.cover_path()?;
+    book.file(&at).map(|d| (d.to_vec(), book.media_type(&at)))
 }
 
 /// The cover of the EPUB whose bytes are `data`, and its type. `name` is the book's name, for
 /// messages.
 pub fn cover_in(data: &[u8], name: &str) -> Option<(Vec<u8>, String)> {
-    let book = Book::open(data, name.to_string(), String::new()).ok()?;
-    let at = book.cover_path()?;
-    book.file(&at).map(|d| (d.to_vec(), book.media_type(&at)))
+    cover_of(&Book::open(data, name.to_string(), String::new()).ok()?)
 }
 
 /// The thumbnail the system shows for one of this computer's files (on Windows), shrunk to fit.
@@ -488,6 +559,26 @@ mod tests {
         // Cut short (the picture isn't all in what was read), or no EXIF at all.
         assert!(from_head(&f[..f.len() - 50]).is_none());
         assert!(exif(&small).is_none_or(|x| x.thumb.is_none()));
+    }
+
+    #[test]
+    fn a_photo_on_its_side_is_turned_upright() {
+        // A real JPEG, 40 wide and 20 high, with an EXIF block (turn a quarter) put after its
+        // start.
+        let plain = jpeg(40, 20);
+        assert!(upright_bytes(&plain).unwrap().is_none());
+        let mut f = exif_jpeg(6, (40, 20), &jpeg(200, 100));
+        f.truncate(f.len() - 4);
+        f.extend(&plain[2..]);
+        let (out, mime) = upright_bytes(&f).unwrap().unwrap();
+        assert_eq!(mime, "image/jpeg");
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (20, 40));
+        // Upright already (orientation 1): used as it is.
+        let mut g = exif_jpeg(1, (40, 20), &jpeg(200, 100));
+        g.truncate(g.len() - 4);
+        g.extend(&plain[2..]);
+        assert!(upright_bytes(&g).unwrap().is_none());
     }
 
     #[test]

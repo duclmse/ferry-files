@@ -8,11 +8,20 @@
 //! files beside a video (`subs::beside`), and a window of its own (pop-out). On the picture: click
 //! to play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the
 //! left side to go back and the right side to go forward. A video can be turned by quarters.
+//!
+//! It also plays in the preview beside a pane's list (`inline`, paused at first), with a preview
+//! of the picture at the pointer over the seek bar (`still`), a bar that is dragged, words over
+//! the picture for a moment (`badge`), and, in full screen, controls laid over the picture that
+//! hide when the pointer is still (`controls`). The plain arithmetic is in `shape`.
 
 mod audio;
+mod badge;
+mod controls;
 mod input;
 mod playback;
 mod resume;
+pub mod shape;
+mod still;
 mod tracks;
 
 use crate::icons::Icon;
@@ -27,6 +36,7 @@ use gpui::{
     KeyBinding, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Window,
 };
 use resume::{remember, resume_at};
+use shape::{clock, Edge, Latest};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -168,6 +178,8 @@ pub struct PlayerView {
     pub focus: FocusHandle,
     /// In a window of its own.
     popped: bool,
+    /// In the preview beside a list: it starts paused, and has no header of its own.
+    inline: bool,
     /// Full screen; whether the window was made full screen for it, and what had the keys.
     full: bool,
     full_os: bool,
@@ -233,6 +245,40 @@ pub struct PlayerView {
     ticking: bool,
     /// The decoder has no more frames: where a video of unknown length ends.
     ended: bool,
+    /// Counts the starts of ffmpeg, so a wait for a first frame ends when another start comes.
+    runs: u64,
+    /// A word over the picture for a moment, when it came, and its number.
+    badge: Option<(String, Instant, u64)>,
+    badges: u64,
+    /// When the pointer last moved (the controls hide when it's still in full screen), and a
+    /// whether a timer waits for that; whether it is on the controls.
+    moved: Instant,
+    idling: bool,
+    on_controls: Rc<Cell<bool>>,
+    /// The seek bar being dragged.
+    drag: Option<Drag>,
+    /// The pointer over the seek bar: how far along it (px), and the second there.
+    hover: Option<(f32, f64)>,
+    /// The picture of the second the pointer is at, and whether it was drawn.
+    thumb: Option<(f64, Arc<RenderImage>)>,
+    thumb_painted: bool,
+    /// The pictures asked of ffmpeg, one at a time, and when the last was started.
+    stills: Latest<(still::Kind, f64)>,
+    still_at: Instant,
+}
+
+/// The seek bar dragged: the second it's at, and whether it was playing.
+#[derive(Clone, Copy)]
+struct Drag {
+    at: f64,
+    was_playing: bool,
+}
+
+/// What a player opened in a window of its own is given from the one it came from.
+struct Carry {
+    tracks: Vec<Track>,
+    shown: Vec<usize>,
+    play: bool,
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
@@ -240,6 +286,23 @@ impl EventEmitter<PlayerEvent> for PlayerView {}
 impl PlayerView {
     /// A player for `m`, starting at `start` seconds (None: where it was stopped last time).
     pub fn new(m: Media, start: Option<f64>, popped: bool, cx: &mut Context<Self>) -> Self {
+        Self::open(m, start, popped, None, false, cx)
+    }
+
+    /// A player for the preview: it waits, paused on its first picture, to be played.
+    pub fn inline(m: Media, cx: &mut Context<Self>) -> Self {
+        Self::open(m, None, false, None, true, cx)
+    }
+
+    fn open(
+        m: Media,
+        start: Option<f64>,
+        popped: bool,
+        carry: Option<Carry>,
+        inline: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let play = carry.as_ref().map_or(!inline, |c| c.play);
         let (dev, path, size, on_computer) = (m.dev.clone(), m.path.clone(), m.size, m.on_computer);
         let key = m.key();
         {
@@ -308,7 +371,10 @@ impl PlayerView {
                         this.info = Some(info);
                         if this.error.is_none() {
                             this.resumed = back;
-                            this.start(start.or(back).unwrap_or(0.0), cx);
+                            if let Some(r) = back {
+                                this.flash(format!("Going on from {}", clock(r)), cx);
+                            }
+                            this.begin(start.or(back).unwrap_or(0.0), play, cx);
                         }
                     }
                     Err(e) => this.error = Some(e),
@@ -328,15 +394,17 @@ impl PlayerView {
                 }
             })
         };
-        PlayerView {
+        let (tracks, shown) = carry.map_or((vec![], vec![]), |c| (c.tracks, c.shown));
+        let mut me = PlayerView {
             media: m,
             focus,
             popped,
+            inline,
             full: false,
             full_os: false,
             resumed: None,
             noted: Instant::now(),
-            tracks: vec![],
+            tracks,
             subs_on: vec![],
             last_shown: vec![],
             sub_error: None,
@@ -372,7 +440,43 @@ impl PlayerView {
             bar: Rc::new(Cell::new(None)),
             ticking: false,
             ended: false,
+            runs: 0,
+            badge: None,
+            badges: 0,
+            moved: Instant::now(),
+            idling: false,
+            on_controls: Rc::new(Cell::new(false)),
+            drag: None,
+            hover: None,
+            thumb: None,
+            thumb_painted: false,
+            stills: Latest::default(),
+            still_at: Instant::now(),
+        };
+        // Subtitles carried from the window it was popped out of: shown as they were (the
+        // files beside the video, once found, are added to these).
+        if !shown.is_empty() {
+            me.set_shown(shown, cx);
         }
+        me
+    }
+
+    /// Whether the window was made full screen for it (the preview ends that when it goes).
+    pub fn full_os(&self) -> bool {
+        self.full && self.full_os
+    }
+
+    /// The picture's size and the length, once known: "1920 × 1080 · 1:05".
+    pub fn summary(&self) -> Option<String> {
+        let i = self.info.as_ref()?;
+        let mut parts = vec![];
+        if let Some((w, h)) = i.size {
+            parts.push(format!("{w} × {h}"));
+        }
+        if i.duration > 0.0 {
+            parts.push(clock(i.duration));
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 
@@ -390,17 +494,6 @@ pub fn speed_label(s: f64) -> String {
     format!("{s}×")
 }
 
-/// Seconds as 1:05 or 1:02:05.
-fn clock(s: f64) -> String {
-    let s = s.max(0.0) as u64;
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -412,21 +505,19 @@ impl Render for PlayerView {
             self.full_os = false;
             self.full = false;
         }
+        let shown_at = self.drag.map_or(self.at(), |d| d.at);
         let words = self
             .subs_on
             .first()
-            .map_or(String::new(), |(_, c)| subs::at(c, self.at()));
+            .map_or(String::new(), |(_, c)| subs::at(c, shown_at));
         let top_words = self
             .subs_on
             .get(1)
-            .map_or(String::new(), |(_, c)| subs::at(c, self.at()));
+            .map_or(String::new(), |(_, c)| subs::at(c, shown_at));
         let sub_size = px(if self.full { 28. } else { 18. });
-        let playing = self.since.is_some();
-        let (at, dur) = (self.at().min(self.duration()), self.duration());
-        let frac = if dur > 0.0 { (at / dur) as f32 } else { 0.0 };
-        let bar = self.bar.clone();
         let area = self.area.clone();
-        let video = self.info.as_ref().is_some_and(|i| i.size.is_some());
+        let edge = self.edge(cx);
+        let hidden = self.controls_hidden();
         // The frame goes to the atlas when this is painted.
         self.painted |= self.error.is_none() && self.frame.is_some();
         let picture: gpui::AnyElement = match (&self.error, &self.frame, &self.info) {
@@ -458,355 +549,241 @@ impl Render for PlayerView {
                 .child("Opening…")
                 .into_any_element(),
         };
+        let badge = self.badge.as_ref().and_then(|(what, at, _)| {
+            let a = shape::badge_alpha(at.elapsed());
+            (a > 0.0).then(|| (what.clone(), a))
+        });
         let vp = window.viewport_size();
-        let body =
-            div()
-                .id("player")
-                .track_focus(&self.focus)
-                .key_context(CONTEXT)
-                .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle(cx)))
-                .on_action(cx.listener(|this, _: &Back, _, cx| this.skip(-BACK_S, cx)))
-                .on_action(cx.listener(|this, _: &Forward, _, cx| this.forward(cx)))
-                .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| this.key_up(ev, cx)))
-                .on_action(cx.listener(|this, _: &Mute, _, cx| this.toggle_mute(cx)))
-                .on_action(cx.listener(|this, _: &Subtitles, _, cx| this.toggle_subs(cx)))
-                .on_action(cx.listener(|this, _: &FullScreen, window, cx| {
-                    let on = !this.full;
-                    this.set_full(on, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &Leave, window, cx| {
-                    if this.full {
-                        this.set_full(false, window, cx)
-                    } else {
-                        cx.propagate()
+        let controls = self.controls(edge, t, cx);
+        let pic = div()
+            .id("player-picture")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .relative()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgb(0x000000))
+            .child(
+                canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(picture)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.run.is_some() {
+                        this.wait(false, cx)
                     }
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, _| window.focus(&this.focus)),
-                )
-                .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| {
-                    this.take_drop(&d.src.clone(), &d.paths.clone(), cx)
-                }))
-                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                    let paths: Vec<String> = paths
-                        .paths()
-                        .iter()
-                        .map(|p| ferry_core::platform::app_path(p))
-                        .collect();
-                    this.take_drop("mac", &paths, cx)
-                }))
-                .when(self.full, |d| d.w(vp.width).h(vp.height))
-                .when(!self.full, |d| d.size_full())
-                .flex()
-                .flex_col()
-                .bg(t.bg)
-                .when(!self.full, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .h(px(36.))
-                            .border_b_1()
-                            .border_color(t.line)
-                            .child(icon(Icon::Eye, t.muted))
-                            .child(div().flex_1().truncate().child(self.name.clone()))
-                            .when(!self.popped, |d| {
-                                d.child(icon_button(
-                                    "player-pop",
-                                    Icon::PopOut,
-                                    "Play in a window of its own",
-                                    self.run.is_some(),
-                                    t,
-                                    cx.listener(|this, _, window, cx| this.pop_out(window, cx)),
-                                ))
-                            })
-                            .child(icon_button(
-                                "player-close",
-                                Icon::Close,
-                                "Close the player",
-                                true,
-                                t,
-                                cx.listener(|this, _, window, cx| this.close(window, cx)),
-                            )),
-                    )
-                })
-                .when_some(self.resumed, |d, r| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child(format!("Going on from {}, where it was stopped.", clock(r)))
-                            .child(word_button(
-                                "player-over",
-                                None,
-                                "Start over",
-                                false,
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    this.resumed = None;
-                                    let playing = this.since.is_some();
-                                    this.start(0.0, cx);
-                                    if !playing {
-                                        this.pause();
-                                    }
-                                }),
-                            )),
-                    )
-                })
-                .child(
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.mouse_up(true, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.mouse_up(false, cx)),
+            )
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| this.picture_click(ev, cx)))
+            .when(self.fast.is_some(), |d| {
+                d.child(
                     div()
-                        .id("player-picture")
-                        .flex_1()
-                        .min_h_0()
-                        .relative()
-                        .overflow_hidden()
+                        .absolute()
+                        .top_2()
+                        .right_2()
+                        .px_2()
+                        .rounded_md()
+                        .bg(gpui::rgba(0x000000b0))
+                        .text_color(gpui::white())
+                        .child(speed_label(self.rate)),
+                )
+            })
+            .when_some(badge, |d, (what, a)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(gpui::rgb(0x000000))
                         .child(
-                            canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .size_full(),
-                        )
-                        .child(picture)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                if this.run.is_some() {
-                                    this.wait(false, cx)
-                                }
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.mouse_up(true, cx)),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.mouse_up(false, cx)),
-                        )
-                        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
-                            this.picture_click(ev, cx)
-                        }))
-                        .when(self.fast.is_some(), |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_2()
-                                    .right_2()
-                                    .px_2()
-                                    .rounded_md()
-                                    .bg(gpui::rgba(0x000000b0))
-                                    .text_color(gpui::white())
-                                    .child(speed_label(self.rate)),
-                            )
-                        })
-                        .when(!words.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(24.))
-                                    .left_0()
-                                    .right_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .max_w(gpui::relative(0.9))
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(gpui::rgba(0x000000b0))
-                                            .text_color(gpui::white())
-                                            .text_size(sub_size)
-                                            .text_center()
-                                            .child(words),
-                                    ),
-                            )
-                        })
-                        .when(!top_words.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top(px(24.))
-                                    .left_0()
-                                    .right_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .max_w(gpui::relative(0.9))
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(gpui::rgba(0x000000b0))
-                                            .text_color(gpui::white())
-                                            .text_size(sub_size)
-                                            .text_center()
-                                            .child(top_words),
-                                    ),
-                            )
-                        })
-                        .when_some(self.sub_error.clone(), |d, e| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_2()
-                                    .left_2()
-                                    .text_xs()
-                                    .text_color(t.danger)
-                                    .child(e),
-                            )
-                        }),
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_md()
+                                .bg(gpui::rgba(0x000000b0))
+                                .text_color(gpui::white())
+                                .text_lg()
+                                .opacity(a)
+                                .child(what),
+                        ),
                 )
-                .child(
+            })
+            .when(!words.is_empty(), |d| {
+                d.child(sub_line(words, sub_size, false))
+            })
+            .when(!top_words.is_empty(), |d| {
+                d.child(sub_line(top_words, sub_size, true))
+            })
+            .when_some(self.sub_error.clone(), |d, e| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_2()
+                        .left_2()
+                        .text_xs()
+                        .text_color(t.danger)
+                        .child(e),
+                )
+            });
+        let body = div()
+            .id("player")
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle(cx)))
+            .on_action(cx.listener(|this, _: &Back, _, cx| this.skip(-BACK_S, cx)))
+            .on_action(cx.listener(|this, _: &Forward, _, cx| this.forward(cx)))
+            .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| this.key_up(ev, cx)))
+            .on_action(cx.listener(|this, _: &Mute, _, cx| this.toggle_mute(cx)))
+            .on_action(cx.listener(|this, _: &Subtitles, _, cx| this.toggle_subs(cx)))
+            .on_action(cx.listener(|this, _: &FullScreen, window, cx| {
+                let on = !this.full;
+                this.set_full(on, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Leave, window, cx| {
+                if this.full {
+                    this.set_full(false, window, cx)
+                } else {
+                    cx.propagate()
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, _| window.focus(&this.focus)),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                if this.drag.is_some() {
+                    this.drag_to(ev.position, cx)
+                } else {
+                    this.wake(cx)
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_end(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_end(cx)),
+            )
+            .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| {
+                this.take_drop(&d.src.clone(), &d.paths.clone(), cx)
+            }))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                let paths: Vec<String> = paths
+                    .paths()
+                    .iter()
+                    .map(|p| ferry_core::platform::app_path(p))
+                    .collect();
+                this.take_drop("mac", &paths, cx)
+            }))
+            .when(self.full, |d| d.w(vp.width).h(vp.height))
+            .when(!self.full, |d| d.size_full())
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .when(!self.full && !self.inline, |d| {
+                d.child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
                         .px_3()
-                        .h(px(40.))
-                        .child(icon_button(
-                            "player-play",
-                            if playing { Icon::Pause } else { Icon::Play },
-                            if playing { "Pause" } else { "Play" },
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| this.toggle(cx)),
-                        ))
-                        .child(
-                            div()
-                                .w(px(110.))
-                                .text_sm()
-                                .text_color(t.muted)
-                                .child(format!("{} / {}", clock(at), clock(dur))),
-                        )
-                        .child(
-                            div()
-                                .id("player-seek")
-                                .relative()
-                                .flex_1()
-                                .h(px(8.))
-                                .rounded_md()
-                                .bg(t.line)
-                                .child(
-                                    canvas(move |b, _, _| bar.set(Some(b)), |_, _, _, _| {})
-                                        .absolute()
-                                        .size_full(),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top_0()
-                                        .h_full()
-                                        .w(gpui::relative(frac.clamp(0.0, 1.0)))
-                                        .rounded_md()
-                                        .bg(t.accent),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                        this.seek_click(ev, cx)
-                                    }),
-                                ),
-                        )
-                        .child(icon_button(
-                            "player-quieter",
-                            Icon::Quieter,
-                            "Quieter",
-                            self.volume > 0.0,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.volume - 0.1;
-                                this.set_volume(v, cx)
-                            }),
-                        ))
-                        .child(
-                            div()
-                                .w(px(40.))
-                                .text_sm()
-                                .text_color(t.muted)
-                                .child(format!("{}%", (self.volume * 100.0).round())),
-                        )
-                        .child(icon_button(
-                            "player-louder",
-                            Icon::Louder,
-                            "Louder",
-                            self.volume < 1.0,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                let v = this.volume + 0.1;
-                                this.set_volume(v, cx)
-                            }),
-                        ))
-                        .when(!self.tracks.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .rounded_md()
-                                    .when(!self.subs_on.is_empty(), |d| d.bg(t.selected))
-                                    .child(icon_button(
-                                        "player-subs",
-                                        Icon::Subtitles,
-                                        "Subtitles (C)",
-                                        true,
-                                        t,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.subs_menu = match this.subs_menu {
-                                                Some(_) => None,
-                                                None => Some(window.mouse_position()),
-                                            };
-                                            cx.notify();
-                                        }),
-                                    )),
-                            )
-                        })
-                        .when(video, |d| {
+                        .h(px(36.))
+                        .border_b_1()
+                        .border_color(t.line)
+                        .child(icon(Icon::Eye, t.muted))
+                        .child(div().flex_1().truncate().child(self.name.clone()))
+                        .when(!self.popped, |d| {
                             d.child(icon_button(
-                                "player-turn-left",
-                                Icon::TurnLeft,
-                                "Turn left",
-                                true,
+                                "player-pop",
+                                Icon::PopOut,
+                                "Play in a window of its own",
+                                self.run.is_some(),
                                 t,
-                                cx.listener(|this, _, _, cx| this.turn(-1, cx)),
-                            ))
-                            .child(icon_button(
-                                "player-turn-right",
-                                Icon::TurnRight,
-                                "Turn right",
-                                true,
-                                t,
-                                cx.listener(|this, _, _, cx| this.turn(1, cx)),
+                                cx.listener(|this, _, window, cx| this.pop_out(window, cx)),
                             ))
                         })
                         .child(icon_button(
-                            "player-full",
-                            Icon::FullScreen,
-                            if self.full {
-                                "Leave full screen (F or Esc)"
-                            } else {
-                                "Full screen (F)"
-                            },
+                            "player-close",
+                            Icon::Close,
+                            "Close the player",
                             true,
                             t,
-                            cx.listener(|this, _, window, cx| {
-                                let on = !this.full;
-                                this.set_full(on, window, cx)
+                            cx.listener(|this, _, window, cx| this.close(window, cx)),
+                        )),
+                )
+            })
+            .when_some(self.resumed.filter(|_| !self.full), |d, r| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(format!("Going on from {}, where it was stopped.", clock(r)))
+                        .child(word_button(
+                            "player-over",
+                            None,
+                            "Start over",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.resumed = None;
+                                let playing = this.since.is_some();
+                                this.begin(0.0, playing, cx);
                             }),
                         )),
-                );
+                )
+            });
+        let body = if self.full {
+            // The controls lie over the picture, and hide with the pointer's rest.
+            let over = div().absolute().bg(gpui::rgba(0x000000b0));
+            let over = match edge {
+                Edge::Bottom => over.bottom_0().left_0().right_0(),
+                Edge::Top => over.top_0().left_0().right_0(),
+                Edge::Left => over.left_0().top_0().bottom_0(),
+                Edge::Right => over.right_0().top_0().bottom_0(),
+            };
+            body.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .flex()
+                    .child(pic)
+                    .when(!hidden, |d| d.child(over.child(controls))),
+            )
+        } else if edge.vertical() {
+            let row = div().flex_1().min_h_0().flex().flex_row();
+            body.child(match edge {
+                Edge::Left => row.child(controls).child(pic),
+                _ => row.child(pic).child(controls),
+            })
+        } else if edge == Edge::Top {
+            body.child(controls).child(pic)
+        } else {
+            body.child(pic).child(controls)
+        };
         // Over the full-screen picture too.
         let menu = self.subs_menu_view(3, cx);
         if self.full {
@@ -831,6 +808,28 @@ impl Render for PlayerView {
             body.children(menu).into_any_element()
         }
     }
+}
+
+/// A line of subtitles over the picture, at its bottom or its top.
+fn sub_line(words: String, size: Pixels, top: bool) -> gpui::Div {
+    let row = div().absolute().left_0().right_0().flex().justify_center();
+    let row = if top {
+        row.top(px(24.))
+    } else {
+        row.bottom(px(24.))
+    };
+    row.child(
+        div()
+            .max_w(gpui::relative(0.9))
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(gpui::rgba(0x000000b0))
+            .text_color(gpui::white())
+            .text_size(size)
+            .text_center()
+            .child(words),
+    )
 }
 
 #[cfg(test)]

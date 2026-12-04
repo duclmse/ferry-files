@@ -128,8 +128,12 @@ Things to know:
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`). It needs
   an ffmpeg (the app's own in `libs/ffmpeg`, or one on the PATH).
-  Played faster, the sound is higher (rodio's speed). Its controls stay level when the video is turned: GPUI can't turn
-  them, so Settings > Video has no "Turn the controls with the video".
+  Played faster, the sound is higher (rodio's speed). The preview plays a video or sound inline (`preview/media_view.rs`, paused at first, ‹ › for the folder's
+  media, decoding stops when the selection moves); the seek bar shows the time and a frame (`ffmpeg::decode::still`,
+  one run at a time, newest ask wins) and is dragged to scrub; badges fade after a second; in full screen the
+  controls overlay the picture and hide when the pointer rests (GPUI 0.2.2 can't hide the pointer itself). Settings >
+  Video "Turn the controls with the video" moves the controls to the edge the video's bottom went to (they aren't
+  rotated). Pop-out is a `WindowKind::PopUp` (always on top on macOS), sized to the video, with the subtitles carried.
 - **Databases open in a pane**: a SQLite file from the list, or a connection
   from the Databases button (Postgres, SQLite, the extension drivers that are
   on, optionally through an SSH server), with tables, rows a page at a time,
@@ -226,7 +230,7 @@ it back to the workspace.
 | `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
 | `preview.rs`, `preview/`, `pdf.rs`, `pdf/` | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`). |
 | `editor.rs`, `editor/`           | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file`, `mouse`, `text`, `draw` and `input` (the IME input handler). |
-| `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel). |
+| `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs` | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic)), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel). |
 | `terminal.rs`                    | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                      |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                    |
 | `settings.rs`, `settings/`       | Settings, the dialog (`Prefs`, a global kept in `gpui.json`): General (look, accent colour), Files, Search (fsd), Keyboard.                                                                                       |

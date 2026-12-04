@@ -2,6 +2,9 @@
 //! ferry-core's `preview::highlight`), or what's known about it. Read in the background through
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
+use self::ahead::{Kept, KEPT};
+use self::pictures::{clamp_pan, natural_size, too_soft, PanDrag, PAD};
+use self::select::Sel;
 use crate::epub_peek::{EpubPeek, EpubPeekEvent};
 use crate::folder;
 use crate::hex::HexView;
@@ -19,17 +22,24 @@ use gpui::{
 use std::ops::Range;
 use std::sync::Arc;
 
+mod ahead;
 mod fonts;
 mod loading;
+mod media_view;
+mod office;
 mod pictures;
+mod select;
 mod text;
+mod zipped;
 
 use self::fonts::{font_data, FONT_EXTS, FONT_MAX};
 use self::loading::{about, ext, picture_format};
+use self::pictures::is_heif;
 use self::pictures::{turn, turned_size};
 use self::text::text;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
+pub use zipped::ZipFile;
 
 const LINE_H: f32 = 18.0;
 
@@ -42,7 +52,36 @@ type Line = (SharedString, Vec<(Range<usize>, u8)>);
 pub enum As {
     Text,
     Bytes,
+    /// A picture, whatever its name, by what's in it.
+    Picture,
     Zip,
+}
+
+/// Whether a file of this name is a PDF.
+pub(crate) fn is_pdf(name: &str) -> bool {
+    ext(name) == "pdf"
+}
+
+/// Whether a file of this name is a picture, a video or a sound: what ‹ and › step through.
+pub(crate) fn is_media(name: &str) -> bool {
+    is_picture(name)
+        || matches!(
+            ext(name).as_str(),
+            "mp4"
+                | "m4v"
+                | "mov"
+                | "3gp"
+                | "mkv"
+                | "webm"
+                | "avi"
+                | "mp3"
+                | "m4a"
+                | "wav"
+                | "flac"
+                | "ogg"
+                | "opus"
+                | "aac"
+        )
 }
 
 /// Whether a file of this name is shown as a ZIP's contents.
@@ -55,13 +94,55 @@ const ZIP_EXTS: &[&str] = &[
     "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
 ];
 
-/// A line of a ZIP's contents: how deep, the name, whether a folder, and its unpacked size.
-#[derive(Debug, PartialEq)]
-pub(crate) struct ZipRow {
-    depth: usize,
-    name: String,
-    dir: bool,
-    size: u64,
+/// A ZIP's contents as shown: its tree, the folders opened, and the rows in view.
+pub(crate) struct ZipTree {
+    nodes: Vec<archive::Node>,
+    open: std::collections::HashSet<String>,
+    visible: Vec<usize>,
+    summary: String,
+    /// The ZIP's own size, for a file in it read in place.
+    total: u64,
+}
+
+impl ZipTree {
+    pub(crate) fn new(items: &[archive::Packed], total: u64, packed: u64) -> Self {
+        let nodes = archive::tree(items);
+        // A ZIP all in one folder opens with it open.
+        let open = archive::sole_folder(&nodes)
+            .map(|f| std::collections::HashSet::from([f.to_string()]))
+            .unwrap_or_default();
+        let unpacked: u64 = items.iter().filter(|i| !i.dir).map(|i| i.size).sum();
+        let summary = archive::summary(
+            total,
+            &folder::human_size(packed),
+            &folder::human_size(unpacked),
+        );
+        let visible = archive::visible(&nodes, &open);
+        ZipTree {
+            nodes,
+            open,
+            visible,
+            summary,
+            total,
+        }
+    }
+
+    /// Opens the folder at row `i` of the tree if it's closed, else closes it.
+    fn toggle(&mut self, path: &str) {
+        if !self.open.remove(path) {
+            self.open.insert(path.to_string());
+        }
+        self.visible = archive::visible(&self.nodes, &self.open);
+    }
+}
+
+/// Where a file shown from inside a ZIP comes from: a line about it, its inner path, and
+/// whether there's a way back to the ZIP's listing.
+#[derive(Clone)]
+pub struct ZipContext {
+    pub line: String,
+    pub path: String,
+    pub back: bool,
 }
 
 enum Shown {
@@ -78,11 +159,15 @@ enum Shown {
     /// An EPUB, its contents and chapters (`epub_peek.rs`); and one to make on the UI thread.
     Epub(String, gpui::Entity<EpubPeek>),
     ToEpub(Entry),
+    /// A spreadsheet or Word document (`office.rs`), read, and its view once made on the UI thread.
+    ToOffice(String, Box<office::Parsed>),
+    Office(String, gpui::Entity<office::OfficeView>),
     Zip {
         name: String,
-        rows: Vec<ZipRow>,
-        total: u64,
+        tree: ZipTree,
     },
+    /// Words in place of a preview.
+    Message(String, String),
     /// A PDF, in the reader.
     Pdf(String, gpui::Entity<PdfView>),
     /// A PDF just opened, to put in the reader on the UI thread.
@@ -111,6 +196,12 @@ enum Shown {
     Font(String, SharedString),
     /// A font file's bytes, to load on the UI thread.
     FontBytes(Entry, Vec<u8>),
+    /// A video or sound, to play in the preview: made on the UI thread; the player; one that
+    /// went to a window of its own; and one that can't play for want of ffmpeg.
+    ToPlayer(Entry),
+    Player(String, gpui::Entity<crate::player::PlayerView>),
+    Popped(String),
+    NoFfmpeg(Entry),
     About(Entry),
     Failed(String),
 }
@@ -123,7 +214,33 @@ pub enum PreviewEvent {
     Prefs,
     /// Open the book at this path, on the device shown, to edit it.
     EditBook(String),
+    /// Open this database file in Databases.
+    OpenDb(Entry),
+    /// Open this file in the computer's app for it.
+    OpenOutside(Entry),
 }
+
+/// A picture read and waiting to be decoded, to replace the one on show. `keep_view`: it's the
+/// same picture at its own size, so the zoom and pan stay; `sharp`: that's what it is.
+pub(super) struct Pending {
+    shown: Shown,
+    keep_view: bool,
+    sharp: bool,
+}
+
+/// Whether the picture on show is the file at its own size, for zooming in past a shrunk copy.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Sharp {
+    No,
+    Loading,
+    Yes,
+}
+
+/// A file as the caches know it: device key, path, size and modified time.
+type FileId = (String, String, u64, i64);
+
+/// A picture read ahead: its bytes and the size its header gives.
+type Read = (Arc<Image>, Option<(u32, u32)>);
 
 impl gpui::EventEmitter<PreviewEvent> for Preview {}
 
@@ -133,6 +250,33 @@ pub struct Preview {
     /// The picture's zoom (None: fitted to the preview) and quarter turns to the right; the
     /// turned copy, made when it's first drawn; and the room it's fitted in, as last drawn.
     zoom: Option<f32>,
+    /// The picture's offset from the middle of the room (px), a drag in progress, its own size
+    /// turned as last drawn, the room it has (inside the card's padding), and where the card is
+    /// on the window.
+    pan: (f32, f32),
+    drag: Option<PanDrag>,
+    nat: Option<(f32, f32)>,
+    room: (f32, f32),
+    stage_at: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+    /// The menus (open as, fit modes) and where they were asked for.
+    open_as: Option<gpui::Point<gpui::Pixels>>,
+    fit_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// A picture read and waiting to be decoded; whether the one on show is kept until then (and
+    /// may be: not after picking another way to show it).
+    next_pic: Option<Pending>,
+    holding: bool,
+    hold_ok: bool,
+    sharp: Sharp,
+    /// The pictures read ahead (the last few), those next to the one shown, and whether they're
+    /// being read.
+    ahead: Kept<FileId, Read>,
+    near: Vec<Entry>,
+    reading_ahead: bool,
+    /// The thumbnail on the card, and the file's path it's for.
+    about_thumb: Option<(String, Arc<gpui::RenderImage>)>,
+    /// The text selected, and whether the button is down to change it.
+    sel: Option<Sel>,
+    selecting: bool,
     turns: u8,
     turned: Option<(u8, Arc<gpui::RenderImage>)>,
     /// The turn being made in the background.
@@ -163,8 +307,18 @@ pub struct Preview {
     back_focus: Option<gpui::FocusHandle>,
     /// The keys, while the picture is full screen.
     focus: gpui::FocusHandle,
+    /// The file in a ZIP shown in place, as (device, ZIP) and its name and size.
+    zip_showing: Option<((String, String, u64, i64), String)>,
+    /// Where the file shown comes from, when it's in a ZIP.
+    context: Option<ZipContext>,
+    /// The ZIP's own listing, to go back to from a file opened from it.
+    zip_from: Option<(String, Arc<Device>, Entry)>,
     /// What the PDF reader (its night turned on or off) or the book (Edit) asks, passed on.
     view_sub: Option<gpui::Subscription>,
+    /// Where the files are (a pane's source key) and the computer's device, for the player.
+    media_src: Option<(String, Arc<Device>)>,
+    /// The window was made full screen by a player that's gone: to be left at the next render.
+    leave_os_full: bool,
 }
 
 impl Preview {
@@ -175,6 +329,11 @@ impl Preview {
             back_focus: None,
             focus: cx.focus_handle(),
             view_sub: None,
+            media_src: None,
+            leave_os_full: false,
+            context: None,
+            zip_showing: None,
+            zip_from: None,
             wide: false,
             shown: Shown::Nothing,
             asked: 0,
@@ -184,6 +343,23 @@ impl Preview {
             wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
             fonts: Default::default(),
             zoom: None,
+            pan: (0., 0.),
+            drag: None,
+            nat: None,
+            room: (0., 0.),
+            stage_at: Default::default(),
+            open_as: None,
+            fit_menu: None,
+            next_pic: None,
+            holding: false,
+            hold_ok: true,
+            sharp: Sharp::No,
+            ahead: Kept::new(KEPT),
+            near: vec![],
+            reading_ahead: false,
+            about_thumb: None,
+            sel: None,
+            selecting: false,
             turns: 0,
             turned: None,
             turning: None,
@@ -201,12 +377,26 @@ impl Preview {
         if let Some(r) = self.pic_render.take() {
             self.doomed.push(r);
         }
+        if let Some((_, r)) = self.about_thumb.take() {
+            self.doomed.push(r);
+        }
         // A turned copy belongs to the picture it was made from.
         self.clear_turned();
+        if let Shown::Office(_, view) = &self.shown {
+            for image in view.update(cx, |v, _| v.take_images()) {
+                image.remove_asset(cx);
+            }
+        }
         // A PDF's pages are in the atlas too: freed at this preview's next render.
         if let Shown::Pdf(_, view) = &self.shown {
             let pages = view.update(cx, |v, _| v.take_images());
             self.doomed.extend(pages);
+        }
+        // A player stops decoding when it's dropped; its frames leave the atlas at the next render.
+        if let Shown::Player(_, view) = &self.shown {
+            self.leave_os_full |= view.read(cx).full_os();
+            let frames = view.update(cx, |v, _| v.take_images());
+            self.doomed.extend(frames);
         }
     }
 
@@ -222,7 +412,12 @@ impl Preview {
     pub fn several(&mut self, n: usize, bytes: u64, cx: &mut Context<Self>) {
         self.showing = None;
         self.last = None;
+        self.context = None;
+        self.zip_showing = None;
+        self.zip_from = None;
         self.asked += 1;
+        self.holding = false;
+        self.drop_pending(cx);
         self.free_picture(cx);
         self.shown = Shown::Several(n, bytes);
         cx.notify();
@@ -231,6 +426,8 @@ impl Preview {
     /// Shows the file shown now another way (`None`: its own).
     fn show_as(&mut self, how: Option<As>, cx: &mut Context<Self>) {
         self.forced = how;
+        self.hold_ok = false;
+        self.open_as = None;
         self.showing = None;
         self.load(cx);
     }
@@ -246,9 +443,14 @@ impl Preview {
     ) {
         let Some(e) = e else {
             // A file still being read is no longer wanted.
+            self.context = None;
+            self.zip_showing = None;
+            self.zip_from = None;
             self.asked += 1;
             self.showing = None;
             self.last = None;
+            self.holding = false;
+            self.drop_pending(cx);
             self.free_picture(cx);
             self.shown = Shown::Nothing;
             cx.notify();
@@ -258,14 +460,116 @@ impl Preview {
         if self.showing.as_ref() == Some(&id) {
             return;
         }
+        // A file opened from this ZIP's listing stays until the way back is taken.
+        if let Some((_, _, z)) = &self.zip_from {
+            if (&z.path, z.size, z.mtime) == (&e.path, e.size, e.mtime) {
+                return;
+            }
+        }
+        self.context = None;
+        self.zip_showing = None;
+        self.zip_from = None;
         if self.last.as_ref().map(|l| &l.2.path) != Some(&e.path) {
             self.forced = None;
-            self.zoom = None;
-            self.turns = 0;
-            self.clear_turned();
         }
+        self.hold_ok = true;
         self.last = Some((key, dev, e));
         self.load(cx);
+    }
+
+    /// The pictures next to the one shown (the pane knows them): read ahead.
+    pub fn set_near(&mut self, near: Vec<Entry>, cx: &mut Context<Self>) {
+        self.near = near;
+        self.read_ahead(cx);
+    }
+
+    /// A picture decoded while another is on show takes its place (the zoom and pan start over,
+    /// unless it's the same one at its own size).
+    fn swap_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = match &self.next_pic {
+            Some(Pending {
+                shown: Shown::Picture(_, image, _),
+                ..
+            }) => image.clone().use_render_image(window, cx).is_some(),
+            _ => false,
+        };
+        if !ready {
+            return;
+        }
+        let Some(p) = self.next_pic.take() else {
+            return;
+        };
+        if !p.keep_view {
+            self.zoom = None;
+            self.pan = (0., 0.);
+            self.drag = None;
+        }
+        self.free_picture(cx);
+        self.holding = false;
+        self.shown = p.shown;
+        self.sharp = if p.sharp { Sharp::Yes } else { Sharp::No };
+        if !p.sharp {
+            self.read_ahead(cx);
+        }
+    }
+
+    /// The ways the file can be shown, the first its own.
+    fn ways(&self) -> Vec<(Option<As>, String)> {
+        let name = self
+            .last
+            .as_ref()
+            .map(|l| l.2.name.clone())
+            .unwrap_or_default();
+        let x = ext(&name);
+        let own = if x.is_empty() {
+            "As usual".to_string()
+        } else {
+            format!("As usual (.{x})")
+        };
+        let mut v = vec![
+            (None, own),
+            (Some(As::Text), "As text".to_string()),
+            (Some(As::Bytes), "As bytes".to_string()),
+        ];
+        if picture_format(&name).is_none() {
+            v.push((Some(As::Picture), "As a picture".into()));
+        }
+        if !is_zip(&name) {
+            v.push((Some(As::Zip), "As a ZIP".into()));
+        }
+        // "As video" goes here when the preview can play one (the player is its own view now).
+        v
+    }
+
+    /// The Open as menu, under the button that asked for it.
+    fn open_as_menu(&self, t: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.open_as?;
+        let ways = self.ways();
+        let current = ways.iter().position(|w| w.0 == self.forced).unwrap_or(0);
+        let hows: Vec<Option<As>> = ways.iter().map(|w| w.0).collect();
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "preview-open-as-menu",
+            at,
+            ways.into_iter().map(|w| w.1.into()).collect(),
+            current,
+            t,
+            3,
+            move |i, _, cx| {
+                let how = hows.get(i).copied().flatten();
+                let _ = me.update(cx, |this, cx| {
+                    if how != this.forced {
+                        this.show_as(how, cx);
+                    }
+                });
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.open_as = None;
+                    cx.notify();
+                });
+            },
+        ))
     }
 
     /// Stores changed settings and asks for them to be saved.
@@ -282,19 +586,23 @@ impl Render for Preview {
         for old in std::mem::take(&mut self.doomed) {
             cx.drop_image(old, Some(window));
         }
+        if std::mem::take(&mut self.leave_os_full) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
         // A picture's size, its own (from its header, else as decoded) and turned, and the
         // turned copy when it's turned.
+        self.swap_picture(window, cx);
         let mut natural = None;
+        let mut soft = false;
         if let Shown::Picture(_, image, dims) = &self.shown {
             let (image, dims) = (image.clone(), *dims);
             let decoded = image.use_render_image(window, cx);
             self.pic_render = decoded.clone();
-            let own = dims.map(|(w, h)| (w as f32, h as f32)).or_else(|| {
-                decoded.as_ref().map(|r| {
-                    let s = r.size(0);
-                    (s.width.0 as f32, s.height.0 as f32)
-                })
+            let size = decoded.as_ref().map(|r| {
+                let s = r.size(0);
+                (s.width.0 as f32, s.height.0 as f32)
             });
+            let own = natural_size(dims, size);
             if self.turns == 0 {
                 self.turning = None;
                 if let Some((_, old)) = self.turned.take() {
@@ -334,6 +642,14 @@ impl Render for Preview {
                 None => 0,
             };
             natural = own.map(|s| turned_size(s, drawn_turns));
+            // Zoomed past the shrunk copy: the file's own pixels are wanted.
+            if let (Some(n), Some(d)) = (natural, size) {
+                soft = self.sharp == Sharp::No && too_soft(n, d, self.current_zoom(cx));
+            }
+        }
+        self.nat = natural;
+        if soft {
+            self.want_original(cx);
         }
         // Full screen only while a picture is shown, or the next one is being read.
         let next_is_picture = matches!(self.shown, Shown::Loading(_))
@@ -342,6 +658,15 @@ impl Render for Preview {
             self.set_full(false, window, cx);
         }
         let full = self.full;
+        {
+            let (sw, sh) = self.stage.get();
+            let pad = if full { 0. } else { 2. * PAD };
+            self.room = ((sw - pad).max(0.), (sh - pad).max(0.));
+            if let Some(n) = self.nat {
+                let z = self.current_zoom(cx);
+                self.pan = clamp_pan(self.pan, (n.0 * z, n.1 * z), self.room);
+            }
+        }
         let base = div()
             .size_full()
             .flex()
@@ -377,7 +702,7 @@ impl Render for Preview {
                 let shown = div()
                     .id("picture-full")
                     .track_focus(&self.focus)
-                    .on_key_down(cx.listener(Self::full_keys))
+                    .on_key_down(cx.listener(Self::picture_keys))
                     .w(vp.width)
                     .h(vp.height)
                     .flex()
@@ -408,7 +733,16 @@ impl Render for Preview {
                 .min_h_0()
                 .child(view.clone())
                 .into_any_element(),
-            Shown::ToBytes(_) | Shown::ToEpub(_) => note(String::new(), t.muted),
+            Shown::ToBytes(_) | Shown::ToEpub(_) | Shown::ToOffice(..) => {
+                note(String::new(), t.muted)
+            }
+            Shown::Office(_, view) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(view.clone())
+                .into_any_element(),
             Shown::Epub(_, view) => div()
                 .flex_1()
                 .min_h_0()
@@ -416,26 +750,44 @@ impl Render for Preview {
                 .flex_col()
                 .child(view.clone())
                 .into_any_element(),
-            Shown::Zip { rows, total, .. } => {
-                let more = (*total as usize).saturating_sub(rows.len());
-                let n = rows.len();
+            Shown::Zip { tree, .. } => {
+                let n = tree.visible.len();
+                let more = (tree.total as usize).saturating_sub(tree.nodes.len());
+                let summary = tree.summary.clone();
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .child(
+                        div()
+                            .flex_none()
+                            .px_3()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(t.subtle)
+                            .child(summary),
+                    )
+                    .child(
                         uniform_list(
                             "zip-rows",
                             n,
                             cx.processor(move |this, range: Range<usize>, _, cx| {
                                 let t = theme(cx);
-                                let Shown::Zip { rows, .. } = &this.shown else {
+                                let Shown::Zip { tree, .. } = &this.shown else {
                                     return vec![];
                                 };
                                 range
-                                    .filter_map(|i| rows.get(i).map(|r| (i, r)))
-                                    .map(|(i, r)| {
+                                    .filter_map(|i| {
+                                        let at = *tree.visible.get(i)?;
+                                        tree.nodes.get(at).map(|r| (i, at, r))
+                                    })
+                                    .map(|(i, at, r)| {
+                                        let open = tree.open.contains(&r.path);
+                                        let pdf = !r.dir && ext(&r.name) == "pdf";
+                                        let tip = SharedString::from(
+                                            r.path.trim_end_matches('/').to_string(),
+                                        );
                                         div()
                                             .id(i)
                                             .h(px(26.))
@@ -448,19 +800,51 @@ impl Render for Preview {
                                             .items_center()
                                             .gap_2()
                                             .hover(|s| s.bg(t.hover))
+                                            .when(r.dir || pdf, |d| {
+                                                d.cursor_pointer().on_click(cx.listener(
+                                                    move |this, _, _, cx| this.zip_row(at, cx),
+                                                ))
+                                            })
+                                            .child(if r.dir {
+                                                let c = crate::widgets::sized_icon(
+                                                    Icon::Chevron,
+                                                    12.,
+                                                    t.subtle,
+                                                );
+                                                if open {
+                                                    c.with_transformation(
+                                                        gpui::Transformation::rotate(
+                                                            gpui::percentage(0.25),
+                                                        ),
+                                                    )
+                                                    .into_any_element()
+                                                } else {
+                                                    c.into_any_element()
+                                                }
+                                            } else {
+                                                div().w(px(12.)).flex_none().into_any_element()
+                                            })
                                             .child(crate::widgets::icon(
                                                 if r.dir { Icon::Folder } else { Icon::File },
                                                 if r.dir { t.accent } else { t.subtle },
                                             ))
-                                            .child(div().flex_1().truncate().child(r.name.clone()))
-                                            .when(!r.dir, |d| {
-                                                d.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(t.subtle)
-                                                        .child(folder::human_size(r.size)),
-                                                )
-                                            })
+                                            .child(
+                                                div()
+                                                    .id(("zip-name", i))
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(r.name.clone())
+                                                    .tooltip(move |_, cx| {
+                                                        crate::widgets::Tip::view(tip.clone(), cx)
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(t.subtle)
+                                                    .child(folder::human_size(r.size)),
+                                            )
                                     })
                                     .collect()
                             }),
@@ -480,43 +864,124 @@ impl Render for Preview {
                     })
                     .into_any_element()
             }
-            Shown::Failed(why) => note(why.clone(), t.danger),
+            Shown::Message(_, words) => note(words.clone(), t.muted),
+            Shown::Failed(why) => div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(note(why.clone(), t.danger))
+                .child(div().px_4().child(crate::widgets::word_button(
+                    "preview-retry",
+                    None,
+                    "Try again",
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.showing = None;
+                        this.load(cx);
+                    }),
+                )))
+                .into_any_element(),
+            Shown::ToPlayer(_) => note(String::new(), t.muted),
+            Shown::Popped(name) => note(
+                format!("{name} is playing in a window of its own."),
+                t.muted,
+            ),
+            Shown::NoFfmpeg(e) => self.no_ffmpeg(e, t, cx),
+            Shown::Player(_, view) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(view.clone()))
+                .child(self.media_bar(t, cx))
+                .into_any_element(),
             Shown::Picture(_, image, _) => {
                 let source: gpui::ImageSource = match &self.turned {
                     Some((_, r)) => r.clone().into(),
                     None => image.clone().into(),
                 };
                 let stage = self.stage.clone();
-                let picture = match (self.zoom, natural) {
-                    (Some(z), Some((w, h))) => div()
-                        .id("picture-stage")
-                        .size_full()
-                        .overflow_scroll()
-                        .child(
-                            img(source)
-                                .flex_none()
-                                .w(px(w * z))
-                                .h(px(h * z))
-                                .object_fit(ObjectFit::Fill),
-                        )
-                        .into_any_element(),
+                let stage_at = self.stage_at.clone();
+                let me = cx.entity_id();
+                let (sw, sh) = stage.get();
+                let z = self.current_zoom(cx);
+                let pad = if full { 0. } else { PAD };
+                let picture = match natural {
+                    Some((w, h)) if sw > 0. && sh > 0. => {
+                        let (cw, ch) = (w * z, h * z);
+                        let left = pad + (self.room.0 - cw) / 2. + self.pan.0;
+                        let top = pad + (self.room.1 - ch) / 2. + self.pan.1;
+                        img(source)
+                            .absolute()
+                            .left(px(left))
+                            .top(px(top))
+                            .w(px(cw))
+                            .h(px(ch))
+                            .object_fit(ObjectFit::Fill)
+                            .into_any_element()
+                    }
                     _ => img(source)
                         .size_full()
                         .object_fit(ObjectFit::Contain)
                         .into_any_element(),
                 };
                 // The picture on a card, so its edges show on any background; full screen, on
-                // black.
+                // black. It is dragged, and the wheel moves or zooms it.
+                let edge = |id: &'static str, left: bool| {
+                    div()
+                        .id(id)
+                        .group(id)
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(48.))
+                        .when(left, |d| d.left_0())
+                        .when(!left, |d| d.right_0())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(div().opacity(0.).group_hover(id, |s| s.opacity(1.)).child(
+                            crate::widgets::icon(
+                                if left { Icon::Back } else { Icon::Forward },
+                                if full { gpui::white().into() } else { t.muted },
+                            ),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.was_dragged() {
+                                cx.emit(PreviewEvent::Step(if left { -1 } else { 1 }));
+                            }
+                        }))
+                };
                 let card = div()
+                    .id("picture-stage")
                     .relative()
                     .size_full()
-                    .when(!full, |d| {
-                        d.p_2().rounded(crate::theme::size::r8()).bg(t.hover)
-                    })
+                    .overflow_hidden()
+                    .when(!full, |d| d.rounded(crate::theme::size::r8()).bg(t.hover))
+                    .track_focus(&self.focus)
+                    .when(!full, |d| d.on_key_down(cx.listener(Self::picture_keys)))
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::press))
+                    .on_mouse_move(cx.listener(|this, ev, _, cx| this.drag_to(ev, cx)))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.drag = None),
+                    )
+                    .on_mouse_up_out(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.drag = None),
+                    )
+                    .on_scroll_wheel(cx.listener(|this, ev, _, cx| this.wheel(ev, cx)))
                     .child(
                         gpui::canvas(
-                            move |b, _, _| {
-                                stage.set((f32::from(b.size.width), f32::from(b.size.height)))
+                            move |b, _, cx| {
+                                let now = (f32::from(b.size.width), f32::from(b.size.height));
+                                stage_at.set((f32::from(b.origin.x), f32::from(b.origin.y)));
+                                if stage.get() != now {
+                                    stage.set(now);
+                                    cx.notify(me);
+                                }
                             },
                             |_, _, _, _| {},
                         )
@@ -525,21 +990,25 @@ impl Render for Preview {
                         .left_0()
                         .size_full(),
                     )
-                    .child(picture);
-                let bar = self.picture_bar(natural, t, cx);
+                    .child(picture)
+                    .child(edge("pic-edge-left", true))
+                    .child(edge("pic-edge-right", false));
+                let bar = self.picture_bar(t, cx);
+                let fit_menu = self.fit_menu_view(t, cx);
                 if full {
                     let vp = window.viewport_size();
                     let shown = div()
                         .id("picture-full")
                         .track_focus(&self.focus)
-                        .on_key_down(cx.listener(Self::full_keys))
+                        .on_key_down(cx.listener(Self::picture_keys))
                         .w(vp.width)
                         .h(vp.height)
                         .flex()
                         .flex_col()
                         .bg(gpui::black())
                         .child(div().flex_1().min_h_0().child(card))
-                        .child(div().flex_none().bg(t.overlay).child(bar));
+                        .child(div().flex_none().bg(t.overlay).child(bar))
+                        .children(fit_menu);
                     div()
                         .flex_1()
                         .child(note(
@@ -563,6 +1032,7 @@ impl Render for Preview {
                         .flex_col()
                         .child(div().flex_1().min_h_0().p_3().child(card))
                         .child(bar)
+                        .children(fit_menu)
                         .into_any_element()
                 }
             }
@@ -612,24 +1082,30 @@ impl Render for Preview {
             }
             Shown::FontBytes(..) => note(String::new(), t.muted),
             Shown::About(e) => {
-                let mut ways = vec![(As::Text, "Show as text"), (As::Bytes, "Show the bytes")];
-                if !ZIP_EXTS.contains(&ext(&e.name).as_str()) {
-                    ways.push((As::Zip, "Show as a ZIP"));
-                }
-                about(e, t)
-                    .when(!e.dir, |d| {
-                        d.child(div().pt_3().flex().flex_row().flex_wrap().gap_2().children(
-                            ways.into_iter().map(|(how, label)| {
-                                crate::widgets::word_button(
-                                    label,
+                let thumb = self
+                    .about_thumb
+                    .as_ref()
+                    .filter(|(p, _)| *p == e.path)
+                    .map(|(_, r)| r.clone());
+                let e2 = e.clone();
+                about(e, thumb, t)
+                    .when(!e.dir && crate::db::opens(&e.name), |d| {
+                        d.child(
+                            div()
+                                .pt_3()
+                                .flex()
+                                .flex_row()
+                                .child(crate::widgets::word_button(
+                                    "preview-open-db",
                                     None,
-                                    label,
+                                    "Open in Databases",
                                     false,
                                     t,
-                                    cx.listener(move |this, _, _, cx| this.show_as(Some(how), cx)),
-                                )
-                            }),
-                        ))
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.emit(PreviewEvent::OpenDb(e2.clone()))
+                                    }),
+                                )),
+                        )
                     })
                     .into_any_element()
             }
@@ -643,7 +1119,7 @@ impl Render for Preview {
                 let prefs = crate::settings::prefs(cx);
                 let (wrap, numbers) = (prefs.wrap_text, prefs.line_numbers);
                 let n = lines.len();
-                if n == 0 && next.is_none() {
+                let list_el = if n == 0 && next.is_none() {
                     note("Empty".into(), t.muted)
                 } else if wrap {
                     let me = cx.entity().downgrade();
@@ -677,67 +1153,178 @@ impl Render for Preview {
                     .flex_1()
                     .py_1()
                     .into_any_element()
-                }
+                };
+                // Selecting: the pane's copy and select-all keys act on this while it has focus.
+                div()
+                    .id("preview-text")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .track_focus(&self.focus)
+                    .key_context("PreviewText")
+                    .on_action(cx.listener(Self::copy_text))
+                    .on_action(cx.listener(Self::select_all_text))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.selecting = false),
+                    )
+                    .on_mouse_up_out(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.selecting = false),
+                    )
+                    .child(list_el)
+                    .into_any_element()
             }
         };
+        // A file from inside a ZIP: where it is, and the way back.
+        let body = match self.context.clone() {
+            Some(c) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_none()
+                        .px_3()
+                        .pb_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .when(c.back, |d| {
+                            d.child(crate::widgets::icon_button(
+                                "zip-back",
+                                Icon::Back,
+                                "Back to the ZIP",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.zip_back(cx)),
+                            ))
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(c.line))
+                                .child(div().truncate().child(c.path)),
+                        ),
+                )
+                .child(body)
+                .into_any_element(),
+            None => body,
+        };
+        // While a picture is held for the next one, the name is the next one's.
+        let waiting = self.holding || self.next_pic.is_some();
         let title = match &self.shown {
+            _ if waiting && self.last.is_some() => self.last.as_ref().map(|l| l.2.name.clone()),
             Shown::Picture(name, ..)
             | Shown::Pdf(name, _)
             | Shown::Bytes(name, _)
             | Shown::Epub(name, _)
+            | Shown::Office(name, _)
             | Shown::Zip { name, .. }
             | Shown::Text { name, .. }
             | Shown::Font(name, _)
+            | Shown::Player(name, _)
+            | Shown::Popped(name)
+            | Shown::Message(name, _)
             | Shown::Loading(name) => Some(name.clone()),
-            Shown::About(e) => Some(e.name.clone()),
+            Shown::About(e) | Shown::NoFfmpeg(e) => Some(e.name.clone()),
             _ => None,
         };
         // Beside the name: the size, and a picture's width × height.
         let mut measures: Vec<String> = vec![];
         if let Some((_, _, e)) = &self.last {
-            if !e.dir && title.is_some() {
+            if !e.dir && title.is_some() && self.context.is_none() {
                 measures.push(folder::human_size(e.size));
             }
         }
-        if let Shown::Picture(_, _, Some((w, h))) = &self.shown {
+        if let (false, Shown::Picture(_, _, Some((w, h)))) = (waiting, &self.shown) {
             measures.push(format!("{w} × {h}"));
         }
+        // A video's or sound's size and length, once the player has read them.
+        if let Shown::Player(_, view) = &self.shown {
+            measures.extend(view.read(cx).summary());
+        }
         let measures = measures.join(" · ");
-        let forced = self.forced.is_some();
+        // Under it: the kind, when it changed, and the folder it's in; the path is the tooltip.
+        let (info, full_path) = match &self.last {
+            Some((_, _, e)) if title.is_some() => (
+                format!(
+                    "{} · {} · {}",
+                    folder::kind(e),
+                    folder::date(e.mtime),
+                    parent_name(&e.path)
+                ),
+                e.path.clone(),
+            ),
+            _ => (String::new(), String::new()),
+        };
         let wide = self.wide;
+        let open_as = self.open_as_menu(t, cx);
         let is_text = matches!(self.shown, Shown::Text { .. });
         base.when_some(title, |d, title| {
             d.child(
                 div()
-                    .h(px(44.))
+                    .min_h(px(44.))
                     .flex_none()
                     .pl_3()
                     .pr_2()
+                    .py_1()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(title))
                     .child(
                         div()
-                            .flex_none()
-                            .text_xs()
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(t.subtle)
-                            .child(measures),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(
+                                        div()
+                                            .id("preview-name")
+                                            .min_w_0()
+                                            .truncate()
+                                            .tooltip(move |_, cx| {
+                                                crate::widgets::Tip::view(
+                                                    full_path.clone().into(),
+                                                    cx,
+                                                )
+                                            })
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_xs()
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(t.subtle)
+                                            .child(measures),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(t.subtle)
+                                    .child(info),
+                            ),
                     )
-                    .child(div().flex_1())
-                    .when(forced, |d| {
-                        d.child(crate::widgets::icon_button(
-                            "preview-own-way",
-                            Icon::Eye,
-                            "Show it as usual",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| this.show_as(None, cx)),
-                        ))
-                    })
                     .when(is_text, |d| {
                         let p = crate::settings::prefs(cx);
                         d.child(crate::widgets::icon_button(
@@ -774,6 +1361,17 @@ impl Render for Preview {
                         ))
                     })
                     .child(crate::widgets::icon_button(
+                        "preview-open-as",
+                        Icon::Eye,
+                        "Open as…",
+                        true,
+                        t,
+                        cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                            this.open_as = Some(ev.position());
+                            cx.notify();
+                        }),
+                    ))
+                    .child(crate::widgets::icon_button(
                         "preview-wide",
                         Icon::FitWidth,
                         if wide {
@@ -791,5 +1389,27 @@ impl Render for Preview {
             )
         })
         .child(body)
+        .children(open_as)
+    }
+}
+
+/// The name of the folder a path is in.
+fn parent_name(path: &str) -> String {
+    let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    match parts.len() {
+        0 | 1 => String::new(),
+        n => parts[n - 2].to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parent_folder_is_named() {
+        assert_eq!(parent_name("/home/a/Pictures/cat.png"), "Pictures");
+        assert_eq!(parent_name("C:\\Users\\a\\cat.png"), "a");
+        assert_eq!(parent_name("/cat.png"), "");
     }
 }

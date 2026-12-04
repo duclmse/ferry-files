@@ -73,6 +73,50 @@ fn keep_case(matched: &str, with: &str) -> String {
     }
 }
 
+/// Where `q` matches in `text`, one block of a chapter's words, as byte ranges: the same way
+/// the search matches a run of text (`re` is `Book::regex(q)`).
+pub fn match_ranges(q: &Query, re: Option<&regex::Regex>, text: &str) -> Vec<(usize, usize)> {
+    match re {
+        Some(re) => re
+            .find_iter(text)
+            .filter(|m| !m.is_empty())
+            .map(|m| (m.start(), m.end()))
+            .collect(),
+        None => find_all(text, &q.find, q.match_case, q.whole_word),
+    }
+}
+
+impl Found {
+    /// The match numbered `n` over the whole book (from 0, in reading order): its chapter's
+    /// place in `hits` and its number in that chapter.
+    pub fn locate(&self, mut n: usize) -> Option<(usize, usize)> {
+        for (i, h) in self.hits.iter().enumerate() {
+            if n < h.count {
+                return Some((i, n));
+            }
+            n -= h.count;
+        }
+        None
+    }
+
+    /// The number over the whole book of match `k` in the chapter at `path`.
+    pub fn ordinal(&self, path: &str, k: usize) -> Option<usize> {
+        let mut before = 0;
+        for h in &self.hits {
+            if h.path == path {
+                return (k < h.count).then_some(before + k);
+            }
+            before += h.count;
+        }
+        None
+    }
+
+    /// The match after (`by` 1) or before (-1) number `n`, going round at the ends.
+    pub fn step(&self, n: usize, by: isize) -> Option<usize> {
+        (self.total > 0).then(|| (n as isize + by).rem_euclid(self.total as isize) as usize)
+    }
+}
+
 impl Book {
     /// The runs of text inside <body>, outside <script> and <style>.
     fn runs(text: &str, toks: &[Tok]) -> Vec<Run> {
@@ -268,5 +312,61 @@ impl Book {
             }
         }
         Ok(total)
+    }
+}
+
+#[cfg(test)]
+mod found_tests {
+    use super::*;
+
+    fn hit(path: &str, count: usize) -> Hit {
+        Hit {
+            path: path.into(),
+            label: path.into(),
+            count,
+            snippets: vec![],
+        }
+    }
+
+    #[test]
+    fn matches_are_numbered_across_chapters() {
+        let f = Found {
+            total: 5,
+            hits: vec![hit("a", 2), hit("b", 3)],
+            skipped: vec![],
+        };
+        assert_eq!(f.locate(0), Some((0, 0)));
+        assert_eq!(f.locate(1), Some((0, 1)));
+        assert_eq!(f.locate(2), Some((1, 0)));
+        assert_eq!(f.locate(4), Some((1, 2)));
+        assert_eq!(f.locate(5), None);
+        assert_eq!(f.ordinal("b", 1), Some(3));
+        assert_eq!(f.ordinal("b", 3), None);
+        assert_eq!(f.ordinal("c", 0), None);
+        // Stepping goes round: after the last is the first.
+        assert_eq!(f.step(4, 1), Some(0));
+        assert_eq!(f.step(0, -1), Some(4));
+        assert_eq!(f.step(1, 1), Some(2));
+        assert_eq!(Found::default().step(0, 1), None);
+    }
+
+    #[test]
+    fn a_block_is_matched_like_a_run() {
+        let q = |find: &str, case: bool, word: bool, regex: bool| Query {
+            find: find.into(),
+            replace: String::new(),
+            match_case: case,
+            whole_word: word,
+            regex,
+            preserve_case: false,
+        };
+        let text = "Cat catalog cat";
+        let plain = q("cat", false, true, false);
+        assert_eq!(match_ranges(&plain, None, text), vec![(0, 3), (12, 15)]);
+        let case = q("cat", true, false, false);
+        assert_eq!(match_ranges(&case, None, text), vec![(4, 7), (12, 15)]);
+        let rx = q("c.t", false, true, true);
+        let re = Book::regex(&rx).unwrap();
+        assert_eq!(match_ranges(&rx, re.as_ref(), text), vec![(0, 3), (12, 15)]);
     }
 }

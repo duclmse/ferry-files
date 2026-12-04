@@ -2,27 +2,131 @@
 
 use super::*;
 
-/// The zooms a picture goes through with − and +, as a share of its own size.
-pub(super) const ZOOMS: [f32; 13] = [
-    0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0,
-];
+/// The most a picture is zoomed to, as a share of its own size.
+pub const MAX_ZOOM: f32 = 8.0;
+/// The space between a picture's stage and the card's edge.
+pub const PAD: f32 = 8.0;
 
-/// The next zoom in (`up`) or out from `z`, past the ends staying there.
-pub fn zoom_step(z: f32, up: bool) -> f32 {
-    if up {
-        ZOOMS
-            .iter()
-            .copied()
-            .find(|&s| s > z + 0.001)
-            .unwrap_or(8.0)
-    } else {
-        ZOOMS
-            .iter()
-            .rev()
-            .copied()
-            .find(|&s| s < z - 0.001)
-            .unwrap_or(0.1)
+/// How a picture is fitted to the preview until it's zoomed by hand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PicFit {
+    /// All of it in view, never enlarged past 100%.
+    #[default]
+    Whole,
+    /// As wide as the room.
+    Width,
+    /// Its own size.
+    Actual,
+}
+
+pub const FITS: [PicFit; 3] = [PicFit::Whole, PicFit::Width, PicFit::Actual];
+
+impl PicFit {
+    pub fn from_pref(s: &str) -> Self {
+        match s {
+            "width" => PicFit::Width,
+            "actual" => PicFit::Actual,
+            _ => PicFit::Whole,
+        }
     }
+
+    pub fn pref(self) -> &'static str {
+        match self {
+            PicFit::Whole => "whole",
+            PicFit::Width => "width",
+            PicFit::Actual => "actual",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PicFit::Whole => "Fit whole",
+            PicFit::Width => "Fit width",
+            PicFit::Actual => "Actual size",
+        }
+    }
+}
+
+/// The zoom at which all of a `nat`ural-sized picture is in `room` (can be over 1).
+pub fn whole_fit((w, h): (f32, f32), (sw, sh): (f32, f32)) -> f32 {
+    if w <= 0. || h <= 0. || sw <= 0. || sh <= 0. {
+        return 1.0;
+    }
+    (sw / w).min(sh / h)
+}
+
+/// The zoom a picture is fitted at, as a share of its own size.
+pub fn fit_zoom(fit: PicFit, nat: (f32, f32), room: (f32, f32)) -> f32 {
+    let whole = whole_fit(nat, room);
+    match fit {
+        PicFit::Whole => whole.min(1.0),
+        PicFit::Actual => 1.0,
+        PicFit::Width if nat.0 > 0. && room.0 > 0. => {
+            (room.0 / nat.0).clamp(whole.min(1.0), MAX_ZOOM)
+        }
+        PicFit::Width => 1.0,
+    }
+}
+
+/// `z` kept between the zoom that shows the whole picture (at most 100%) and 800%.
+pub fn clamp_zoom(z: f32, whole: f32) -> f32 {
+    let lo = whole.min(1.0);
+    z.clamp(lo, MAX_ZOOM.max(lo))
+}
+
+/// The zoom after the buttons: `now` times `factor`, kept in range.
+pub fn zoom_by(now: f32, factor: f32, whole: f32) -> f32 {
+    clamp_zoom(now * factor, whole)
+}
+
+/// What the zoom label's click and a double click go to (`None`: fitted again): from fitted, to
+/// 100% (200% when it's at 100% already, as when it fits); from any other zoom, back to fitted.
+pub fn toggle_zoom(zoom: Option<f32>, now: f32) -> Option<f32> {
+    match zoom {
+        Some(_) => None,
+        None if (now - 1.0).abs() < 0.01 => Some(2.0),
+        None => Some(1.0),
+    }
+}
+
+/// The picture's offset from the middle of the room, kept so no space opens between its edge and
+/// the room's when it's bigger than the room (and 0 on an axis where it isn't).
+pub fn clamp_pan(pan: (f32, f32), content: (f32, f32), room: (f32, f32)) -> (f32, f32) {
+    let one = |p: f32, c: f32, r: f32| {
+        let reach = ((c - r) / 2.).max(0.);
+        p.clamp(-reach, reach)
+    };
+    (one(pan.0, content.0, room.0), one(pan.1, content.1, room.1))
+}
+
+/// The offset after zooming from `old` to `new` about `at` (a point from the room's middle), so
+/// the spot under it stays there.
+pub fn zoom_about(pan: (f32, f32), at: (f32, f32), old: f32, new: f32) -> (f32, f32) {
+    if old <= 0. {
+        return pan;
+    }
+    let k = new / old;
+    (at.0 - (at.0 - pan.0) * k, at.1 - (at.1 - pan.1) * k)
+}
+
+/// A picture's own width and height: the header's when it has them (what's decoded may be a
+/// shrunk copy), shaped as the decoded picture is (the header's may be before an EXIF turn).
+pub fn natural_size(dims: Option<(u32, u32)>, decoded: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    match (dims, decoded) {
+        (Some((w, h)), Some((dw, dh))) if dw.max(dh) > 0. => {
+            let k = w.max(h) as f32 / dw.max(dh);
+            Some((dw * k, dh * k))
+        }
+        (Some((w, h)), _) => Some((w as f32, h as f32)),
+        (None, d) => d,
+    }
+}
+
+/// Whether the decoded picture is smaller than it's drawn at `z`, because it was shrunk: its own
+/// file is wanted then.
+pub fn too_soft(nat: (f32, f32), decoded: (f32, f32), z: f32) -> bool {
+    let (n, d) = (nat.0.max(nat.1), decoded.0.max(decoded.1));
+    n > 0. && d < n * 0.999 && z > d / n * 1.02
 }
 
 /// A picture's width and height after `turns` quarter turns.
@@ -34,9 +138,16 @@ pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
     }
 }
 
-/// Whether the preview shows `name` as a picture.
+/// Whether the preview shows `name` as a picture. HEIC, HEIF and AVIF are only with an ffmpeg to
+/// decode them.
 pub fn is_picture(name: &str) -> bool {
     picture_format(name).is_some()
+        || (is_heif(name) && ferry_core::preview::ffmpeg::tools().is_some())
+}
+
+/// Whether `name` is a HEIC, HEIF or AVIF photo (decoded by ffmpeg).
+pub fn is_heif(name: &str) -> bool {
+    matches!(ext(name).as_str(), "heic" | "heif" | "avif" | "hif")
 }
 
 /// The picture's first frame, turned `turns` quarter turns to the right.
@@ -113,50 +224,190 @@ impl Preview {
         cx.notify();
     }
 
-    /// Keys while the picture is full screen: ← → for the one before or after, F or Esc to stop.
-    pub(super) fn full_keys(
+    /// Keys while a picture has the focus: ← → for the one before or after, F for full screen
+    /// (or Esc to stop it), + − for zoom and 0 to fit again.
+    pub(super) fn picture_keys(
         &mut self,
         ev: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let k = &ev.keystroke;
-        if k.modifiers.modified() {
+        let m = &k.modifiers;
+        if m.control || m.alt || m.platform {
             return;
         }
         match k.key.as_str() {
-            "escape" | "f" => self.set_full(false, window, cx),
+            "escape" if self.full => self.set_full(false, window, cx),
+            "f" => {
+                let on = !self.full;
+                self.set_full(on, window, cx);
+            }
             "left" => cx.emit(PreviewEvent::Step(-1)),
             "right" => cx.emit(PreviewEvent::Step(1)),
+            "+" | "=" => self.zoom_button(ZOOM_STEP, cx),
+            "-" => self.zoom_button(1. / ZOOM_STEP, cx),
+            "0" => {
+                self.zoom = None;
+                self.pan = (0., 0.);
+                cx.notify();
+            }
             _ => return,
         }
         cx.stop_propagation();
     }
 
-    /// The zoom the picture is fitted at, in the room it had when last drawn.
-    pub(super) fn fit_zoom(&self, natural: Option<(f32, f32)>) -> f32 {
-        let (sw, sh) = self.stage.get();
-        match natural {
-            Some((w, h)) if w > 0. && h > 0. && sw > 0. && sh > 0. => (sw / w).min(sh / h),
+    /// How the picture is fitted now (the setting).
+    pub(super) fn fit_pref(&self, cx: &gpui::App) -> PicFit {
+        PicFit::from_pref(&crate::settings::prefs_ref(cx).pic_fit)
+    }
+
+    /// The zoom the picture is drawn at, as a share of its own pixels.
+    pub(super) fn current_zoom(&self, cx: &gpui::App) -> f32 {
+        match (self.zoom, self.nat) {
+            (Some(z), _) => z,
+            (None, Some(n)) => fit_zoom(self.fit_pref(cx), n, self.room),
             _ => 1.0,
         }
     }
 
-    /// Under a picture: ‹ ›, zoom out, the zoom (click for 100% or to fit), zoom in, and turns.
-    pub(super) fn picture_bar(
-        &self,
-        natural: Option<(f32, f32)>,
-        t: Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        use crate::widgets::icon_button;
-        let can_zoom = natural.is_some();
-        let fit = self.fit_zoom(natural);
-        let now = self.zoom.unwrap_or(fit);
-        let label = match self.zoom {
-            None => "Fit".to_string(),
-            Some(z) => format!("{:.0}%", z * 100.),
+    /// The zoom that shows the whole picture in the room (can be over 1).
+    fn whole(&self) -> f32 {
+        self.nat.map_or(1.0, |n| whole_fit(n, self.room))
+    }
+
+    /// Zooms to `z` (kept in range) about `at`, a point from the middle of the room.
+    pub(super) fn zoom_at(&mut self, z: f32, at: (f32, f32), cx: &mut Context<Self>) {
+        let Some(nat) = self.nat else {
+            return;
         };
+        let now = self.current_zoom(cx);
+        let z = clamp_zoom(z, self.whole());
+        self.pan = clamp_pan(
+            zoom_about(self.pan, at, now, z),
+            (nat.0 * z, nat.1 * z),
+            self.room,
+        );
+        self.zoom = Some(z);
+        cx.notify();
+    }
+
+    /// The zoom buttons and keys: `factor` times the zoom, about the middle.
+    pub(super) fn zoom_button(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let z = zoom_by(self.current_zoom(cx), factor, self.whole());
+        self.zoom_at(z, (0., 0.), cx);
+    }
+
+    /// Fitted, or 100% (200% when it fits at 100% already), about `at`.
+    pub(super) fn toggle_fit(&mut self, at: (f32, f32), cx: &mut Context<Self>) {
+        match toggle_zoom(self.zoom, self.current_zoom(cx)) {
+            Some(z) => self.zoom_at(z, at, cx),
+            None => {
+                self.zoom = None;
+                self.pan = (0., 0.);
+                cx.notify();
+            }
+        }
+    }
+
+    /// A point on the window as one from the middle of the picture's room.
+    fn offset_from_middle(&self, p: gpui::Point<gpui::Pixels>) -> (f32, f32) {
+        let (ox, oy) = self.stage_at.get();
+        let pad = if self.full { 0. } else { PAD };
+        (
+            f32::from(p.x) - ox - pad - self.room.0 / 2.,
+            f32::from(p.y) - oy - pad - self.room.1 / 2.,
+        )
+    }
+
+    /// The wheel on the picture: with Ctrl or ⌘ it zooms about the pointer; otherwise it moves a
+    /// picture bigger than the room (Shift: sideways).
+    pub(super) fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, cx: &mut Context<Self>) {
+        let Some(nat) = self.nat else {
+            return;
+        };
+        let d = ev.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+        let now = self.current_zoom(cx);
+        if ev.modifiers.secondary() || ev.modifiers.control {
+            let at = self.offset_from_middle(ev.position);
+            self.zoom_at(now * (dy * 0.01).exp(), at, cx);
+        } else if nat.0 * now > self.room.0 + 0.5 || nat.1 * now > self.room.1 + 0.5 {
+            let (dx, dy) = if ev.modifiers.shift && dx == 0. {
+                (dy, 0.)
+            } else {
+                (dx, dy)
+            };
+            self.pan = clamp_pan(
+                (self.pan.0 + dx, self.pan.1 + dy),
+                (nat.0 * now, nat.1 * now),
+                self.room,
+            );
+            cx.notify();
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    /// A press on the picture: a double click toggles the fit; else it may start a drag.
+    pub(super) fn press(
+        &mut self,
+        ev: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus);
+        if ev.click_count >= 2 {
+            self.drag = None;
+            let at = self.offset_from_middle(ev.position);
+            self.toggle_fit(at, cx);
+            return;
+        }
+        self.drag = Some(PanDrag {
+            from: (f32::from(ev.position.x), f32::from(ev.position.y)),
+            pan: self.pan,
+            moved: false,
+        });
+    }
+
+    /// The pointer moved with the button down: the picture goes with it.
+    pub(super) fn drag_to(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(d) = self.drag.as_mut() else {
+            return;
+        };
+        if ev.pressed_button != Some(gpui::MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        let (dx, dy) = (
+            f32::from(ev.position.x) - d.from.0,
+            f32::from(ev.position.y) - d.from.1,
+        );
+        if dx.hypot(dy) > 3. {
+            d.moved = true;
+        }
+        if d.moved {
+            let pan = (d.pan.0 + dx, d.pan.1 + dy);
+            if let Some(nat) = self.nat {
+                let z = self.current_zoom(cx);
+                self.pan = clamp_pan(pan, (nat.0 * z, nat.1 * z), self.room);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether the press now ending moved the picture, so it isn't a click.
+    pub(super) fn was_dragged(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.moved)
+    }
+
+    /// Under a picture: ‹ ›, zoom out, the zoom (click for 100% or to fit; right-click for the
+    /// fit modes), zoom in, and turns.
+    pub(super) fn picture_bar(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::widgets::icon_button;
+        let can_zoom = self.nat.is_some();
+        let label = format!("{:.0}%", self.current_zoom(cx) * 100.);
         div()
             .flex_none()
             .h(px(40.))
@@ -186,13 +437,10 @@ impl Preview {
             .child(icon_button(
                 "pic-zoom-out",
                 Icon::ZoomOut,
-                "Zoom out",
+                "Zoom out (−)",
                 can_zoom,
                 t,
-                cx.listener(move |this, _, _, cx| {
-                    this.zoom = Some(zoom_step(now, false));
-                    cx.notify();
-                }),
+                cx.listener(|this, _, _, cx| this.zoom_button(1. / ZOOM_STEP, cx)),
             ))
             .child(
                 div()
@@ -207,29 +455,34 @@ impl Preview {
                     .text_color(t.muted)
                     .child(label)
                     .tooltip(|_, cx| {
-                        crate::widgets::Tip::view("Click for 100% or to fit".into(), cx)
+                        crate::widgets::Tip::view(
+                            "Click for 100% or to fit; right-click for fit modes".into(),
+                            cx,
+                        )
                     })
                     .when(can_zoom, |d| {
                         d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom = match this.zoom {
-                                    None => Some(1.0),
-                                    Some(_) => None,
-                                };
-                                cx.notify();
+                            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                if ev.standard_click() {
+                                    this.toggle_fit((0., 0.), cx);
+                                }
                             }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    this.fit_menu = Some(ev.position);
+                                    cx.notify();
+                                }),
+                            )
                     }),
             )
             .child(icon_button(
                 "pic-zoom-in",
                 Icon::ZoomIn,
-                "Zoom in",
+                "Zoom in (+)",
                 can_zoom,
                 t,
-                cx.listener(move |this, _, _, cx| {
-                    this.zoom = Some(zoom_step(now, true));
-                    cx.notify();
-                }),
+                cx.listener(|this, _, _, cx| this.zoom_button(ZOOM_STEP, cx)),
             ))
             .child(div().w(px(8.)))
             .child(icon_button(
@@ -261,7 +514,7 @@ impl Preview {
                 if self.full {
                     "Leave full screen (F or Esc)"
                 } else {
-                    "Full screen"
+                    "Full screen (F)"
                 },
                 true,
                 t,
@@ -272,10 +525,59 @@ impl Preview {
             ))
     }
 
+    /// The fit modes menu, opened by a right click on the zoom.
+    pub(super) fn fit_menu_view(
+        &self,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let at = self.fit_menu?;
+        let me = cx.entity().downgrade();
+        let me2 = me.clone();
+        let current = FITS
+            .iter()
+            .position(|f| *f == self.fit_pref(cx))
+            .unwrap_or(0);
+        Some(crate::widgets::dropdown(
+            "pic-fit-menu",
+            at,
+            FITS.iter().map(|f| f.label().into()).collect(),
+            current,
+            t,
+            3,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    let mut p = crate::settings::prefs(cx);
+                    p.pic_fit = FITS[i].pref().into();
+                    this.zoom = None;
+                    this.pan = (0., 0.);
+                    this.set_prefs(p, cx);
+                });
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.fit_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
     /// Whether a picture is shown.
     pub fn showing_picture(&self) -> bool {
         matches!(self.shown, Shown::Picture(..))
     }
+}
+
+/// How much the zoom buttons and keys zoom by.
+const ZOOM_STEP: f32 = 1.25;
+
+/// A press on the picture that may be dragging it: where it began, the offset then, and whether
+/// the pointer has gone far enough for it to be a drag rather than a click.
+pub(super) struct PanDrag {
+    from: (f32, f32),
+    pan: (f32, f32),
+    moved: bool,
 }
 
 #[cfg(test)]
@@ -283,14 +585,92 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zoom_goes_by_steps() {
-        assert_eq!(zoom_step(1.0, true), 1.5);
-        assert_eq!(zoom_step(1.0, false), 0.75);
-        // From a fitted zoom between steps, to the next step.
-        assert_eq!(zoom_step(0.4, true), 0.5);
-        assert_eq!(zoom_step(0.4, false), 0.33);
-        assert_eq!(zoom_step(8.0, true), 8.0);
-        assert_eq!(zoom_step(0.1, false), 0.1);
+    fn zoom_is_kept_between_the_whole_fit_and_800() {
+        assert_eq!(clamp_zoom(20., 0.5), 8.0);
+        assert_eq!(clamp_zoom(0.1, 0.5), 0.5);
+        // A small picture that fits at 3×: 100% is the least.
+        assert_eq!(clamp_zoom(0.2, 3.0), 1.0);
+        assert_eq!(zoom_by(1.0, 1.25, 0.5), 1.25);
+        assert_eq!(zoom_by(7., 1.25, 0.5), 8.0);
+        assert!((zoom_by(0.55, 0.8, 0.5) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fit_modes() {
+        let room = (400., 300.);
+        // Bigger: shrunk to the room.
+        assert_eq!(fit_zoom(PicFit::Whole, (800., 300.), room), 0.5);
+        // Smaller: whole is never enlarged, width is.
+        assert_eq!(fit_zoom(PicFit::Whole, (100., 100.), room), 1.0);
+        assert_eq!(fit_zoom(PicFit::Width, (200., 100.), room), 2.0);
+        assert_eq!(fit_zoom(PicFit::Width, (800., 100.), room), 0.5);
+        assert_eq!(fit_zoom(PicFit::Actual, (800., 100.), room), 1.0);
+        // Room not known yet.
+        assert_eq!(fit_zoom(PicFit::Whole, (800., 100.), (0., 0.)), 1.0);
+        assert_eq!(PicFit::from_pref(PicFit::Width.pref()), PicFit::Width);
+        assert_eq!(PicFit::from_pref(""), PicFit::Whole);
+    }
+
+    #[test]
+    fn a_double_click_toggles_between_fit_and_100() {
+        assert_eq!(toggle_zoom(None, 0.4), Some(1.0));
+        assert_eq!(toggle_zoom(Some(1.0), 1.0), None);
+        assert_eq!(toggle_zoom(Some(3.0), 3.0), None);
+        // Fitted at 100% already: 200%.
+        assert_eq!(toggle_zoom(None, 1.0), Some(2.0));
+    }
+
+    #[test]
+    fn the_pan_stays_inside_the_picture() {
+        // 1000 wide in 400: it can go 300 either way; 100 high in 300: it stays in the middle.
+        assert_eq!(
+            clamp_pan((500., 40.), (1000., 100.), (400., 300.)),
+            (300., 0.)
+        );
+        assert_eq!(
+            clamp_pan((-500., 0.), (1000., 100.), (400., 300.)),
+            (-300., 0.)
+        );
+        assert_eq!(
+            clamp_pan((20., 0.), (1000., 1000.), (400., 300.)),
+            (20., 0.)
+        );
+    }
+
+    #[test]
+    fn zooming_keeps_the_spot_under_the_pointer() {
+        // The pointer is 100 right of the middle; the picture's spot there is (100 - 0) / 1 = 100
+        // from its middle. At 2× it must still be under the pointer: pan + 100 × 2 = 100.
+        let pan = zoom_about((0., 0.), (100., 0.), 1.0, 2.0);
+        assert_eq!(pan, (-100., 0.));
+        // From the middle, nothing moves.
+        assert_eq!(zoom_about((30., 10.), (0., 0.), 1.0, 2.0), (60., 20.));
+    }
+
+    #[test]
+    fn natural_size_is_the_headers_in_the_decoded_shape() {
+        // Shrunk from 4000×3000 to 2000×1500.
+        assert_eq!(
+            natural_size(Some((4000, 3000)), Some((2000., 1500.))),
+            Some((4000., 3000.))
+        );
+        // A header from before a turn: the decoded shape wins.
+        assert_eq!(
+            natural_size(Some((4000, 3000)), Some((1500., 2000.))),
+            Some((3000., 4000.))
+        );
+        assert_eq!(natural_size(None, Some((10., 5.))), Some((10., 5.)));
+        assert_eq!(natural_size(Some((7, 3)), None), Some((7., 3.)));
+        assert_eq!(natural_size(None, None), None);
+    }
+
+    #[test]
+    fn the_original_is_wanted_past_the_shrunk_copy() {
+        let (nat, dec) = ((4000., 3000.), (2000., 1500.));
+        assert!(!too_soft(nat, dec, 0.5));
+        assert!(too_soft(nat, dec, 1.0));
+        // Not shrunk: nothing better to load.
+        assert!(!too_soft(nat, nat, 8.0));
     }
 
     #[test]

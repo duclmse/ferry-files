@@ -67,18 +67,40 @@ pub trait Transport: Send + Sync {
     fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String>;
     /// Copies the file into `to` on this computer, so a big file isn't held in memory, and
     /// returns its version. `read` is told the size of each piece read, and `stop` cancels
-    /// between pieces. By default the whole file is read first.
+    /// between pieces. By default the file is read a part at a time with `read_range`.
     fn read_to(
         &self,
         path: &str,
         to: &Path,
         read: &mut dyn FnMut(u64),
-        _stop: &AtomicBool,
+        stop: &AtomicBool,
     ) -> Result<String> {
-        let (data, version) = self.read(path)?;
-        read(data.len() as u64);
-        std::fs::write(to, &data)
+        use std::io::Write;
+        const PART: u64 = 4 << 20;
+        let Some(e) = self.stat(path)?.filter(|e| !e.dir) else {
+            return err(format!("No such file: {path}"));
+        };
+        // The version first, so a change while it's read shows as a different one next time.
+        let version = match self.version(path)? {
+            Some(v) => v,
+            None => return err(format!("No such file: {path}")),
+        };
+        let mut out = std::fs::File::create(to)
             .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+        let mut at = 0u64;
+        while at < e.size {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return err("Cancelled.");
+            }
+            let part = self.read_range(path, at, PART.min(e.size - at))?;
+            if part.is_empty() {
+                return err(format!("Read {at} bytes but the file has {}.", e.size));
+            }
+            out.write_all(&part)
+                .map_err(|e| DevError::Msg(format!("Can't write {}: {e}", to.display())))?;
+            at += part.len() as u64;
+            read(part.len() as u64);
+        }
         Ok(version)
     }
     /// As `replace`, with the new contents in file `from` on this computer. By default the whole

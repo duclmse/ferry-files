@@ -9,9 +9,6 @@ use ferry_core::preview::archive;
 const COL_MIN: f32 = 140.0;
 const COL_MAX: f32 = 600.0;
 const SHOWN_W: f32 = 280.0;
-/// The biggest file in a ZIP unpacked to show in the preview.
-const UNPACK_MAX: u64 = 256 * 1024 * 1024;
-
 /// A column's right edge being dragged: the column's key (its folder, or `zip:n`).
 #[derive(Clone)]
 pub(super) struct ColGrip(String);
@@ -32,9 +29,20 @@ pub(super) struct ZipCols {
     got: Option<Result<Listed, String>>,
     /// Each column: the folder in the ZIP ("" for the top, else ending in /) and what's in it.
     levels: Vec<(String, Vec<ZipItem>)>,
-    /// The item clicked last, and the file picked, unpacked on the computer for the preview.
+    /// The item clicked last, and what the preview shows of the file picked.
     picked: Option<String>,
-    shown: Option<Entry>,
+    shown: Option<ZipShown>,
+}
+
+/// What the preview shows of a file picked in a ZIP.
+#[derive(Clone)]
+pub(super) enum ZipShown {
+    /// The file copied out on the computer, with where it's from.
+    Copy(Entry, crate::preview::ZipContext),
+    /// A PDF read in place.
+    InPlace(crate::preview::ZipFile),
+    /// Words: it's too big, or couldn't be read.
+    Note(String, String, crate::preview::ZipContext),
 }
 
 /// An item in a folder of a ZIP: its full name in the ZIP (a folder's ends in /), its own name,
@@ -44,34 +52,44 @@ pub(super) struct ZipItem {
     pub(super) path: String,
     pub(super) name: String,
     pub(super) dir: bool,
+    /// Unpacked; a folder's is all that's in it.
     pub(super) size: u64,
+    pub(super) stored: bool,
 }
 
 /// What's in folder `prefix` ("" or "a/b/") of a ZIP: folders first, then by name. Folders are
 /// also made up from the files' names, as a ZIP needn't list them.
 pub(super) fn zip_items(items: &[archive::Packed], prefix: &str) -> Vec<ZipItem> {
     let mut out: Vec<ZipItem> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for i in items {
         let Some(rest) = i.name.strip_prefix(prefix).filter(|r| !r.is_empty()) else {
             continue;
         };
         let item = match rest.find('/') {
-            Some(at) => ZipItem {
-                path: format!("{prefix}{}/", &rest[..at]),
-                name: rest[..at].to_string(),
+            Some(cut) => ZipItem {
+                path: format!("{prefix}{}/", &rest[..cut]),
+                name: rest[..cut].to_string(),
                 dir: true,
-                size: 0,
+                size: if rest.ends_with('/') { 0 } else { i.size },
+                stored: false,
             },
             None => ZipItem {
                 path: i.name.clone(),
                 name: rest.to_string(),
-                dir: false,
+                dir: i.dir,
                 size: i.size,
+                stored: i.stored,
             },
         };
-        if seen.insert(item.path.clone()) {
-            out.push(item);
+        match at.get(&item.path) {
+            // A folder again: what's in it adds up.
+            Some(&k) if item.dir => out[k].size += if i.dir { 0 } else { item.size },
+            Some(_) => {}
+            None => {
+                at.insert(item.path.clone(), out.len());
+                out.push(item);
+            }
         }
     }
     out.sort_by_key(|i| (!i.dir, i.name.to_lowercase()));
@@ -283,7 +301,20 @@ impl Pane {
                                     let on = Some(it.path.as_str()) == open
                                         || z.picked.as_deref() == Some(it.path.as_str());
                                     let item = it.clone();
+                                    let tip = SharedString::from(
+                                        it.path.trim_end_matches('/').to_string(),
+                                    );
                                     col_row(("zip-item", n * 100_000 + i), &it.name, it.dir, on, t)
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_xs()
+                                                .text_color(t.subtle)
+                                                .child(crate::folder::human_size(it.size)),
+                                        )
+                                        .tooltip(move |_, cx| {
+                                            crate::widgets::Tip::view(tip.clone(), cx)
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.zip_click(n, item.clone(), cx)
                                         }))
@@ -372,7 +403,7 @@ impl Pane {
     pub(super) fn close_zip(&mut self) {
         if let Some(z) = self.zip.take() {
             self.zip_asked += 1;
-            if z.shown.is_some() {
+            if matches!(z.shown, Some(ZipShown::Copy(..))) {
                 // Only this run's own scratch folder.
                 let _ = std::fs::remove_dir_all(unpack_dir());
             }
@@ -380,7 +411,8 @@ impl Pane {
     }
 
     /// The ZIP's item clicked in its column `n`: a folder opens as the next column; a file is
-    /// unpacked and shown in the preview.
+    /// shown in the preview: a PDF read in place, another kind copied out first (a stored one a
+    /// piece at a time), or a note when it's too big.
     fn zip_click(&mut self, n: usize, item: ZipItem, cx: &mut Context<Self>) {
         let Some(z) = &mut self.zip else {
             return;
@@ -391,7 +423,7 @@ impl Pane {
         let items = items.clone();
         z.levels.truncate(n + 1);
         z.picked = Some(item.path.clone());
-        let had = z.shown.take().is_some();
+        let had = matches!(z.shown.take(), Some(ZipShown::Copy(..)));
         let zip = z.zip.clone();
         if had {
             let _ = std::fs::remove_dir_all(unpack_dir());
@@ -407,31 +439,46 @@ impl Pane {
         }
         self.zip_asked += 1;
         let asked = self.zip_asked;
+        let context = crate::preview::ZipContext::of(&zip.name, &item.path, false);
+        if ferry_core::preview::zipped::too_big(item.size, item.stored) {
+            z.shown = Some(ZipShown::Note(
+                item.name.clone(),
+                "Too big to show from inside the ZIP.".into(),
+                context,
+            ));
+            self.show_preview(cx);
+            cx.notify();
+            return;
+        }
+        if crate::preview::is_pdf(&item.name) {
+            z.shown = Some(ZipShown::InPlace(crate::preview::ZipFile {
+                zip,
+                path: item.path.clone(),
+                size: item.size,
+                stored: item.stored,
+            }));
+            self.show_preview(cx);
+            cx.notify();
+            return;
+        }
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
             let made = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut read = |at: u64, len: u64| {
-                        dev.read_range(&zip.path, at, len)
-                            .map_err(|e| e.to_string())
-                    };
-                    let bytes = archive::unpack(zip.size, &mut read, &item.path, UNPACK_MAX)?;
-                    let dir = unpack_dir();
-                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    // Its own name, numbered: the preview tells files apart by path.
-                    let name: String = item
-                        .name
-                        .chars()
-                        .map(|c| if matches!(c, '\\' | ':') { '_' } else { c })
-                        .collect();
-                    let file = dir.join(format!("{asked}-{name}"));
-                    std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
+                    let file = ferry_core::preview::zipped::extracted(
+                        &dev,
+                        &zip.path,
+                        zip.size,
+                        &item.path,
+                        &unpack_dir(),
+                    )?;
+                    let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
                     Ok::<Entry, String>(Entry {
                         name: item.name.clone(),
                         path: platform::app_path(&file),
                         dir: false,
-                        size: bytes.len() as u64,
+                        size,
                         mtime: 0,
                         hidden: false,
                     })
@@ -441,15 +488,13 @@ impl Pane {
                 if this.zip_asked != asked {
                     return;
                 }
-                match made {
-                    Ok(e) => {
-                        if let Some(z) = &mut this.zip {
-                            z.shown = Some(e);
-                        }
-                        this.show_preview(cx);
-                    }
-                    Err(why) => this.tell(why, true, cx),
+                if let Some(z) = &mut this.zip {
+                    z.shown = Some(match made {
+                        Ok(e) => ZipShown::Copy(e, context),
+                        Err(why) => ZipShown::Note(e_name(&z.picked), why, context),
+                    });
                 }
+                this.show_preview(cx);
                 cx.notify();
             });
         })
@@ -457,9 +502,57 @@ impl Pane {
         cx.notify();
     }
 
-    /// The file from the ZIP shown in the preview, if one is.
-    pub(super) fn zip_shown(&self) -> Option<Entry> {
+    /// What the preview shows of the file picked in the ZIP, if one is.
+    pub(super) fn zip_shown(&self) -> Option<ZipShown> {
         self.zip.as_ref().and_then(|z| z.shown.clone())
+    }
+
+    /// ‹ and › in the ZIP's column view: the picture, video or audio before or after the file
+    /// picked, among the files in its folder.
+    pub(super) fn zip_step(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(z) = &self.zip else {
+            return false;
+        };
+        let (Some(picked), Some(level)) = (z.picked.clone(), z.levels.last()) else {
+            return false;
+        };
+        let names: Vec<&str> = level.1.iter().map(|i| i.name.as_str()).collect();
+        let dirs: Vec<bool> = level.1.iter().map(|i| i.dir).collect();
+        let Some(here) = level.1.iter().position(|i| i.path == picked) else {
+            return false;
+        };
+        // At the first or last one it stays, rather than stepping in the folder shown.
+        let Some(to) = step_media(&names, &dirs, here, by) else {
+            return true;
+        };
+        let (n, item) = (z.levels.len() - 1, level.1[to].clone());
+        self.zip_click(n, item, cx);
+        true
+    }
+}
+
+/// The name of the file picked in a ZIP, from its path.
+fn e_name(picked: &Option<String>) -> String {
+    picked
+        .as_deref()
+        .and_then(|p| p.rsplit('/').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The place of the picture, video or audio file `by` such files on from `here` among `names`
+/// (-1: before), skipping other files and folders; None at the ends.
+pub(super) fn step_media(names: &[&str], dirs: &[bool], here: usize, by: isize) -> Option<usize> {
+    let media = |i: usize| !dirs[i] && crate::preview::is_media(names[i]);
+    let mut i = here as isize;
+    loop {
+        i += by.signum();
+        if i < 0 || i as usize >= names.len() {
+            return None;
+        }
+        if media(i as usize) {
+            return Some(i as usize);
+        }
     }
 }
 
@@ -513,5 +606,49 @@ pub(super) fn extension(name: &str) -> Option<&str> {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => Some(ext),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod zip_tests {
+    use super::*;
+
+    fn p(name: &str, size: u64, stored: bool) -> archive::Packed {
+        archive::Packed {
+            name: name.into(),
+            size,
+            dir: name.ends_with('/'),
+            stored,
+        }
+    }
+
+    #[test]
+    fn a_folder_item_adds_up_what_is_in_it() {
+        let items = [
+            p("a/", 0, false),
+            p("a/x", 5, true),
+            p("a/b/y", 7, false),
+            p("z", 1, true),
+        ];
+        let top = zip_items(&items, "");
+        let got: Vec<(&str, u64)> = top.iter().map(|i| (i.name.as_str(), i.size)).collect();
+        assert_eq!(got, vec![("a", 12), ("z", 1)]);
+        let inner = zip_items(&items, "a/");
+        let got: Vec<(&str, u64, bool)> = inner
+            .iter()
+            .map(|i| (i.name.as_str(), i.size, i.stored))
+            .collect();
+        assert_eq!(got, vec![("b", 7, false), ("x", 5, true)]);
+    }
+
+    #[test]
+    fn stepping_skips_what_is_not_media() {
+        let names = ["a.txt", "b.png", "dir", "c.mp3", "d.zip", "e.jpg"];
+        let dirs = [false, false, true, false, false, false];
+        assert_eq!(step_media(&names, &dirs, 1, 1), Some(3));
+        assert_eq!(step_media(&names, &dirs, 3, 1), Some(5));
+        assert_eq!(step_media(&names, &dirs, 5, 1), None);
+        assert_eq!(step_media(&names, &dirs, 3, -1), Some(1));
+        assert_eq!(step_media(&names, &dirs, 1, -1), None);
     }
 }

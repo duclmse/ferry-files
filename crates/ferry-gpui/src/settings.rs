@@ -109,6 +109,9 @@ pub struct Prefs {
     /// The speed the player plays at while held (`player::HOLD_SPEEDS`).
     #[serde(default = "two")]
     pub hold_speed: f64,
+    /// The player's controls turn with a video turned on its side (along its bottom edge).
+    #[serde(default)]
+    pub turn_controls: bool,
     /// The scripts folder picked in Settings > Scripts (an app path); empty: the app's own.
     #[serde(default)]
     pub script_folder: String,
@@ -118,6 +121,9 @@ pub struct Prefs {
     /// The parts dragged to another size, by their key (`split::Part`): px, or a share.
     #[serde(default)]
     pub sizes: std::collections::BTreeMap<String, f32>,
+    /// How the preview fits a picture: "whole", "width" or "actual" (`preview::pictures::PicFit`).
+    #[serde(default)]
+    pub pic_fit: String,
 }
 
 fn sidebar_w() -> f32 {
@@ -189,9 +195,11 @@ impl Default for Prefs {
             list_w: Default::default(),
             sub_langs: String::new(),
             hold_speed: two(),
+            turn_controls: false,
             script_folder: String::new(),
             script_keys: Default::default(),
             sizes: Default::default(),
+            pic_fit: String::new(),
         }
     }
 }

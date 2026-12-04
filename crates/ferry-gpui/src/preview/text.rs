@@ -107,18 +107,43 @@ pub(crate) fn lines(text: &str, runs: Option<&[(u8, u32)]>) -> Vec<Line> {
             }
             j += 1;
         }
-        out.push((SharedString::from(shown.replace('\t', "    ")), mine));
+        let (shown, mine) = expand_tabs(shown, mine);
+        out.push((SharedString::from(shown), mine));
         start = end;
     }
-    // Tabs widened change the byte offsets: those lines lose their colours.
-    for (i, line) in text.split_inclusive('\n').enumerate() {
-        if line.contains('\t') {
-            if let Some(l) = out.get_mut(i) {
-                l.1.clear();
-            }
-        }
-    }
     out
+}
+
+/// How many spaces a tab is drawn as.
+const TAB: usize = 4;
+
+/// `line` with its tabs as spaces, and its coloured `spans` moved to where their text now is.
+pub(crate) fn expand_tabs(
+    line: &str,
+    spans: Vec<(Range<usize>, u8)>,
+) -> (String, Vec<(Range<usize>, u8)>) {
+    if !line.contains('\t') {
+        return (line.to_string(), spans);
+    }
+    let moved = |o: usize| {
+        o + (TAB - 1)
+            * line.as_bytes()[..o.min(line.len())]
+                .iter()
+                .filter(|&&b| b == b'\t')
+                .count()
+    };
+    let spans = spans
+        .into_iter()
+        .map(|(r, k)| (moved(r.start)..moved(r.end), k))
+        .collect();
+    (line.replace('\t', &" ".repeat(TAB)), spans)
+}
+
+/// The byte in the text a point is at (the nearest one when it's beside it).
+fn hit(layout: &gpui::TextLayout, p: gpui::Point<gpui::Pixels>) -> usize {
+    match layout.index_for_position(p) {
+        Ok(i) | Err(i) => i,
+    }
 }
 
 pub(crate) fn style_of(kind: u8, t: &Theme) -> HighlightStyle {
@@ -219,6 +244,115 @@ impl Preview {
         .detach();
     }
 
+    /// A press on line `i`: starts a selection (a double click picks the word, a triple click
+    /// the line; Shift goes on from the one there is).
+    fn text_press(
+        &mut self,
+        i: usize,
+        layout: &gpui::TextLayout,
+        ev: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus);
+        let Shown::Text { lines, .. } = &self.shown else {
+            return;
+        };
+        let Some((text, _)) = lines.get(i) else {
+            return;
+        };
+        let ix = hit(layout, ev.position).min(text.len());
+        self.selecting = ev.click_count <= 1;
+        self.sel = Some(match ev.click_count {
+            0 | 1 => match self.sel {
+                Some(s) if ev.modifiers.shift => Sel {
+                    anchor: s.anchor,
+                    head: (i, ix),
+                },
+                _ => Sel {
+                    anchor: (i, ix),
+                    head: (i, ix),
+                },
+            },
+            2 => {
+                let w = select::word_at(text, ix);
+                Sel {
+                    anchor: (i, w.start),
+                    head: (i, w.end),
+                }
+            }
+            _ => Sel {
+                anchor: (i, 0),
+                head: (i, text.len()),
+            },
+        });
+        cx.notify();
+    }
+
+    /// The pointer over line `i`: with the button down, the selection goes to there.
+    fn text_drag(
+        &mut self,
+        i: usize,
+        layout: &gpui::TextLayout,
+        ev: &gpui::MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting {
+            return;
+        }
+        if ev.pressed_button != Some(gpui::MouseButton::Left) {
+            self.selecting = false;
+            return;
+        }
+        let Shown::Text { lines, .. } = &self.shown else {
+            return;
+        };
+        let Some((text, _)) = lines.get(i) else {
+            return;
+        };
+        let head = (i, hit(layout, ev.position).min(text.len()));
+        if let Some(s) = self.sel.as_mut() {
+            if s.head != head {
+                s.head = head;
+                cx.notify();
+            }
+        }
+    }
+
+    /// ⌘C: copies what's selected (without the line numbers). Nothing selected: the pane's Copy.
+    pub(super) fn copy_text(
+        &mut self,
+        _: &crate::pane::Copy,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Shown::Text { lines, .. } = &self.shown else {
+            return cx.propagate();
+        };
+        match self.sel.filter(|s| !s.is_empty()) {
+            Some(s) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(select::selected_text(
+                    lines, &s,
+                )));
+            }
+            None => cx.propagate(),
+        }
+    }
+
+    /// ⌘A: selects all the text read so far.
+    pub(super) fn select_all_text(
+        &mut self,
+        _: &crate::pane::SelectAll,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Shown::Text { lines, .. } = &self.shown else {
+            return cx.propagate();
+        };
+        self.sel = select::all(lines);
+        cx.notify();
+    }
+
     /// The text's line `i`, numbered when `numbers`; past the last, what's going on with the rest.
     pub(super) fn text_row(
         &mut self,
@@ -291,8 +425,36 @@ impl Preview {
         // On the row, not the list: `uniform_list` lays its rows out without its own text
         // style, so a font set there is lost.
         let row = row.font_family(MONO);
-        let styled = StyledText::new(text.clone())
-            .with_highlights(spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t))));
+        let marked = self.sel.and_then(|s| select::line_range(&s, i, text.len()));
+        let styled = match marked {
+            None => StyledText::new(text.clone())
+                .with_highlights(spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t)))),
+            Some(m) => StyledText::new(text.clone()).with_highlights(
+                select::split_marked(spans, m)
+                    .into_iter()
+                    .map(|(r, k, on)| {
+                        let mut s = style_of(k, &t);
+                        if on {
+                            s.background_color = Some(t.selected.into());
+                        }
+                        (r, s)
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        // Picking text: a press starts a selection, and the pointer going over a row with the
+        // button down takes it to there. Each row knows where its own letters are.
+        let (pressed, dragged) = (styled.layout().clone(), styled.layout().clone());
+        let row = row
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    this.text_press(i, &pressed, ev, window, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                this.text_drag(i, &dragged, ev, cx)
+            }));
         row.when(numbers, |d| {
             d.child(
                 div()
@@ -334,6 +496,18 @@ mod tests {
         assert_eq!(l[0].1, vec![(0..3, 4)]);
         assert_eq!(l[1].0.as_ref(), "// hi");
         assert_eq!(l[1].1, vec![(0..5, 1)]);
+    }
+
+    #[test]
+    fn tabs_keep_their_colours() {
+        // "\tfn x" with "fn" a keyword (4) after the tab.
+        let l = lines("\tfn x\n", Some(&[(0, 1), (4, 2), (0, 2)]));
+        assert_eq!(l[0].0.as_ref(), "    fn x");
+        assert_eq!(l[0].1, vec![(4..6, 4)]);
+        // A colour over a tab grows with it; one after two tabs moves by six.
+        let (t, spans) = expand_tabs("a\t\tb", vec![(0..3, 1), (3..4, 2)]);
+        assert_eq!(t, "a        b");
+        assert_eq!(spans, vec![(0..9, 1), (9..10, 2)]);
     }
 
     #[test]

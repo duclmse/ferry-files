@@ -94,23 +94,30 @@ impl PlayerView {
             return;
         }
         for path in subs {
+            let name = ferry_core::device::basename(path).to_string();
             let i = self.add_track(Track {
-                name: ferry_core::device::basename(path).to_string(),
+                name: name.clone(),
                 path: path.clone(),
                 dev: dev.clone(),
             });
             self.show_track(i, cx);
+            self.flash(format!("Subtitles: {name}"), cx);
         }
     }
 
     /// C: the subtitles off, or back on (those shown last, else `first_tracks`).
     pub(super) fn toggle_subs(&mut self, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
+            self.flash(
+                "No subtitles. Drop a .srt or .sub file on the video.".into(),
+                cx,
+            );
             return;
         }
         if !self.subs_on.is_empty() {
             self.last_shown = self.subs_on.iter().map(|(i, _)| *i).collect();
             self.set_shown(vec![], cx);
+            self.flash("Subtitles off".into(), cx);
             return;
         }
         let n = self.tracks.len();
@@ -120,6 +127,14 @@ impl PlayerView {
         } else {
             last
         };
+        let names: Vec<&str> = on
+            .iter()
+            .filter_map(|&i| self.tracks.get(i).map(|t| t.name.as_str()))
+            .collect();
+        if !names.is_empty() {
+            let words = format!("Subtitles: {}", names.join(", "));
+            self.flash(words, cx);
+        }
         self.set_shown(on, cx);
     }
 
@@ -154,7 +169,8 @@ impl PlayerView {
             t,
             cx.listener(|this, _, _, cx| {
                 this.subs_menu = None;
-                this.set_shown(vec![], cx)
+                this.set_shown(vec![], cx);
+                this.flash("Subtitles off".into(), cx);
             }),
         ));
         for (i, Track { name, .. }) in self.tracks.iter().enumerate() {
@@ -170,7 +186,9 @@ impl PlayerView {
                     if on {
                         this.hide_track(i, cx)
                     } else {
-                        this.show_track(i, cx)
+                        this.show_track(i, cx);
+                        let words = format!("Subtitles: {}", this.tracks[i].name);
+                        this.flash(words, cx);
                     }
                 }),
             ));

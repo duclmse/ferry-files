@@ -129,14 +129,13 @@ async fn upload_with_retry(
             .await
             .map_err(|e| AppError::Transfer(e.to_string()))?;
 
-        // Read the zip file once per attempt (re-reads on retry)
-        let zip_bytes = read_file_bytes(zip_path).await?;
-        let local_hash = sha256_of(&zip_bytes);
+        // Hash the zip file once per attempt (re-reads on retry); it's streamed in pieces, never
+        // held whole in memory.
+        let local_hash = sha256_of_file(zip_path).await?;
 
-        let result = upload_bytes_to_dest(
-            &zip_bytes,
-            &local_hash,
+        let result = upload_file_to_dest(
             zip_path,
+            &local_hash,
             dest,
             &policy,
             cfg.bandwidth_limit_kbps,
@@ -171,11 +170,10 @@ async fn upload_with_retry(
     unreachable!()
 }
 
-/// Upload `zip_bytes` to a single destination. Returns bytes sent.
-async fn upload_bytes_to_dest(
-    zip_bytes: &[u8],
-    local_hash: &str,
+/// Upload the zip file at `local_path` to a single destination. Returns bytes sent.
+async fn upload_file_to_dest(
     local_path: &Path,
+    local_hash: &str,
     dest: &Destination,
     policy: &HostKeyPolicy,
     limit_kbps: u64,
@@ -197,7 +195,10 @@ async fn upload_bytes_to_dest(
         .await
         .map_err(|e| AppError::Ssh(e.to_string()))?;
 
-    let bytes = upload_sftp(&sftp, &remote, zip_bytes, limit_kbps).await?;
+    let file = tokio::fs::File::open(local_path)
+        .await
+        .map_err(AppError::Io)?;
+    let bytes = upload_sftp(&sftp, &remote, file, limit_kbps).await?;
     drop(sftp);
 
     // Verify remote checksum over a fresh exec channel
@@ -259,7 +260,7 @@ pub async fn stream_convert_and_transfer(
             let upload_result = upload_sftp(
                 &sftp,
                 &remote,
-                &zip_bytes,
+                &zip_bytes[..],
                 config.transfer.bandwidth_limit_kbps,
             )
             .await;
@@ -341,9 +342,10 @@ async fn connect(dest: &Destination, policy: &HostKeyPolicy) -> Result<Handle<Ss
 async fn upload_sftp(
     sftp: &russh_sftp::client::SftpSession,
     remote: &str,
-    data: &[u8],
+    mut data: impl tokio::io::AsyncRead + Unpin,
     limit_kbps: u64,
 ) -> Result<u64> {
+    use tokio::io::AsyncReadExt;
     let mut file = sftp
         .create(remote)
         .await
@@ -352,9 +354,14 @@ async fn upload_sftp(
     let mut total = 0u64;
     let start = Instant::now();
 
-    for chunk in data.chunks(CHUNK) {
-        file.write_all(chunk).await.map_err(AppError::Io)?;
-        total += chunk.len() as u64;
+    let mut chunk = vec![0u8; CHUNK];
+    loop {
+        let n = data.read(&mut chunk).await.map_err(AppError::Io)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&chunk[..n]).await.map_err(AppError::Io)?;
+        total += n as u64;
         throttle_async(total, limit_kbps, &start).await;
     }
 
@@ -427,8 +434,19 @@ fn remote_path(dest: &Destination, local: &Path) -> String {
 // Local helpers
 // ---------------------------------------------------------------------------
 
-async fn read_file_bytes(path: &Path) -> Result<Vec<u8>> {
-    tokio::fs::read(path).await.map_err(AppError::Io)
+/// The SHA-256 of a file, read a piece at a time.
+async fn sha256_of_file(path: &Path) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut f = tokio::fs::File::open(path).await.map_err(AppError::Io)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = f.read(&mut buf).await.map_err(AppError::Io)?;
+        if n == 0 {
+            return Ok(hex::encode(h.finalize()));
+        }
+        h.update(&buf[..n]);
+    }
 }
 
 fn sha256_of(data: &[u8]) -> String {
@@ -507,6 +525,18 @@ mod tests {
         assert_eq!(d1.len(), 64, "SHA-256 must be 64 hex chars");
         assert_eq!(d1, d2, "same input must produce same digest");
         assert!(d1.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[tokio::test]
+    async fn sha256_of_file_matches_sha256_of_bytes() {
+        let dir = std::env::temp_dir().join(format!("r2z-sha-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        let data: Vec<u8> = (0..3 * CHUNK + 17).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&f, &data).unwrap();
+        let got = sha256_of_file(&f).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, sha256_of(&data));
     }
 
     #[test]

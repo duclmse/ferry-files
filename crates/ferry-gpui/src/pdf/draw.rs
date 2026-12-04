@@ -1,36 +1,66 @@
-//! Drawing the pages: asking for them, keeping a screen's worth, and each page's elements.
+//! Drawing the pages: asking for them (rough first, then sharp once the view keeps still, only
+//! the piece in view for a page zoomed far in), keeping a screen's worth, and each page's
+//! elements.
 
+use super::geom::Shot;
 use super::*;
 
+/// A sharp drawing: what it covers, and the picture.
+pub(super) struct Drawn {
+    pub shot: Shot,
+    pub img: Arc<RenderImage>,
+}
+
+/// What a drawing is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Kind {
+    /// The whole page, `ROUGH_PX` across: quick.
+    Rough,
+    Sharp(Shot),
+}
+
+impl Kind {
+    fn sharp(&self) -> bool {
+        matches!(self, Kind::Sharp(_))
+    }
+}
+
 impl PdfView {
-    /// Asks for page `i` drawn `w` pixels across, unless it is (or is being).
-    pub(super) fn want(&mut self, i: usize, w: u32, cx: &mut Context<Self>) {
-        if let Some((have, _)) = self.pages.get(&i) {
-            // Close enough: not drawn again for a few pixels.
-            if (*have as f32 - w as f32).abs() < w as f32 * 0.1 {
-                return;
-            }
-        }
-        if self.failed.contains(&i) {
+    /// Asks for page `i` drawn as `kind`, unless that is (or is being) drawn. Few drawings wait:
+    /// the furthest from the reader are dropped.
+    pub(super) fn want(&mut self, i: usize, kind: Kind, cx: &mut Context<Self>) {
+        if self.failed.contains(&i) || self.drawing.get(&(i, kind.sharp())) == Some(&kind) {
             return;
         }
-        match self.wanted.iter_mut().find(|(p, _)| *p == i) {
-            Some(entry) => entry.1 = w,
-            None => self.wanted.push((i, w)),
+        match self
+            .wanted
+            .iter_mut()
+            .find(|(p, k)| *p == i && k.sharp() == kind.sharp())
+        {
+            Some(entry) => entry.1 = kind,
+            None => self.wanted.push((i, kind)),
+        }
+        let now = self.page_now() - 1;
+        while self.wanted.len() > WAITING_MAX {
+            let far = (0..self.wanted.len())
+                .max_by_key(|&k| self.wanted[k].0.abs_diff(now))
+                .unwrap_or(0);
+            self.wanted.remove(far);
         }
         self.draw_next(cx);
     }
 
-    /// Draws the next pages wanted, `AT_ONCE` at a time, on background threads.
+    /// Draws the next pages wanted, `AT_ONCE` at a time, on background threads: rough ones before
+    /// sharp ones, then the nearest the reader.
     pub(super) fn draw_next(&mut self, cx: &mut Context<Self>) {
         while self.drawing.len() < AT_ONCE && !self.wanted.is_empty() {
-            // The page nearest the one in view first.
             let now = self.page_now() - 1;
             let at = (0..self.wanted.len())
-                .min_by_key(|&k| self.wanted[k].0.abs_diff(now))
+                .min_by_key(|&k| (self.wanted[k].1.sharp(), self.wanted[k].0.abs_diff(now)))
                 .unwrap_or(0);
-            let (i, w) = self.wanted.remove(at);
-            if !self.drawing.insert(i) {
+            let (i, kind) = self.wanted.remove(at);
+            let slot = (i, kind.sharp());
+            if self.drawing.insert(slot, kind).is_some() {
                 continue;
             }
             let src = self.src.clone();
@@ -40,12 +70,15 @@ impl PdfView {
                     .background_executor()
                     .spawn(async move {
                         let doc = src.doc()?;
-                        let px = pdfium::render(&doc, i, w, None)?;
+                        let px = match kind {
+                            Kind::Rough => pdfium::render(&doc, i, ROUGH_PX, None)?,
+                            Kind::Sharp(s) => pdfium::render(&doc, i, s.w, s.rect)?,
+                        };
                         to_image(px, turns, night)
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    this.drawing.remove(&i);
+                    this.drawing.remove(&slot);
                     if this.redraws != redraws {
                         // Drawn turned or coloured as it no longer is.
                         if let Ok(img) = drawn {
@@ -56,8 +89,17 @@ impl PdfView {
                     }
                     match drawn {
                         Ok(img) => {
-                            if let Some((_, old)) = this.pages.insert(i, (w, img)) {
-                                cx.drop_image(old, None);
+                            match kind {
+                                Kind::Rough => {
+                                    if let Some(old) = this.rough.insert(i, img) {
+                                        cx.drop_image(old, None);
+                                    }
+                                }
+                                Kind::Sharp(shot) => {
+                                    if let Some(old) = this.pages.insert(i, Drawn { shot, img }) {
+                                        cx.drop_image(old.img, None);
+                                    }
+                                }
                             }
                             this.let_go(cx);
                         }
@@ -74,23 +116,34 @@ impl PdfView {
         }
     }
 
-    /// Lets go of the pages furthest from the reader once the pages drawn take more than
-    /// `KEPT_BYTES`: each is megabytes of pixels. Those in view stay.
+    /// Lets go of the pages furthest from the reader once the sharp pages drawn take more than
+    /// `KEPT_BYTES`: each is megabytes of pixels. Those in view stay. Rough ones far off go too.
     pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         // Pages queued far from the reader are no use any more.
         let now = self.page_now() - 1;
         self.wanted.retain(|(p, _)| p.abs_diff(now) <= WANT_NEAR);
+        let far: Vec<usize> = self
+            .rough
+            .keys()
+            .copied()
+            .filter(|p| p.abs_diff(now) > ROUGH_NEAR)
+            .collect();
+        for p in far {
+            if let Some(img) = self.rough.remove(&p) {
+                cx.drop_image(img, None);
+            }
+        }
         let sizes: Vec<(usize, u64)> = self
             .pages
             .iter()
-            .map(|(p, (_, img))| (*p, bytes_of(img)))
+            .map(|(p, d)| (*p, bytes_of(&d.img)))
             .collect();
         // The pages painted last time are those in view.
         let visible: HashSet<usize> = self.page_bounds.borrow().keys().copied().collect();
         for p in to_let_go(&sizes, &visible, now, KEPT_BYTES) {
-            if let Some((_, img)) = self.pages.remove(&p) {
+            if let Some(d) = self.pages.remove(&p) {
                 // From a callback: no window is being updated.
-                cx.drop_image(img, None);
+                cx.drop_image(d.img, None);
             }
         }
     }
@@ -104,65 +157,130 @@ impl PdfView {
         let [pw, ph] = self.shown(i);
         let s = self.scale();
         let (w, h) = (pw * s, ph * s);
-        // Pixels across the unturned page.
-        let across = if self.turns % 2 == 1 { h } else { w };
-        let device = (across * window.scale_factor()).round().max(16.0) as u32;
-        self.want(i, device, cx);
-        self.want_marks(i, cx);
+        let area = self.area.get();
+        let left = self.layout.left(i, area.0) - self.pan;
         let turns = self.turns;
-        let marks: Vec<[f32; 4]> = self
+        if !self.rough.contains_key(&i) {
+            self.want(i, Kind::Rough, cx);
+        }
+        if !self.moving {
+            if let Some(v) = self.layout.visible(i, self.view_y, self.pan, area) {
+                let view = turn_box(v, (4 - turns) % 4);
+                // Pixels across the unturned page, and down it.
+                let across = if turns % 2 == 1 { h } else { w };
+                let dw = (across * window.scale_factor()).round().max(16.0) as u32;
+                let [uw, uh] = self.sizes[i];
+                let dh = (dw as f32 * uh / uw.max(1.0)).round().max(1.0) as u32;
+                if !self.pages.get(&i).is_some_and(|d| d.shot.serves(dw, view)) {
+                    self.want(i, Kind::Sharp(Shot::of(dw, dh, view)), cx);
+                }
+            }
+        }
+        self.want_marks(i, cx);
+        self.want_links(i, cx);
+        let selecting = self.all
+            || self
+                .sel
+                .is_some_and(|(a, b)| (a.page.min(b.page)..=a.page.max(b.page)).contains(&i));
+        if selecting {
+            self.want_text(i, cx);
+        }
+        let current = self.current_on(i);
+        let marks: Vec<(bool, Vec<[f32; 4]>)> = self
             .marks
             .get(&i)
-            .map(|m| m.iter().map(|b| turn_box(*b, turns)).collect())
+            .map(|m| {
+                m.iter()
+                    .enumerate()
+                    .map(|(j, boxes)| {
+                        (
+                            current == Some(j),
+                            boxes.iter().map(|b| turn_box(*b, turns)).collect(),
+                        )
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let chosen: Vec<[f32; 4]> = match (self.sel_on(i), self.texts.get(&i)) {
             (Some(r), Some(t)) => t.boxes(r).into_iter().map(|b| turn_box(b, turns)).collect(),
             _ => vec![],
         };
+        let th = theme(cx);
         let chosen_bg = gpui::Rgba {
             a: 0.35,
-            ..theme(cx).accent
+            ..th.accent
+        };
+        let current_bg = gpui::Rgba {
+            a: 0.6,
+            ..th.accent
         };
         let paper = if self.night {
             gpui::black()
         } else {
             gpui::white()
         };
-        let picture = self.pages.get(&i).map(|(_, img)| img.clone());
+        let rough = self.rough.get(&i).cloned();
+        let sharp = self.pages.get(&i).map(|d| (d.img.clone(), d.shot.frac()));
+        let linked = self.hover.is_some();
+        let place = |x: f32, y: f32, bw: f32, bh: f32| {
+            div()
+                .absolute()
+                .left(px(x * w))
+                .top(px(y * h))
+                .w(px(bw * w))
+                .h(px(bh * h))
+        };
         div()
             .w_full()
-            .flex()
-            .justify_center()
-            .py(px(GAP / 2.0))
+            .h(px(h + GAP))
+            .relative()
+            .overflow_hidden()
             .child(
                 div()
                     .id(("page", i))
-                    .relative()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(GAP / 2.0))
                     .w(px(w))
                     .h(px(h))
                     .bg(paper)
                     .shadow_sm()
-                    .when_some(picture, |d, p| {
+                    .when_some(rough, |d, p| {
                         d.child(img(p).absolute().size_full().object_fit(ObjectFit::Fill))
                     })
-                    .children(marks.into_iter().map(|[x, y, mw, mh]| {
-                        div()
-                            .absolute()
-                            .left(px(x * w))
-                            .top(px(y * h))
-                            .w(px(mw * w))
-                            .h(px(mh * h))
-                            .bg(gpui::rgba(0xffd40066))
-                    }))
-                    .children(chosen.into_iter().map(|[x, y, mw, mh]| {
-                        div()
-                            .absolute()
-                            .left(px(x * w))
-                            .top(px(y * h))
-                            .w(px(mw * w))
-                            .h(px(mh * h))
-                            .bg(chosen_bg)
-                    }))
+                    .when_some(sharp, |d, (p, frac)| {
+                        let [x, y, fw, fh] = turn_box(frac, turns);
+                        d.child(
+                            img(p)
+                                .absolute()
+                                .left(px(x * w))
+                                .top(px(y * h))
+                                .w(px(fw * w))
+                                .h(px(fh * h))
+                                .object_fit(ObjectFit::Fill),
+                        )
+                    })
+                    .children(
+                        marks
+                            .into_iter()
+                            .flat_map(|(is_current, boxes)| {
+                                boxes
+                                    .into_iter()
+                                    .map(move |[x, y, mw, mh]| (is_current, [x, y, mw, mh]))
+                            })
+                            .map(|(is_current, [x, y, mw, mh])| {
+                                place(x, y, mw, mh).bg(if is_current {
+                                    current_bg
+                                } else {
+                                    gpui::rgba(0xffd40066)
+                                })
+                            }),
+                    )
+                    .children(
+                        chosen
+                            .into_iter()
+                            .map(|[x, y, mw, mh]| place(x, y, mw, mh).bg(chosen_bg)),
+                    )
                     .child({
                         // Where the page is on the screen, for where a click on it is.
                         let bounds = self.page_bounds.clone();
@@ -175,30 +293,42 @@ impl PdfView {
                         .absolute()
                         .size_full()
                     })
-                    .cursor_text()
+                    .when(linked, |d| d.cursor_pointer())
+                    .when(!linked, |d| d.cursor_text())
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                             window.focus(&this.focus);
+                            this.menu = None;
                             this.want_text(i, cx);
                             this.dragging = true;
+                            this.all = false;
+                            this.unit = match ev.click_count {
+                                0 | 1 => Unit::Char,
+                                2 => Unit::Word,
+                                _ => Unit::Line,
+                            };
                             this.sel = this.spot_at(ev.position).map(|s| (s, s));
                             cx.notify();
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.focus);
+                            this.want_text(i, cx);
+                            this.menu = Some((ev.position, Menu::Text));
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                        // A drag selects; only a click follows a link.
-                        if this.sel_range().is_some_and(|(a, b)| a != b) {
+                        // A drag selects, and a second click selects a word: only a click
+                        // follows a link.
+                        if ev.click_count() != 1 || this.sel_range().is_some_and(|(a, b)| a != b) {
                             return;
                         }
                         if let gpui::ClickEvent::Mouse(m) = ev {
-                            let at = m.up.position;
-                            let b = this.page_bounds.borrow().get(&i).copied();
-                            if let Some(b) = b {
-                                let fx = ((at.x - b.origin.x) / b.size.width).clamp(0.0, 1.0);
-                                let fy = ((at.y - b.origin.y) / b.size.height).clamp(0.0, 1.0);
-                                this.click_page(i, fx, fy, cx);
-                            }
+                            this.follow_link(m.up.position, cx);
                         }
                     })),
             )
@@ -220,7 +350,7 @@ pub(super) fn night_pixel([r, g, b]: [u8; 3]) -> [u8; 3] {
 }
 
 /// What a drawn page takes.
-fn bytes_of(img: &RenderImage) -> u64 {
+pub(super) fn bytes_of(img: &RenderImage) -> u64 {
     let s = img.size(0);
     s.width.0.max(0) as u64 * s.height.0.max(0) as u64 * 4
 }

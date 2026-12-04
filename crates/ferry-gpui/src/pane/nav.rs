@@ -87,7 +87,21 @@ impl Pane {
             self.open_book(e.path, cx);
             return;
         }
-        if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_some() {
+        if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_none() {
+            // Said plainly rather than opened elsewhere unasked: the preview has the button.
+            self.notice = Some(Notice::Error(
+                "Ferry can't play this: ffmpeg isn't installed. The preview can open it in its app."
+                    .into(),
+            ));
+            if !self.preview_on {
+                self.preview_on = true;
+                cx.emit(PaneEvent::Moved);
+            }
+            self.show_preview(cx);
+            cx.notify();
+            return;
+        }
+        if crate::player::plays(&e.name) {
             let m = crate::player::Media {
                 dev: self.dev.clone(),
                 path: e.path.clone(),
@@ -120,6 +134,11 @@ impl Pane {
             cx.notify();
             return;
         }
+        self.open_outside(e, cx);
+    }
+
+    /// Opens file `e` in the computer's app for it.
+    pub(super) fn open_outside(&mut self, e: Entry, cx: &mut Context<Self>) {
         let (dev, mac) = (self.dev.clone(), self.src == "mac");
         self.work_quiet(
             format!("Opening {}", e.name),
@@ -135,10 +154,23 @@ impl Pane {
     /// Picks the picture `by` pictures on from the one picked (-1: the one before), skipping
     /// other files.
     pub(super) fn step_picture(&mut self, by: isize, cx: &mut Context<Self>) {
+        // A file picked inside a ZIP steps among its folder's.
+        if self.zip_step(by, cx) {
+            return;
+        }
+        // Media when a video or sound is in the preview, else pictures.
+        let media = self.preview.read(cx).showing_media();
         let pics: Vec<bool> = self
             .entries
             .iter()
-            .map(|e| !e.dir && crate::preview::is_picture(&e.name))
+            .map(|e| {
+                !e.dir
+                    && if media {
+                        crate::player::plays(&e.name)
+                    } else {
+                        crate::preview::is_picture(&e.name)
+                    }
+            })
             .collect();
         if let Some(i) = next_picture(&pics, self.cursor, by) {
             self.select_only(i, cx);

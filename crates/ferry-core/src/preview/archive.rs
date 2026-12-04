@@ -501,3 +501,182 @@ mod tests {
         assert!(super::stored_span(file.len() as u64, &mut read, "nope").is_err());
     }
 }
+
+/// A row of a ZIP's tree: its full name in the ZIP (a folder's ends in `/`), its name, how deep it
+/// is, its unpacked size (a folder's: all that's in it), and whether it's stored as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub path: String,
+    pub name: String,
+    pub depth: usize,
+    pub dir: bool,
+    pub size: u64,
+    pub stored: bool,
+}
+
+/// A ZIP's items as a tree, in the order shown: each folder before what's in it, folders first,
+/// then by name. Folders are also made up from the files' names, since a ZIP needn't list them.
+pub fn tree(items: &[Packed]) -> Vec<Node> {
+    #[derive(Default)]
+    struct N {
+        dir: bool,
+        size: u64,
+        stored: bool,
+        kids: std::collections::BTreeMap<String, N>,
+    }
+    let mut top = N {
+        dir: true,
+        ..Default::default()
+    };
+    for i in items {
+        let parts: Vec<&str> = i.name.split('/').filter(|s| !s.is_empty()).collect();
+        let Some((last, dirs)) = parts.split_last() else {
+            continue;
+        };
+        let mut at = &mut top;
+        for d in dirs {
+            at = at.kids.entry((*d).to_string()).or_default();
+            at.dir = true;
+        }
+        let n = at.kids.entry((*last).to_string()).or_default();
+        n.dir |= i.dir || i.name.ends_with('/');
+        if !n.dir {
+            n.size = i.size;
+            n.stored = i.stored;
+        }
+    }
+    fn total(n: &mut N) -> u64 {
+        if n.dir {
+            n.size = n.kids.values_mut().map(total).sum();
+        }
+        n.size
+    }
+    total(&mut top);
+    fn walk(n: &N, prefix: &str, depth: usize, out: &mut Vec<Node>) {
+        let mut kids: Vec<(&String, &N)> = n.kids.iter().collect();
+        kids.sort_by_key(|(name, k)| (!k.dir, name.to_lowercase()));
+        for (name, k) in kids {
+            let path = format!("{prefix}{name}{}", if k.dir { "/" } else { "" });
+            out.push(Node {
+                path: path.clone(),
+                name: name.clone(),
+                depth,
+                dir: k.dir,
+                size: k.size,
+                stored: k.stored,
+            });
+            if k.dir {
+                walk(k, &path, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&top, "", 0, &mut out);
+    out
+}
+
+/// The folders `path` is in, in a ZIP: "a/b/c" is in "a/" and "a/b/".
+pub fn parents(path: &str) -> impl Iterator<Item = &str> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    path.match_indices('/').map(move |(at, _)| &path[..=at])
+}
+
+/// The rows of a tree to show, by their place in it: those whose folders are all open.
+pub fn visible(nodes: &[Node], open: &std::collections::HashSet<String>) -> Vec<usize> {
+    (0..nodes.len())
+        .filter(|&i| parents(&nodes[i].path).all(|p| open.contains(p)))
+        .collect()
+}
+
+/// The folder a ZIP is all in, when its only top-level item is one (it then opens with it open).
+pub fn sole_folder(nodes: &[Node]) -> Option<&str> {
+    let mut tops = nodes.iter().filter(|n| n.depth == 0);
+    match (tops.next(), tops.next()) {
+        (Some(one), None) if one.dir => Some(&one.path),
+        _ => None,
+    }
+}
+
+/// "12 items · 3 MB packed, 9 MB unpacked", given the human-readable sizes.
+pub fn summary(total: u64, packed: &str, unpacked: &str) -> String {
+    format!(
+        "{total} {} · {packed} packed, {unpacked} unpacked",
+        if total == 1 { "item" } else { "items" }
+    )
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn p(name: &str, size: u64, dir: bool) -> Packed {
+        Packed {
+            name: name.into(),
+            size,
+            dir,
+            stored: size == 7,
+        }
+    }
+
+    #[test]
+    fn folders_come_first_and_add_up() {
+        let t = tree(&[
+            p("b.txt", 3, false),
+            p("res/x.png", 10, false),
+            p("res/deep/y", 7, false),
+            p("META-INF/", 0, true),
+        ]);
+        let got: Vec<(&str, usize, u64)> = t
+            .iter()
+            .map(|n| (n.path.as_str(), n.depth, n.size))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("META-INF/", 0, 0),
+                ("res/", 0, 17),
+                ("res/deep/", 1, 7),
+                ("res/deep/y", 2, 7),
+                ("res/x.png", 1, 10),
+                ("b.txt", 0, 3),
+            ]
+        );
+        assert!(t[3].stored && !t[4].stored);
+    }
+
+    #[test]
+    fn folders_collapse() {
+        let t = tree(&[p("a/b/c", 1, false), p("a/d", 1, false), p("e", 1, false)]);
+        let mut open = HashSet::new();
+        let names = |v: Vec<usize>| v.iter().map(|&i| t[i].path.clone()).collect::<Vec<_>>();
+        assert_eq!(names(visible(&t, &open)), vec!["a/", "e"]);
+        open.insert("a/".to_string());
+        assert_eq!(names(visible(&t, &open)), vec!["a/", "a/b/", "a/d", "e"]);
+        open.insert("a/b/".to_string());
+        assert_eq!(names(visible(&t, &open)).len(), 5);
+        assert_eq!(parents("a/b/c").collect::<Vec<_>>(), vec!["a/", "a/b/"]);
+        assert_eq!(parents("a/b/").collect::<Vec<_>>(), vec!["a/"]);
+    }
+
+    #[test]
+    fn a_sole_top_folder_opens() {
+        let t = tree(&[p("app/x", 1, false), p("app/y", 1, false)]);
+        assert_eq!(sole_folder(&t), Some("app/"));
+        let t = tree(&[p("app/x", 1, false), p("z", 1, false)]);
+        assert_eq!(sole_folder(&t), None);
+        assert_eq!(sole_folder(&tree(&[p("z", 1, false)])), None);
+    }
+
+    #[test]
+    fn the_summary_reads_plainly() {
+        assert_eq!(
+            summary(1, "1 KB", "2 KB"),
+            "1 item · 1 KB packed, 2 KB unpacked"
+        );
+        assert_eq!(
+            summary(5, "1 KB", "2 KB"),
+            "5 items · 1 KB packed, 2 KB unpacked"
+        );
+    }
+}

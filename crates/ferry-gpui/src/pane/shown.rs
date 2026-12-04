@@ -1,5 +1,6 @@
 //! What a pane shows in place of its files (the editor, a book, a database) and beside or under them (the preview, the terminal).
 
+use super::strip::ZipShown;
 use super::*;
 
 impl Pane {
@@ -177,10 +178,24 @@ impl Pane {
         if !self.preview_on {
             return;
         }
-        if let Some(e) = from_zip {
+        let (src, mac) = (self.src.clone(), self.st.mac.clone());
+        self.preview.update(cx, |p, _| p.media_from(src, mac));
+        if let Some(z) = from_zip {
             let mac = self.st.mac.clone();
-            self.preview
-                .update(cx, |p, cx| p.show("mac".into(), mac, Some(e), cx));
+            let (key, dev) = (self.cache_key(), self.dev.clone());
+            self.preview.update(cx, |p, cx| match z {
+                ZipShown::Copy(e, context) => {
+                    p.show("mac".into(), mac, Some(e), cx);
+                    p.set_context(Some(context), cx);
+                }
+                ZipShown::InPlace(f) => {
+                    p.show_zip_file(key, dev, f, false, cx);
+                }
+                ZipShown::Note(name, words, context) => {
+                    p.say(name, words, cx);
+                    p.set_context(Some(context), cx);
+                }
+            });
             return;
         }
         if self.selected.len() > 1 {
@@ -195,6 +210,18 @@ impl Pane {
             .flatten();
         let (key, dev) = (self.cache_key(), self.dev.clone());
         self.preview.update(cx, |p, cx| p.show(key, dev, one, cx));
+        // The pictures before and after are read ahead.
+        let pics: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|e| !e.dir && crate::preview::is_picture(&e.name))
+            .collect();
+        let near: Vec<_> = [1, -1]
+            .into_iter()
+            .filter_map(|by| super::helpers::next_picture(&pics, self.cursor, by))
+            .filter_map(|i| self.entries.get(i).cloned())
+            .collect();
+        self.preview.update(cx, |p, cx| p.set_near(near, cx));
     }
 
     pub(super) fn toggle_preview(

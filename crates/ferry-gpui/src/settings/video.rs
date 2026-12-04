@@ -1,6 +1,6 @@
-//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): the languages of
-//! the subtitles the player shows first. The Tauri app's hold-to-play-faster speed and turning
-//! the controls with the video wait on the player having those.
+//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): the speed held to
+//! play at, whether the controls turn with a video turned on its side, and the languages of the
+//! subtitles the player shows first.
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
@@ -32,6 +32,7 @@ impl SettingsView {
         let t = theme(cx);
         let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
         let speed = prefs(cx).hold_speed;
+        let turn = prefs(cx).turn_controls;
         div()
             .p_4()
             .flex()
@@ -63,6 +64,27 @@ impl SettingsView {
                     .text_color(t.muted)
                     .mb_2()
                     .child("While the picture, → or L is held."),
+            )
+            .child(
+                div()
+                    .id("turn-controls")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(crate::widgets::check_box(turn, t))
+                    .child("Turn the controls with the video")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set(move |p| p.turn_controls = !turn, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .mb_2()
+                    .child("A video turned on its side gets its controls along its bottom edge."),
             )
             .child("Subtitle languages")
             .child(

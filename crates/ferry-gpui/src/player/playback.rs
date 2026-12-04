@@ -17,11 +17,17 @@ impl PlayerView {
 
     /// Plays from `at` seconds: ffmpeg is started again there.
     pub(super) fn start(&mut self, at: f64, cx: &mut Context<Self>) {
+        self.begin(at, true, cx)
+    }
+
+    /// Starts ffmpeg at `at` seconds, playing, or (`play` false) waiting there on its picture.
+    pub(super) fn begin(&mut self, at: f64, play: bool, cx: &mut Context<Self>) {
         let (Some(input), Some(info)) = (self.input.clone(), self.info.clone()) else {
             return;
         };
         self.run = None;
         self.ended = false;
+        self.runs += 1;
         // With no known length there is no end to clamp to.
         let at = if self.duration() > 0.0 {
             at.clamp(0.0, (self.duration() - 0.1).max(0.0))
@@ -84,7 +90,7 @@ impl PlayerView {
                     if let Some(out) = child.stdout.take() {
                         let (tx, rx) = mpsc::channel();
                         let (volume, rate) = (self.volume, self.rate as f32);
-                        std::thread::spawn(move || play_sound(out, rx, volume, rate));
+                        std::thread::spawn(move || play_sound(out, rx, volume, rate, !play));
                         run.sound = Some(tx);
                     }
                     run.children.push(child);
@@ -96,9 +102,52 @@ impl PlayerView {
         self.origin = at;
         self.from = at;
         self.shown = 0;
-        self.since = Some(Instant::now());
-        self.tick(cx);
+        self.since = play.then(Instant::now);
+        if play {
+            self.tick(cx);
+        } else {
+            self.peek(cx);
+        }
         cx.notify();
+    }
+
+    /// Waiting paused: shows the first picture when ffmpeg has it (for a moment only).
+    fn peek(&mut self, cx: &mut Context<Self>) {
+        let n = self.runs;
+        cx.spawn(async move |this, cx| {
+            for _ in 0..100 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        if this.runs != n || this.since.is_some() {
+                            return false;
+                        }
+                        let Some(rx) = this.run.as_ref().and_then(|r| r.frames.as_ref()) else {
+                            return false;
+                        };
+                        match rx.try_recv() {
+                            Ok((f, q)) => {
+                                this.shown += 1;
+                                this.put_frame(f, q);
+                                cx.notify();
+                                false
+                            }
+                            Err(mpsc::TryRecvError::Empty) => true,
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                this.ended = true;
+                                false
+                            }
+                        }
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Puts a frame to be freed at the next render, if it was ever drawn: one that never was
@@ -120,6 +169,10 @@ impl PlayerView {
             out.push(f);
         }
         self.painted = false;
+        if let Some((_, t)) = self.thumb.take().filter(|_| self.thumb_painted) {
+            out.push(t);
+        }
+        self.thumb_painted = false;
         out
     }
 
@@ -198,6 +251,12 @@ impl PlayerView {
         let Some((f, q)) = last else {
             return false;
         };
+        self.put_frame(f, q);
+        true
+    }
+
+    /// Shows `f`, a frame turned `q` quarters, turned as the player is now.
+    pub(super) fn put_frame(&mut self, f: image::RgbaImage, q: u8) {
         let want = self.turns.load(Ordering::Relaxed) % 4;
         let f = if q == want {
             f
@@ -208,7 +267,6 @@ impl PlayerView {
         self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(f)])));
         self.painted = false;
         self.frame_turn = want;
-        true
     }
 
     /// Turns the picture shown as the player is turned now, from its own pixels.
@@ -324,6 +382,7 @@ impl PlayerView {
             return;
         }
         self.full = on;
+        self.moved = Instant::now();
         if on {
             self.full_os = !window.is_fullscreen();
             if self.full_os {
@@ -336,11 +395,24 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Opens this file in a window of its own, at the moment it's at, and closes it here.
+    /// Opens this file in a window of its own, at the moment it's at, playing or paused as it
+    /// is, with the subtitles it has and those shown, sized to the video, and closes it here.
     pub(super) fn pop_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (m, at) = (self.media.clone(), self.at());
+        let carry = Carry {
+            tracks: self.tracks.clone(),
+            shown: self.subs_on.iter().map(|(i, _)| *i).collect(),
+            play: self.since.is_some(),
+        };
+        let turns = self.turns.load(Ordering::Relaxed);
+        let side = shape::controls_edge(turns, self.controls_turn(cx)).vertical();
+        let (w, h) = shape::window_size(
+            self.info.as_ref().and_then(|i| i.size).unwrap_or((0, 0)),
+            turns,
+            side,
+        );
         let title = m.name.clone();
-        let bounds = Bounds::centered(None, gpui::size(px(960.), px(600.)), cx);
+        let bounds = Bounds::centered(None, gpui::size(px(w), px(h)), cx);
         let opened = cx.open_window(
             gpui::WindowOptions {
                 titlebar: Some(gpui::TitlebarOptions {
@@ -348,10 +420,13 @@ impl PlayerView {
                     ..Default::default()
                 }),
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                window_min_size: Some(gpui::size(px(240.), px(180.))),
+                // Above the other windows, as the Tauri app's was.
+                kind: gpui::WindowKind::PopUp,
                 ..Default::default()
             },
             move |window, cx| {
-                let v = cx.new(|cx| PlayerView::new(m, Some(at), true, cx));
+                let v = cx.new(|cx| PlayerView::open(m, Some(at), true, Some(carry), false, cx));
                 window.focus(&v.read(cx).focus);
                 v
             },
@@ -427,10 +502,9 @@ impl PlayerView {
         }
         self.resumed = None;
         let playing = self.since.is_some();
-        self.start(self.at() + by, cx);
-        if !playing {
-            self.pause();
-        }
+        self.begin(self.at() + by, playing, cx);
+        let sign = if by < 0.0 { '−' } else { '+' };
+        self.flash(format!("{sign}{} s", by.abs().round()), cx);
     }
 
     pub(super) fn set_volume(&mut self, v: f32, cx: &mut Context<Self>) {
@@ -466,7 +540,7 @@ const FREED_CAP: usize = 8;
 
 /// Puts `old` in `freed` if it `painted` (so it may be in the atlas); else it's just dropped.
 /// Over `FREED_CAP` the oldest are dropped, so a player not rendered can't grow it.
-fn retire<T>(freed: &mut Vec<T>, old: T, painted: bool) {
+pub(super) fn retire<T>(freed: &mut Vec<T>, old: T, painted: bool) {
     if !painted {
         return;
     }

@@ -5,8 +5,8 @@
 
 use gpui::{
     px, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle,
-    InspectorElementId, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Size, TextRun,
-    Window,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, ShapedLine, SharedString, Size,
+    TextRun, Window,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -23,16 +23,51 @@ pub struct Prose {
 struct Laid {
     width: Option<Pixels>,
     lines: Vec<ShapedLine>,
+    /// Where each line starts in the text.
+    starts: Vec<usize>,
+    len: usize,
     line_height: Pixels,
     size: Size<Pixels>,
+    /// Where the text was placed, once it is.
+    bounds: Option<Bounds<Pixels>>,
 }
 
-/// `text` as a paragraph: its tabs and line breaks are spaces (same length, so highlights keep
-/// their ranges).
+/// A handle to a `Prose`'s lines once laid out, for finding the text under the mouse.
+#[derive(Clone)]
+pub struct ProseLayout(Rc<RefCell<Option<Laid>>>);
+
+impl ProseLayout {
+    /// The byte under `pos`, as `TextLayout::index_for_position`: `Ok` on a character, else
+    /// `Err` with the nearest place between characters.
+    pub fn index_for_position(&self, pos: Point<Pixels>) -> Result<usize, usize> {
+        let laid = self.0.borrow();
+        let Some((l, b)) = laid.as_ref().and_then(|l| Some((l, l.bounds?))) else {
+            return Err(0);
+        };
+        if pos.y < b.top() {
+            return Err(0);
+        }
+        for (i, line) in l.lines.iter().enumerate() {
+            if pos.y > b.top() + l.line_height * (i + 1) as f32 {
+                continue;
+            }
+            let x = pos.x - b.left();
+            let start = l.starts[i];
+            return match line.index_for_x(x).filter(|_| x >= px(0.)) {
+                Some(j) => Ok(start + j),
+                None => Err(start + line.closest_index_for_x(x)),
+            };
+        }
+        Err(l.len)
+    }
+}
+
+/// `text` as a paragraph: a line break starts a new line, as in `StyledText`; tabs and carriage
+/// returns are spaces (same length, so highlights keep their ranges).
 pub fn prose(text: impl Into<SharedString>) -> Prose {
     let text: SharedString = text.into();
-    let text = if text.contains(['\n', '\r', '\t']) {
-        text.replace(['\n', '\r', '\t'], " ").into()
+    let text = if text.contains(['\r', '\t']) {
+        text.replace(['\r', '\t'], " ").into()
     } else {
         text
     };
@@ -44,6 +79,11 @@ pub fn prose(text: impl Into<SharedString>) -> Prose {
 }
 
 impl Prose {
+    /// Its lines, to ask where things are once it's drawn.
+    pub fn layout(&self) -> ProseLayout {
+        ProseLayout(self.laid.clone())
+    }
+
     /// Highlights by byte range, in order and not overlapping, as `StyledText::with_highlights`.
     pub fn with_highlights(
         mut self,
@@ -54,9 +94,10 @@ impl Prose {
     }
 }
 
-/// The lines `text` is wrapped into at `width`, as byte ranges (the space at each break left
-/// out). `x(i)` is how far along the unwrapped line byte `i` starts. Lines break at spaces; a word
-/// wider than the line is broken where it reaches the edge.
+/// The lines `text` is wrapped into at `width`, as byte ranges (the space or line break at each
+/// break left out). `x(i)` is how far along the unwrapped line byte `i` starts. Lines break at
+/// line breaks and, to fit, at spaces; a word wider than the line is broken where it reaches the
+/// edge.
 pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize>> {
     let mut lines = vec![];
     let mut start = 0;
@@ -64,6 +105,12 @@ pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize
     for (i, c) in text.char_indices() {
         if c == ' ' {
             space = Some(i);
+            continue;
+        }
+        if c == '\n' {
+            lines.push(start..i);
+            start = i + 1;
+            space = None;
             continue;
         }
         let end = i + c.len_utf8();
@@ -167,11 +214,18 @@ impl Element for Prose {
                     AvailableSpace::Definite(w) => Some(w),
                     _ => None,
                 });
-                if let Some(l) = laid.borrow().as_ref().filter(|l| l.width == width) {
+                if let Some(l) = laid.borrow_mut().as_mut().filter(|l| l.width == width) {
+                    l.bounds = None;
                     return l.size;
                 }
                 let ts = window.text_system();
-                let whole = ts.shape_line(text.clone(), font_size, &runs, None);
+                // Shaped as one line to measure; a line break is a space there (same length).
+                let flat: SharedString = if text.contains('\n') {
+                    text.replace('\n', " ").into()
+                } else {
+                    text.clone()
+                };
+                let whole = ts.shape_line(flat, font_size, &runs, None);
                 let ranges = match width {
                     Some(w) => {
                         let starts = starts(&whole);
@@ -182,7 +236,7 @@ impl Element for Prose {
                         };
                         wrap(&text, f32::from(w), x)
                     }
-                    None => std::iter::once(0..text.len()).collect(),
+                    None => wrap(&text, f32::INFINITY, |_| 0.),
                 };
                 let lines: Vec<ShapedLine> = if ranges.len() == 1 && ranges[0] == (0..text.len()) {
                     vec![whole]
@@ -206,8 +260,11 @@ impl Element for Prose {
                 *laid.borrow_mut() = Some(Laid {
                     width,
                     lines,
+                    starts: ranges.iter().map(|r| r.start).collect(),
+                    len: text.len(),
                     line_height,
                     size,
+                    bounds: None,
                 });
                 size
             });
@@ -218,11 +275,14 @@ impl Element for Prose {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut Window,
         _: &mut App,
     ) {
+        if let Some(l) = self.laid.borrow_mut().as_mut() {
+            l.bounds = Some(bounds);
+        }
     }
 
     fn paint(
@@ -269,6 +329,8 @@ mod tests {
         assert_eq!(by_chars("", 20.), [""]);
         // A no-break space keeps its words together.
         assert_eq!(by_chars("a b\u{a0}c", 3.), ["a", "b\u{a0}c"]);
+        // A line break always starts a new line, as in preformatted text.
+        assert_eq!(by_chars("a  b\nc\n\nd", 20.), ["a  b", "c", "", "d"]);
     }
 
     #[test]

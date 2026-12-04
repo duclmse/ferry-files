@@ -7,6 +7,7 @@
 pub mod books;
 pub mod db;
 pub mod device;
+pub mod device_reader;
 pub mod devices;
 pub mod dupes;
 pub mod files;

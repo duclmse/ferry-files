@@ -82,7 +82,7 @@ impl BookView {
                 .background_executor()
                 .spawn({
                     let file = file.clone();
-                    async move { std::fs::read(&file) }
+                    async move { read_cover_file(&file) }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -151,5 +151,44 @@ impl BookView {
             Err(e) => (e.to_string(), true),
         });
         cx.notify();
+    }
+}
+
+/// The most of a cover picture that is read: a cover is a small picture, and it is held in
+/// memory, decoded and stored in the book.
+const COVER_MAX: u64 = 32 * 1024 * 1024;
+
+/// A picked cover file's bytes; refuses one over `COVER_MAX` without reading it all.
+fn read_cover_file(file: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(file)?;
+    let mut data = Vec::new();
+    f.take(COVER_MAX + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > COVER_MAX {
+        return Err(std::io::Error::other(format!(
+            "it is over {} MB, too big for a cover",
+            COVER_MAX / 1024 / 1024
+        )));
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn a_cover_over_the_cap_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ferry-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("a.png");
+        std::fs::write(&small, b"abc").unwrap();
+        assert_eq!(read_cover_file(&small).unwrap(), b"abc");
+        let big = dir.join("b.png");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(COVER_MAX + 1).unwrap();
+        let e = read_cover_file(&big).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(e.to_string().contains("too big for a cover"));
     }
 }

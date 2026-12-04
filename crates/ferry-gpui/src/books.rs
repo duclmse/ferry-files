@@ -35,7 +35,7 @@ mod reading;
 mod save;
 mod text;
 pub use library::{LibraryEvent, LibraryView};
-pub use prose::prose;
+pub use prose::{prose, ProseLayout};
 pub use reading::bind_keys;
 pub use text::{
     blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, resplice, Picture,
@@ -123,8 +123,18 @@ impl BookView {
             let opened = cx
                 .background_executor()
                 .spawn(async move {
-                    let (data, version) = d.read(&p).map_err(|e| e.to_string())?;
-                    Book::open(&data, p.clone(), version).map_err(|e| e.to_string())
+                    // Streamed from the device a part at a time rather than read whole. The
+                    // version is taken first, so a change meanwhile makes the save conflict.
+                    let st = d
+                        .stat(&p)
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("No such file: {p}"))?;
+                    let version = d
+                        .version(&p)
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("No such file: {p}"))?;
+                    let src = ferry_core::device_reader::DeviceReader::of(&d, &p, st.size);
+                    Book::open_from(src, p.clone(), version).map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

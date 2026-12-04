@@ -45,7 +45,12 @@ pub fn remember(src: &str, path: &str, size: u64, mtime: i64, info: &Info) {
 }
 
 pub fn info(data: &[u8], path: &str) -> Info {
-    match Book::open(data, path.to_string(), String::new()).and_then(|b| b.meta()) {
+    info_from(Cursor::new(data), path)
+}
+
+/// As `info`, reading the book from `src`.
+pub fn info_from<R: std::io::Read + std::io::Seek>(src: R, path: &str) -> Info {
+    match Book::open_from(src, path.to_string(), String::new()).and_then(|b| b.meta()) {
         Ok(m) => Info {
             title: m.title,
             creators: m.creators,
@@ -63,9 +68,9 @@ pub fn info(data: &[u8], path: &str) -> Info {
 
 /// The zip-level rules a reader expects, which `Book` doesn't see once it's opened: the first file
 /// is `mimetype`, stored uncompressed, saying "application/epub+zip".
-fn zip_issues(data: &[u8]) -> Vec<Issue> {
+fn zip_issues<R: std::io::Read + std::io::Seek>(src: R) -> Vec<Issue> {
     let mut out = vec![];
-    let mut zip = match zip::ZipArchive::new(Cursor::new(data)) {
+    let mut zip = match zip::ZipArchive::new(src) {
         Ok(z) => z,
         Err(e) => {
             return vec![Issue {
@@ -109,8 +114,20 @@ fn zip_issues(data: &[u8]) -> Vec<Issue> {
 }
 
 pub fn check(data: &[u8], path: &str) -> Vec<Issue> {
-    let mut out = zip_issues(data);
-    match Book::open(data, path.to_string(), String::new()) {
+    check_from(Cursor::new(data), path)
+}
+
+/// As `check`, reading the book from `src`.
+pub fn check_from<R: std::io::Read + std::io::Seek>(mut src: R, path: &str) -> Vec<Issue> {
+    let mut out = zip_issues(&mut src);
+    if let Err(e) = src.rewind() {
+        out.push(Issue {
+            serious: true,
+            text: format!("Can't read the book: {e}"),
+        });
+        return out;
+    }
+    match Book::open_from(src, path.to_string(), String::new()) {
         Ok(b) => out.extend(b.check()),
         Err(e) => out.push(Issue {
             serious: true,

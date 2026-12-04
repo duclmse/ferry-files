@@ -4,4 +4,5 @@
 pub mod batch;
 pub mod epub;
 pub mod library;
+pub mod rich;
 pub mod xml;

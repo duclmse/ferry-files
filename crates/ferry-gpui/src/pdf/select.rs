@@ -43,13 +43,32 @@ impl PdfView {
         Some(Spot { page, x, y })
     }
 
-    /// The selection as (page, byte offset in its text) from and to, in reading order; None
-    /// while a page at either end has no text read yet.
+    /// The selection as (page, byte offset in its text) from and to, in reading order, grown by
+    /// a double or triple click to the word or line, or everything; None while a page at either
+    /// end has no text read yet.
     pub(super) fn sel_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        if self.all {
+            let last = self.sizes.len().checked_sub(1)?;
+            self.texts.get(&0)?;
+            let end = self.texts.get(&last)?.text.len();
+            return Some(((0, 0), (last, end)));
+        }
         let (a, b) = self.sel?;
         let off = |s: Spot| self.texts.get(&s.page).map(|t| (s.page, t.at(s.x, s.y)));
         let (a, b) = (off(a)?, off(b)?);
-        Some(if a <= b { (a, b) } else { (b, a) })
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        let grow = |p: (usize, usize), end: bool| {
+            let Some(t) = self.texts.get(&p.0) else {
+                return p;
+            };
+            let (s, e) = match self.unit {
+                Unit::Char => (p.1, p.1),
+                Unit::Word => t.word_at(p.1),
+                Unit::Line => t.line_at(p.1),
+            };
+            (p.0, if end { e } else { s })
+        };
+        Some((grow(a, false), grow(b, true)))
     }
 
     /// The part of page `i`'s text selected, as byte offsets.
@@ -106,32 +125,72 @@ impl PdfView {
         .detach();
     }
 
-    /// A click on page `i` at (`fx`, `fy`), fractions of the page: a link there goes to its page,
-    /// or opens its web or mail address.
-    pub(super) fn click_page(&mut self, i: usize, fx: f32, fy: f32, cx: &mut Context<Self>) {
-        let (fx, fy) = unturn_point(fx, fy, self.turns);
+    /// Selects all the text (the pages' ends are read first).
+    pub(super) fn select_all(&mut self, _: &SelectAllText, _: &mut Window, cx: &mut Context<Self>) {
+        self.all = true;
+        self.sel = None;
+        self.want_text(0, cx);
+        self.want_text(self.sizes.len().saturating_sub(1), cx);
+        cx.notify();
+    }
+
+    /// Reads page `i`'s links once, for the pointer over them and clicks on them.
+    pub(super) fn want_links(&mut self, i: usize, cx: &mut Context<Self>) {
+        if !self.links_asked.insert(i) {
+            return;
+        }
         let src = self.src.clone();
         cx.spawn(async move |this, cx| {
-            let layer = cx
+            let links = cx
                 .background_executor()
                 .spawn(async move { src.doc().and_then(|d| pdf::layer(&d, i + 1)) })
-                .await;
-            let Ok(layer) = layer else {
-                return;
-            };
-            let hit = layer.links.into_iter().find(|l| {
-                let [x, y, w, h] = l.b;
-                fx >= x && fx <= x + w && fy >= y && fy <= y + h
+                .await
+                .map(|l| l.links)
+                .unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.links.insert(i, Arc::new(links));
+                cx.notify();
             });
-            let Some(link) = hit else {
-                return;
-            };
-            if let Some(p) = link.page {
-                let _ = this.update(cx, |this, cx| this.go_page(p + 1, cx));
-            } else if let Some(uri) = link.uri.filter(|u| pdfium::openable(u)) {
-                let _ = ferry_core::platform::open_url(&uri);
-            }
         })
         .detach();
+    }
+
+    /// The link under `at` on the screen, as where it goes: a page (from 1) or an address.
+    fn link_at(&self, at: Point<Pixels>) -> Option<(Option<usize>, Option<String>)> {
+        let bounds = self.page_bounds.borrow();
+        let (&page, b) = bounds.iter().find(|(_, b)| b.contains(&at))?;
+        let fx = ((at.x - b.origin.x) / b.size.width).clamp(0.0, 1.0);
+        let fy = ((at.y - b.origin.y) / b.size.height).clamp(0.0, 1.0);
+        let (fx, fy) = unturn_point(fx, fy, self.turns);
+        let link = self.links.get(&page)?.iter().find(|l| {
+            let [x, y, w, h] = l.b;
+            fx >= x && fx <= x + w && fy >= y && fy <= y + h
+        })?;
+        Some((link.page, link.uri.clone()))
+    }
+
+    /// The pointer moved over the pages: a link under it shows where it goes.
+    pub(super) fn point_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let text = self.link_at(at).and_then(|(page, uri)| match (page, uri) {
+            (Some(p), _) => Some(SharedString::from(format!("Page {p}"))),
+            (None, Some(u)) => Some(SharedString::from(u)),
+            _ => None,
+        });
+        if text.as_ref() != self.hover.as_ref().map(|h| &h.1) {
+            self.hover = text.map(|t| (at, t));
+            cx.notify();
+        }
+    }
+
+    /// A click at `at` on the screen: a link there goes to its page, or opens its web or mail
+    /// address.
+    pub(super) fn follow_link(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.link_at(at) {
+            Some((Some(p), _)) => self.go_page(p, cx),
+            Some((None, Some(uri))) if pdfium::openable(&uri) => {
+                let _ = ferry_core::platform::open_url(&uri);
+            }
+            _ => {}
+        }
     }
 }

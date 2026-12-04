@@ -1,4 +1,4 @@
-//! The player's keys and mouse: holding to play faster, clicking the picture, and the seek bar.
+//! The player's keys and mouse: holding to play faster and clicking the picture.
 
 use super::*;
 
@@ -56,27 +56,6 @@ impl PlayerView {
                 x < w / 2.0
             });
             self.skip(if left { -BACK_S } else { FORWARD_S }, cx);
-        }
-    }
-
-    pub(super) fn seek_click(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        let Some(b) = self.bar.get() else { return };
-        let x: f32 = (ev.position.x - b.origin.x).into();
-        let w: f32 = b.size.width.into();
-        if w <= 0.0 {
-            return;
-        }
-        if self.duration() <= 0.0 {
-            // No length known: there is nowhere a click on the bar means.
-            return;
-        }
-        let at = (x / w).clamp(0.0, 1.0) as f64 * self.duration();
-        self.resumed = None;
-        let playing = self.since.is_some();
-        self.start(at, cx);
-        if !playing {
-            // Shows the frame there, then waits.
-            self.pause();
         }
     }
 }

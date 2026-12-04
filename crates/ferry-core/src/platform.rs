@@ -166,9 +166,8 @@ fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
     if exe == to {
         return Ok(to);
     }
-    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display()));
-    let new_bytes = read(exe)?;
-    if to.is_file() && read(&to)? == new_bytes {
+    let cant = |p: &Path, e: std::io::Error| format!("Can't read {}: {e}", p.display());
+    if to.is_file() && crate::transfer::same_files(exe, &to).map_err(|e| cant(exe, e))? {
         return Ok(to);
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;

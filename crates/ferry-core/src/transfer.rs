@@ -188,7 +188,7 @@ impl Drop for Spooled {
 }
 
 /// Whether two files on this computer hold the same bytes, read a piece at a time.
-fn same_files(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+pub(crate) fn same_files(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
     use std::io::Read;
     let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
     if fa.metadata()?.len() != fb.metadata()?.len() {

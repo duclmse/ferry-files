@@ -68,9 +68,72 @@ pub type Doc = PdfDocument<'static>;
 const KEPT: usize = 2;
 static DOCS: Mutex<Vec<(Key, Arc<Doc>)>> = Mutex::new(Vec::new());
 
-/// The PDF opened, from the bytes `read` gives unless it's kept. Held locked while reading, so
+/// What PDFium reads a PDF from: bytes in memory, or a reader it takes the parts it needs from
+/// (so a big PDF isn't held in memory).
+pub enum Input {
+    Bytes(Vec<u8>),
+    Reader(Box<dyn PdfRead>),
+}
+
+pub trait PdfRead: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send> PdfRead for T {}
+
+/// A copy of a file in the temporary folder, deleted when this is dropped (also on Windows,
+/// where a file open can't be deleted, so it can't be removed right after opening).
+struct Spool {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl std::io::Read for Spool {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+
+impl std::io::Seek for Spool {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// The PDF at `path` on `dev` as a reader: the file itself when it's on this computer, else a
+/// copy made a piece at a time in the temporary folder (a phone is slow at the many small reads
+/// PDFium makes). Never the whole file in memory.
+pub fn reader_of(dev: &crate::Device, path: &str) -> Result<Input, String> {
+    if dev.kind() == "mac" {
+        let f = std::fs::File::open(crate::platform::native(path))
+            .map_err(|e| format!("Couldn't read {path}: {e}"))?;
+        return Ok(Input::Reader(Box::new(std::io::BufReader::new(f))));
+    }
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("ferry-files-pdf-{}-{n}", std::process::id()));
+    // Owned from here on, so the copy goes if it fails.
+    let mut spool = Spool {
+        file: std::fs::File::create(&tmp).map_err(|e| format!("Couldn't copy {path}: {e}"))?,
+        path: tmp.clone(),
+    };
+    dev.read_to(
+        path,
+        &tmp,
+        &mut |_| {},
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| e.to_string())?;
+    spool.file = std::fs::File::open(&tmp).map_err(|e| format!("Couldn't read the copy: {e}"))?;
+    Ok(Input::Reader(Box::new(spool)))
+}
+
+/// The PDF opened, from the input `read` gives unless it's kept. Held locked while reading, so
 /// the pages asked for at once open the file once.
-pub fn doc(key: Key, read: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Arc<Doc>, String> {
+pub fn doc(key: Key, read: impl FnOnce() -> Result<Input, String>) -> Result<Arc<Doc>, String> {
     let pdfium = pdfium().ok_or_else(|| NO_PDFIUM.to_string())?;
     let mut docs = DOCS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = docs.iter().position(|(k, _)| *k == key) {
@@ -80,9 +143,11 @@ pub fn doc(key: Key, read: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<A
         return Ok(doc);
     }
     let doc = Arc::new(
-        pdfium
-            .load_pdf_from_byte_vec(read()?, None)
-            .map_err(unread)?,
+        match read()? {
+            Input::Bytes(b) => pdfium.load_pdf_from_byte_vec(b, None),
+            Input::Reader(r) => pdfium.load_pdf_from_reader(r, None),
+        }
+        .map_err(unread)?,
     );
     if docs.len() >= KEPT {
         docs.remove(0);
@@ -369,6 +434,64 @@ impl PageText {
         }
     }
 
+    /// The word round the byte offset `off` (a caret as `at` gives it) as a byte range: the run of
+    /// letters and digits (or of spaces, or of marks) at the letter after it, else before it.
+    pub fn word_at(&self, off: usize) -> (usize, usize) {
+        #[derive(PartialEq, Clone, Copy)]
+        enum Class {
+            Word,
+            Space,
+            Mark,
+        }
+        let class = |c: char| {
+            if c.is_alphanumeric() || c == '_' {
+                Class::Word
+            } else if c.is_whitespace() {
+                Class::Space
+            } else {
+                Class::Mark
+            }
+        };
+        let off = off.min(self.text.len());
+        let after = self.text[off..].chars().next();
+        let before = self.text[..off].chars().next_back();
+        // The letter under the caret, a space only when there is nothing else.
+        let (start, c) = match (before, after) {
+            (_, Some(c)) if class(c) != Class::Space => (off, c),
+            (Some(b), _) if class(b) != Class::Space => (off - b.len_utf8(), b),
+            (_, Some(c)) => (off, c),
+            (Some(b), None) => (off - b.len_utf8(), b),
+            (None, None) => return (off, off),
+        };
+        let k = class(c);
+        let mut s = start;
+        for ch in self.text[..start].chars().rev() {
+            if class(ch) != k {
+                break;
+            }
+            s -= ch.len_utf8();
+        }
+        let mut e = start + c.len_utf8();
+        for ch in self.text[e..].chars() {
+            if class(ch) != k {
+                break;
+            }
+            e += ch.len_utf8();
+        }
+        (s, e)
+    }
+
+    /// The line round the byte offset `off` as a byte range, without its line end.
+    pub fn line_at(&self, off: usize) -> (usize, usize) {
+        let off = off.min(self.text.len());
+        let end = |c: char| c == '\n' || c == '\r';
+        let s = self.text[..off].rfind(end).map_or(0, |i| i + 1);
+        let e = self.text[off..]
+            .find(end)
+            .map_or(self.text.len(), |i| off + i);
+        (s, e)
+    }
+
     /// The text in runs along its lines. A run ends at a line end, or where the next letter
     /// isn't just after it on the same line (another column, or text drawn out of order).
     pub fn runs(&self) -> Vec<Run> {
@@ -482,5 +605,56 @@ mod tests {
         assert_eq!(t.at(0.19, 0.22), 4);
         // Below everything: the last line.
         assert_eq!(t.at(0.0, 0.9), 3);
+    }
+
+    #[test]
+    fn a_word_and_a_line_are_found_round_a_caret() {
+        let t = PageText {
+            text: "ab cd, ef\r\ngh".into(),
+            boxes: vec![],
+        };
+        assert_eq!(t.word_at(0), (0, 2));
+        // Before a space, the word before it.
+        assert_eq!(t.word_at(2), (0, 2));
+        assert_eq!(t.word_at(4), (3, 5));
+        // On the comma, from either side of it.
+        assert_eq!(t.word_at(5), (5, 6));
+        assert_eq!(t.word_at(6), (5, 6));
+        assert_eq!(t.word_at(7), (7, 9));
+        // The line end.
+        assert_eq!(t.line_at(3), (0, 9));
+        assert_eq!(t.line_at(12), (11, 13));
+        assert_eq!(t.line_at(13), (11, 13));
+        assert_eq!(PageText::default().word_at(0), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn a_local_pdf_is_read_from_its_file_and_a_spool_is_deleted_when_dropped() {
+        let dir = std::env::temp_dir().join(format!("ferry-pdf-reader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.pdf");
+        std::fs::write(&f, b"%PDF-fake").unwrap();
+        let dev = crate::Device::new(Box::new(crate::local::Local));
+        let Input::Reader(mut r) = reader_of(&dev, &crate::platform::app_path(&f)).unwrap() else {
+            panic!("a reader");
+        };
+        let mut got = vec![];
+        r.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"%PDF-fake");
+        assert!(reader_of(&dev, &crate::platform::app_path(&dir.join("none.pdf"))).is_err());
+        let spooled = dir.join("spool");
+        std::fs::write(&spooled, b"x").unwrap();
+        drop(Spool {
+            file: std::fs::File::open(&spooled).unwrap(),
+            path: spooled.clone(),
+        });
+        assert!(!spooled.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

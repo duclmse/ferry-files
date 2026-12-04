@@ -1,26 +1,75 @@
 //! The PDF reader in the preview, drawn by PDFium through ferry-core (`preview::pdfium`,
 //! `preview::pdf`), as the Tauri app's (`src/app/preview/pdf_view.rs`) is: every page, drawn as
-//! many pixels across as it takes on the screen when it comes into view; zoom (as wide as the
-//! preview, a whole page, actual size, in and out); the outline; finding text, with the matches
-//! marked on the pages; links, to their page or (web and mail addresses only) the browser; going
-//! to a page; turning the pages; night (light pages on dark, for every PDF); the Info tab; and
-//! selecting the pages' text with the pointer, to copy (⌘C).
+//! many pixels across as it takes on the screen when it comes into view (roughly at once, sharp
+//! once the reader stops, and for a page zoomed far in only the piece in view); zoom (as wide as
+//! the preview, a whole page, actual size, in and out, panning across when wider than the
+//! preview); the outline; finding text (match case, whole word, regex), going from match to
+//! match, with the matches marked on the pages and listed in the Search tab; links, to their page
+//! or (web and mail addresses only) the browser; going to a page; turning the pages; night
+//! (light pages on dark, for every PDF); the Info tab; selecting the pages' text with the pointer
+//! (a word, a line, everything), to copy (⌘C); and where each PDF was left, found again when it's
+//! opened.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button};
-use ferry_core::books::epub::Query;
+use crate::widgets::{icon, icon_button, toggle_button};
+use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
-use gpui::{actions, EventEmitter, FocusHandle, KeyBinding, MouseButton, Point};
+use gpui::{actions, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, Point};
 
-actions!(pdf, [CopyText]);
+actions!(
+    pdf,
+    [
+        CopyText,
+        SelectAllText,
+        FindInPdf,
+        FindNext,
+        FindPrevious,
+        CloseFind,
+        ZoomWidth,
+        ZoomPage,
+        ZoomActual,
+        PageDown,
+        PageUp,
+        LineDown,
+        LineUp,
+        LineLeft,
+        LineRight,
+        ToStart,
+        ToEnd,
+    ]
+);
 
 const CONTEXT: &str = "PdfView";
+/// Where the PDF has the keys and no text field does (the find field takes its own).
+const KEYS: &str = "PdfView && !TextField";
 
+/// The PDF's keys. They are in a context inside the pane's, so they win over the pane's own
+/// (⌘F is the pane's filter, ⌘2 its view, Space its preview) while the PDF has the focus.
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new("secondary-c", CopyText, Some(CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),
+        KeyBinding::new("secondary-a", SelectAllText, Some(KEYS)),
+        KeyBinding::new("secondary-f", FindInPdf, Some(CONTEXT)),
+        KeyBinding::new("enter", FindNext, Some(KEYS)),
+        KeyBinding::new("shift-enter", FindPrevious, Some(CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(KEYS)),
+        KeyBinding::new("secondary-0", ZoomActual, Some(CONTEXT)),
+        KeyBinding::new("secondary-1", ZoomWidth, Some(CONTEXT)),
+        KeyBinding::new("secondary-2", ZoomPage, Some(CONTEXT)),
+        KeyBinding::new("pagedown", PageDown, Some(KEYS)),
+        KeyBinding::new("space", PageDown, Some(KEYS)),
+        KeyBinding::new("pageup", PageUp, Some(KEYS)),
+        KeyBinding::new("shift-space", PageUp, Some(KEYS)),
+        KeyBinding::new("down", LineDown, Some(KEYS)),
+        KeyBinding::new("up", LineUp, Some(KEYS)),
+        KeyBinding::new("left", LineLeft, Some(KEYS)),
+        KeyBinding::new("right", LineRight, Some(KEYS)),
+        KeyBinding::new("home", ToStart, Some(KEYS)),
+        KeyBinding::new("end", ToEnd, Some(KEYS)),
+    ]);
 }
 
 /// A place on a page: the page (from 0) and where on it, as fractions of the unturned page.
@@ -31,8 +80,9 @@ struct Spot {
     y: f32,
 }
 use gpui::{
-    canvas, div, img, list, prelude::*, px, uniform_list, Bounds, Context, Entity, ListAlignment,
-    ListOffset, ListState, ObjectFit, Pixels, RenderImage, Subscription, Window,
+    anchored, canvas, deferred, div, img, list, prelude::*, px, uniform_list, Bounds, Context,
+    Entity, ListAlignment, ListOffset, ListState, ObjectFit, Pixels, RenderImage, SharedString,
+    Subscription, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -41,24 +91,49 @@ use std::sync::Arc;
 
 mod draw;
 mod find;
+mod geom;
+mod places;
 mod select;
 mod side;
 mod view;
 
+use self::draw::{Drawn, Kind};
+use self::geom::{Anchor, Layout};
 use self::view::{to_let_go, turn_box, unturn_point};
 
 /// Space between pages, and around them.
 const GAP: f32 = 8.0;
-/// Pages drawn at once, and kept drawn (the rest are let go of).
+/// Pages drawn at once.
 const AT_ONCE: usize = 2;
-/// What the drawn pages may take (4 bytes a pixel): the pages in view are always kept.
-const KEPT_BYTES: u64 = 256 * 1024 * 1024;
+/// What the sharp pages drawn may take (4 bytes a pixel), about a screen's worth and some over:
+/// the pages in view are always kept.
+const KEPT_BYTES: u64 = 96 * 1024 * 1024;
 /// Pages queued this far from the one in view or less are still wanted.
 const WANT_NEAR: usize = 6;
-/// Actual size: a point is 1/72 inch, drawn at 96 pixels an inch.
+/// How many drawings wait at most.
+const WAITING_MAX: usize = 10;
+/// How many pixels across a page's rough drawing is: quick to draw, and small.
+const ROUGH_PX: u32 = 360;
+/// Rough drawings are kept for pages this near the one in view.
+const ROUGH_NEAR: usize = 24;
+/// How long the view must keep still before the pages in view are drawn sharp.
+const SETTLE_MS: u64 = 120;
+/// Matches listed in the Search tab at a time.
+const MATCHES_AT_ONCE: usize = 100;
+/// How long typing in the find field waits before it searches.
+const TYPING_MS: u64 = 300;
 /// A heading's row, in the contents.
 const HEADING_H: f32 = 24.0;
+/// Actual size: a point is 1/72 inch, drawn at 96 pixels an inch.
 const ACTUAL: f32 = 96.0 / 72.0;
+/// The smallest and biggest zoom, in pixels a point (a quarter of actual size, and 8).
+const MIN_SCALE: f32 = 0.25 * ACTUAL;
+const MAX_SCALE: f32 = 8.0;
+/// How far an arrow key scrolls.
+const LINE: f32 = 48.0;
+
+/// What the pages were laid out for: the reader's width and height, the scale (bits), the turns.
+type LaidKey = (i32, i32, u32, u8);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Zoom {
@@ -66,6 +141,14 @@ enum Zoom {
     Page,
     /// Pixels a point.
     Scale(f32),
+}
+
+/// What a double or triple click grows the selection by.
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Char,
+    Word,
+    Line,
 }
 
 /// The PDF, as PDFium opens it: what `pdfium::doc` keeps open is found again by this.
@@ -78,8 +161,12 @@ struct Source {
 impl Source {
     fn doc(&self) -> Result<Arc<pdfium::Doc>, String> {
         let (dev, path, size) = (self.dev.clone(), self.key.path.clone(), self.key.size);
-        pdfium::doc(self.key.clone(), move || {
-            dev.read_range(&path, 0, size).map_err(|e| e.to_string())
+        let inner = self.key.inner.clone();
+        pdfium::doc(self.key.clone(), move || match inner {
+            // A file packed in a ZIP: read in place when stored, else unpacked.
+            Some(name) => ferry_core::preview::zipped::read_all(&dev, &path, size, &name)
+                .map(pdfium::Input::Bytes),
+            None => pdfium::reader_of(&dev, &path),
         })
     }
 }
@@ -88,7 +175,33 @@ impl Source {
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
     Contents,
+    Search,
     Info,
+}
+
+/// A menu open at the pointer.
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    /// On a page: Copy, Select all.
+    Text,
+    /// On the zoom: Fit width, Fit page, Actual size.
+    Zoom,
+}
+
+/// The find options.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Opts {
+    case: bool,
+    word: bool,
+    regex: bool,
+}
+
+/// A page's matches.
+struct PageHits {
+    /// From 1.
+    page: usize,
+    count: usize,
+    snippets: Vec<Snippet>,
 }
 
 /// Night was turned on or off: the preferences changed, to be saved.
@@ -105,46 +218,86 @@ pub struct PdfView {
     page_field: Entity<TextField>,
     side: Side,
     info: Option<Result<pdf::Info, String>>,
-    /// The text selected: from where the pointer went down to where it is or went up.
+    /// The text selected: from where the pointer went down to where it is or went up, grown by
+    /// `unit`; or all of it.
     sel: Option<(Spot, Spot)>,
+    unit: Unit,
+    all: bool,
     dragging: bool,
     /// The pages' text, read for selecting.
     texts: HashMap<usize, Arc<pdfium::PageText>>,
     reading: HashSet<usize>,
     /// The keys (⌘C), once a page is clicked.
     focus: FocusHandle,
+    /// Gives the keys back to the pages (find closed with Escape), at the next render.
+    focus_pages: bool,
     /// Each page's width and height in points.
     sizes: Vec<[f32; 2]>,
     zoom: Zoom,
+    /// The page a whole-page fit is for (from 0).
+    fit_ref: usize,
     list: ListState,
     /// The reader's width and height, as last drawn.
     area: Rc<Cell<(f32, f32)>>,
-    /// The widest and tallest page as shown, for the turns they were found for: `scale` asks
-    /// for them for every page drawn.
-    extent: Cell<Option<(u8, f32, f32)>>,
+    /// The widest page as shown, for the turns it was found for: `scale` asks for it for every
+    /// page drawn.
+    widest: Cell<Option<(u8, f32)>>,
+    /// The pages laid out as they are now, how far down the column the reader's top is, and how
+    /// far the column is panned across.
+    layout: Layout,
+    view_y: f32,
+    pan: f32,
+    /// Where the middle of the reader is: kept through zoom, turning and resizing.
+    anchor: Option<Anchor>,
+    /// The sizes the pages were laid out for last, to see when they change.
+    laid: Option<LaidKey>,
+    /// How the view was last drawn: it's moving until it has kept still for `SETTLE_MS`.
+    seen: Option<(i32, i32, LaidKey)>,
+    moving: bool,
+    settle: u64,
+    /// The place last written, or the one the reader started at (not written).
+    saved: Option<places::Place>,
+    baseline: bool,
     /// Drawn pages let go of, freed from the window's atlas at the next render (GPUI frees only
     /// the windows not being updated, so a handler's `drop_image` would free nothing).
     doomed: Vec<Arc<RenderImage>>,
-    /// Pages drawn, with how many pixels across.
-    pages: HashMap<usize, (u32, Arc<RenderImage>)>,
-    drawing: HashSet<usize>,
+    /// Pages drawn sharp, and rough ones.
+    pages: HashMap<usize, Drawn>,
+    rough: HashMap<usize, Arc<RenderImage>>,
+    /// What's being drawn: (page, sharp).
+    drawing: HashMap<(usize, bool), Kind>,
     /// Pages that failed to draw, not asked for again until zoom or turn.
     failed: HashSet<usize>,
+    /// Drawings to do, nearest first.
+    wanted: Vec<(usize, Kind)>,
     /// Counts searches (and cancels): a slow older one's results are dropped.
     search_gen: u64,
-    /// Pages to draw, nearest first.
-    wanted: Vec<(usize, u32)>,
+    /// Counts keys typed in the find field.
+    typing: u64,
     outline: Vec<pdf::Heading>,
     outline_on: bool,
+    find_on: bool,
     find: Entity<TextField>,
+    opts: Opts,
     query: Option<Query>,
-    /// Pages with matches, from 1, and how many.
-    hits: Vec<(usize, usize)>,
+    /// The pages with matches, in order.
+    hits: Vec<PageHits>,
     total: usize,
-    /// The match gone to last: (index into `hits`).
-    at_hit: usize,
-    /// Each page's match boxes, as fractions of the page.
-    marks: HashMap<usize, Vec<[f32; 4]>>,
+    /// The match gone to last, counting from the first.
+    cur: Option<usize>,
+    /// The page's marks come in before the view goes to the match.
+    pending: bool,
+    /// How many matches the Search tab lists.
+    listed: usize,
+    /// Each page's matches, each as a box a line (fractions of the page).
+    marks: HashMap<usize, Vec<Vec<[f32; 4]>>>,
+    marks_asked: HashSet<usize>,
+    /// Each page's links, read once.
+    links: HashMap<usize, Arc<Vec<pdfium::Link>>>,
+    links_asked: HashSet<usize>,
+    /// Where the pointer is over a link, and where it goes.
+    hover: Option<(Point<Pixels>, SharedString)>,
+    menu: Option<(Point<Pixels>, Menu)>,
     error: Option<String>,
     /// Where each page drawn last is on the screen.
     page_bounds: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
@@ -168,20 +321,15 @@ impl PdfView {
         });
         let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(text) => {
-                if this.query.as_ref().is_some_and(|q| q.find == *text) {
+                let same = this.query.as_ref().is_some_and(|q| q.find == *text);
+                if same {
                     this.step_hit(1, cx);
                 } else {
                     this.search(text.clone(), cx);
                 }
             }
-            FieldEvent::Cancel => {
-                this.search_gen += 1;
-                this.query = None;
-                this.hits.clear();
-                this.marks.clear();
-                cx.notify();
-            }
-            FieldEvent::Changed(_) => {}
+            FieldEvent::Cancel => this.close_find(cx),
+            FieldEvent::Changed(text) => this.typed(text.clone(), cx),
         });
         let page_field = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
@@ -206,7 +354,9 @@ impl PdfView {
             }
         });
         let night = crate::settings::prefs(cx).pdf_night;
-        PdfView {
+        let key = places::key(&src.key.src, &src.key.path, src.key.size, src.key.mtime);
+        let place = places::find(&key).filter(|p| p.page < n);
+        let mut v = PdfView {
             src,
             turns: 0,
             night,
@@ -215,33 +365,63 @@ impl PdfView {
             side: Side::Contents,
             info: None,
             sel: None,
+            unit: Unit::Char,
+            all: false,
             dragging: false,
             texts: HashMap::new(),
             reading: HashSet::new(),
             focus: cx.focus_handle(),
+            focus_pages: false,
             sizes,
             zoom: Zoom::Width,
+            fit_ref: 0,
             list: ListState::new(n, ListAlignment::Top, px(600.)),
             area: Rc::new(Cell::new((0.0, 0.0))),
-            extent: Cell::new(None),
+            widest: Cell::new(None),
+            layout: Layout::default(),
+            view_y: 0.0,
+            pan: 0.0,
+            anchor: None,
+            laid: None,
+            seen: None,
+            moving: true,
+            settle: 0,
+            saved: None,
+            baseline: true,
             doomed: Vec::new(),
             pages: HashMap::new(),
-            drawing: HashSet::new(),
+            rough: HashMap::new(),
+            drawing: HashMap::new(),
             failed: HashSet::new(),
-            search_gen: 0,
             wanted: vec![],
+            search_gen: 0,
+            typing: 0,
             outline,
             outline_on: false,
+            find_on: false,
             find,
+            opts: Opts::default(),
             query: None,
             hits: vec![],
             total: 0,
-            at_hit: 0,
+            cur: None,
+            pending: false,
+            listed: MATCHES_AT_ONCE,
             marks: HashMap::new(),
+            marks_asked: HashSet::new(),
+            links: HashMap::new(),
+            links_asked: HashSet::new(),
+            hover: None,
+            menu: None,
             error: None,
             page_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subs: vec![sub, page_sub],
+        };
+        if let Some(p) = place {
+            v.restore(&p);
+            v.saved = Some(p);
         }
+        v
     }
 
     /// Opens the PDF (slow: on a background thread): its page sizes and outline. None when
@@ -254,6 +434,19 @@ impl PdfView {
         size: u64,
         mtime: i64,
     ) -> Option<Result<(OpenedPdf, Vec<[f32; 2]>, Vec<pdf::Heading>), String>> {
+        Self::open_in(key, dev, path, size, mtime, None)
+    }
+
+    /// As `open`, for the file named `inner` packed in the ZIP at `path` (`size` bytes).
+    #[allow(clippy::type_complexity)]
+    pub fn open_in(
+        key: &str,
+        dev: Arc<Device>,
+        path: &str,
+        size: u64,
+        mtime: i64,
+        inner: Option<&str>,
+    ) -> Option<Result<(OpenedPdf, Vec<[f32; 2]>, Vec<pdf::Heading>), String>> {
         pdfium::pdfium()?;
         let src = Source {
             key: pdfium::Key {
@@ -261,7 +454,7 @@ impl PdfView {
                 path: path.to_string(),
                 size,
                 mtime,
-                inner: None,
+                inner: inner.map(String::from),
             },
             dev,
         };
@@ -300,11 +493,16 @@ impl Render for PdfView {
         for old in std::mem::take(&mut self.doomed) {
             cx.drop_image(old, Some(window));
         }
+        if std::mem::take(&mut self.focus_pages) {
+            window.focus(&self.focus);
+        }
+        self.lay_out(cx);
         let now = self.page_now().min(n);
         // Where the pages are is found again as they're drawn.
         self.page_bounds.borrow_mut().clear();
         let selected = self.sel_range().is_some_and(|(a, b)| a != b);
         let area = self.area.clone();
+        let mac = |m: &'static str, o: &'static str| crate::pane::keys(m, o);
         let bar = div()
             .flex()
             .flex_row()
@@ -318,7 +516,7 @@ impl Render for PdfView {
             .child(icon_button(
                 "pdf-outline",
                 Icon::Contents,
-                "Contents and info",
+                "Contents, search and info",
                 true,
                 t,
                 cx.listener(|this, _, _, cx| {
@@ -329,12 +527,28 @@ impl Render for PdfView {
                     cx.notify();
                 }),
             ))
+            .child(
+                div()
+                    .rounded_md()
+                    .when(self.find_on, |d| d.bg(t.selected))
+                    .child(icon_button(
+                        "pdf-find",
+                        Icon::Search,
+                        mac("Find in the PDF (⌘F)", "Find in the PDF (Ctrl+F)"),
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.open_find(window, cx)),
+                    )),
+            )
             .child(div().flex_1())
             .when(selected, |d| {
                 d.child(icon_button(
                     "pdf-copy",
                     Icon::Copy,
-                    "Copy the text selected (⌘C)",
+                    mac(
+                        "Copy the text selected (⌘C)",
+                        "Copy the text selected (Ctrl+C)",
+                    ),
                     true,
                     t,
                     cx.listener(|this, _, window, cx| this.copy_text(&CopyText, window, cx)),
@@ -380,10 +594,21 @@ impl Render for PdfView {
             ))
             .child(
                 div()
+                    .id("pdf-zoom")
                     .text_xs()
                     .text_color(t.muted)
                     .w(px(40.))
                     .text_center()
+                    .tooltip(|_, cx| {
+                        crate::widgets::Tip::view("Right-click for the fits".into(), cx)
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.menu = Some((ev.position, Menu::Zoom));
+                            cx.notify();
+                        }),
+                    )
                     .child(format!("{:.0}%", self.scale() / ACTUAL * 100.0)),
             )
             .child(icon_button(
@@ -397,7 +622,10 @@ impl Render for PdfView {
             .child(icon_button(
                 "pdf-width",
                 Icon::FitWidth,
-                "As wide as the preview",
+                mac(
+                    "As wide as the preview (⌘1)",
+                    "As wide as the preview (Ctrl+1)",
+                ),
                 self.zoom != Zoom::Width,
                 t,
                 cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Width, cx)),
@@ -405,7 +633,10 @@ impl Render for PdfView {
             .child(icon_button(
                 "pdf-page",
                 Icon::FitPage,
-                "A whole page at a time",
+                mac(
+                    "A whole page at a time (⌘2)",
+                    "A whole page at a time (Ctrl+2)",
+                ),
                 self.zoom != Zoom::Page,
                 t,
                 cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Page, cx)),
@@ -413,7 +644,7 @@ impl Render for PdfView {
             .child(icon_button(
                 "pdf-actual",
                 Icon::ActualSize,
-                "Actual size",
+                mac("Actual size (⌘0)", "Actual size (Ctrl+0)"),
                 self.zoom != Zoom::Scale(ACTUAL),
                 t,
                 cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Scale(ACTUAL), cx)),
@@ -452,39 +683,95 @@ impl Render for PdfView {
                 t,
                 cx.listener(|this, _, _, cx| this.turn(1, cx)),
             ));
-        let find_bar = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .px_1()
-            .py_1()
-            .border_b_1()
-            .border_color(t.line)
-            .child(icon(Icon::Search, t.muted))
-            .child(div().flex_1().min_w(px(80.)).child(self.find.clone()))
-            .when(self.query.is_some(), |d| {
-                d.child(div().text_xs().text_color(t.muted).child(match self.total {
-                    0 => "None found".to_string(),
-                    n => format!("{n} on {} pages", self.hits.len()),
-                }))
+        let find_bar = self.find_on.then(|| {
+            let o = self.opts;
+            let opt = |id: &'static str,
+                       glyph: &'static str,
+                       label: &'static str,
+                       on: bool,
+                       flip: fn(&mut Opts),
+                       cx: &mut Context<Self>|
+             -> gpui::AnyElement {
+                toggle_button(
+                    id,
+                    glyph,
+                    label,
+                    on,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.set_opt(flip, cx)),
+                )
+                .into_any_element()
+            };
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .py_1()
+                .border_b_1()
+                .border_color(t.line)
+                .child(icon(Icon::Search, t.muted))
+                .child(div().flex_1().min_w(px(80.)).child(self.find.clone()))
+                .child(opt(
+                    "pdf-case",
+                    "Aa",
+                    "Match case",
+                    o.case,
+                    |o| o.case = !o.case,
+                    cx,
+                ))
+                .child(opt(
+                    "pdf-word",
+                    "ab",
+                    "Match whole word",
+                    o.word,
+                    |o| o.word = !o.word,
+                    cx,
+                ))
+                .child(opt(
+                    "pdf-regex",
+                    ".*",
+                    "Use regular expression",
+                    o.regex,
+                    |o| o.regex = !o.regex,
+                    cx,
+                ))
+                .when(self.query.is_some(), |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .flex_none()
+                            .child(self.count_text()),
+                    )
+                })
                 .child(icon_button(
                     "pdf-prev-hit",
                     Icon::PrevMatch,
-                    "The previous page with a match",
-                    !self.hits.is_empty(),
+                    mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
+                    self.total > 0,
                     t,
                     cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
                 ))
                 .child(icon_button(
                     "pdf-next-hit",
                     Icon::NextMatch,
-                    "The next page with a match (Enter)",
-                    !self.hits.is_empty(),
+                    "Next match (Enter)",
+                    self.total > 0,
                     t,
                     cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
                 ))
-            });
+                .child(icon_button(
+                    "pdf-find-close",
+                    Icon::Close,
+                    "Close find (Esc)",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.close_find(cx)),
+                ))
+        });
         let pages = div()
             .flex_1()
             .min_h_0()
@@ -492,6 +779,7 @@ impl Render for PdfView {
             .bg(t.side)
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
                 if !this.dragging {
+                    this.point_at(ev.position, cx);
                     return;
                 }
                 if ev.pressed_button != Some(MouseButton::Left) {
@@ -502,6 +790,13 @@ impl Render for PdfView {
                     this.want_text(to.page, cx);
                     this.sel = Some((from, to));
                     cx.notify();
+                }
+            }))
+            .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                // Up and down is the list's; across pans a page wider than the reader.
+                let dx: f32 = ev.delta.pixel_delta(px(20.)).x.into();
+                if dx != 0.0 {
+                    this.pan_by(-dx, cx);
                 }
             }))
             .on_mouse_up(
@@ -529,120 +824,17 @@ impl Render for PdfView {
                     cx.processor(|this, i: usize, window, cx| this.page(i, window, cx)),
                 )
                 .size_full(),
-            );
-        let outline = self.outline_on.then(|| {
-            let tab =
-                |id: &'static str, label: &'static str, side: Side, cx: &mut Context<Self>| {
-                    let on = self.side == side;
-                    div()
-                        .id(id)
-                        .px_2()
-                        .py_0p5()
-                        .rounded_md()
-                        .text_xs()
-                        .text_color(if on { t.text } else { t.muted })
-                        .when(on, |d| d.bg(t.selected))
-                        .hover(|s| s.bg(t.hover))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.side = side;
-                            if side == Side::Info {
-                                this.want_info(cx);
-                            }
-                            cx.notify();
-                        }))
-                };
-            let tabs = div()
-                .flex()
-                .flex_row()
-                .gap_1()
-                .px_1()
-                .pb_1()
-                .child(tab("pdf-tab-contents", "Contents", Side::Contents, cx))
-                .child(tab("pdf-tab-info", "Info", Side::Info, cx));
-            let mut col = div()
-                .id("pdf-contents")
-                .w_full()
-                .flex_none()
-                .h_full()
-                .flex()
-                .flex_col()
-                .border_r_1()
-                .border_color(t.line)
-                .py_1()
-                .child(tabs);
-            if self.side == Side::Info {
-                return col.child(
-                    div()
-                        .id("pdf-info")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(self.info_list(t)),
-                );
-            }
-            if self.outline.is_empty() {
-                col = col.child(
-                    div()
-                        .px_2()
-                        .text_xs()
-                        .text_color(t.subtle)
-                        .child("This PDF has no contents."),
-                );
-            }
-            // Only the headings in view are made.
-            col = col.child(
-                uniform_list(
-                    "pdf-headings",
-                    self.outline.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        let t = theme(cx);
-                        let width = crate::split::size(OUTLINE.key, 200., cx);
-                        range
-                            .filter_map(|k| {
-                                let h = this.outline.get(k)?;
-                                let page = h.page;
-                                let indent = 8.0 + (h.level.saturating_sub(1)) as f32 * 12.0;
-                                // A title that may not fit ends in an ellipsis and shows whole on
-                                // hover (by a rough width: 6 px a character at this size).
-                                let long =
-                                    h.title.chars().count() as f32 * 6.0 > width - indent - 12.0;
-                                let title = gpui::SharedString::from(h.title.clone());
-                                Some(
-                                    div()
-                                        .id(("heading", k))
-                                        .h(px(HEADING_H))
-                                        .flex()
-                                        .items_center()
-                                        .pl(px(indent))
-                                        .pr_2()
-                                        .text_xs()
-                                        .hover(|s| s.bg(t.hover))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(title.clone()),
-                                        )
-                                        .when(long, |d| {
-                                            d.tooltip(move |_, cx| {
-                                                crate::widgets::Tip::view(title.clone(), cx)
-                                            })
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.go_page(page, cx)
-                                        })),
-                                )
-                            })
-                            .collect()
-                    }),
+            )
+            .children(self.hover.clone().map(|(at, text)| {
+                deferred(
+                    anchored()
+                        .position(at + gpui::point(px(12.), px(18.)))
+                        .snap_to_window()
+                        .child(crate::widgets::Tip::view(text, cx)),
                 )
-                .flex_1()
-                .min_h_0(),
-            );
-            col
-        });
+                .with_priority(2)
+            }));
+        let outline = self.outline_on.then(|| self.side_panel(t, cx));
         div()
             .size_full()
             .flex()
@@ -650,8 +842,32 @@ impl Render for PdfView {
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::copy_text))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(|this, _: &FindInPdf, window, cx| this.open_find(window, cx)))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.step_hit(1, cx)))
+            .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.step_hit(-1, cx)))
+            .on_action(cx.listener(|this, _: &CloseFind, _, cx| {
+                if this.find_on {
+                    this.close_find(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomWidth, _, cx| this.set_zoom(Zoom::Width, cx)))
+            .on_action(cx.listener(|this, _: &ZoomPage, _, cx| this.set_zoom(Zoom::Page, cx)))
+            .on_action(
+                cx.listener(|this, _: &ZoomActual, _, cx| this.set_zoom(Zoom::Scale(ACTUAL), cx)),
+            )
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.scroll_page(1.0, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.scroll_page(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &LineDown, _, cx| this.scroll_line(0.0, LINE, cx)))
+            .on_action(cx.listener(|this, _: &LineUp, _, cx| this.scroll_line(0.0, -LINE, cx)))
+            .on_action(cx.listener(|this, _: &LineLeft, _, cx| this.scroll_line(-LINE, 0.0, cx)))
+            .on_action(cx.listener(|this, _: &LineRight, _, cx| this.scroll_line(LINE, 0.0, cx)))
+            .on_action(cx.listener(|this, _: &ToStart, _, cx| this.scroll_to_end(false, cx)))
+            .on_action(cx.listener(|this, _: &ToEnd, _, cx| this.scroll_to_end(true, cx)))
             .child(bar)
-            .child(find_bar)
+            .children(find_bar)
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().px_2().text_xs().text_color(t.danger).child(e))
             })
@@ -666,6 +882,7 @@ impl Render for PdfView {
                     .children(outline.map(|o| crate::split::column(&OUTLINE, 200., o, cx)))
                     .child(pages),
             )
+            .children(self.menu_view(t, cx))
     }
 }
 

@@ -34,16 +34,25 @@ pub fn info(
     if let Some(i) = batch::cached(src, path, size, mtime) {
         return Ok(i);
     }
-    let (data, _) = dev.read(path).map_err(msg)?;
-    let info = batch::info(&data, path);
+    let info = batch::info_from(
+        crate::device_reader::DeviceReader::of(dev, path, size),
+        path,
+    );
     batch::remember(src, path, size, mtime, &info);
     Ok(info)
 }
 
 /// What's wrong with a book. Slow.
 pub fn check(dev: &Device, path: &str) -> Result<Vec<epub::Issue>, String> {
-    let (data, _) = dev.read(path).map_err(msg)?;
-    Ok(batch::check(&data, path))
+    let size = dev
+        .stat(path)
+        .map_err(msg)?
+        .ok_or_else(|| format!("No such file: {path}"))?
+        .size;
+    Ok(batch::check_from(
+        crate::device_reader::DeviceReader::of(dev, path, size),
+        path,
+    ))
 }
 
 /// Changes a book's info (see `batch::Change`) and writes it back, backing up the old file.

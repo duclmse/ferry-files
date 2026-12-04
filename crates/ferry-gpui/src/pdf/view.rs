@@ -1,6 +1,10 @@
-//! Where the reader is: zoom, turning the pages, going to a page, and night.
+//! Where the reader is: laying the pages out, zoom, panning, turning the pages, going to a page,
+//! night, and where the PDF is left.
 
+use super::geom::{fit_scale, turn_point, Fit};
+use super::places::{How, Place};
 use super::*;
+use std::time::Duration;
 
 impl PdfView {
     /// Page `i`'s width and height in points as shown: swapped when turned on its side.
@@ -13,33 +17,166 @@ impl PdfView {
         }
     }
 
+    /// The widest page in points as shown; only the turns change it, so it's kept.
+    fn widest(&self) -> f32 {
+        match self.widest.get() {
+            Some((t, w)) if t == self.turns => w,
+            _ => {
+                let w = (0..self.sizes.len())
+                    .map(|i| self.shown(i)[0])
+                    .fold(1.0, f32::max);
+                self.widest.set(Some((self.turns, w)));
+                w
+            }
+        }
+    }
+
     /// Pixels a point, for the zoom and the reader's size.
     pub(super) fn scale(&self) -> f32 {
-        let (w, h) = self.area.get();
-        // The widest and tallest page only change with the turns: kept, not found per call.
-        let (widest, tallest) = match self.extent.get() {
-            Some((t, wide, tall)) if t == self.turns => (wide, tall),
-            _ => {
-                let (wide, tall) = extent(&self.sizes, self.turns);
-                self.extent.set(Some((self.turns, wide, tall)));
-                (wide, tall)
+        let area = self.area.get();
+        match self.zoom {
+            Zoom::Scale(s) => s.clamp(MIN_SCALE, MAX_SCALE),
+            Zoom::Width => fit_scale(Fit::Width, area, self.widest(), [0.0, 0.0]),
+            Zoom::Page => {
+                let i = self.fit_ref.min(self.sizes.len().saturating_sub(1));
+                let page = if self.sizes.is_empty() {
+                    [1.0, 1.0]
+                } else {
+                    self.shown(i)
+                };
+                fit_scale(Fit::Page, area, self.widest(), page)
             }
-        };
-        scale_for(self.zoom, (w, h), widest, tallest)
+        }
+    }
+
+    /// Lays the pages out for the zoom and the reader's size, and keeps the place at the middle of
+    /// the reader through any change (zoom, turn, resize, restoring): done at every render, before
+    /// the pages are made.
+    pub(super) fn lay_out(&mut self, cx: &mut Context<Self>) {
+        let area = self.area.get();
+        if area.0 < 1.0 || area.1 < 1.0 || self.sizes.is_empty() {
+            return;
+        }
+        let scale = self.scale();
+        let key = (
+            area.0.round() as i32,
+            area.1.round() as i32,
+            scale.to_bits(),
+            self.turns,
+        );
+        if self.laid != Some(key) {
+            self.layout = Layout::new(&self.sizes, self.turns, scale);
+            self.laid = Some(key);
+            self.list.reset(self.sizes.len());
+            if let Some(a) = self.anchor {
+                let (y, pan) = self.layout.place(a, area);
+                self.pan = pan;
+                self.set_y(y);
+            } else {
+                self.view_y = 0.0;
+            }
+            self.failed.clear();
+        } else {
+            let top = self.list.logical_scroll_top();
+            self.view_y = self.layout.y_of(top.item_ix, top.offset_in_item.into());
+            self.pan = self.pan.clamp(0.0, self.layout.pan_max(area.0));
+            self.anchor = Some(self.layout.anchor_at(self.view_y, self.pan, area));
+        }
+        // Moving until it has kept still for a moment: then the pages are drawn sharp and the
+        // place is kept.
+        let seen = (self.view_y.round() as i32, self.pan.round() as i32, key);
+        if self.seen != Some(seen) {
+            self.seen = Some(seen);
+            self.moving = true;
+            self.settle += 1;
+            let stamp = self.settle;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(SETTLE_MS))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.settle == stamp {
+                        this.moving = false;
+                        this.save_place();
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Scrolls to `y` down the column (no render in between: what `lay_out` laid out is used).
+    fn set_y(&mut self, y: f32) {
+        let area = self.area.get();
+        let y = y.clamp(0.0, (self.layout.total - area.1).max(0.0));
+        let (ix, off) = self.layout.at_y(y);
+        self.list.scroll_to(ListOffset {
+            item_ix: ix,
+            offset_in_item: px(off),
+        });
+        self.view_y = y;
+    }
+
+    pub(super) fn scroll_y_to(&mut self, y: f32, cx: &mut Context<Self>) {
+        self.set_y(y);
+        self.anchor = Some(
+            self.layout
+                .anchor_at(self.view_y, self.pan, self.area.get()),
+        );
+        cx.notify();
+    }
+
+    /// Scrolls so `a` is at the middle of the reader.
+    pub(super) fn jump_to(&mut self, a: Anchor, cx: &mut Context<Self>) {
+        let (y, pan) = self.layout.place(a, self.area.get());
+        self.pan = pan;
+        self.scroll_y_to(y, cx);
+    }
+
+    pub(super) fn pan_by(&mut self, dx: f32, cx: &mut Context<Self>) {
+        let max = self.layout.pan_max(self.area.get().0);
+        let pan = (self.pan + dx).clamp(0.0, max);
+        if pan != self.pan {
+            self.pan = pan;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn scroll_line(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if dx != 0.0 {
+            self.pan_by(dx, cx);
+        }
+        if dy != 0.0 {
+            self.scroll_y_to(self.view_y + dy, cx);
+        }
+    }
+
+    /// A screen down or up, keeping a little of the last.
+    pub(super) fn scroll_page(&mut self, dir: f32, cx: &mut Context<Self>) {
+        let h = self.area.get().1;
+        self.scroll_y_to(self.view_y + dir * (h - 2.0 * LINE).max(h * 0.5), cx);
+    }
+
+    pub(super) fn scroll_to_end(&mut self, end: bool, cx: &mut Context<Self>) {
+        let y = if end { self.layout.total } else { 0.0 };
+        self.scroll_y_to(y, cx);
     }
 
     pub(super) fn set_zoom(&mut self, z: Zoom, cx: &mut Context<Self>) {
-        // The reader stays on the page it was on.
-        let top = self.list.logical_scroll_top();
+        // A whole page fit is for the page at the middle of the reader.
+        if z == Zoom::Page {
+            self.fit_ref = self
+                .anchor
+                .map_or(self.page_now() - 1, |a| a.page)
+                .min(self.sizes.len().saturating_sub(1));
+        }
         self.zoom = z;
-        self.failed.clear();
-        self.list.reset(self.sizes.len());
-        self.list.scroll_to(top);
         cx.notify();
     }
 
     pub(super) fn zoom_by(&mut self, by: f32, cx: &mut Context<Self>) {
-        let s = (self.scale() * by).clamp(0.1, 8.0);
+        let s = (self.scale() * by).clamp(MIN_SCALE, MAX_SCALE);
         self.set_zoom(Zoom::Scale(s), cx);
     }
 
@@ -49,37 +186,38 @@ impl PdfView {
     }
 
     pub(super) fn go_page(&mut self, n: usize, cx: &mut Context<Self>) {
-        self.list.scroll_to(ListOffset {
-            item_ix: n.saturating_sub(1).min(self.sizes.len().saturating_sub(1)),
-            offset_in_item: px(0.),
-        });
-        cx.notify();
+        let i = n.saturating_sub(1).min(self.sizes.len().saturating_sub(1));
+        self.scroll_y_to(self.layout.item_top(i), cx);
     }
 
-    /// Lets go of every page drawn, to be drawn again (turned, or night turned on or off), on
-    /// the page the reader was on.
+    /// Lets go of every page drawn, to be drawn again (turned, or night turned on or off).
     pub(super) fn redraw(&mut self) {
-        let top = self.list.logical_scroll_top();
         self.redraws += 1;
-        self.doomed
-            .extend(self.pages.drain().map(|(_, (_, img))| img));
+        self.doomed.extend(self.pages.drain().map(|(_, d)| d.img));
+        self.doomed.extend(self.rough.drain().map(|(_, img)| img));
         self.wanted.clear();
         self.failed.clear();
-        self.list.reset(self.sizes.len());
-        self.list.scroll_to(top);
     }
 
     /// Hands over every page picture held, drawn or waiting to be freed, for the caller to free
     /// from the atlas when the reader is going away.
     pub fn take_images(&mut self) -> Vec<Arc<RenderImage>> {
         let mut out = std::mem::take(&mut self.doomed);
-        out.extend(self.pages.drain().map(|(_, (_, img))| img));
+        out.extend(self.pages.drain().map(|(_, d)| d.img));
+        out.extend(self.rough.drain().map(|(_, img)| img));
         self.wanted.clear();
         out
     }
 
     pub(super) fn turn(&mut self, by: u8, cx: &mut Context<Self>) {
+        let was = self.turns;
         self.turns = (self.turns + by) % 4;
+        // The place at the middle goes round with the page.
+        if let Some(a) = self.anchor {
+            let (x, y) = unturn_point(a.across, a.down, was);
+            let (across, down) = turn_point(x, y, self.turns);
+            self.anchor = Some(Anchor { across, down, ..a });
+        }
         self.redraw();
         cx.notify();
     }
@@ -91,28 +229,71 @@ impl PdfView {
         cx.emit(PdfPrefs);
         cx.notify();
     }
-}
 
-/// The widest and tallest page, in points, as shown turned `turns` quarter turns.
-pub(super) fn extent(sizes: &[[f32; 2]], turns: u8) -> (f32, f32) {
-    let side = turns % 2 == 1;
-    sizes.iter().fold((1.0, 1.0), |(wide, tall), &[w, h]| {
-        let (w, h) = if side { (h, w) } else { (w, h) };
-        (wide.max(w), tall.max(h))
-    })
-}
-
-/// Pixels a point for `zoom` in a reader `area` (width, height) wide, the widest and tallest page
-/// being `widest` and `tallest` points.
-pub(super) fn scale_for(zoom: Zoom, area: (f32, f32), widest: f32, tallest: f32) -> f32 {
-    let (w, h) = area;
-    match zoom {
-        Zoom::Width => ((w - 2.0 * GAP) / widest).max(0.05),
-        Zoom::Page => ((w - 2.0 * GAP) / widest)
-            .min((h - 2.0 * GAP) / tallest)
-            .max(0.05),
-        Zoom::Scale(s) => s,
+    /// Goes back to where the PDF was left.
+    pub(super) fn restore(&mut self, p: &Place) {
+        self.turns = p.turns % 4;
+        self.zoom = match p.how {
+            How::Width => Zoom::Width,
+            How::Page => Zoom::Page,
+            How::Free => Zoom::Scale(p.zoom.clamp(MIN_SCALE, MAX_SCALE)),
+        };
+        self.fit_ref = p.page;
+        self.anchor = Some(Anchor {
+            page: p.page,
+            down: p.down.clamp(0.0, 1.0),
+            across: p.across.clamp(0.0, 1.0),
+        });
     }
+
+    /// Keeps where the reader is, once it has kept still. What the PDF opened at isn't kept (a PDF
+    /// only looked at leaves no place): only a change from it is.
+    pub(super) fn save_place(&mut self) {
+        let Some(a) = self.anchor else {
+            return;
+        };
+        let (how, zoom) = match self.zoom {
+            Zoom::Width => (How::Width, 0.0),
+            Zoom::Page => (How::Page, 0.0),
+            Zoom::Scale(s) => (How::Free, s),
+        };
+        let now = Place {
+            key: places::key(
+                &self.src.key.src,
+                &self.src.key.path,
+                self.src.key.size,
+                self.src.key.mtime,
+            ),
+            page: a.page,
+            down: a.down,
+            across: a.across,
+            how,
+            zoom,
+            turns: self.turns,
+        };
+        if std::mem::take(&mut self.baseline) {
+            if self.saved.is_none() {
+                self.saved = Some(now);
+            }
+            return;
+        }
+        if self.saved.as_ref().is_some_and(|s| same_place(s, &now)) {
+            return;
+        }
+        self.saved = Some(now.clone());
+        std::thread::spawn(move || places::save(now));
+    }
+}
+
+/// Whether two places are the same, to a hair.
+pub(super) fn same_place(a: &Place, b: &Place) -> bool {
+    a.key == b.key
+        && a.page == b.page
+        && a.how == b.how
+        && a.turns == b.turns
+        && (a.down - b.down).abs() < 0.002
+        && (a.across - b.across).abs() < 0.002
+        && (a.zoom - b.zoom).abs() < 0.001
 }
 
 /// Which drawn pages to let go of: those not in `visible`, furthest from `near` first, till what
@@ -172,17 +353,6 @@ mod tests {
         // Over budget with all in view: nothing can go.
         let all: HashSet<usize> = (0..6).collect();
         assert!(to_let_go(&pages, &all, 3, 100).is_empty());
-    }
-
-    #[test]
-    fn the_scale_follows_zoom_and_turns() {
-        let sizes = [[100.0, 200.0], [300.0, 100.0]];
-        assert_eq!(extent(&sizes, 0), (300.0, 200.0));
-        assert_eq!(extent(&sizes, 1), (200.0, 300.0));
-        let area = (316.0, 216.0);
-        assert_eq!(scale_for(Zoom::Width, area, 300.0, 200.0), 1.0);
-        assert_eq!(scale_for(Zoom::Page, area, 300.0, 400.0), 0.5);
-        assert_eq!(scale_for(Zoom::Scale(2.0), area, 300.0, 200.0), 2.0);
     }
 
     #[test]

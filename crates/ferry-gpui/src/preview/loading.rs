@@ -12,17 +12,35 @@ impl Preview {
         if self.showing.as_ref() == Some(&id) {
             return;
         }
-        self.showing = Some(id);
+        self.showing = Some(id.clone());
         self.asked += 1;
         self.turning = None;
-        self.free_picture(cx);
+        self.sel = None;
+        self.selecting = false;
+        self.drop_pending(cx);
+        self.sharp = Sharp::No;
         let asked = self.asked;
+        // A picture stays on show while the next one is read and decoded.
+        let picture_next = !e.dir && (is_picture(&e.name) || self.forced == Some(As::Picture));
+        self.holding = self.hold_ok && picture_next && matches!(self.shown, Shown::Picture(..));
+        if !self.holding {
+            self.free_picture(cx);
+        }
         if e.dir {
-            self.shown = Shown::About(e);
+            self.shown = Shown::About(e.clone());
+            self.load_thumb(e, cx);
             cx.notify();
             return;
         }
-        self.shown = Shown::Loading(e.name.clone());
+        if picture_next && self.forced.is_none() {
+            if let Some((image, dims)) = self.ahead.get(&id) {
+                self.picture_ready(Shown::Picture(e.name.clone(), image, dims), cx);
+                return;
+            }
+        }
+        if !self.holding {
+            self.shown = Shown::Loading(e.name.clone());
+        }
         cx.notify();
         let colour = crate::settings::prefs(cx).colour;
         let forced = self.forced;
@@ -32,62 +50,277 @@ impl Preview {
                 .spawn(async move { read(&key, dev, e, colour, forced) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.asked == asked {
-                    this.shown = match shown {
-                        Shown::Opened(name, opened) => {
-                            let (o, sizes, outline) = *opened;
-                            let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
-                            this.view_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
-                                cx.emit(PreviewEvent::Prefs)
-                            }));
-                            Shown::Pdf(name, view)
-                        }
-                        Shown::ToBytes(e) => {
-                            let dev = this.last.as_ref().map(|l| l.1.clone());
-                            match dev {
-                                Some(dev) => Shown::Bytes(
-                                    e.name.clone(),
-                                    cx.new(|cx| HexView::new(dev, e.path, e.size, cx)),
-                                ),
-                                None => Shown::Nothing,
-                            }
-                        }
-                        Shown::ToEpub(e) => match this.last.as_ref().map(|l| l.1.clone()) {
-                            Some(dev) => {
-                                let view = cx.new(|cx| EpubPeek::new(dev, e.path, e.size, cx));
-                                this.view_sub = Some(cx.subscribe(
-                                    &view,
-                                    |_, _, ev: &EpubPeekEvent, cx| match ev {
-                                        EpubPeekEvent::Edit(p) => {
-                                            cx.emit(PreviewEvent::EditBook(p.clone()))
-                                        }
-                                    },
-                                ));
-                                Shown::Epub(e.name.clone(), view)
-                            }
+                if this.asked != asked {
+                    return;
+                }
+                if let Shown::Picture(_, image, dims) = &shown {
+                    if let Some(id) = this.showing.clone() {
+                        this.ahead.put(id, (image.clone(), *dims));
+                    }
+                    this.picture_ready(shown, cx);
+                    return;
+                }
+                // Not a picture after all (or it failed): the one kept on show goes.
+                if std::mem::take(&mut this.holding) {
+                    this.free_picture(cx);
+                }
+                this.shown = match shown {
+                    Shown::Opened(name, opened) => {
+                        let (o, sizes, outline) = *opened;
+                        let view = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
+                        this.view_sub = Some(cx.subscribe(&view, |_, _, _: &PdfPrefs, cx| {
+                            cx.emit(PreviewEvent::Prefs)
+                        }));
+                        Shown::Pdf(name, view)
+                    }
+                    Shown::ToBytes(e) => {
+                        let dev = this.last.as_ref().map(|l| l.1.clone());
+                        match dev {
+                            Some(dev) => Shown::Bytes(
+                                e.name.clone(),
+                                cx.new(|cx| HexView::new(dev, e.path, e.size, cx)),
+                            ),
                             None => Shown::Nothing,
-                        },
-                        Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
-                        other => other,
-                    };
-                    if let Shown::Text { lines, .. } = &this.shown {
-                        this.wrapped.reset(lines.len() + 1);
-                        let me = cx.entity().downgrade();
-                        this.wrapped.set_scroll_handler(move |ev, _, cx| {
-                            if ev.visible_range.end + 40 >= ev.count {
-                                if let Some(me) = me.upgrade() {
-                                    me.update(cx, |p, cx| p.more(cx));
-                                }
+                        }
+                    }
+                    Shown::ToEpub(e) => match this.last.as_ref().map(|l| l.1.clone()) {
+                        Some(dev) => {
+                            let view = cx.new(|cx| EpubPeek::new(dev, e.path, e.size, cx));
+                            this.view_sub = Some(cx.subscribe(
+                                &view,
+                                |_, _, ev: &EpubPeekEvent, cx| match ev {
+                                    EpubPeekEvent::Edit(p) => {
+                                        cx.emit(PreviewEvent::EditBook(p.clone()))
+                                    }
+                                    EpubPeekEvent::Prefs => cx.emit(PreviewEvent::Prefs),
+                                },
+                            ));
+                            Shown::Epub(e.name.clone(), view)
+                        }
+                        None => Shown::Nothing,
+                    },
+                    Shown::ToOffice(name, parsed) => office::built(name, *parsed, cx),
+                    Shown::ToPlayer(e) => this.open_player(e, cx),
+                    Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
+                    other => other,
+                };
+                if let Shown::Text { lines, .. } = &this.shown {
+                    this.wrapped.reset(lines.len() + 1);
+                    let me = cx.entity().downgrade();
+                    this.wrapped.set_scroll_handler(move |ev, _, cx| {
+                        if ev.visible_range.end + 40 >= ev.count {
+                            if let Some(me) = me.upgrade() {
+                                me.update(cx, |p, cx| p.more(cx));
                             }
+                        }
+                    });
+                }
+                if let Shown::About(e) = &this.shown {
+                    let e = e.clone();
+                    this.load_thumb(e, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A picture is read: shown at once, or (while another is on show) when it's decoded.
+    pub(super) fn picture_ready(&mut self, shown: Shown, cx: &mut Context<Self>) {
+        if self.holding {
+            self.next_pic = Some(Pending {
+                shown,
+                keep_view: false,
+                sharp: false,
+            });
+        } else {
+            self.free_picture(cx);
+            self.shown = shown;
+            self.read_ahead(cx);
+        }
+        cx.notify();
+    }
+
+    /// Forgets a picture waiting to be decoded, freeing it.
+    pub(super) fn drop_pending(&mut self, cx: &mut Context<Self>) {
+        if let Some(Pending {
+            shown: Shown::Picture(_, image, _),
+            ..
+        }) = self.next_pic.take()
+        {
+            image.remove_asset(cx);
+        }
+    }
+
+    /// Reads the pictures next to this one ahead, one after the other, and keeps the last three.
+    pub(super) fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.shown, Shown::Picture(..)) || self.holding || self.reading_ahead {
+            return;
+        }
+        let Some((key, dev, _)) = self.last.clone() else {
+            return;
+        };
+        let wanted: Vec<Entry> = self
+            .near
+            .iter()
+            .filter(|e| {
+                !e.dir
+                    && e.size <= thumbs::MAX_SOURCE
+                    && is_picture(&e.name)
+                    && !self
+                        .ahead
+                        .has(&(key.clone(), e.path.clone(), e.size, e.mtime))
+            })
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.reading_ahead = true;
+        let asked = self.asked;
+        cx.spawn(async move |this, cx| {
+            for e in wanted {
+                let (k, d, e2) = (key.clone(), dev.clone(), e.clone());
+                let got = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let format = picture_format(&e2.name).unwrap_or(ImageFormat::Jpeg);
+                        if is_heif(&e2.name) {
+                            heif(&d, e2)
+                        } else {
+                            picture(&k, &d, e2, format)
+                        }
+                    })
+                    .await;
+                let id = (key.clone(), e.path.clone(), e.size, e.mtime);
+                let go = this
+                    .update(cx, |this, _| {
+                        // Another picture came up meanwhile: what's next to it is wanted now.
+                        let same = this.asked == asked;
+                        if let Shown::Picture(_, image, dims) = got {
+                            this.ahead.put(id, (image, dims));
+                        }
+                        same
+                    })
+                    .unwrap_or(false);
+                if !go {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.reading_ahead = false;
+                this.read_ahead(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The picture at its own size (not the shrunk copy), for zooming in past that; it replaces
+    /// the one shown once decoded.
+    pub(super) fn want_original(&mut self, cx: &mut Context<Self>) {
+        let Some((_, dev, e)) = self.last.clone() else {
+            return;
+        };
+        let Shown::Picture(_, _, dims) = &self.shown else {
+            return;
+        };
+        let dims = *dims;
+        let big = dims.is_some_and(|(w, h)| w as u64 * h as u64 > MAX_PIXELS);
+        if big
+            || e.size > thumbs::MAX_SOURCE
+            || matches!(
+                picture_format(&e.name),
+                Some(ImageFormat::Svg | ImageFormat::Gif | ImageFormat::Tiff)
+            )
+        {
+            self.sharp = Sharp::Yes;
+            return;
+        }
+        self.sharp = Sharp::Loading;
+        let asked = self.asked;
+        cx.spawn(async move |this, cx| {
+            let name = e.name.clone();
+            let got = cx
+                .background_executor()
+                .spawn(async move { read_original(&dev, &e) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                match got {
+                    Ok((bytes, format)) => {
+                        this.next_pic = Some(Pending {
+                            shown: Shown::Picture(
+                                name,
+                                Arc::new(Image::from_bytes(format, bytes)),
+                                dims,
+                            ),
+                            keep_view: true,
+                            sharp: true,
                         });
                     }
-                    cx.notify();
+                    // It stays as it is.
+                    Err(_) => this.sharp = Sharp::Yes,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The thumbnail for the card of a folder or a file not shown, when there's one (made as the
+    /// pane's tiles are).
+    pub(super) fn load_thumb(&mut self, e: Entry, cx: &mut Context<Self>) {
+        let Some((key, dev, _)) = self.last.clone() else {
+            return;
+        };
+        let system = key == "mac" && ferry_core::platform::SYSTEM_THUMBS;
+        let wanted =
+            system || (!e.dir && e.size <= thumbs::MAX_SOURCE && thumbs::supported(&e.path));
+        let allowed = key == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
+        if !wanted || !allowed || self.about_thumb.as_ref().is_some_and(|t| t.0 == e.path) {
+            return;
+        }
+        let (asked, svg) = (self.asked, cx.svg_renderer());
+        cx.spawn(async move |this, cx| {
+            let path = e.path.clone();
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    let t = match thumbs::cached(&key, &e.path, e.size, e.mtime) {
+                        Some(t) => t,
+                        None => thumbs::make(&key, &dev, &e.path, e.size, e.mtime)
+                            .unwrap_or(thumbs::Thumb::None),
+                    };
+                    match t {
+                        thumbs::Thumb::Image(bytes, mime) => {
+                            let format = if mime == "image/png" {
+                                ImageFormat::Png
+                            } else {
+                                ImageFormat::Jpeg
+                            };
+                            Image::from_bytes(format, bytes).to_image_data(svg).ok()
+                        }
+                        thumbs::Thumb::None => None,
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked == asked {
+                    if let Some(r) = made {
+                        this.about_thumb = Some((path, r));
+                        cx.notify();
+                    }
                 }
             });
         })
         .detach();
     }
 }
+
+/// The most pixels a picture is loaded at its own size with (about 400 MB decoded).
+const MAX_PIXELS: u64 = 100_000_000;
 
 pub(super) fn picture_format(name: &str) -> Option<ImageFormat> {
     Some(match ext(name).as_str() {
@@ -120,6 +353,7 @@ pub(super) fn read(
         Some(As::Bytes) => return Shown::ToBytes(e),
         Some(As::Zip) => return zip(&dev, e),
         Some(As::Text) => return text(key, &dev, e, colour, true),
+        Some(As::Picture) => return by_content(key, &dev, e),
         None => {}
     }
     if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
@@ -127,6 +361,9 @@ pub(super) fn read(
     }
     if ext(&e.name) == "epub" {
         return Shown::ToEpub(e);
+    }
+    if let Some(shown) = office::read(&dev, &e) {
+        return shown;
     }
     if FONT_EXTS.contains(&ext(&e.name).as_str()) && e.size <= FONT_MAX {
         return match dev.read_range(&e.path, 0, e.size) {
@@ -137,6 +374,15 @@ pub(super) fn read(
             Err(why) => Shown::Failed(why.to_string()),
         };
     }
+    if crate::player::plays(&e.name)
+        && (ext(&e.name) != "ts" || media_view::is_transport_stream(&dev, &e))
+    {
+        return if ferry_core::preview::ffmpeg::tools().is_some() {
+            Shown::ToPlayer(e)
+        } else {
+            Shown::NoFfmpeg(e)
+        };
+    }
     if ext(&e.name) == "pdf" {
         // Without PDFium, it's shown as any other file.
         match PdfView::open(key, dev.clone(), &e.path, e.size, e.mtime) {
@@ -145,42 +391,131 @@ pub(super) fn read(
             None => return Shown::About(e),
         }
     }
+    if is_heif(&e.name) {
+        return heif(&dev, e);
+    }
     if let Some(format) = picture_format(&e.name) {
-        if e.size > thumbs::MAX_SOURCE {
-            return Shown::About(e);
-        }
-        // Big photos come shrunk, as the Tauri app's preview has them (and cached alike).
-        let got = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
-            dev.read_range(&e.path, 0, e.size)
-                .map(|b| (b, format))
-                .map_err(|e| e.to_string())
-        } else {
-            thumbs::fitted(key, &dev, &e.path, e.size, e.mtime).map(|f| match f {
-                thumbs::Fitted::Smaller(b, "image/png") => (b, ImageFormat::Png),
-                thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
-                thumbs::Fitted::Original(b) => match format {
-                    // A GIF too big to hold all its frames decoded stays a still.
-                    ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
-                        Some(png) => (png, ImageFormat::Png),
-                        None => (b, format),
-                    },
-                    _ => (b, format),
-                },
-            })
-        };
-        // Its width and height, from the header (a shrunk copy's would be smaller).
-        let dims = dev
-            .read_range(&e.path, 0, media::HEAD.min(e.size))
-            .ok()
-            .and_then(|head| media::picture(&head));
-        return match got {
-            Ok((bytes, format)) => {
-                Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
-            }
-            Err(why) => Shown::Failed(why),
-        };
+        return picture(key, &dev, e, format);
     }
     text(key, &dev, e, colour, false)
+}
+
+/// A picture file as `format`: shrunk when big (cached), with its size from the header.
+pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) -> Shown {
+    if e.size > thumbs::MAX_SOURCE {
+        return Shown::About(e);
+    }
+    // Big photos come shrunk, as the Tauri app's preview has them (and cached alike).
+    let got = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
+        dev.read_range(&e.path, 0, e.size)
+            .map(|b| (b, format))
+            .map_err(|e| e.to_string())
+    } else {
+        thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| match f {
+            thumbs::Fitted::Smaller(b, "image/png") => (b, ImageFormat::Png),
+            thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
+            thumbs::Fitted::Original(b) => match format {
+                // A GIF too big to hold all its frames decoded stays a still.
+                ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
+                    Some(png) => (png, ImageFormat::Png),
+                    None => (b, format),
+                },
+                _ => (b, format),
+            },
+        })
+    };
+    // Its width and height, from the header (a shrunk copy's would be smaller).
+    let dims = dev
+        .read_range(&e.path, 0, media::HEAD.min(e.size))
+        .ok()
+        .and_then(|head| media::picture(&head));
+    match got {
+        Ok((bytes, format)) => {
+            Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
+        }
+        Err(why) => Shown::Failed(why),
+    }
+}
+
+/// The picture type a file's first bytes say it is.
+pub(super) fn content_format(head: &[u8]) -> Option<ImageFormat> {
+    use image::ImageFormat as F;
+    if let Ok(f) = image::guess_format(head) {
+        return match f {
+            F::Png => Some(ImageFormat::Png),
+            F::Jpeg => Some(ImageFormat::Jpeg),
+            F::Gif => Some(ImageFormat::Gif),
+            F::WebP => Some(ImageFormat::Webp),
+            F::Bmp => Some(ImageFormat::Bmp),
+            F::Tiff => Some(ImageFormat::Tiff),
+            _ => None,
+        };
+    }
+    let start = &head[..head.len().min(2048)];
+    let text = String::from_utf8_lossy(start);
+    text.contains("<svg").then_some(ImageFormat::Svg)
+}
+
+/// A file shown as a picture whatever its name, by what's in it.
+fn by_content(key: &str, dev: &Device, e: Entry) -> Shown {
+    if e.size > thumbs::MAX_SOURCE {
+        return Shown::Failed("Too big to show as a picture.".into());
+    }
+    let head = match dev.read_range(&e.path, 0, media::HEAD.min(e.size)) {
+        Ok(h) => h,
+        Err(why) => return Shown::Failed(why.to_string()),
+    };
+    match content_format(&head) {
+        Some(f) => picture(key, dev, e, f),
+        None if head.get(4..8) == Some(b"ftyp") => heif(dev, e),
+        None => Shown::Failed("This file isn't a picture Ferry can show.".into()),
+    }
+}
+
+/// A HEIC, HEIF or AVIF photo, decoded by ffmpeg when there's one (else the card).
+pub(super) fn heif(dev: &Device, e: Entry) -> Shown {
+    if e.size > thumbs::MAX_SOURCE || ferry_core::preview::ffmpeg::tools().is_none() {
+        return Shown::About(e);
+    }
+    let data = match dev.read(&e.path) {
+        Ok((d, _)) => d,
+        Err(why) => return Shown::Failed(why.to_string()),
+    };
+    let dims = media::picture(&data[..data.len().min(media::HEAD as usize)]);
+    match thumbs::still_from_ffmpeg(&data).map(thumbs::fit_png) {
+        Some(Ok(f)) => {
+            let (bytes, format) = match f {
+                thumbs::Fitted::Smaller(b, "image/png") | thumbs::Fitted::Original(b) => {
+                    (b, ImageFormat::Png)
+                }
+                thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
+            };
+            Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
+        }
+        _ => Shown::About(e),
+    }
+}
+
+/// The picture at its own size, upright, and its type.
+fn read_original(dev: &Device, e: &Entry) -> Result<(Vec<u8>, ImageFormat), String> {
+    if is_heif(&e.name) {
+        let (data, _) = dev.read(&e.path).map_err(|e| e.to_string())?;
+        let png = thumbs::still_from_ffmpeg(&data).ok_or("Couldn't decode it.")?;
+        return Ok((png, ImageFormat::Png));
+    }
+    let kind = |b: &[u8]| {
+        content_format(&b[..b.len().min(media::HEAD as usize)])
+            .or_else(|| picture_format(&e.name))
+            .ok_or_else(|| "Not a picture.".to_string())
+    };
+    match thumbs::original(dev, &e.path, e.size)? {
+        thumbs::Fitted::Smaller(b, "image/png") => Ok((b, ImageFormat::Png)),
+        thumbs::Fitted::Smaller(b, _) => Ok((b, ImageFormat::Jpeg)),
+        thumbs::Fitted::Original(b) => {
+            let f = kind(&b)?;
+            Ok((b, f))
+        }
+    }
 }
 
 /// A ZIP's contents, from its directory at the end.
@@ -189,66 +524,14 @@ pub(super) fn zip(dev: &Device, e: Entry) -> Shown {
     match archive::list(e.size, &mut read) {
         Ok(l) => Shown::Zip {
             name: e.name,
-            rows: zip_rows(&l.items),
-            total: l.total,
+            tree: ZipTree::new(&l.items, l.total, e.size),
         },
         Err(why) => Shown::Failed(why),
     }
 }
 
-/// A ZIP's items as a tree: each folder (named in it or only in its items' paths) before what's
-/// in it, all by name.
-pub(crate) fn zip_rows(items: &[archive::Packed]) -> Vec<ZipRow> {
-    use std::collections::BTreeMap;
-    // Path parts to (dir, size); folders that are only in paths are added.
-    let mut all: BTreeMap<Vec<String>, (bool, u64)> = BTreeMap::new();
-    for it in items {
-        let parts: Vec<String> = it
-            .name
-            .split('/')
-            .filter(|p| !p.is_empty())
-            .map(String::from)
-            .collect();
-        if parts.is_empty() {
-            continue;
-        }
-        for n in 1..parts.len() {
-            all.entry(parts[..n].to_vec()).or_insert((true, 0));
-        }
-        let me = all.entry(parts).or_insert((it.dir, it.size));
-        me.0 |= it.dir;
-        if !it.dir {
-            me.1 = it.size;
-        }
-    }
-    // Folders first among their neighbours: sort each part by (not a folder, name).
-    // Each path with what it sorts by.
-    type Keyed = (Vec<(bool, String)>, Vec<String>);
-    let mut keys: Vec<Keyed> = all
-        .keys()
-        .map(|k| {
-            let sort = (1..=k.len())
-                .map(|n| (!all[&k[..n]].0, k[n - 1].to_lowercase()))
-                .collect();
-            (sort, k.clone())
-        })
-        .collect();
-    keys.sort();
-    keys.into_iter()
-        .map(|(_, k)| {
-            let (dir, size) = all[&k];
-            ZipRow {
-                depth: k.len() - 1,
-                name: k.last().cloned().unwrap_or_default(),
-                dir,
-                size,
-            }
-        })
-        .collect()
-}
-
 /// What's known about a file the preview doesn't show, or a folder.
-pub(super) fn about(e: &Entry, t: Theme) -> gpui::Div {
+pub(super) fn about(e: &Entry, thumb: Option<Arc<gpui::RenderImage>>, t: Theme) -> gpui::Div {
     // The Info table: a label in the quiet colour, the value beside it, a hairline between.
     let row = |k: &'static str, v: String| {
         div()
@@ -275,11 +558,15 @@ pub(super) fn about(e: &Entry, t: Theme) -> gpui::Div {
                 .mb_4()
                 .rounded(crate::theme::size::r8())
                 .bg(t.hover)
-                .child(crate::widgets::sized_icon(
-                    if e.dir { Icon::Folder } else { Icon::File },
-                    32.,
-                    if e.dir { t.accent } else { t.subtle },
-                )),
+                .overflow_hidden()
+                .map(|d| match thumb {
+                    Some(r) => d.child(img(r).size_full().object_fit(ObjectFit::Contain)),
+                    None => d.child(crate::widgets::sized_icon(
+                        if e.dir { Icon::Folder } else { Icon::File },
+                        32.,
+                        if e.dir { t.accent } else { t.subtle },
+                    )),
+                }),
         )
         .child(div().pb_2().child(crate::widgets::panel_label("Info", t)))
         .child(row("Kind", folder::kind(e)))
@@ -294,36 +581,24 @@ pub(super) fn about(e: &Entry, t: Theme) -> gpui::Div {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ferry_core::preview::archive::Packed;
 
     #[test]
-    fn a_zip_lists_as_a_tree_folders_first() {
-        let p = |name: &str, size, dir| Packed {
+    fn a_zip_in_one_folder_opens_with_it_open_and_folders_toggle() {
+        let p = |name: &str, size| Packed {
             name: name.into(),
             size,
-            dir,
+            dir: false,
             stored: false,
         };
-        // "res/" is named only in its items' paths.
-        let rows = super::zip_rows(&[
-            p("b.txt", 3, false),
-            p("res/x.png", 10, false),
-            p("META-INF/", 0, true),
-            p("META-INF/MANIFEST.MF", 5, false),
-        ]);
-        let got: Vec<(usize, &str, bool)> = rows
-            .iter()
-            .map(|r| (r.depth, r.name.as_str(), r.dir))
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                (0, "META-INF", true),
-                (1, "MANIFEST.MF", false),
-                (0, "res", true),
-                (1, "x.png", false),
-                (0, "b.txt", false),
-            ]
-        );
+        let mut t = ZipTree::new(&[p("app/a/x", 3), p("app/y", 4)], 2, 100);
+        // "app/" is open: app/, app/a/, app/y.
+        assert_eq!(t.visible.len(), 3);
+        assert_eq!(t.summary, "2 items · 100 B packed, 7 B unpacked");
+        t.toggle("app/a/");
+        assert_eq!(t.visible.len(), 4);
+        t.toggle("app/");
+        assert_eq!(t.visible.len(), 1);
     }
 }

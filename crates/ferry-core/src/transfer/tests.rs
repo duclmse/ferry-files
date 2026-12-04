@@ -461,3 +461,36 @@ fn marks_and_replace() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_default_read_to_copies_in_parts_with_progress_and_cancel() {
+    use std::sync::atomic::AtomicBool;
+    let root = std::env::temp_dir().join(format!("ferry-read-to-test-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    // Bigger than one part (4 MB) and not a multiple of it.
+    let data: Vec<u8> = (0..(9 << 20) + 321).map(|i| (i % 253) as u8).collect();
+    let src = root.join("src.bin");
+    std::fs::write(&src, &data).unwrap();
+    let path = crate::platform::app_path(&src);
+    let to = root.join("copy.bin");
+    let stop = AtomicBool::new(false);
+    let mut seen = vec![];
+    let version = Other
+        .read_to(&path, &to, &mut |n| seen.push(n), &stop)
+        .unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), data);
+    assert_eq!(seen.iter().sum::<u64>(), data.len() as u64);
+    assert!(seen.len() >= 3);
+    assert_eq!(version, Other.version(&path).unwrap().unwrap());
+    // Cancelled before the first part.
+    let stopped = AtomicBool::new(true);
+    let e = Other
+        .read_to(&path, &to, &mut |_| {}, &stopped)
+        .unwrap_err();
+    assert_eq!(e.to_string(), "Cancelled.");
+    // A missing file.
+    assert!(Other
+        .read_to(&path.replace("src.bin", "nope"), &to, &mut |_| {}, &stop)
+        .is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

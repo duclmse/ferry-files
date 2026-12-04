@@ -20,6 +20,7 @@ mod toc;
 
 pub use check::Issue;
 pub use part::{Cut, Moved};
+pub use search::match_ranges;
 pub use toc::{contents_rows, ContentsRow, Level, TocEntry};
 
 pub struct Book {
@@ -406,8 +407,18 @@ pub fn snippet(hay: &str, (s, e): (usize, usize)) -> Snippet {
 
 impl Book {
     pub fn open(data: &[u8], source: String, version: String) -> Result<Book> {
-        let mut zip = zip::ZipArchive::new(Cursor::new(data))
-            .map_err(|e| format!("Not a readable EPUB (zip): {e}"))?;
+        Book::open_from(Cursor::new(data), source, version)
+    }
+
+    /// As `open`, reading the zip from `src` (a `DeviceReader` over a phone's file, say) instead
+    /// of from bytes already in memory.
+    pub fn open_from<R: Read + std::io::Seek>(
+        src: R,
+        source: String,
+        version: String,
+    ) -> Result<Book> {
+        let mut zip =
+            zip::ZipArchive::new(src).map_err(|e| format!("Not a readable EPUB (zip): {e}"))?;
         let mut files = Vec::with_capacity(zip.len());
         for i in 0..zip.len() {
             let mut f = zip
