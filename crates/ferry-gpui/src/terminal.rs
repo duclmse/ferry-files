@@ -889,8 +889,10 @@ impl Render for TermView {
             .size_full()
             .flex()
             .flex_col()
-            .border_t_1()
-            .border_color(t.line)
+            .rounded(crate::theme::size::r12())
+            .border_1()
+            .border_color(if focused { t.accent } else { t.line })
+            .overflow_hidden()
             .bg(t.bg)
             .child(
                 div()
@@ -989,7 +991,6 @@ impl Render for TermView {
                     .font_family(MONO)
                     .text_size(px(FONT))
                     .line_height(px(line_h))
-                    .when(focused, |d| d.border_1().border_color(t.accent))
                     .child(
                         canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
                             .absolute()

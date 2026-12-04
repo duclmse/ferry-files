@@ -286,139 +286,163 @@ impl Ferry {
         let lit = side == self.active;
         // The very last tab can't be closed: the app always shows a folder.
         let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
+        let strip = div()
+            .id(("tabs", side))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_0p5()
+            .h_full()
+            .overflow_x_scroll()
+            .children(tabs.iter().enumerate().map(|(i, p)| {
+                let p = p.read(cx);
+                let name: SharedString = match &p.global {
+                    Some(q) => format!("Search: {q}").into(),
+                    None => crate::pane::folder_name(&p.label, &p.path),
+                };
+                let shown = i == on;
+                div()
+                    .id(("tab", side * 1000 + i))
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .h(px(crate::theme::size::ROW - 2.))
+                    .pl_3()
+                    .pr_0p5()
+                    .max_w(px(200.))
+                    .flex_none()
+                    .rounded(crate::theme::size::r8())
+                    .when(shown, |d| {
+                        d.bg(t.hover_strong).text_color(t.text).child(
+                            // The shown tab's mark: a line along its foot, in the accent
+                            // on the side that has the keyboard. A child, not a bottom
+                            // border, as GPUI gives all four sides one border colour.
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_2()
+                                .right_2()
+                                .h(px(2.))
+                                .rounded_full()
+                                .bg(if lit { t.accent } else { t.line_strong }),
+                        )
+                    })
+                    .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
+                    .group(SharedString::from(format!("tab-{side}-{i}")))
+                    .child(div().truncate().child(name.clone()))
+                    // The close button shows only on the tab under the pointer; elsewhere
+                    // it keeps its room, so names don't shift.
+                    .when(!only, |d| {
+                        d.child(
+                            div()
+                                .opacity(0.)
+                                .group_hover(SharedString::from(format!("tab-{side}-{i}")), |s| {
+                                    s.opacity(1.)
+                                })
+                                .child(icon_button(
+                                    SharedString::from(format!("close-tab-{side}-{i}")),
+                                    Icon::Close,
+                                    "Close tab",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, window, cx| {
+                                        // Not the tab's own click, which would show it.
+                                        cx.stop_propagation();
+                                        this.close_tab_at(side, i, window, cx)
+                                    }),
+                                )),
+                        )
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.show_tab(side, i, window, cx)),
+                    )
+                    // A middle click closes it, as in a browser.
+                    .when(!only, |d| {
+                        d.on_mouse_up(
+                            gpui::MouseButton::Middle,
+                            cx.listener(move |this, _, window, cx| {
+                                this.close_tab_at(side, i, window, cx)
+                            }),
+                        )
+                    })
+                    // Dragged along the strip, or to another side.
+                    .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
+                        start_drag(d, cx)
+                    })
+                    // The line is on the edge the tab will land at: a border on that side
+                    // only, with the padding there cut by as much, so the name stays put.
+                    .drag_over::<DraggedTab>(move |s, d, _, cx| {
+                        let c = theme(cx).accent;
+                        if drop_after(d.side, d.i, side, i) {
+                            s.border_r_2().pr_0().border_color(c)
+                        } else {
+                            s.border_l_2().pl(px(10.)).border_color(c)
+                        }
+                    })
+                    .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
+                        let to = if drop_after(d.side, d.i, side, i) {
+                            i + 1
+                        } else {
+                            i
+                        };
+                        this.move_tab((d.side, d.i), (side, to), window, cx)
+                    }))
+            }))
+            .child(icon_button(
+                SharedString::from(format!("new-tab-{side}")),
+                Icon::Plus,
+                "New tab",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.active = side;
+                    this.open_tab(None, window, cx)
+                }),
+            ))
+            // The strip's empty end: a tab dropped here goes last.
+            .child(
+                div()
+                    .id(("tabs-end", side))
+                    .flex_1()
+                    .min_w(px(24.))
+                    .h_full()
+                    .border_l_2()
+                    .border_color(gpui::transparent_black())
+                    .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
+                    .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
+                        let end = this.tabs[side].len();
+                        this.move_tab((d.side, d.i), (side, end), window, cx)
+                    })),
+            );
+        // The first side's strip ends with the button that splits the window in two, or joins
+        // it again; outside the strip, so it stays put when the tabs scroll.
         Some(
             div()
-                .id(("tabs", side))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_0p5()
                 .h(px(34.))
                 .pb_1()
-                .overflow_x_scroll()
-                .children(tabs.iter().enumerate().map(|(i, p)| {
-                    let p = p.read(cx);
-                    let name: SharedString = match &p.global {
-                        Some(q) => format!("Search: {q}").into(),
-                        None => crate::pane::folder_name(&p.label, &p.path),
-                    };
-                    let shown = i == on;
-                    div()
-                        .id(("tab", side * 1000 + i))
-                        .relative()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .h(px(crate::theme::size::ROW - 2.))
-                        .pl_3()
-                        .pr_0p5()
-                        .max_w(px(200.))
-                        .flex_none()
-                        .rounded(crate::theme::size::r8())
-                        .when(shown, |d| {
-                            d.bg(t.hover_strong).text_color(t.text).child(
-                                // The shown tab's mark: a line along its foot, in the accent
-                                // on the side that has the keyboard. A child, not a bottom
-                                // border, as GPUI gives all four sides one border colour.
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left_2()
-                                    .right_2()
-                                    .h(px(2.))
-                                    .rounded_full()
-                                    .bg(if lit { t.accent } else { t.line_strong }),
-                            )
-                        })
-                        .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-                        .group(SharedString::from(format!("tab-{side}-{i}")))
-                        .child(div().truncate().child(name.clone()))
-                        // The close button shows only on the tab under the pointer; elsewhere
-                        // it keeps its room, so names don't shift.
-                        .when(!only, |d| {
-                            d.child(
-                                div()
-                                    .opacity(0.)
-                                    .group_hover(
-                                        SharedString::from(format!("tab-{side}-{i}")),
-                                        |s| s.opacity(1.),
-                                    )
-                                    .child(icon_button(
-                                        SharedString::from(format!("close-tab-{side}-{i}")),
-                                        Icon::Close,
-                                        "Close tab",
-                                        true,
-                                        t,
-                                        cx.listener(move |this, _, window, cx| {
-                                            // Not the tab's own click, which would show it.
-                                            cx.stop_propagation();
-                                            this.close_tab_at(side, i, window, cx)
-                                        }),
-                                    )),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.show_tab(side, i, window, cx)
-                        }))
-                        // A middle click closes it, as in a browser.
-                        .when(!only, |d| {
-                            d.on_mouse_up(
-                                gpui::MouseButton::Middle,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.close_tab_at(side, i, window, cx)
-                                }),
-                            )
-                        })
-                        // Dragged along the strip, or to another side.
-                        .on_drag(DraggedTab { side, i, name }, |d: &DraggedTab, _, _, cx| {
-                            start_drag(d, cx)
-                        })
-                        // The line is on the edge the tab will land at: a border on that side
-                        // only, with the padding there cut by as much, so the name stays put.
-                        .drag_over::<DraggedTab>(move |s, d, _, cx| {
-                            let c = theme(cx).accent;
-                            if drop_after(d.side, d.i, side, i) {
-                                s.border_r_2().pr_0().border_color(c)
-                            } else {
-                                s.border_l_2().pl(px(10.)).border_color(c)
-                            }
-                        })
-                        .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
-                            let to = if drop_after(d.side, d.i, side, i) {
-                                i + 1
-                            } else {
-                                i
-                            };
-                            this.move_tab((d.side, d.i), (side, to), window, cx)
-                        }))
-                }))
-                .child(icon_button(
-                    SharedString::from(format!("new-tab-{side}")),
-                    Icon::Plus,
-                    "New tab",
-                    true,
-                    t,
-                    cx.listener(move |this, _, window, cx| {
-                        this.active = side;
-                        this.open_tab(None, window, cx)
-                    }),
-                ))
-                // The strip's empty end: a tab dropped here goes last.
-                .child(
-                    div()
-                        .id(("tabs-end", side))
-                        .flex_1()
-                        .min_w(px(24.))
-                        .h_full()
-                        .border_l_2()
-                        .border_color(gpui::transparent_black())
-                        .drag_over::<DraggedTab>(|s, _, _, cx| s.border_color(theme(cx).accent))
-                        .on_drop(cx.listener(move |this, d: &DraggedTab, window, cx| {
-                            let end = this.tabs[side].len();
-                            this.move_tab((d.side, d.i), (side, end), window, cx)
-                        })),
-                ),
+                .child(strip)
+                .when(side == 0, |d| {
+                    d.child(icon_button(
+                        "split",
+                        Icon::Split,
+                        if self.panes.len() > 1 {
+                            "One pane"
+                        } else {
+                            "Two panes side by side"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
+                    ))
+                }),
         )
     }
 

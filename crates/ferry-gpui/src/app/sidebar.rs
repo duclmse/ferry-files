@@ -96,52 +96,45 @@ impl Ferry {
                     .gap_1()
                     .px_2()
                     .h(px(36.))
-                    .child(icon_button(
-                        "split",
-                        Icon::Split,
-                        if self.panes.len() > 1 {
-                            "One pane"
-                        } else {
-                            "Two panes side by side"
-                        },
-                        true,
-                        t,
-                        cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
-                    ))
+                    .group("side-top")
                     .child(div().flex_1())
-                    .child(icon_button(
-                        "palette",
-                        Icon::Search,
-                        format!(
-                            "Commands and places ({})",
-                            crate::pane::keys("⌘K", "Ctrl+K")
+                    .child(on_hover(
+                        "side-top",
+                        icon_button(
+                            "palette",
+                            Icon::Search,
+                            format!(
+                                "Commands and places ({})",
+                                crate::pane::keys("⌘K", "Ctrl+K")
+                            ),
+                            true,
+                            t,
+                            cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
                         ),
-                        true,
-                        t,
-                        cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
-                    ))
-                    .child(icon_button(
-                        "look",
-                        Icon::Refresh,
-                        "Look for devices and disks again",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            let st = this.st.clone();
-                            cx.spawn(async move |this, cx| {
-                                let found = cx
-                                    .background_executor()
-                                    .spawn(async move {
-                                        (connect::look(&st), connect::connections(&st))
-                                    })
-                                    .await;
-                                let _ =
-                                    this.update(cx, |this, cx| this.found(found.0, found.1, cx));
-                            })
-                            .detach();
-                        }),
                     )),
             );
+        // Looks for phones, disks and servers again: on the Mac's heading and the devices'.
+        let look = |id: &'static str, cx: &mut Context<Self>| -> gpui::AnyElement {
+            icon_button(
+                id,
+                Icon::Refresh,
+                "Look for devices and disks again",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    let st = this.st.clone();
+                    cx.spawn(async move |this, cx| {
+                        let found = cx
+                            .background_executor()
+                            .spawn(async move { (connect::look(&st), connect::connections(&st)) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| this.found(found.0, found.1, cx));
+                    })
+                    .detach();
+                }),
+            )
+            .into_any_element()
+        };
         let mut buttons: HashMap<&str, gpui::AnyElement> = HashMap::from([
             (
                 "workspaces",
@@ -155,17 +148,22 @@ impl Ferry {
                 )
                 .into_any_element(),
             ),
+            ("mac", look("look-mac", cx)),
             (
                 "devices",
-                icon_button(
-                    "wifi",
-                    Icon::Wifi,
-                    "Connect a phone over Wi-Fi",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.open_wifi(cx)),
-                )
-                .into_any_element(),
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(look("look-devices", cx))
+                    .child(icon_button(
+                        "wifi",
+                        Icon::Wifi,
+                        "Connect a phone over Wi-Fi",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.open_wifi(cx)),
+                    ))
+                    .into_any_element(),
             ),
             (
                 "servers",
@@ -288,7 +286,8 @@ impl Ferry {
                         cx.notify();
                     })),
             )
-            .children(buttons)
+            .group(SharedString::from(format!("section-{key}")))
+            .children(buttons.map(|b| on_hover(format!("section-{key}"), b)))
             .on_drag(
                 DraggedSection(key, title),
                 |d: &DraggedSection, _, _, cx| cx.new(|_| d.clone()),
@@ -401,4 +400,13 @@ impl Ferry {
             .with_priority(1),
         )
     }
+}
+
+/// Shown only while the pointer is over `group`; it keeps its room, so nothing shifts.
+fn on_hover(group: impl Into<SharedString>, button: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_none()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .child(button)
 }

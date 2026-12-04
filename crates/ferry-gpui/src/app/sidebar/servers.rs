@@ -177,7 +177,7 @@ impl Ferry {
                     .py_1()
                     .text_xs()
                     .text_color(t.subtle)
-                    .child("No servers yet: add one with +."),
+                    .child("No servers yet: point at Servers above and click +."),
             );
         }
         srv

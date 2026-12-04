@@ -45,9 +45,19 @@ impl Pane {
     }
 
     /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
+    /// Whether the keyboard is in this pane's terminal: then the terminal, not the pane, is
+    /// edged with the accent.
+    pub fn term_focused(&self, window: &Window, cx: &App) -> bool {
+        self.term
+            .as_ref()
+            .filter(|_| self.term_on)
+            .is_some_and(|(t, ..)| t.focus_handle(cx).is_focused(window))
+    }
+
     pub(super) fn term_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
         let term = self.term.as_ref().filter(|_| self.term_on)?.0.clone();
-        let strip = div().relative().flex_none().child(term);
+        // A sheet of its own inside the pane's, inset from its edges.
+        let strip = div().relative().flex_none().px_1p5().pb_1p5().child(term);
         let strip = match crate::split::dragged(TERM.key, cx) {
             Some(h) => strip.h(px(h)),
             None => strip.h(gpui::relative(0.4)),

@@ -40,7 +40,8 @@ feature. The root `AGENTS.md` applies here too.
   (a zone that shows while dragging) splits: the new pane has that tab. A pane
   whose last tab is dragged out closes, with no question, as the tab moved
   (`move_between` in `app.rs`); × on the last tab of the second pane closes
-  it too. The one tab left of the only pane has no ×.
+  it too. The one tab left of the only pane has no ×. The first pane's strip
+  ends with the button that splits the window into two panes or joins them.
 - **Resizing**: the gap between the two sides is dragged to share the width
   another way; the terminal's top edge, and the left columns of a book, a
   database, the PDF reader and the EPUB preview's Find, are dragged too. Sizes
@@ -83,7 +84,9 @@ feature. The root `AGENTS.md` applies here too.
   own), books (the
   Library, reading chapters as text on a quiet page of their own, scrolling on
   past the end into the next chapter (← and → too), editing their XHTML, Check, Find and
-  replace, Save), and the terminal under the pane.
+  replace, Save), and the terminal under the pane: a rounded sheet of its own
+  inside the pane's, edged with the accent while it has the keyboard (the
+  pane's sheet then isn't).
 - **Panels**: Find duplicates, Import photos, compare the panes, Sync (and
   saved sync pairs), Run script, Backups (and Restore), Connect over Wi-Fi.
 - **Settings** is a dialog over the window (about 760 by 560, sections on the left: General
@@ -104,7 +107,9 @@ feature. The root `AGENTS.md` applies here too.
   size; the other views keep the groups together. Both are kept for each tab.
 - The sidebar's sections: a heading folds its section away, dragged onto another
   heading it moves there, and right-clicked it shows or hides sections. Kept in
-  settings.
+  settings. A heading's buttons (+, Wi-Fi, and on Mac and Devices the refresh
+  that looks for devices and disks again), and the search at the sidebar's top,
+  show only while the pointer is over them.
 - The sidebar's folders (favourites, places, drives, a phone's or server's
   folders) open with their arrow into the folders in them; a phone's folders fold
   away under it. Show the current folder (the headings' menu) opens them down to

@@ -808,9 +808,13 @@ const PANES: crate::split::Part = crate::split::Part {
 };
 
 impl Render for Ferry {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.panes.len();
+        // With two panes, the active one's sheet is edged with the accent.
+        let lits: Vec<bool> = (0..n)
+            .map(|i| n > 1 && i == self.active && !self.panes[i].read(cx).term_focused(window, cx))
+            .collect();
         if cx
             .try_global::<MenuFacts>()
             .is_none_or(|f| f.split != (n > 1))
@@ -1011,9 +1015,10 @@ impl Render for Ferry {
                             .zip(bars)
                             .enumerate()
                             .map(|(i, (p, bar))| {
-                                // With two panes, the active one's sheet is edged
-                                // with the accent.
-                                let lit = n > 1 && i == self.active;
+                                // The active one's sheet is edged with the accent,
+                                // unless the keyboard is in its terminal, which is edged
+                                // instead.
+                                let lit = lits[i];
                                 let grow = match (n, i) {
                                     (1, _) => 1.,
                                     (_, 0) => share,
