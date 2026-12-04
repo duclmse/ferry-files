@@ -70,7 +70,7 @@ impl Pane {
         };
         let only = self.marked("only", true);
         let newer = self.marked("newer", false);
-        let toggle = |id: &'static str, on: bool, words: &'static str| {
+        let toggle = |id: &'static str, on: bool, words: &'static str, tip: &'static str| {
             div()
                 .id(id)
                 .flex()
@@ -79,6 +79,7 @@ impl Pane {
                 .gap_1()
                 .child(crate::widgets::check_box(on, t))
                 .child(words)
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
         };
         Some(
             div()
@@ -107,20 +108,30 @@ impl Pane {
                         }),
                 )
                 .child(
-                    toggle("cmp-diff", self.diff_only, "Differences only").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.diff_only = !this.diff_only;
-                            this.refilter();
-                            this.selected.clear();
-                            this.cursor = None;
-                            cx.notify();
-                        },
-                    )),
+                    toggle(
+                        "cmp-diff",
+                        self.diff_only,
+                        "Differences only",
+                        "Hide the items that are the same on both sides",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.diff_only = !this.diff_only;
+                        this.refilter();
+                        this.selected.clear();
+                        this.cursor = None;
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    toggle("cmp-content", self.cmp_content, "By content").on_click(cx.listener(
-                        |this, _, _, cx| cx.emit(PaneEvent::Compare(Some(!this.cmp_content))),
-                    )),
+                    toggle(
+                        "cmp-content",
+                        self.cmp_content,
+                        "By content",
+                        "Compare files of the same size byte by byte too (slower)",
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.emit(PaneEvent::Compare(Some(!this.cmp_content)))
+                    })),
                 )
                 .child(div().flex_1())
                 .when(!only.is_empty(), |d| {
