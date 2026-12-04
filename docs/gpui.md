@@ -16,11 +16,14 @@ feature. The root `AGENTS.md` applies here too.
   address); favourites; sync pairs; workspaces. Its width is dragged at its
   right edge and remembered.
 - **Servers** in the sidebar: adding (+) and changing SFTP, SMB and NFS,
-  WebDAV, FTP, S3, Everything and fsd connections with a form,
+  WebDAV, FTP, S3, Everything and fsd connections with a form (the type picked
+  from a dropdown, and an optional name shown in place of the address),
   their passwords in the system's keychain, connecting them at launch and when
   clicked, their quick folders, unmounting shares, and removing them. The list
   is kept in `connections.json` with the app's data (`servers::conns` in
-  ferry-core).
+  ferry-core; the name is `label`). A server that couldn't be connected is a
+  single red row, without the arrow, with the reason in its tooltip; clicking it
+  tries again.
 - **Panes**: one, or two side by side, each with tabs. Each tab has its own
   history (back, forward, up), the path as buttons from the left (the middle
   folders become "…" when it's too long, the folder itself always shows;
@@ -109,7 +112,10 @@ feature. The root `AGENTS.md` applies here too.
   heading it moves there, and right-clicked it shows or hides sections. Kept in
   settings. A heading's buttons (+, Wi-Fi, and on Mac and Devices the refresh
   that looks for devices and disks again), and the search at the sidebar's top,
-  show only while the pointer is over them.
+  show only while the pointer is over them. So do a row's own buttons (a
+  favourite's ×, a server's search, unmount, edit and remove), drawn inside the
+  row at its right end (`sidebar::row_buttons`; GPUI can't switch an element's
+  display on hover, so they fade in over the name's end).
 - The sidebar's folders (favourites, places, drives, a phone's or server's
   folders) open with their arrow into the folders in them; a phone's folders fold
   away under it. Show the current folder (the headings' menu) opens them down to

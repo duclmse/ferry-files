@@ -25,6 +25,9 @@ pub enum FormEvent {
 pub struct ServerForm {
     conn: Conn,
     is_new: bool,
+    /// The type's list, open where its button was clicked.
+    kind_menu: Option<gpui::Point<gpui::Pixels>>,
+    label: Entity<TextField>,
     host: Entity<TextField>,
     port: Entity<TextField>,
     user: Entity<TextField>,
@@ -86,6 +89,7 @@ impl ServerForm {
         let port = conn.port.map(|p| p.to_string()).unwrap_or_default();
         let host = field(&conn.host, cx);
         let fields = [
+            field(&conn.label, cx),
             host.clone(),
             field(&port, cx),
             field(&conn.user, cx),
@@ -107,10 +111,12 @@ impl ServerForm {
             })
             .collect();
         window.focus(&host.focus_handle(cx));
-        let [host, port, user, share, region, domain, key_file, password] = fields;
+        let [label, host, port, user, share, region, domain, key_file, password] = fields;
         let mut this = ServerForm {
             conn,
             is_new,
+            kind_menu: None,
+            label,
             host,
             port,
             user,
@@ -140,6 +146,7 @@ impl ServerForm {
             ConnKind::Sftp => "server, or a host from ~/.ssh/config",
             _ => "nas.local or 192.168.1.10",
         };
+        hint(&self.label, "Its address when empty".into(), cx);
         hint(&self.host, host.into(), cx);
         hint(&self.port, default_port(c.kind, c.tls).into(), cx);
         let user = match c.kind {
@@ -184,6 +191,7 @@ impl ServerForm {
     pub fn save(&mut self, cx: &mut Context<Self>) {
         let text = |f: &Entity<TextField>, cx: &Context<Self>| f.read(cx).text().trim().to_string();
         let mut c = self.conn.clone();
+        c.label = text(&self.label, cx);
         c.host = text(&self.host, cx);
         let port = text(&self.port, cx);
         c.port = if port.is_empty() {
@@ -263,20 +271,52 @@ impl Render for ServerForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let c = self.conn.clone();
+        // The type: a button showing it, which opens the list of them.
         let kinds = div()
             .flex()
-            .flex_row()
-            .flex_wrap()
+            .flex_col()
             .gap_1()
-            .children(ConnKind::ALL.iter().map(|&k| {
-                choice(
-                    format!("kind-{}", k.key()),
-                    k.label(),
-                    c.kind == k,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.set_kind(k, cx)),
-                )
-            }));
+            .child(label("Type", t))
+            .child(
+                div()
+                    .id("kind")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h(px(crate::theme::size::CTL_MD))
+                    .rounded(crate::theme::size::r8())
+                    .border_1()
+                    .border_color(t.line_strong)
+                    .hover(|s| s.bg(t.hover))
+                    .child(div().flex_1().child(c.kind.label()))
+                    .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+                    .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                        this.kind_menu = Some(ev.position());
+                        cx.notify();
+                    })),
+            );
+        let kind_menu = self.kind_menu.map(|at| {
+            let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+            crate::widgets::dropdown(
+                "kind-menu",
+                at,
+                ConnKind::ALL.iter().map(|k| k.label().into()).collect(),
+                ConnKind::ALL.iter().position(|&k| k == c.kind).unwrap_or(0),
+                t,
+                5,
+                move |i, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.set_kind(ConnKind::ALL[i], cx));
+                },
+                move |_, cx| {
+                    let _ = me2.update(cx, |this, cx| {
+                        this.kind_menu = None;
+                        cx.notify();
+                    });
+                },
+            )
+        });
         let share_label = match c.kind {
             ConnKind::Smb => Some("Shared folder"),
             ConnKind::Nfs => Some("Exported folder"),
@@ -299,7 +339,7 @@ impl Render for ServerForm {
             _ => "Password",
         };
         // The fields shown, in order, for Tab.
-        let mut shown = vec![self.host.clone()];
+        let mut shown = vec![self.label.clone(), self.host.clone()];
         if c.kind != ConnKind::Nfs {
             shown.push(self.port.clone());
         }
@@ -330,7 +370,18 @@ impl Render for ServerForm {
                         cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancel)),
                     )),
             )
-            .child(kinds)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(div().w(px(170.)).child(kinds))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(row("Name (optional)", self.label.clone(), t)),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -446,5 +497,6 @@ impl Render for ServerForm {
                         cx.listener(|this, _, _, cx| this.save(cx)),
                     )),
             )
+            .children(kind_menu)
     }
 }

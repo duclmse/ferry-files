@@ -32,7 +32,13 @@ impl Ferry {
                     t,
                     cx.listener(move |this, _, _, cx| this.remove_server(remove_id.clone(), cx)),
                 ));
-            let name = format!("{} ({})", c.name(), c.kind.label());
+            // Its given name, else its address and type.
+            let name = if c.label.trim().is_empty() {
+                format!("{} ({})", c.name(), c.kind.label())
+            } else {
+                c.title()
+            };
+            let group = format!("srv-row-{id}");
             if let Some(info) = self.server_info(c) {
                 // An index of all its drives: searched from the top, as the Tauri app does.
                 let buttons = if matches!(info.transport, "everything" | "fsd") {
@@ -44,7 +50,7 @@ impl Ferry {
                         .child(icon_button(
                             SharedString::from(format!("search-{id}")),
                             Icon::Search,
-                            format!("Search all of {}", c.name()),
+                            format!("Search all of {}", c.title()),
                             true,
                             t,
                             cx.listener(move |this, _, window, cx| {
@@ -57,23 +63,17 @@ impl Ferry {
                 } else {
                     buttons
                 };
-                srv = srv.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(self.side_item(
-                            format!("srv-{id}").into(),
-                            Icon::Server,
-                            name,
-                            info.id.clone(),
-                            info.default_dir.clone(),
-                            0,
-                            false,
-                            cx,
-                        )))
-                        .child(buttons),
+                let row = self.side_item(
+                    format!("srv-{id}").into(),
+                    Icon::Server,
+                    name,
+                    info.id.clone(),
+                    info.default_dir.clone(),
+                    0,
+                    false,
+                    cx,
                 );
+                srv = srv.child(super::row_buttons(row, group, buttons, t));
                 for (j, (qname, path)) in info.quick_dirs.iter().enumerate() {
                     let row = format!("srv-{id}-{j}");
                     srv = srv.child(self.side_item(
@@ -92,82 +92,61 @@ impl Ferry {
             }
             if let Some(m) = self.mount_of(c) {
                 let path = m.path.clone();
-                srv = srv.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(self.side_item(
-                            format!("srv-{id}").into(),
-                            Icon::Server,
-                            name,
-                            "mac".into(),
-                            m.path.clone(),
-                            0,
-                            false,
-                            cx,
-                        )))
-                        .child(icon_button(
-                            SharedString::from(format!("unmount-{id}")),
-                            Icon::Unplug,
-                            "Disconnect (unmount)",
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.unmount(path.clone(), cx)),
-                        ))
-                        .child(buttons),
+                let row = self.side_item(
+                    format!("srv-{id}").into(),
+                    Icon::Server,
+                    name,
+                    "mac".into(),
+                    m.path.clone(),
+                    0,
+                    false,
+                    cx,
                 );
+                let buttons = div()
+                    .flex()
+                    .flex_row()
+                    .child(icon_button(
+                        SharedString::from(format!("unmount-{id}")),
+                        Icon::Unplug,
+                        "Disconnect (unmount)",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.unmount(path.clone(), cx)),
+                    ))
+                    .child(buttons);
+                srv = srv.child(super::row_buttons(row, group, buttons, t));
                 continue;
             }
+            // Not connected: no folders open under it, so no twisty's room. Why it failed is in
+            // its tooltip; its name is red then.
             let (status, bad) = match self.server_state.get(&id) {
                 Some(Server::Connecting) => ("Connecting…".to_string(), false),
-                Some(Server::Failed(e)) => (e.clone(), true),
+                Some(Server::Failed(e)) => (format!("{e} Click it to try again."), true),
                 None => ("Not connected. Click it to connect.".to_string(), false),
             };
+            let status = SharedString::from(status);
             let conn = c.clone();
-            srv = srv.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("srv-{id}")))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .mx(px(SIDE_MX))
-                                    .pl(side_icon_pl(1))
-                                    .pr_2()
-                                    .h(px(26.))
-                                    .rounded_md()
-                                    .text_color(t.muted)
-                                    .hover(|s| s.bg(t.hover))
-                                    .child(icon(Icon::Server, t.line))
-                                    .child(div().flex_1().truncate().child(name))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.connect_server(conn.clone(), true, cx)
-                                    })),
-                            )
-                            .child(buttons),
-                    )
-                    .child(
-                        div()
-                            .pl(side_under_name())
-                            .pr_2()
-                            .pb_1()
-                            .text_xs()
-                            .text_color(if bad { t.danger } else { t.muted })
-                            .child(status),
-                    ),
-            );
+            let row = div()
+                .id(SharedString::from(format!("srv-{id}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(SIDE_GAP))
+                .mx(px(SIDE_MX))
+                .pl(side_pl(1))
+                .pr_2()
+                .h(px(crate::theme::size::ROW))
+                .rounded(crate::theme::size::r8())
+                .text_color(if bad { t.danger } else { t.muted })
+                .hover(|s| s.bg(t.hover))
+                .active(|s| s.bg(t.hover_strong))
+                .child(icon(Icon::Server, if bad { t.danger } else { t.subtle }))
+                .child(div().flex_1().truncate().child(name))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(status.clone(), cx))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.connect_server(conn.clone(), true, cx)),
+                );
+            srv = srv.child(super::row_buttons(row, group, buttons, t));
         }
         if self.servers.is_empty() {
             srv = srv.child(

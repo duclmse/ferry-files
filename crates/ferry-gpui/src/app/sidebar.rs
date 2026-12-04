@@ -37,11 +37,6 @@ pub(in crate::app) fn side_note_pl() -> gpui::Pixels {
     px(side_at(1) + SIDE_TWISTY + SIDE_GAP)
 }
 
-/// Where words under a level 1 row's name start, from the sidebar's edge.
-pub(in crate::app) fn side_under_name() -> gpui::Pixels {
-    px(side_at(1) + SIDE_TWISTY + SIDE_GAP + 16. + 8.)
-}
-
 impl Ferry {
     pub(super) fn go(
         &mut self,
@@ -409,4 +404,42 @@ fn on_hover(group: impl Into<SharedString>, button: impl IntoElement) -> gpui::D
         .opacity(0.)
         .group_hover(group, |s| s.opacity(1.))
         .child(button)
+}
+
+/// `row` with `buttons` at its right end, inside its highlight and shown only while the pointer
+/// is over it. They lie over the name's end rather than take room from it (GPUI can't switch
+/// `display` on hover: the element would be painted without being laid out). A press on them
+/// isn't the row's click.
+pub(in crate::app) fn row_buttons(
+    row: gpui::Stateful<gpui::Div>,
+    group: impl Into<SharedString>,
+    buttons: impl IntoElement,
+    t: crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let group = group.into();
+    row.relative().group(group.clone()).child(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .opacity(0.)
+            .group_hover(group, |s| s.opacity(1.))
+            // The row's hover wash over the sidebar, so the name's end is covered.
+            .bg(t.side)
+            .rounded_r(crate::theme::size::r8())
+            .child(
+                div()
+                    .h_full()
+                    .pl_1()
+                    .pr_0p5()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .bg(t.hover)
+                    .rounded_r(crate::theme::size::r8())
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(buttons),
+            ),
+    )
 }

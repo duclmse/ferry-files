@@ -13,34 +13,33 @@ impl Ferry {
                 "" => path.clone(),
                 n => n.to_string(),
             };
-            favs = favs.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(self.side_item(
-                        format!("fav-{i}").into(),
-                        Icon::Star,
-                        name,
-                        "mac".into(),
-                        path.clone(),
-                        0,
-                        true,
-                        cx,
-                    )))
-                    .child(icon_button(
-                        SharedString::from(format!("unfav-{i}")),
-                        Icon::Close,
-                        "Remove from Favourites",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.favs.retain(|f| *f != gone);
-                            this.remember(cx);
-                            cx.notify();
-                        }),
-                    )),
+            let row = self.side_item(
+                format!("fav-{i}").into(),
+                Icon::Star,
+                name,
+                "mac".into(),
+                path.clone(),
+                0,
+                true,
+                cx,
             );
+            favs = favs.child(super::row_buttons(
+                row,
+                format!("fav-{i}"),
+                icon_button(
+                    SharedString::from(format!("unfav-{i}")),
+                    Icon::Close,
+                    "Remove from Favourites",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.favs.retain(|f| *f != gone);
+                        this.remember(cx);
+                        cx.notify();
+                    }),
+                ),
+                t,
+            ));
             favs = favs.children(self.side_kids(&format!("fav-{i}"), "mac", path, 0, cx));
         }
         favs

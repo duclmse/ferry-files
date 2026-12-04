@@ -126,6 +126,9 @@ pub struct Conn {
     /// A password (or passphrase) is saved in the keychain.
     #[serde(default)]
     pub saved: bool,
+    /// The name it was given, if any ("Home NAS"): shown in place of its address.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 /// What connecting gave: a device, or a share mounted as a folder on the computer.
@@ -156,6 +159,7 @@ impl Conn {
             auth: Auth::System,
             key_file: String::new(),
             saved: false,
+            label: String::new(),
         };
         c.set_kind(kind);
         c
@@ -232,6 +236,14 @@ impl Conn {
         }
     }
 
+    /// As the sidebar shows it: the name it was given, else its address as `name` gives it.
+    pub fn title(&self) -> String {
+        match self.label.trim() {
+            "" => self.name(),
+            l => l.to_string(),
+        }
+    }
+
     /// The id of the password to log in with, when one is saved and used.
     fn secret(&self) -> Option<String> {
         (self.saved && self.auth != Auth::System).then(|| self.id.clone())
@@ -294,7 +306,7 @@ impl Conn {
     pub fn matches(&self, text: &str) -> bool {
         let t = text.trim().to_lowercase();
         t.is_empty()
-            || [&self.host, &self.user, &self.share]
+            || [&self.label, &self.host, &self.user, &self.share]
                 .iter()
                 .any(|f| f.to_lowercase().contains(&t))
             || self.name().to_lowercase().contains(&t)
@@ -482,6 +494,20 @@ mod tests {
         c.port = port;
         c.share = share.into();
         c
+    }
+
+    #[test]
+    fn a_given_name_is_shown_and_found() {
+        let mut c = conn(ConnKind::Sftp, "box", "me", None, "");
+        assert_eq!(c.title(), "me@box");
+        c.label = "Home box".into();
+        assert_eq!(c.title(), "Home box");
+        assert!(c.matches("home"));
+        // Kept only when given, so older lists read the same.
+        let saved = serde_json::to_string(&conn(ConnKind::Sftp, "box", "", None, "")).unwrap();
+        assert!(!saved.contains("label"));
+        let back: Conn = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.label, "");
     }
 
     #[test]
