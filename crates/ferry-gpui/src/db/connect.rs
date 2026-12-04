@@ -126,8 +126,29 @@ fn ready_secret(new: &str, password: Option<String>, old: Option<String>) -> Res
     Ok(())
 }
 
+/// Puts a copy of kept connection `i` after it, named as a copy. False when there's no `i`.
+pub fn duplicate_in(list: &mut Vec<Saved>, i: usize) -> bool {
+    let Some(mut s) = list.get(i).cloned() else {
+        return false;
+    };
+    s.name = format!("{} (copy)", s.title());
+    list.insert(i + 1, s);
+    true
+}
+
+/// Takes kept connection `i` out of `list`, and forgets its password when no other entry uses
+/// it. Its title, when there was one.
+pub fn forget_in(list: &mut Vec<Saved>, i: usize, cx: &App) -> Option<String> {
+    if i >= list.len() {
+        return None;
+    }
+    let gone = list.remove(i);
+    forget_secrets(unused([gone.secret.clone()], list), cx);
+    Some(gone.title())
+}
+
 /// Forgets the passwords under `ids`, in the background.
-fn forget_secrets(ids: Vec<String>, cx: &mut Context<ConnectView>) {
+fn forget_secrets(ids: Vec<String>, cx: &App) {
     if ids.is_empty() {
         return;
     }
@@ -352,41 +373,15 @@ impl ConnectView {
         }
     }
 
-    /// An empty form, for a new connection.
-    fn fresh(&mut self, cx: &mut Context<Self>) {
-        self.editing = None;
-        self.note = None;
-        self.allow = false;
-        self.name.update(cx, |f, cx| f.set_text("", cx));
-        self.ssh.update(cx, |f, cx| f.set_text("", cx));
-        self.pick(self.driver, None, cx);
-    }
-
-    /// A copy of kept connection `i`, after it, shown in the form to change.
-    fn duplicate(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(mut s) = self.saved.get(i).cloned() else {
-            return;
-        };
-        s.name = format!("{} (copy)", s.title());
-        self.saved.insert(i + 1, s);
-        cx.emit(ConnectEvent::Kept(self.saved.clone()));
-        self.edit(i + 1, cx);
-    }
-
-    /// Forgets kept connection `i`, and its password when no other uses it.
-    fn forget(&mut self, i: usize, cx: &mut Context<Self>) {
-        if i >= self.saved.len() {
-            return;
-        }
-        let gone = self.saved.remove(i);
+    /// The sidebar forgot kept connection `i`: `list` is what's kept now. The form shows a
+    /// connection after it as before, and the one forgotten as a new one.
+    pub fn forgot(&mut self, i: usize, list: Vec<Saved>, cx: &mut Context<Self>) {
+        self.saved = list;
         self.editing = match self.editing {
             Some(e) if e == i => None,
             Some(e) if e > i => Some(e - 1),
             e => e,
         };
-        self.note = Some((format!("Forgot “{}”.", gone.title()), false));
-        cx.emit(ConnectEvent::Kept(self.saved.clone()));
-        forget_secrets(unused([gone.secret], &self.saved), cx);
         cx.notify();
     }
 
@@ -566,119 +561,6 @@ impl ConnectView {
         })
         .detach();
     }
-
-    /// The kept connections, on the left: each picked to change or use it, with Duplicate and
-    /// Forget on the one under the pointer (and the one picked).
-    fn saved_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        div()
-            .id("dbc-saved")
-            .flex_none()
-            .w(px(250.))
-            .h_full()
-            .overflow_y_scroll()
-            .bg(t.side)
-            .border_r_1()
-            .border_color(t.line)
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .pl_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child("Saved connections"),
-                    )
-                    .child(icon_button(
-                        "dbc-new",
-                        Icon::Plus,
-                        "New connection",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| this.fresh(cx)),
-                    )),
-            )
-            .when(self.saved.is_empty(), |d| {
-                d.child(
-                    div()
-                        .px_2()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("None yet. Connect, or save the form, to keep one here."),
-                )
-            })
-            .children(self.saved.iter().enumerate().map(|(i, s)| {
-                let on = self.editing == Some(i);
-                let group = SharedString::from(format!("dbc-row-{i}"));
-                div()
-                    .id(("dbc-row", i))
-                    .group(group.clone())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .pl_2()
-                    .pr_0p5()
-                    .py_1()
-                    .rounded(crate::theme::size::r8())
-                    .when(on, |d| d.bg(t.selected))
-                    .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(s.title()))
-                            .when(!s.name.trim().is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(t.muted)
-                                        .child(s.target()),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .when(!on, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.)))
-                            .child(icon_button(
-                                ("dbc-dup", i),
-                                Icon::Copy,
-                                "Duplicate",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.duplicate(i, cx)
-                                }),
-                            ))
-                            .child(icon_button(
-                                ("dbc-forget", i),
-                                Icon::Trash,
-                                "Forget this connection and its password",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.forget(i, cx)
-                                }),
-                            )),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit(i, cx)))
-            }))
-    }
 }
 
 impl Render for ConnectView {
@@ -854,7 +736,6 @@ impl Render for ConnectView {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(self.saved_list(cx))
                     .child(form),
             )
     }
@@ -922,5 +803,16 @@ mod tests {
                 .unwrap();
         assert_eq!(old.title(), "sqlite · /x.db");
         assert!(!old.allow);
+    }
+
+    #[test]
+    fn a_duplicate_goes_after_its_original_named_as_a_copy() {
+        let mut list = vec![conn("Work", "a"), conn("", "b")];
+        assert!(duplicate_in(&mut list, 1));
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[2].name, "postgres · b (copy)");
+        assert_eq!(list[2].secret, list[1].secret);
+        assert!(!duplicate_in(&mut list, 9));
+        assert_eq!(list.len(), 3);
     }
 }

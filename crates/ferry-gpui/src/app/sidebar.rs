@@ -226,11 +226,6 @@ impl Ferry {
             .find(|s| s.0 == key)
             .map_or("", |s| s.1)
             .into();
-        let tip = if folded {
-            "Show this section"
-        } else {
-            "Fold this section away"
-        };
         div()
             .id((
                 "section",
@@ -242,53 +237,27 @@ impl Ferry {
             .mx(px(SIDE_MX))
             .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
             .child(
-                div()
-                    .id((
+                fold_title(
+                    (
                         "fold",
                         SECTIONS.iter().position(|s| s.0 == key).unwrap_or(0),
-                    ))
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(SIDE_GAP))
-                    .pl(px(side_at(0) - SIDE_MX))
-                    .py_1p5()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .child(
-                        div()
-                            .size(px(SIDE_TWISTY))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::widgets::sized_icon(
-                                if folded {
-                                    Icon::Forward
-                                } else {
-                                    Icon::ChevDown
-                                },
-                                12.,
-                                t.subtle,
-                            )),
-                    )
-                    .child(div().truncate().child(title.clone()))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let mut p = prefs(cx);
-                        if !p.side_folded.remove(key) {
-                            p.side_folded.insert(key.to_string());
-                            if key == "workspaces" {
-                                this.cancel_workspace_name(window, cx);
-                            }
+                    ),
+                    title.clone(),
+                    folded,
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let mut p = prefs(cx);
+                    if !p.side_folded.remove(key) {
+                        p.side_folded.insert(key.to_string());
+                        if key == "workspaces" {
+                            this.cancel_workspace_name(window, cx);
                         }
-                        cx.set_global(p);
-                        this.remember(cx);
-                        cx.notify();
-                    })),
+                    }
+                    cx.set_global(p);
+                    this.remember(cx);
+                    cx.notify();
+                })),
             )
             .group(SharedString::from(format!("section-{key}")))
             .children(buttons.map(|b| on_hover(format!("section-{key}"), b)))
@@ -406,8 +375,57 @@ impl Ferry {
     }
 }
 
+/// A section heading's name, after its twisty: clicked, it folds the section away or shows it.
+pub(in crate::app) fn fold_title(
+    id: impl Into<gpui::ElementId>,
+    title: SharedString,
+    folded: bool,
+    t: crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let tip = if folded {
+        "Show this section"
+    } else {
+        "Fold this section away"
+    };
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(SIDE_GAP))
+        .pl(px(side_at(0) - SIDE_MX))
+        .py_1p5()
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(t.text)
+        .child(
+            div()
+                .size(px(SIDE_TWISTY))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(crate::widgets::sized_icon(
+                    if folded {
+                        Icon::Forward
+                    } else {
+                        Icon::ChevDown
+                    },
+                    12.,
+                    t.subtle,
+                )),
+        )
+        .child(div().truncate().child(title))
+        .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+}
+
 /// Shown only while the pointer is over `group`; it keeps its room, so nothing shifts.
-fn on_hover(group: impl Into<SharedString>, button: impl IntoElement) -> gpui::Div {
+pub(in crate::app) fn on_hover(
+    group: impl Into<SharedString>,
+    button: impl IntoElement,
+) -> gpui::Div {
     div()
         .flex_none()
         .opacity(0.)

@@ -166,7 +166,7 @@ impl Ferry {
             .child(button(
                 "act-dev",
                 Icon::Code,
-                "Developer: databases, scripts and the terminal".into(),
+                "Developer: databases and scripts".into(),
                 on == "developer",
                 Box::new(|this, _, cx| this.open_developer(cx)),
                 cx,

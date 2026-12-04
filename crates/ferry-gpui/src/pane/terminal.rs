@@ -34,16 +34,6 @@ impl Pane {
         }
     }
 
-    /// Whether the terminal is shown.
-    pub fn terminal_on(&self) -> bool {
-        self.term_on
-    }
-
-    /// Shows or hides the terminal: the Developer view's.
-    pub fn toggle_terminal_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_terminal(&ToggleTerminal, window, cx);
-    }
-
     /// The terminal, when it's shown: 40% of the pane's height until its top edge is dragged.
     /// Whether the keyboard is in this pane's terminal: then the terminal, not the pane, is
     /// edged with the accent.

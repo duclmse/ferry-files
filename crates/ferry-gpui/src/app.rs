@@ -430,6 +430,10 @@ pub struct Ferry {
     search_on: bool,
     /// The Developer view (databases, scripts, the terminal) in the sidebar's place.
     dev_on: bool,
+    /// The Developer view's menu for a kept database connection: where, and which.
+    db_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
+    /// The kept database connection waiting for Forget to be confirmed.
+    db_forgetting: Option<usize>,
     /// Syncs kept in the sidebar, to run again.
     pairs: Vec<Pair>,
     /// Phones connected over Wi-Fi before, as (name, address), newest first.
@@ -661,6 +665,8 @@ impl Ferry {
             search: None,
             search_on: false,
             dev_on: false,
+            db_menu: None,
+            db_forgetting: None,
             wifi: saved.wifi.clone(),
             wifi_view: None,
             palette: None,
@@ -1114,7 +1120,8 @@ impl Render for Ferry {
                     })
                     .children(self.paused_rows(cx))
                     .children(self.progress(cx))
-                    .children(self.confirm_remove(cx)),
+                    .children(self.confirm_remove(cx))
+                    .children(self.confirm_forget_db(cx)),
             )
             .when_some(
                 self.settings.as_ref().map(|s| s.0.clone()),
