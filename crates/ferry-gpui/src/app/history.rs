@@ -31,7 +31,10 @@ impl Ferry {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let (words, bad) = match done {
-                    Ok(m) => (m, false),
+                    Ok(m) => {
+                        this.favs_follow(&u, true, cx);
+                        (m, false)
+                    }
                     Err(e) => (format!("Couldn't undo “{what}”: {e}"), true),
                 };
                 pane.update(cx, |p, cx| p.tell(words, bad, cx));

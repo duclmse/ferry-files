@@ -128,6 +128,7 @@ impl Pane {
             .child(
                 column(SortKey::Name, "Name", cx)
                     .flex_1()
+                    .min_w(px(super::super::NAME_MIN))
                     .pl(px(32.))
                     // A column dropped on the name goes first.
                     .drag_over::<DraggedCol>(move |s, _, _, cx| {

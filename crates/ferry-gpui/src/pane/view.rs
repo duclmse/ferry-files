@@ -211,7 +211,7 @@ impl Pane {
                     .items_center()
                     .gap_2()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(if cols.is_empty() { 0. } else { NAME_MIN }))
                     .px_2()
                     .children(twisty)
                     .child(icon(

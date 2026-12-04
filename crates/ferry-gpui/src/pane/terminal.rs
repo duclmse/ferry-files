@@ -71,7 +71,12 @@ impl Pane {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(FILES_MIN))
+                    .min_w(px(if self.view == View::Columns {
+                        // The shown folder's column, whole.
+                        super::strip::SHOWN_W
+                    } else {
+                        FILES_MIN
+                    }))
                     .flex()
                     .flex_row()
                     .child(files),

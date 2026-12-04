@@ -117,14 +117,13 @@ impl Ferry {
                         // Back only when it went whole into new places: otherwise moving back
                         // would take files that were there before too.
                         let back = r.made.iter().cloned().zip(from_dirs.clone()).collect();
-                        this.undos.push((
-                            what,
-                            Undo::Move {
-                                from: src.clone(),
-                                to: to_src.clone(),
-                                back,
-                            },
-                        ));
+                        let u = Undo::Move {
+                            from: src.clone(),
+                            to: to_src.clone(),
+                            back,
+                        };
+                        this.favs_follow(&u, false, cx);
+                        this.undos.push((what, u));
                     }
                 }
                 let (words, error) = report_words(&done, moving);

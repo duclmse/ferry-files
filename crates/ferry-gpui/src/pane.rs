@@ -89,6 +89,9 @@ const ROW_H: f32 = crate::theme::size::ROW;
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
 const SIZE_W: f32 = 80.0;
+/// The least the Name column keeps in the list: in a narrow pane the columns after it are cut
+/// off rather than the names.
+const NAME_MIN: f32 = 160.0;
 
 /// What a pane tells the window.
 /// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
