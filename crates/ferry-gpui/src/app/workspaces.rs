@@ -183,7 +183,7 @@ impl Ferry {
     /// the computer).
     pub(super) fn remember(&self, cx: &gpui::App) {
         // Not before the launch has settled: the panes are still stand-ins for the session.
-        if self.started {
+        if self.started && !self.quitting {
             crate::store::save_soon(self.to_save(cx), cx);
         }
     }
@@ -225,6 +225,7 @@ impl Ferry {
             last: self.last.clone(),
             session: Some(self.snapshot(String::new(), cx)),
             workspaces: self.workspaces.clone(),
+            unfinished: self.unfinished(),
             warning: None,
         }
     }

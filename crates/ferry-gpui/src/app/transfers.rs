@@ -76,7 +76,15 @@ impl Ferry {
             ),
             progress: progress.clone(),
             stop: stop.clone(),
+            again: Some(crate::pane::Again {
+                src: src.clone(),
+                paths: paths.clone(),
+                to: (to_src.clone(), to_dir.clone()),
+                moving,
+                replace,
+            }),
         });
+        self.remember(cx);
         let from_dirs: Vec<String> = paths.iter().map(|p| dirname(p)).collect();
         let again_paths = paths.clone();
         let opts = Opts {
@@ -101,6 +109,8 @@ impl Ferry {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.jobs.retain(|j| j.id != id);
+                // Finished, stopped or failed: no longer kept for the next launch.
+                this.remember(cx);
                 if let Ok(r) = &done {
                     let what = report_words(&done, moving).0;
                     if !moving && !r.made.is_empty() {
@@ -171,6 +181,109 @@ impl Ferry {
         if ticking {
             Self::tick(cx);
         }
+    }
+
+    /// What to keep for the next launch: the copies offered to resume and those running, where
+    /// both ends are the computer (a phone's or server's id is new at each connection).
+    pub(super) fn unfinished(&self) -> Vec<crate::pane::Again> {
+        let mut v: Vec<crate::pane::Again> = vec![];
+        for a in self
+            .paused
+            .iter()
+            .chain(self.jobs.iter().filter_map(|j| j.again.as_ref()))
+        {
+            if a.src == "mac" && a.to.0 == "mac" && !v.contains(a) {
+                v.push(a.clone());
+            }
+        }
+        v
+    }
+
+    /// The copies not finished when Ferry quit, each with Resume and Dismiss.
+    pub(super) fn paused_rows(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement> {
+        let t = theme(cx);
+        self.paused
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let n = a.paths.len();
+                let what = if n == 1 {
+                    format!("“{}”", basename(&a.paths[0]))
+                } else {
+                    format!("{n} items")
+                };
+                let words = format!(
+                    "{} {what} to {} wasn't finished when Ferry quit.",
+                    if a.moving { "Moving" } else { "Copying" },
+                    crate::pane::folder_name(ferry_core::platform::COMPUTER, &a.to.1)
+                );
+                div()
+                    .id(("paused", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .h(px(30.))
+                    .border_t_1()
+                    .border_color(t.line)
+                    .child(div().flex_1().min_w_0().truncate().child(words))
+                    .child(
+                        div()
+                            .id(("resume-tip", i))
+                            .tooltip(|_, cx| {
+                                crate::widgets::Tip::view(
+                                    "Go on with it: files already copied are counted as done"
+                                        .into(),
+                                    cx,
+                                )
+                            })
+                            .child(word_button(
+                                ("resume", i),
+                                Some(Icon::Restore),
+                                "Resume",
+                                false,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.resume(i, cx)),
+                            )),
+                    )
+                    .child(icon_button(
+                        ("forget", i),
+                        Icon::Close,
+                        "Dismiss: leave it as it is",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            if i < this.paused.len() {
+                                this.paused.remove(i);
+                                this.remember(cx);
+                                cx.notify();
+                            }
+                        }),
+                    ))
+            })
+            .collect()
+    }
+
+    /// Runs paused copy `i` again, told about in the active pane.
+    fn resume(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i >= self.paused.len() {
+            return;
+        }
+        let a = self.paused.remove(i);
+        let pane = self.active_pane();
+        self.transfer_with(
+            a.src,
+            a.paths,
+            pane,
+            Some(a.to),
+            a.moving,
+            a.replace,
+            true,
+            cx,
+        );
+        self.remember(cx);
+        cx.notify();
     }
 
     /// Shows the progress while any transfer runs.
@@ -271,6 +384,7 @@ impl Ferry {
             ),
             progress: progress.clone(),
             stop: stop.clone(),
+            again: None,
         });
         let opts = Opts {
             moving,

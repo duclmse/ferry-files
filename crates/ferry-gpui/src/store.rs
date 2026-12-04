@@ -40,6 +40,10 @@ pub struct Saved {
     /// Named workspaces, opened from the sidebar.
     #[serde(default)]
     pub workspaces: Vec<Workspace>,
+    /// Copies and moves between the computer's folders not finished when Ferry quit, offered
+    /// again at launch.
+    #[serde(default)]
+    pub unfinished: Vec<crate::pane::Again>,
     /// Set by `load` when the file couldn't be read: what to tell the user. Never saved.
     #[serde(skip)]
     pub warning: Option<String>,
@@ -214,6 +218,13 @@ mod tests {
             last: [("0|adb:Pixel 7".to_string(), "/sdcard/DCIM".to_string())].into(),
             session: None,
             workspaces: vec![],
+            unfinished: vec![crate::pane::Again {
+                src: "mac".into(),
+                paths: vec!["/C:/Users/me/Photos/a.jpg".into()],
+                to: ("mac".into(), "/D:/Backup".into()),
+                moving: false,
+                replace: true,
+            }],
             warning: None,
         };
         save(&at, &saved).unwrap();

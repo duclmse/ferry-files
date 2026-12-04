@@ -149,6 +149,8 @@ struct Job {
     doing: String,
     progress: Arc<Mutex<Option<Progress>>>,
     stop: Arc<AtomicBool>,
+    /// What it copies or moves, to keep if Ferry quits before it's done (not an import).
+    again: Option<crate::pane::Again>,
 }
 
 /// How a server connection is doing, while it isn't connected.
@@ -391,6 +393,10 @@ pub struct Ferry {
     note: Option<(String, bool)>,
     jobs: Vec<Job>,
     next_job: u32,
+    /// Copies and moves not finished when Ferry last quit, offered under the panes to resume.
+    paused: Vec<crate::pane::Again>,
+    /// Quitting: what was remembered for it stays, whatever finishes after.
+    quitting: bool,
     clip: Option<Clip>,
     /// The files the last Copy put on the system clipboard: when it holds others, they were
     /// copied in Finder since, and Paste pastes them instead.
@@ -605,6 +611,7 @@ impl Ferry {
         let release = cx.on_release(|this: &mut Ferry, cx| this.remember_now(cx));
         let quit = cx.on_app_quit(|this: &mut Ferry, cx| {
             this.remember_now(cx);
+            this.quitting = true;
             async {}
         });
         // The window stays open while a tab has changes not saved.
@@ -634,6 +641,8 @@ impl Ferry {
             note,
             jobs: vec![],
             next_job: 1,
+            paused: saved.unfinished.clone(),
+            quitting: false,
             clip: None,
             wrote: vec![],
             removing: None,
@@ -1092,6 +1101,7 @@ impl Render for Ferry {
                                 }),
                         )
                     })
+                    .children(self.paused_rows(cx))
                     .children(self.progress(cx))
                     .children(self.confirm_remove(cx)),
             )

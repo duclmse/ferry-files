@@ -56,7 +56,9 @@ feature. The root `AGENTS.md` applies here too.
   in names (⌥⌘F; ⌘R with the filter's words), delete (to the Trash on the
   computer; elsewhere with a backup, after asking), delete permanently, copy,
   cut and paste, copy or move to the other pane, drag and drop, with progress
-  and Stop; Quick Look, Open in default app, Copy name, Copy path and Get Info.
+  and Stop (Retry when stopped or failed; a copy between the computer's folders
+  not finished at a quit is offered under the panes at the next launch, with
+  Resume and Dismiss: `unfinished` in `gpui.json`); Quick Look, Open in default app, Copy name, Copy path and Get Info.
   Undo, and the list of what can be undone. From the context menu, the palette
   (⌘K) and keys, which can be changed in Settings > Keyboard, where + gives a
   command more keys (`more_keys` in `gpui.json`).
@@ -159,9 +161,6 @@ To do, in about the order they matter:
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it (`epub.rs`).
-- **Transfers**: a queue that outlives a quit. A stopped or failed copy has
-  Retry, but unfinished ones aren't kept for the next launch, as the Tauri
-  app's Resume did.
 
 ## Build, run, test
 

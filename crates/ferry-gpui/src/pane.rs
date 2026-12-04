@@ -173,8 +173,9 @@ enum Notice {
     DeleteForever(Vec<Entry>),
 }
 
-/// A copy or move to run again: its items on `src`, into the folder `to` (device, folder).
-#[derive(Clone)]
+/// A copy or move to run again: its items on `src`, into the folder `to` (device, folder). Kept
+/// in `gpui.json` when it wasn't finished at a quit (`Saved::unfinished`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Again {
     pub src: String,
     pub paths: Vec<String>,
