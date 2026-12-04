@@ -534,7 +534,7 @@ impl Pane {
                         .flex_none()
                         .items_center()
                         .gap_1()
-                        .rounded_md()
+                        .rounded(crate::theme::size::r6())
                         .border_1()
                         .border_color(if on { t.accent } else { t.line_strong })
                         .when(on, |d| d.bg(t.selected))

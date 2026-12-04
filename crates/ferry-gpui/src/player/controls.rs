@@ -98,7 +98,7 @@ impl PlayerView {
         if !self.tracks.is_empty() {
             items.push(
                 div()
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .when(!self.subs_on.is_empty(), |d| d.bg(t.selected))
                     .child(icon_button(
                         "player-subs",
@@ -211,7 +211,10 @@ impl PlayerView {
             _ => None,
         };
         let me = cx.weak_entity();
-        let fill = div().absolute().rounded_md().bg(t.accent);
+        let fill = div()
+            .absolute()
+            .rounded(crate::theme::size::r6())
+            .bg(t.accent);
         let fill = match (vertical, reversed) {
             (false, false) => fill.left_0().top_0().h_full().w(gpui::relative(frac)),
             (false, true) => fill.right_0().top_0().h_full().w(gpui::relative(frac)),
@@ -242,7 +245,7 @@ impl PlayerView {
             .child(
                 div()
                     .relative()
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .bg(t.line)
                     .when(vertical, |d| d.w(px(8.)).h_full())
                     .when(!vertical, |d| d.h(px(8.)).w_full())
@@ -293,7 +296,7 @@ impl PlayerView {
             .items_center()
             .gap_1()
             .p_1()
-            .rounded_md()
+            .rounded(crate::theme::size::r6())
             .border_1()
             .border_color(t.line_strong)
             .bg(t.overlay)
@@ -303,7 +306,7 @@ impl PlayerView {
                 img(i)
                     .w(px(iw))
                     .h(px(ih))
-                    .rounded_sm()
+                    .rounded(crate::theme::size::r2())
                     .object_fit(ObjectFit::Fill)
             }))
             .child(clock(at));

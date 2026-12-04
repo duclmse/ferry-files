@@ -523,7 +523,7 @@ impl ScriptsView {
                     .p_2()
                     .border_1()
                     .border_color(t.accent)
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .child(q.text.clone());
                 let buttons = div().flex().flex_row().gap_2();
                 row = match field {

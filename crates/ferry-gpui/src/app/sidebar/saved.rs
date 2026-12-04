@@ -48,7 +48,7 @@ impl Ferry {
                             .pl(side_icon_pl(1))
                             .pr_2()
                             .h(px(26.))
-                            .rounded_md()
+                            .rounded(crate::theme::size::r6())
                             .hover(|s| s.bg(t.hover))
                             .child(icon(Icon::Columns, t.muted))
                             .child(div().flex_1().truncate().child(w.name.clone()))
@@ -109,7 +109,7 @@ impl Ferry {
                             .pl(side_icon_pl(1))
                             .pr_2()
                             .h(px(26.))
-                            .rounded_md()
+                            .rounded(crate::theme::size::r6())
                             .hover(|s| s.bg(t.hover))
                             .child(icon(Icon::Copy, t.muted))
                             .child(div().flex_1().truncate().child(format!(

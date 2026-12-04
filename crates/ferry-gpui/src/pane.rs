@@ -86,7 +86,10 @@ pub enum View {
 
 /// How many thumbnails are made at once.
 const THUMB_WORKERS: usize = 3;
-const ROW_H: f32 = crate::theme::size::ROW;
+/// A list row's height: `size::row`, which Compact makes less.
+fn row_h() -> f32 {
+    crate::theme::size::row()
+}
 const KIND_W: f32 = 110.0;
 const DATE_W: f32 = 140.0;
 const SIZE_W: f32 = 80.0;

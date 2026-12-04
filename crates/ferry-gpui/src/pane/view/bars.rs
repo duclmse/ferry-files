@@ -119,7 +119,7 @@ impl Pane {
         let mut head = div()
             .flex()
             .flex_row()
-            .h(px(ROW_H - 4.))
+            .h(px(row_h() - 4.))
             .flex_none()
             .px_1p5()
             .items_center()

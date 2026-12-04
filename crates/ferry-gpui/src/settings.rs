@@ -36,6 +36,9 @@ pub struct Prefs {
     /// The accent colour.
     #[serde(default)]
     pub accent: crate::theme::Accent,
+    /// Square corners and less room around things (`theme::size::compact`).
+    #[serde(default)]
+    pub compact: bool,
     /// The panes come back at launch as they were left.
     #[serde(default = "yes")]
     pub restore: bool,
@@ -174,6 +177,7 @@ impl Default for Prefs {
         Prefs {
             look: Look::System,
             accent: Default::default(),
+            compact: false,
             restore: true,
             hidden: false,
             colour: true,
@@ -415,7 +419,7 @@ impl SettingsView {
                 .h(px(24.))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .rounded(crate::theme::size::r6())
                 .border_1()
                 .border_color(if on { t.accent } else { t.line_strong })
                 .when(on, |d| d.bg(t.selected))
@@ -472,6 +476,14 @@ impl SettingsView {
                             }))
                     })),
             )
+            .child(div().pt_2().text_color(t.muted).child("View"))
+            .child(check(
+                "p-compact",
+                p.compact,
+                "Compact: square corners, lower rows and less room around the panes",
+                |p| p.compact = !p.compact,
+                cx,
+            ))
             .child(div().pt_2().text_color(t.muted).child("General"))
             .child(check(
                 "p-restore",
@@ -609,7 +621,7 @@ fn check(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_sm()
+                .rounded(crate::theme::size::r2())
                 .border_1()
                 .border_color(if on { t.accent } else { t.line_strong })
                 .when(on, |d| d.bg(t.accent).text_color(t.on_accent).child("✓")),

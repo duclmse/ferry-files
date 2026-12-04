@@ -110,8 +110,9 @@ feature. The root `AGENTS.md` applies here too.
   size; the other views keep the groups together. Both are kept for each tab.
 - The sidebar's sections: a heading folds its section away, dragged onto another
   heading it moves there, and right-clicked it shows or hides sections. Kept in
-  settings. A heading's buttons (+, Wi-Fi, and on Mac and Devices the refresh
-  that looks for devices and disks again), and the search at the sidebar's top,
+  settings. Each heading but the first has a line above it. A heading's buttons
+  (+, Wi-Fi, on Mac and Devices the refresh that looks for devices and disks
+  again, and on Mac, Devices and Servers the search that opens the palette)
   show only while the pointer is over them. So do a row's own buttons (a
   favourite's ×, a server's search, unmount, edit and remove), drawn inside the
   row at its right end (`sidebar::row_buttons`; GPUI can't switch an element's
@@ -397,9 +398,14 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   lightly) and `selected_idle` for the pane that isn't active; `overlay` with
   `t.floating()` for menus and tooltips and `t.dialog()` for dialogs, over
   `veil`. A state is its own colour, never an opacity. Sizes are in
-  `theme::size`: rows 32 px (`ROW`), menu rows 30, icon buttons 26; corners
-  4 px for controls up to 24 px tall, 8 for rows, menu rows and cards, 12 for
-  the paper, menus and dialogs. `widgets.rs` has the pieces built to these
+  `theme::size`: rows 32 px (`row()`), menu rows 30, icon buttons 26; corners
+  4 px for controls up to 24 px tall (`r4()`), 8 for rows, menu rows and cards
+  (`r8()`), 12 for the paper, menus and dialogs (`r12()`), and `r6()`/`r2()`
+  where GPUI's `rounded_md`/`rounded_sm` would go. Settings > General's Compact
+  (`size::compact`, set with the theme in `app::look`) makes every corner
+  square, rows 26 and the gap around the paper (`inset()`) 4 instead of 8, so
+  take corners, row heights and that gap from `theme::size`, never as numbers.
+  Tabs are 100 to 150 px wide. `widgets.rs` has the pieces built to these
   rules (buttons, menus, `dialog_box`, `empty_state`, `panel_label`): use them
   before drawing a new one.
 - **Icons**: `svg().path(Icon::Back.path())` draws the icon in the element's

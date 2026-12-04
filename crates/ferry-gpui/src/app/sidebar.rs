@@ -81,33 +81,24 @@ impl Ferry {
             .flex_none()
             .h_full()
             .bg(t.side)
+            .pt_1()
             .pb_2()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .h(px(36.))
-                    .group("side-top")
-                    .child(div().flex_1())
-                    .child(on_hover(
-                        "side-top",
-                        icon_button(
-                            "palette",
-                            Icon::Search,
-                            format!(
-                                "Commands and places ({})",
-                                crate::pane::keys("⌘K", "Ctrl+K")
-                            ),
-                            true,
-                            t,
-                            cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
-                        ),
-                    )),
-            );
+            .overflow_y_scroll();
+        // The palette, on the Mac's, the devices' and the servers' headings.
+        let search = |id: &'static str, cx: &mut Context<Self>| -> gpui::AnyElement {
+            icon_button(
+                id,
+                Icon::Search,
+                format!(
+                    "Commands and places ({})",
+                    crate::pane::keys("⌘K", "Ctrl+K")
+                ),
+                true,
+                t,
+                cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+            )
+            .into_any_element()
+        };
         // Looks for phones, disks and servers again: on the Mac's heading and the devices'.
         let look = |id: &'static str, cx: &mut Context<Self>| -> gpui::AnyElement {
             icon_button(
@@ -143,12 +134,21 @@ impl Ferry {
                 )
                 .into_any_element(),
             ),
-            ("mac", look("look-mac", cx)),
+            (
+                "mac",
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(search("palette-mac", cx))
+                    .child(look("look-mac", cx))
+                    .into_any_element(),
+            ),
             (
                 "devices",
                 div()
                     .flex()
                     .flex_row()
+                    .child(search("palette-devices", cx))
                     .child(look("look-devices", cx))
                     .child(icon_button(
                         "wifi",
@@ -162,15 +162,19 @@ impl Ferry {
             ),
             (
                 "servers",
-                icon_button(
-                    "add-server",
-                    Icon::Plus,
-                    "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
-                    true,
-                    t,
-                    cx.listener(|this, _, window, cx| this.open_form(None, None, window, cx)),
-                )
-                .into_any_element(),
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(search("palette-servers", cx))
+                    .child(icon_button(
+                        "add-server",
+                        Icon::Plus,
+                        "Add a server: SFTP, SMB share, WebDAV, FTP, S3, Everything or fsd",
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| this.open_form(None, None, window, cx)),
+                    ))
+                    .into_any_element(),
             ),
         ]);
         let mut bodies = HashMap::from([
@@ -182,6 +186,7 @@ impl Ferry {
             ("servers", self.servers_section(cx)),
         ]);
         let prefs = prefs(cx);
+        let mut first = true;
         for key in section_order(&prefs.side_order) {
             // Hidden from the headings' menu; Favourites and Sync pairs show once there are some.
             let empty = match key {
@@ -193,7 +198,8 @@ impl Ferry {
                 continue;
             }
             let folded = prefs.side_folded.contains(key);
-            side = side.child(self.section_head(key, folded, buttons.remove(key), cx));
+            side = side.child(self.section_head(key, folded, first, buttons.remove(key), cx));
+            first = false;
             if let Some(body) = bodies.remove(key).filter(|_| !folded) {
                 side = side.child(body);
             }
@@ -202,12 +208,14 @@ impl Ferry {
             .children(self.place_menu(cx))
     }
 
-    /// A section's heading: its name, which folds the section away, and its buttons. Dragged
-    /// onto another heading it goes there; right-clicked, it gives the sections' menu.
+    /// A section's heading: its name, which folds the section away, and its buttons, under a
+    /// line unless it's the `first`. Dragged onto another heading it goes there; right-clicked,
+    /// it gives the sections' menu.
     fn section_head(
         &self,
         key: &'static str,
         folded: bool,
+        first: bool,
         buttons: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -230,7 +238,8 @@ impl Ferry {
             .flex()
             .flex_row()
             .items_center()
-            .pr_1()
+            .mx(px(SIDE_MX))
+            .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
             .child(
                 div()
                     .id((
@@ -243,9 +252,8 @@ impl Ferry {
                     .flex_row()
                     .items_center()
                     .gap(px(SIDE_GAP))
-                    .pl(px(side_at(0)))
-                    .pt_4()
-                    .pb_1()
+                    .pl(px(side_at(0) - SIDE_MX))
+                    .py_1p5()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(t.text)

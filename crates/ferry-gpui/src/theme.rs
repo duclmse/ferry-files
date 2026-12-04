@@ -294,8 +294,26 @@ pub fn theme(cx: &App) -> Theme {
 pub mod size {
     use super::*;
 
+    /// Settings > General's Compact: square corners and less room around things. Read
+    /// while drawing, so the whole window follows it once it's redrawn.
+    static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn set_compact(on: bool) {
+        COMPACT.store(on, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn compact() -> bool {
+        COMPACT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// A list row, a sidebar item, a standard control.
-    pub const ROW: f32 = 32.;
+    pub fn row() -> f32 {
+        if compact() {
+            26.
+        } else {
+            32.
+        }
+    }
     /// A menu row, a segmented control.
     pub const CTL_MD: f32 = 30.;
     /// An icon button, a small control.
@@ -309,19 +327,38 @@ pub mod size {
     /// The preview's width beside the files, until it's dragged.
     pub const PREVIEW: f32 = 340.;
     /// The gap between the frame's edge and the paper.
-    pub const INSET: f32 = 8.;
+    pub fn inset() -> f32 {
+        if compact() {
+            4.
+        } else {
+            8.
+        }
+    }
+
+    /// A corner of `r`, or square when compact.
+    fn corner(r: f32) -> Pixels {
+        px(if compact() { 0. } else { r })
+    }
+    /// Corners: small marks and tags.
+    pub fn r2() -> Pixels {
+        corner(2.)
+    }
 
     /// Corners: controls up to 24 px tall.
     pub fn r4() -> Pixels {
-        px(4.)
+        corner(4.)
     }
     /// Corners: controls of 26 to 32 px, rows, menu rows, cards.
     pub fn r8() -> Pixels {
-        px(8.)
+        corner(8.)
+    }
+    /// Corners: buttons and boxes drawn by hand (GPUI's `rounded_md`).
+    pub fn r6() -> Pixels {
+        corner(6.)
     }
     /// Corners: the paper, menus, dialogs.
     pub fn r12() -> Pixels {
-        px(12.)
+        corner(12.)
     }
 }
 

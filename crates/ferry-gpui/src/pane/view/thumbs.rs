@@ -247,7 +247,7 @@ impl Pane {
             .flex()
             .flex_col()
             .items_center()
-            .rounded_md()
+            .rounded(crate::theme::size::r6())
             .when(chosen && self.active, |d| d.bg(t.selected))
             .when(chosen && !self.active, |d| d.bg(t.hover))
             .when(!chosen, |d| d.hover(|s| s.bg(t.hover)))

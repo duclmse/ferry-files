@@ -481,7 +481,7 @@ impl Render for BookView {
                 .h(px(24.))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .rounded(crate::theme::size::r6())
                 .border_1()
                 .border_color(if on { t.accent } else { t.line_strong })
                 .when(on, |d| d.bg(t.selected))

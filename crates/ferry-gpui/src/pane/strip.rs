@@ -688,7 +688,7 @@ fn col_row(
         .gap_2()
         .w_full()
         .px_2()
-        .h(px(ROW_H))
+        .h(px(row_h()))
         .rounded(crate::theme::size::r8())
         .when(on, |d| d.bg(t.selected_idle))
         .when(!on, |d| d.hover(|s| s.bg(t.hover)))

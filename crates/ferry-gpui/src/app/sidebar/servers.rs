@@ -135,7 +135,7 @@ impl Ferry {
                 .mx(px(SIDE_MX))
                 .pl(side_pl(1))
                 .pr_2()
-                .h(px(crate::theme::size::ROW))
+                .h(px(crate::theme::size::row()))
                 .rounded(crate::theme::size::r8())
                 .text_color(if bad { t.danger } else { t.muted })
                 .hover(|s| s.bg(t.hover))

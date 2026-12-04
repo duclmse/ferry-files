@@ -105,7 +105,7 @@ pub fn edge(part: &Part) -> Stateful<gpui::Div> {
             .cursor_row_resize(),
         From::Share => d
             .h_full()
-            .w(px(crate::theme::size::INSET))
+            .w(px(crate::theme::size::inset()))
             .cursor_col_resize(),
     };
     with_tip(d)

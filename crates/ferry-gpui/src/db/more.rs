@@ -386,7 +386,7 @@ impl DbView {
                     .flex_col()
                     .border_1()
                     .border_color(t.line)
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .bg(t.side)
                     .child(
                         div()

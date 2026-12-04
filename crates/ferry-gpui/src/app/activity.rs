@@ -100,7 +100,7 @@ impl Ferry {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded(crate::theme::size::r6())
                 .when(pressed, |d| d.bg(t.selected))
                 .when(!pressed, |d| d.hover(|s| s.bg(t.hover)))
                 .child(

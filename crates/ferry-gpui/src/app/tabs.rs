@@ -310,10 +310,12 @@ impl Ferry {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .h(px(crate::theme::size::ROW - 2.))
+                    .h(px(crate::theme::size::row() - 2.))
                     .pl_3()
                     .pr_0p5()
-                    .max_w(px(200.))
+                    // Short names don't make a tab too small to hit, long ones are cut.
+                    .min_w(px(100.))
+                    .max_w(px(150.))
                     .flex_none()
                     .rounded(crate::theme::size::r8())
                     .when(shown, |d| {
@@ -333,7 +335,7 @@ impl Ferry {
                     })
                     .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                     .group(SharedString::from(format!("tab-{side}-{i}")))
-                    .child(div().truncate().child(name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     // The close button shows only on the tab under the pointer; elsewhere
                     // it keeps its room, so names don't shift.
                     .when(!only, |d| {

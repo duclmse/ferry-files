@@ -529,7 +529,7 @@ impl Render for PdfView {
             ))
             .child(
                 div()
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .when(self.find_on, |d| d.bg(t.selected))
                     .child(icon_button(
                         "pdf-find",
@@ -652,7 +652,7 @@ impl Render for PdfView {
             .child(div().w(px(8.)))
             .child(
                 div()
-                    .rounded_md()
+                    .rounded(crate::theme::size::r6())
                     .when(night, |d| d.bg(t.selected))
                     .child(icon_button(
                         "pdf-night",

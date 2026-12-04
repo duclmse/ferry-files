@@ -93,7 +93,7 @@ impl Pane {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .h(px(ROW_H))
+                        .h(px(row_h()))
                         .mx_1p5()
                         .px_2()
                         .rounded(crate::theme::size::r8())
@@ -254,7 +254,7 @@ impl Pane {
             );
         div()
             .w_full()
-            .h(px(ROW_H))
+            .h(px(row_h()))
             .px_1p5()
             .child(inner)
             .into_any_element()

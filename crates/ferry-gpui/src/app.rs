@@ -821,7 +821,7 @@ impl Render for Ferry {
         {
             cx.default_global::<MenuFacts>().split = n > 1;
         }
-        let inset = crate::theme::size::INSET;
+        let inset = crate::theme::size::inset();
         // A raised sheet of paper on the frame, for the panes and the panels.
         let paper = |lit: bool| {
             div()
@@ -1190,7 +1190,9 @@ impl Render for Ferry {
 }
 
 /// The colours for the look chosen in Settings, or the system's.
+/// Also sets the sizes for Compact, which go with the colours.
 pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
+    crate::theme::size::set_compact(p.compact);
     match p.look {
         Look::System => Theme::new(a, p.accent),
         Look::Light => Theme::new(gpui::WindowAppearance::Light, p.accent),

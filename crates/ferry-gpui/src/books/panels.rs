@@ -90,7 +90,7 @@ impl BookView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_md()
+                            .rounded(crate::theme::size::r6())
                             .border_1()
                             .border_color(t.line_strong)
                             .text_xs()

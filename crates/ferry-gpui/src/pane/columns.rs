@@ -11,7 +11,7 @@ pub(super) fn head_row(name: String, count: usize, cx: &mut Context<Pane>) -> gp
     let t = theme(cx);
     div()
         .w_full()
-        .h(px(ROW_H))
+        .h(px(row_h()))
         .px_3()
         .flex()
         .flex_row()

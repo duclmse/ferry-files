@@ -258,7 +258,7 @@ fn choice(
         .h(px(24.))
         .flex()
         .items_center()
-        .rounded_md()
+        .rounded(crate::theme::size::r6())
         .border_1()
         .border_color(if chosen { t.accent } else { t.line_strong })
         .when(chosen, |d| d.bg(t.selected))

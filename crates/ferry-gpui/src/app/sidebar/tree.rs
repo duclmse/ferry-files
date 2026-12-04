@@ -62,7 +62,7 @@ impl Ferry {
             // A section's rows are its level 1; `depth` counts the folders opened under them.
             .pl(side_pl(depth + 1))
             .pr_2()
-            .h(px(crate::theme::size::ROW))
+            .h(px(crate::theme::size::row()))
             .rounded(crate::theme::size::r8())
             .when(here, |d| d.bg(t.selected))
             .when(!here, |d| {

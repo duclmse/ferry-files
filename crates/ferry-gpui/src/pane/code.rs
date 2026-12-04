@@ -712,7 +712,7 @@ impl Pane {
                 .h(px(24.))
                 .pl(px(6. + 14. * depth as f32))
                 .pr_2()
-                .rounded_md()
+                .rounded(crate::theme::size::r6())
                 .text_sm()
                 .when(active, |d| d.bg(t.selected))
                 .when(!text, |d| d.text_color(t.muted))
