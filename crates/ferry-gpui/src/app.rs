@@ -755,6 +755,9 @@ fn report_words(done: &Result<TransferReport, String>, moving: bool) -> (String,
             } else {
                 format!("{verb} {n} {}.", files(n))
             };
+            if r.already > 0 {
+                words.push_str(&format!(" {} already there.", r.already));
+            }
             if !r.skipped.is_empty() {
                 let list: Vec<String> = r
                     .skipped

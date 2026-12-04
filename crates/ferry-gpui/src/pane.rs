@@ -138,6 +138,8 @@ pub enum PaneEvent {
     },
     /// Run this script (or only try it) on what's picked; None: open Run script.
     RunScript { path: Option<String>, trial: bool },
+    /// Run a stopped or failed copy or move again.
+    Retry(Again),
 }
 
 /// The preview's left edge, being dragged.
@@ -160,6 +162,8 @@ enum Edit {
 enum Notice {
     Error(String),
     Done(String),
+    /// A copy or move that stopped or failed (an error when `.1`), with Retry.
+    Again(String, bool, Again),
     Working(String),
     /// Work on several items, counted as it goes, with Stop.
     Counting(String, Arc<Meter>),
@@ -167,6 +171,16 @@ enum Notice {
     Delete(Vec<Entry>),
     /// Delete these with no backup (the computer's only), once asked.
     DeleteForever(Vec<Entry>),
+}
+
+/// A copy or move to run again: its items on `src`, into the folder `to` (device, folder).
+#[derive(Clone)]
+pub struct Again {
+    pub src: String,
+    pub paths: Vec<String>,
+    pub to: (String, String),
+    pub moving: bool,
+    pub replace: bool,
 }
 
 /// How far work on several items has got, and whether it was asked to stop: shared with the
@@ -711,6 +725,23 @@ impl Pane {
     }
 
     /// Says something in the pane's notice line: a transfer's result, an error.
+    /// As `tell`, with Retry for a copy or move that stopped or failed.
+    pub fn tell_again(
+        &mut self,
+        words: String,
+        error: bool,
+        again: Option<Again>,
+        cx: &mut Context<Self>,
+    ) {
+        match again {
+            Some(a) => {
+                self.notice = Some(Notice::Again(words, error, a));
+                cx.notify();
+            }
+            None => self.tell(words, error, cx),
+        }
+    }
+
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
             Notice::Error(words)

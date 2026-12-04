@@ -89,6 +89,20 @@ impl Ferry {
                     Some((to_src, to_dir.clone())),
                     *moving,
                     false,
+                    false,
+                    cx,
+                );
+            }
+            PaneEvent::Retry(a) => {
+                let a = a.clone();
+                self.transfer_with(
+                    a.src,
+                    a.paths,
+                    pane.clone(),
+                    Some(a.to),
+                    a.moving,
+                    a.replace,
+                    true,
                     cx,
                 );
             }
@@ -105,7 +119,7 @@ impl Ferry {
                     .map(|(_, p)| p.clone())
                 {
                     let src = pane.read(cx).src.clone();
-                    self.transfer_with(src, paths.clone(), other, None, false, true, cx);
+                    self.transfer_with(src, paths.clone(), other, None, false, true, false, cx);
                 }
             }
             PaneEvent::OpenTab(path) => {

@@ -158,6 +158,11 @@ To do, in about the order they matter:
 - **Books**: the visual chapter editor (a book's pages are HTML, which GPUI
   can't show) and so adding an entry to the contents, which takes a place
   picked in it (`epub.rs`).
+- **Transfers**: a queue that outlives a quit. A stopped or failed copy has
+  Retry, but unfinished ones aren't kept for the next launch, as the Tauri
+  app's Resume did.
+- **Keyboard**: several keys for one command (the Tauri app allowed that; here
+  each command has one, which keeps the saved settings' format).
 
 ## Build, run, test
 

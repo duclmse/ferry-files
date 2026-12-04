@@ -13,10 +13,11 @@ impl Ferry {
         moving: bool,
         cx: &mut Context<Self>,
     ) {
-        self.transfer_with(src, paths, to, None, moving, false, cx)
+        self.transfer_with(src, paths, to, None, moving, false, false, cx)
     }
 
-    /// A copy or move; with `replace`, files already there are written over (backed up first).
+    /// A copy or move; with `replace`, files already there are written over (backed up first);
+    /// with `resume` (Retry), files already there with the same size count as done.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn transfer_with(
         &mut self,
@@ -26,6 +27,7 @@ impl Ferry {
         into: Option<(String, String)>,
         moving: bool,
         replace: bool,
+        resume: bool,
         cx: &mut Context<Self>,
     ) {
         let (to_src, to_dir, to_label) = {
@@ -76,11 +78,12 @@ impl Ferry {
             stop: stop.clone(),
         });
         let from_dirs: Vec<String> = paths.iter().map(|p| dirname(p)).collect();
+        let again_paths = paths.clone();
         let opts = Opts {
             moving,
             replace,
+            resume,
             verify: prefs(cx).verify,
-            ..Opts::default()
         };
         cx.notify();
         let ticking = self.jobs.len() == 1;
@@ -127,7 +130,19 @@ impl Ferry {
                     }
                 }
                 let (words, error) = report_words(&done, moving);
-                to.update(cx, |p, cx| p.tell(words, error, cx));
+                // Stopped or failed: Retry runs it again, counting what's already there as done.
+                let again = match &done {
+                    Err(_) => true,
+                    Ok(r) => r.cancelled,
+                }
+                .then(|| crate::pane::Again {
+                    src: src.clone(),
+                    paths: again_paths,
+                    to: (to_src.clone(), to_dir.clone()),
+                    moving,
+                    replace,
+                });
+                to.update(cx, |p, cx| p.tell_again(words, error, again, cx));
                 // Both ends changed: the panes that show them list them again.
                 for p in &this.every() {
                     p.update(cx, |p, cx| {

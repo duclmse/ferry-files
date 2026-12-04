@@ -578,6 +578,43 @@ impl Pane {
                     dismiss,
                 ))
                 .into_any_element(),
+            Notice::Again(m, error, again) => {
+                let again = again.clone();
+                line(if *error { t.danger } else { t.muted })
+                    .when(*error, |d| d.bg(t.danger_wash))
+                    .child(div().flex_1().min_w_0().child(m.clone()))
+                    .child(
+                        div()
+                            .id("retry-tip")
+                            .tooltip(|_, cx| {
+                                crate::widgets::Tip::view(
+                                    "Run it again: files already copied are counted as done".into(),
+                                    cx,
+                                )
+                            })
+                            .child(word_button(
+                                "retry",
+                                Some(Icon::Restore),
+                                "Retry",
+                                false,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.notice = None;
+                                    cx.emit(PaneEvent::Retry(again.clone()));
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(icon_button(
+                        "dismiss",
+                        Icon::Close,
+                        "Dismiss",
+                        true,
+                        t,
+                        dismiss,
+                    ))
+                    .into_any_element()
+            }
             Notice::Done(m) => line(t.ok)
                 .child(div().flex_1().min_w_0().child(m.clone()))
                 .when(cfg!(feature = "fsd") && self.global.is_some(), |d| {
