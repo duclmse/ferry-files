@@ -253,6 +253,9 @@ pub struct PdfView {
     laid: Option<LaidKey>,
     /// How the view was last drawn: it's moving until it has kept still for `SETTLE_MS`.
     seen: Option<(i32, i32, LaidKey)>,
+    /// The page at the top (from 0) when last laid out: what drawing goes by, as the list's own
+    /// place can't be read while the list lays its pages out (GPUI holds it then).
+    top: usize,
     moving: bool,
     settle: u64,
     /// The place last written, or the one the reader started at (not written).
@@ -384,6 +387,7 @@ impl PdfView {
             anchor: None,
             laid: None,
             seen: None,
+            top: 0,
             moving: true,
             settle: 0,
             saved: None,

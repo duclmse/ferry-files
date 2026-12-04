@@ -82,6 +82,7 @@ impl PdfView {
             self.pan = self.pan.clamp(0.0, self.layout.pan_max(area.0));
             self.anchor = Some(self.layout.anchor_at(self.view_y, self.pan, area));
         }
+        self.top = self.list.logical_scroll_top().item_ix;
         // Moving until it has kept still for a moment: then the pages are drawn sharp and the
         // place is kept.
         let seen = (self.view_y.round() as i32, self.pan.round() as i32, key);

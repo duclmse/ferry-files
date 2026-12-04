@@ -40,7 +40,7 @@ impl PdfView {
             Some(entry) => entry.1 = kind,
             None => self.wanted.push((i, kind)),
         }
-        let now = self.page_now() - 1;
+        let now = self.top;
         while self.wanted.len() > WAITING_MAX {
             let far = (0..self.wanted.len())
                 .max_by_key(|&k| self.wanted[k].0.abs_diff(now))
@@ -54,7 +54,7 @@ impl PdfView {
     /// sharp ones, then the nearest the reader.
     pub(super) fn draw_next(&mut self, cx: &mut Context<Self>) {
         while self.drawing.len() < AT_ONCE && !self.wanted.is_empty() {
-            let now = self.page_now() - 1;
+            let now = self.top;
             let at = (0..self.wanted.len())
                 .min_by_key(|&k| (self.wanted[k].1.sharp(), self.wanted[k].0.abs_diff(now)))
                 .unwrap_or(0);
@@ -120,7 +120,7 @@ impl PdfView {
     /// `KEPT_BYTES`: each is megabytes of pixels. Those in view stay. Rough ones far off go too.
     pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
         // Pages queued far from the reader are no use any more.
-        let now = self.page_now() - 1;
+        let now = self.top;
         self.wanted.retain(|(p, _)| p.abs_diff(now) <= WANT_NEAR);
         let far: Vec<usize> = self
             .rough

@@ -378,6 +378,12 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   bar, the editor's lines.
 - **Long lists** use `uniform_list` (every row the same height; only rows in
   view are built). Give rows `.w_full()`, or they shrink to their text.
+  Rows of varying height use `list` with a `ListState`. Its row function, and
+  what that calls, must not read the `ListState` (`logical_scroll_top`,
+  `splice`, `reset`, ...): GPUI holds it while laying the list out, and reading
+  it there panics ("RefCell already mutably borrowed"). Keep what the rows need
+  in a field set in `render` before the list, as the PDF reader keeps the top
+  page (`PdfView::top`, set in `lay_out`).
 - **A text field** fills its width only in a column: wrap it in
   `div().flex_1().flex().flex_col()` inside a row.
 - **Pictures**: `img(Arc<Image>)` for a file's bytes; `img(Arc<RenderImage>)`
