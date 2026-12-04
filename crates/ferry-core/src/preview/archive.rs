@@ -201,6 +201,26 @@ pub fn unpack(size: u64, read: &mut Read, name: &str, max: u64) -> Result<Vec<u8
     unpack_each(size, read, max, |get| get(name))?
 }
 
+/// One file packed in the ZIP, unpacked into `out` as it's read, so neither it nor its packed
+/// bytes are held in memory whatever its size. How many bytes were written.
+pub fn unpack_to(
+    size: u64,
+    read: &mut Read,
+    name: &str,
+    out: &mut dyn std::io::Write,
+) -> Result<u64, String> {
+    let r = Ranged {
+        read,
+        size,
+        at: 0,
+        block: (0, Vec::new()),
+    };
+    let mut zip =
+        zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
+    let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
+    std::io::copy(&mut f, out).map_err(|e| format!("{name}: {e}"))
+}
+
 /// Unpacks the files `with` asks `get` for, reading the directory once. Each is refused when it
 /// unpacks to more than `max` bytes.
 pub fn unpack_each<T>(

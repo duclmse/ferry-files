@@ -131,6 +131,9 @@ pub struct Media {
     /// subtitle files dropped from either.
     pub src: String,
     pub mac: Arc<Device>,
+    /// When it's packed as it is in the ZIP at `path`: where it lies in the ZIP, as (offset,
+    /// length). It's read in place from there, and has no subtitle files beside it.
+    pub part: Option<(u64, u64)>,
 }
 
 /// A subtitle file: its name, its path and the device it is on.
@@ -143,7 +146,10 @@ struct Track {
 
 impl Media {
     fn key(&self) -> String {
-        format!("{}|{}|{}", self.path, self.size, self.mtime)
+        match self.part {
+            Some((at, len)) => format!("{}|{}|{}|{at}+{len}", self.path, self.size, self.mtime),
+            None => format!("{}|{}|{}", self.path, self.size, self.mtime),
+        }
     }
 }
 
@@ -304,8 +310,9 @@ impl PlayerView {
     ) -> Self {
         let play = carry.as_ref().map_or(!inline, |c| c.play);
         let (dev, path, size, on_computer) = (m.dev.clone(), m.path.clone(), m.size, m.on_computer);
+        let part = m.part;
         let key = m.key();
-        {
+        if part.is_none() {
             let (dev, path) = (dev.clone(), path.clone());
             cx.spawn(async move |this, cx| {
                 let found = cx
@@ -351,7 +358,10 @@ impl PlayerView {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    let input = decode::input(dev, &path, size, on_computer)?;
+                    let input = match part {
+                        Some((at, len)) => decode::input_part(dev, &path, at, len)?,
+                        None => decode::input(dev, &path, size, on_computer)?,
+                    };
                     let info = decode::info(&input)?;
                     Ok::<_, String>((input, info))
                 })

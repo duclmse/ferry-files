@@ -569,17 +569,12 @@ impl Pane {
         self.zip_asked += 1;
         let asked = self.zip_asked;
         let context = crate::preview::ZipContext::of(&zip.name, &item.path, false);
-        if ferry_core::preview::zipped::too_big(item.size, item.stored) {
-            z.shown = Some(ZipShown::Note(
-                item.name.clone(),
-                "Too big to show from inside the ZIP.".into(),
-                context,
-            ));
-            self.show_preview(cx);
-            cx.notify();
-            return;
-        }
-        if crate::preview::is_pdf(&item.name) {
+        // A PDF is read in place; so is a video or sound stored as it is, when ffmpeg is there
+        // to play it. Anything else is copied out first.
+        let plays_in_place = item.stored
+            && crate::player::plays(&item.name)
+            && ferry_core::preview::ffmpeg::tools().is_some();
+        if crate::preview::is_pdf(&item.name) || plays_in_place {
             z.shown = Some(ZipShown::InPlace(crate::preview::ZipFile {
                 zip,
                 path: item.path.clone(),

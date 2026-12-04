@@ -112,23 +112,61 @@ pub fn reader_of(dev: &crate::Device, path: &str) -> Result<Input, String> {
             .map_err(|e| format!("Couldn't read {path}: {e}"))?;
         return Ok(Input::Reader(Box::new(std::io::BufReader::new(f))));
     }
+    spooled(|tmp| {
+        dev.read_to(
+            path,
+            tmp,
+            &mut |_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    })
+}
+
+/// A reader over a file in the temporary folder that `fill` writes, deleted when the reader is
+/// dropped or `fill` fails.
+pub fn spooled(fill: impl FnOnce(&std::path::Path) -> Result<(), String>) -> Result<Input, String> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!("ferry-files-pdf-{}-{n}", std::process::id()));
     // Owned from here on, so the copy goes if it fails.
     let mut spool = Spool {
-        file: std::fs::File::create(&tmp).map_err(|e| format!("Couldn't copy {path}: {e}"))?,
+        file: std::fs::File::create(&tmp).map_err(|e| format!("Couldn't make a copy: {e}"))?,
         path: tmp.clone(),
     };
-    dev.read_to(
-        path,
-        &tmp,
-        &mut |_| {},
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .map_err(|e| e.to_string())?;
+    fill(&tmp)?;
     spool.file = std::fs::File::open(&tmp).map_err(|e| format!("Couldn't read the copy: {e}"))?;
     Ok(Input::Reader(Box::new(spool)))
+}
+
+/// The PDF `name` packed in the ZIP at `path` on `dev` (`size` bytes) as a reader. One stored as
+/// it is is read in place, the parts PDFium asks for; a compressed one is unpacked as it's read
+/// into the temporary folder. Never the whole file in memory.
+pub fn zipped_reader(
+    dev: &Arc<crate::Device>,
+    path: &str,
+    size: u64,
+    name: &str,
+) -> Result<Input, String> {
+    use crate::preview::{archive, zipped};
+    if let Some((at, len)) = zipped::stored_span(dev, path, size, name)? {
+        return Ok(Input::Reader(Box::new(
+            crate::device_reader::PartReader::new(dev.clone(), path, at, len),
+        )));
+    }
+    spooled(|tmp| {
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(tmp).map_err(|e| format!("Couldn't make a copy: {e}"))?,
+        );
+        archive::unpack_to(
+            size,
+            &mut |at, len| dev.read_range(path, at, len).map_err(|e| e.to_string()),
+            name,
+            &mut out,
+        )?;
+        std::io::Write::flush(&mut out).map_err(|e| format!("Couldn't make a copy: {e}"))
+    })
 }
 
 /// The PDF opened, from the input `read` gives unless it's kept. Held locked while reading, so

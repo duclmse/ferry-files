@@ -77,7 +77,12 @@ impl Preview {
         if self.zip_showing.as_ref() == Some(&(id.clone(), inner.clone())) {
             return true;
         }
-        if ext(&name) != "pdf" {
+        // A video or sound stored as it is plays in place; one that's compressed is unpacked by
+        // the caller.
+        let media = crate::player::plays(&name)
+            && f.stored
+            && ferry_core::preview::ffmpeg::tools().is_some();
+        if ext(&name) != "pdf" && !media {
             return false;
         }
         self.asked += 1;
@@ -85,14 +90,13 @@ impl Preview {
         self.free_picture(cx);
         self.zip_showing = Some((id, inner));
         self.context = Some(ZipContext::of(&f.zip.name, &f.path, back));
-        if zipped::too_big(f.size, f.stored) {
-            self.shown = Shown::Message(name, "Too big to show from inside the ZIP.".into());
-            cx.notify();
-            return true;
-        }
         self.shown = Shown::Loading(name.clone());
         cx.notify();
         let asked = self.asked;
+        if media {
+            self.play_zipped(dev, f, name, asked, cx);
+            return true;
+        }
         cx.spawn(async move |this, cx| {
             let opened = cx
                 .background_executor()
@@ -127,6 +131,54 @@ impl Preview {
         })
         .detach();
         true
+    }
+
+    /// Plays the video or sound `f`, stored as it is in its ZIP, from where it lies in the ZIP.
+    fn play_zipped(
+        &mut self,
+        dev: Arc<Device>,
+        f: ZipFile,
+        name: String,
+        asked: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let (src, mac) = self
+            .media_src
+            .clone()
+            .unwrap_or_else(|| ("mac".into(), dev.clone()));
+        cx.spawn(async move |this, cx| {
+            let span = {
+                let (dev, zip, inner) = (dev.clone(), f.zip.clone(), f.path.clone());
+                cx.background_executor()
+                    .spawn(async move { zipped::stored_span(&dev, &zip.path, zip.size, &inner) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.shown = match span {
+                    Ok(Some((at, len))) => {
+                        let m = crate::player::Media {
+                            dev,
+                            path: f.zip.path.clone(),
+                            size: len,
+                            mtime: f.zip.mtime,
+                            on_computer: false,
+                            name,
+                            src,
+                            mac,
+                            part: Some((at, len)),
+                        };
+                        this.player_for(m, cx)
+                    }
+                    Ok(None) => Shown::Failed(format!("{name} is compressed in the ZIP.")),
+                    Err(why) => Shown::Failed(why),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

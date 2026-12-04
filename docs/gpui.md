@@ -76,7 +76,7 @@ feature. The root `AGENTS.md` applies here too.
   and ‹ › (or ← →) to the picture before or after, and full screen; text and code in colour; the
   PDF reader (every page, zoom, the outline, find, links, go to a page, turns, night, the Info
   tab, selecting text to copy) when PDFium is there;
-  an EPUB's cover, contents and chapters (as text and pictures, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents; any file's bytes; and what's known about the rest.
+  an EPUB's cover, contents and chapters (as text and pictures, a chapter at a time), searched, with Edit to open it in the pane; a ZIP's contents, and a file in it (a PDF, or a video or sound stored as it is, read in place a part at a time; anything else unpacked as it's read into a scratch file, at any size); any file's bytes; and what's known about the rest.
 - **In a pane**: the Editor view (the pane's folder as a tree beside the text files open in
   tabs; • marks unsaved changes, a middle click closes a tab; the tree's right-click menu renames in place, and open files follow a rename; its right edge drags to resize it, one width
   for every pane; its items drag as a pane's do, onto

@@ -32,7 +32,6 @@ impl Preview {
             .media_src
             .clone()
             .unwrap_or_else(|| ("mac".into(), dev.clone()));
-        let name = e.name.clone();
         let m = Media {
             dev,
             path: e.path,
@@ -42,7 +41,15 @@ impl Preview {
             name: e.name,
             src,
             mac,
+            part: None,
         };
+        self.player_for(m, cx)
+    }
+
+    /// The player for `m`, made on the UI thread; when it's popped out to a window of its own,
+    /// the preview says so.
+    pub(super) fn player_for(&mut self, m: Media, cx: &mut Context<Self>) -> Shown {
+        let name = m.name.clone();
         let view = cx.new(|cx| PlayerView::inline(m, cx));
         let shown = name.clone();
         // Popped out to a window of its own: the player here closes.

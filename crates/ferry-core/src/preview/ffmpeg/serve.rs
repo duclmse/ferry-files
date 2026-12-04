@@ -29,6 +29,8 @@ pub enum Input {
     File(PathBuf),
     /// On a phone or server, `size` bytes: through `/in/`.
     Device(Arc<Device>, String, u64),
+    /// `len` bytes from `at` of a file on any device (one stored in a ZIP), through `/in/`.
+    Part(Arc<Device>, String, u64, u64),
 }
 
 /// The ffmpeg sending a file now, stopped when another starts.
@@ -102,7 +104,7 @@ impl Server {
         let token = token();
         let what = match &input {
             Input::File(p) => p.to_string_lossy().into_owned(),
-            Input::Device(..) => format!("{}/in/{token}", self.base()),
+            Input::Device(..) | Input::Part(..) => format!("{}/in/{token}", self.base()),
         };
         let mut files = self.files();
         if files.len() >= KEEP {
@@ -230,10 +232,12 @@ impl Read for DeviceReader {
 }
 
 fn send_input(req: Request, input: &Input) {
-    let Input::Device(dev, path, size) = input else {
-        return plain(req, 404, "Not here.");
+    // Where the bytes served start in the file, and how many there are.
+    let (dev, path, base, size) = match input {
+        Input::Device(dev, path, size) => (dev, path, 0, *size),
+        Input::Part(dev, path, at, len) => (dev, path, *at, *len),
+        Input::File(_) => return plain(req, 404, "Not here."),
     };
-    let size = *size;
     let asked = req
         .headers()
         .iter()
@@ -253,8 +257,8 @@ fn send_input(req: Request, input: &Input) {
     let body = DeviceReader {
         dev: dev.clone(),
         path: path.clone(),
-        at: start,
-        end: start + len,
+        at: base + start,
+        end: base + start + len,
         buf: vec![],
         used: 0,
     };
@@ -316,7 +320,7 @@ fn send_output(
     };
     let what = match input {
         Input::File(p) => p.to_string_lossy().into_owned(),
-        Input::Device(..) => {
+        Input::Device(..) | Input::Part(..) => {
             let token = req.url().trim_start_matches("/out/");
             let token = token.split('?').next().unwrap_or_default();
             format!("{}/in/{token}", server.base())
@@ -381,5 +385,40 @@ mod tests {
         assert_eq!(range("bytes=100-", 100), None);
         assert_eq!(range("bytes=5-", 0), None);
         assert_eq!(range("items=0-", 100), None);
+    }
+
+    /// A part of a file is served as a file of its own: its length, its ranges counted from its
+    /// start, and nothing past its end.
+    #[test]
+    fn a_part_is_served_as_a_file_of_its_own() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("ferry-serve-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        let d: Vec<u8> = (0..10_000).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&f, &d).unwrap();
+        let dev = std::sync::Arc::new(crate::Device::new(Box::new(crate::local::Local)));
+        let p = crate::platform::app_path(&f);
+        let (_, url) = super::server()
+            .unwrap()
+            .add_input(super::Input::Part(dev, p, 1000, 5000));
+        let get = |range: Option<&str>| {
+            let mut r = ureq::get(&url);
+            if let Some(h) = range {
+                r = r.header("Range", h);
+            }
+            let res = r.call().unwrap();
+            let status = res.status().as_u16();
+            let mut body = vec![];
+            res.into_body()
+                .into_reader()
+                .read_to_end(&mut body)
+                .unwrap();
+            (status, body)
+        };
+        assert_eq!(get(None), (200, d[1000..6000].to_vec()));
+        assert_eq!(get(Some("bytes=10-19")), (206, d[1010..1020].to_vec()));
+        assert_eq!(get(Some("bytes=4990-")), (206, d[5990..6000].to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -35,6 +35,13 @@ pub fn input(dev: Arc<Device>, path: &str, size: u64, on_computer: bool) -> Resu
     Ok(serve::server()?.add_input(input).1)
 }
 
+/// The address ffmpeg reads `len` bytes from `at` of the file at `path` on `dev` at (a file stored
+/// as it is in a ZIP), as one file of its own.
+pub fn input_part(dev: Arc<Device>, path: &str, at: u64, len: u64) -> Result<String, String> {
+    let input = serve::Input::Part(dev, path.to_string(), at, len);
+    Ok(serve::server()?.add_input(input).1)
+}
+
 /// What's in `input`. Slow: it runs ffprobe.
 pub fn info(input: &str) -> Result<Info, String> {
     let p = probe(input)?;

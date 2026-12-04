@@ -107,6 +107,78 @@ impl Seek for RangeReader<'_> {
     }
 }
 
+/// `len` bytes from `start` of `path` on `dev` (a file stored as it is in a ZIP) as a
+/// `Read + Seek` that can move to another thread, as PDFium's reader must: one window of at least
+/// `CHUNK` bytes is kept, as `RangeReader` keeps one.
+pub struct PartReader {
+    dev: std::sync::Arc<Device>,
+    path: String,
+    start: u64,
+    len: u64,
+    pos: u64,
+    at: u64,
+    window: Vec<u8>,
+}
+
+impl PartReader {
+    pub fn new(dev: std::sync::Arc<Device>, path: &str, start: u64, len: u64) -> Self {
+        PartReader {
+            dev,
+            path: path.to_string(),
+            start,
+            len,
+            pos: 0,
+            at: 0,
+            window: Vec::new(),
+        }
+    }
+}
+
+impl Read for PartReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() || self.pos >= self.len {
+            return Ok(0);
+        }
+        let in_window = self.pos >= self.at && self.pos < self.at + self.window.len() as u64;
+        if !in_window {
+            let want = buf.len().clamp(CHUNK, MAX_PART) as u64;
+            let want = want.min(self.len - self.pos);
+            let got = self
+                .dev
+                .read_range(&self.path, self.start + self.pos, want)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            if got.is_empty() {
+                return Ok(0);
+            }
+            self.at = self.pos;
+            self.window = got;
+        }
+        let from = (self.pos - self.at) as usize;
+        let n = buf.len().min(self.window.len() - from);
+        buf[..n].copy_from_slice(&self.window[from..from + n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for PartReader {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let next = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.len.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        };
+        let n = next.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before the start of the file",
+            )
+        })?;
+        self.pos = n;
+        Ok(n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +296,33 @@ mod tests {
         r.read_to_end(&mut out).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(out, d);
+    }
+
+    #[test]
+    fn a_part_of_a_file_reads_as_a_file_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("ferry-partreader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.bin");
+        let d = data(700_000);
+        std::fs::write(&f, &d).unwrap();
+        let dev = std::sync::Arc::new(Device::new(Box::new(crate::local::Local)));
+        let p = crate::platform::app_path(&f);
+        let part = &d[1000..601_000];
+        let mut r = PartReader::new(dev, &p, 1000, part.len() as u64);
+        let mut out = vec![];
+        r.read_to_end(&mut out).unwrap();
+        assert_eq!(out, part);
+        assert_eq!(r.seek(SeekFrom::End(-10)).unwrap(), part.len() as u64 - 10);
+        let mut tail = vec![];
+        r.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, &part[part.len() - 10..]);
+        r.seek(SeekFrom::Start(300_000)).unwrap();
+        let mut b = [0u8; 5];
+        r.read_exact(&mut b).unwrap();
+        assert_eq!(b, part[300_000..300_005]);
+        r.seek(SeekFrom::Start(part.len() as u64 + 5)).unwrap();
+        assert_eq!(r.read(&mut b).unwrap(), 0);
+        assert!(r.seek(SeekFrom::Current(-1_000_000)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

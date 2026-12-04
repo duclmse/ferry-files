@@ -163,9 +163,8 @@ impl Source {
         let (dev, path, size) = (self.dev.clone(), self.key.path.clone(), self.key.size);
         let inner = self.key.inner.clone();
         pdfium::doc(self.key.clone(), move || match inner {
-            // A file packed in a ZIP: read in place when stored, else unpacked.
-            Some(name) => ferry_core::preview::zipped::read_all(&dev, &path, size, &name)
-                .map(pdfium::Input::Bytes),
+            // A file packed in a ZIP: read in place when stored, else unpacked to a scratch copy.
+            Some(name) => pdfium::zipped_reader(&dev, &path, size, &name),
             None => pdfium::reader_of(&dev, &path),
         })
     }
