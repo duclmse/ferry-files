@@ -32,6 +32,7 @@ mod compare;
 mod drag;
 mod filter;
 mod helpers;
+pub(crate) use helpers::grouped;
 mod keys;
 mod load;
 mod menu;

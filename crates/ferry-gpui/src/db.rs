@@ -73,6 +73,9 @@ pub struct DbView {
     editing: Option<(usize, usize, Entity<TextField>, Subscription)>,
     /// The row asked to be deleted, once more to delete it.
     deleting: Option<usize>,
+    /// The exact number of rows in the table shown, once counted, and whether it's being counted.
+    counted: Option<Result<u64, String>>,
+    counting: bool,
     /// The SQL last run, to export what it gave.
     last_sql: Option<String>,
     /// The computer, where the scripts are kept.
@@ -161,6 +164,8 @@ impl DbView {
             tab: Tab::Rows,
             structure: None,
             diagram: None,
+            counted: None,
+            counting: false,
             editing: None,
             deleting: None,
             last_sql: None,
@@ -339,6 +344,8 @@ impl DbView {
 
     fn open_table(&mut self, t: TableRef, cx: &mut Context<Self>) {
         self.table = Some(t.clone());
+        self.counted = None;
+        self.counting = false;
         self.editing = None;
         self.deleting = None;
         self.structure = None;
@@ -460,25 +467,56 @@ impl Render for DbView {
                     .border_b_1()
                     .border_color(t.line)
                     .child(icon(Icon::Database, t.muted))
-                    .child(div().truncate().child(self.name.clone()))
-                    .child(div().text_xs().text_color(t.muted).child(
-                        match (self.allow, self.on_computer, self.server) {
-                            (true, _, true) => "Changes allowed",
-                            (true, _, false) => "Changes allowed; backed up before the first",
-                            (false, true, _) | (false, _, true) => "Read-only",
-                            (false, false, false) => "A copy, read-only",
-                        },
-                    ))
-                    .child(div().flex_1())
-                    .when(self.on_computer && !self.allow && !self.server, |d| {
-                        d.child(word_button(
-                            "db-allow",
-                            None,
-                            "Allow changes",
-                            false,
-                            t,
-                            cx.listener(|this, _, _, cx| this.connect(true, cx)),
-                        ))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(240.))
+                            .truncate()
+                            .child(self.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(crate::fitted::fitted(
+                                match (self.allow, self.on_computer, self.server) {
+                                    (true, _, true) => "Changes allowed",
+                                    (true, _, false) => {
+                                        "Changes allowed; backed up before the first"
+                                    }
+                                    (false, true, _) | (false, _, true) => "Read-only",
+                                    (false, false, false) => "A copy, read-only",
+                                },
+                                0,
+                            )),
+                    )
+                    .when(self.on_computer && !self.server, |d| {
+                        let allow = self.allow;
+                        d.child(
+                            div().id("db-allow-tip").child(word_button(
+                                "db-allow",
+                                Some(if allow { Icon::Unlock } else { Icon::Lock }),
+                                if allow { "Make read-only" } else { "Allow changes" },
+                                false,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
+                            ))
+                            .tooltip(move |_, cx| {
+                                crate::widgets::Tip::view(
+                                    if allow {
+                                        "Open it again read-only, so nothing in it can be changed"
+                                    } else {
+                                        "Open it again for changes: the file is backed up before \
+                                         the first"
+                                    }
+                                    .into(),
+                                    cx,
+                                )
+                            }),
+                        )
                     })
                     .child(icon_button(
                         "db-close",
@@ -801,6 +839,40 @@ impl DbView {
                     t,
                     cx.listener(|this, _, _, cx| this.add_row(cx)),
                 ))
+            })
+            .when(self.table.is_some() && self.tab == Tab::Rows, |d| {
+                d.when_some(self.counted.clone(), |d, c| {
+                    d.child(div().text_xs().text_color(t.muted).child(match c {
+                        Ok(n) => format!(
+                            "{} row{} in all",
+                            crate::pane::grouped(n),
+                            if n == 1 { "" } else { "s" }
+                        ),
+                        Err(e) => e,
+                    }))
+                })
+                .child(
+                    div()
+                        .id("db-count-tip")
+                        .child(word_button(
+                            "db-count",
+                            None,
+                            if self.counting {
+                                "Counting…"
+                            } else {
+                                "Count rows"
+                            },
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| this.count_rows(cx)),
+                        ))
+                        .tooltip(|_, cx| {
+                            crate::widgets::Tip::view(
+                                "Count every row (reads the whole table)".into(),
+                                cx,
+                            )
+                        }),
+                )
             })
             .when(shown, |d| {
                 d.child(

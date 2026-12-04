@@ -69,6 +69,36 @@ impl DbView {
         .detach();
     }
 
+    /// Counts every row of the table shown, which reads the whole table.
+    pub(super) fn count_rows(&mut self, cx: &mut Context<Self>) {
+        let (Some(s), Some(t)) = (self.session.clone(), self.table.clone()) else {
+            return;
+        };
+        if self.counting {
+            return;
+        }
+        self.counting = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let t2 = t.clone();
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    s.count(&t2)
+                        .map_err(|e| format!("Couldn't count the rows: {e}"))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.table.as_ref() == Some(&t) {
+                    this.counting = false;
+                    this.counted = Some(got);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// What's shown (the table, or the SQL last run) as a file in Downloads.
     pub(super) fn export(&mut self, f: Format, cx: &mut Context<Self>) {
         let Some(s) = self.session.clone() else {

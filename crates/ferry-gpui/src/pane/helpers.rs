@@ -87,7 +87,7 @@ pub(super) fn sort_items(
 }
 
 /// A count with its thousands set apart: 12,345.
-pub(super) fn grouped(n: u64) -> String {
+pub(crate) fn grouped(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
