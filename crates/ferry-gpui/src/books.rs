@@ -49,7 +49,40 @@ pub enum BookEvent {
     Close,
     /// Saved: the folder it's in changed.
     Saved,
+    /// A setting changed (the reading text size), to be saved.
+    Prefs,
 }
+
+/// A match found, listed in Find: its chapter's path and name, and the words around it.
+pub(super) struct FoundAt {
+    path: String,
+    label: String,
+    snippet: String,
+    /// The match's number in its chapter, and where it is in the snippet.
+    k: usize,
+    at: std::ops::Range<usize>,
+}
+
+/// Where the matches are in a block of a chapter's words (byte ranges), for marking them.
+type Marker = Arc<dyn Fn(&str) -> Vec<(usize, usize)> + Send + Sync>;
+
+/// Where a chapter is shown from once it's read: its top, its end, or its first or last match.
+#[derive(Clone, Copy, PartialEq)]
+enum Land {
+    Top,
+    End,
+    FirstMark,
+    LastMark,
+    /// The block holding the chapter's match numbered this (from 0).
+    Mark(usize),
+}
+
+/// Find lists this many matches at first, and this many more at each Show more.
+const HITS_SHOWN: usize = 500;
+
+/// The reading text size's setting, and its smallest and largest.
+const TEXT_KEY: &str = "book-text";
+const TEXT_PX: (f32, f32) = (11., 28.);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -85,8 +118,8 @@ pub struct BookView {
     /// dropped when it arrives.
     show_gen: u64,
     cover_gen: u64,
-    /// Show the chapter from its end when it's in (turning back to the previous one).
-    land_at_end: bool,
+    /// Where to show the chapter from when it's in (its end, turning back to the previous one).
+    land: Land,
     editor: Option<(Entity<Editor>, Subscription)>,
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
@@ -94,7 +127,20 @@ pub struct BookView {
     stats: Option<Stats>,
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
-    hits: Vec<(String, String)>,
+    hits: Vec<FoundAt>,
+    /// How many hits are listed (Show more lists more), and the chapters not searched.
+    hits_shown: usize,
+    skipped: Vec<String>,
+    /// The matches marked on the reading page, while there's something to find.
+    marker: Option<Marker>,
+    /// Where Replace goes on from: a chapter's path and the byte in its XHTML.
+    replace_at: Option<(String, usize)>,
+    /// The block of the last match gone to, which ⌘G goes on from while it's in view.
+    mark_block: Option<usize>,
+    /// Asked to confirm Replace all.
+    confirm_all: bool,
+    /// The reading text's size, in pixels.
+    text_px: f32,
     /// The chapters' text for the book's revision (`Book::rev`) it was taken at, for Find.
     find_text: Option<(u32, Arc<ChapterTexts>)>,
     find_opts: FindOpts,
@@ -167,7 +213,7 @@ impl BookView {
             retired: vec![],
             show_gen: 0,
             cover_gen: 0,
-            land_at_end: false,
+            land: Land::Top,
             editor: None,
             meta: vec![],
             cover: None,
@@ -175,6 +221,16 @@ impl BookView {
             issues: None,
             find: None,
             hits: vec![],
+            hits_shown: HITS_SHOWN,
+            skipped: vec![],
+            marker: None,
+            replace_at: None,
+            mark_block: None,
+            confirm_all: false,
+            text_px: crate::settings::prefs_ref(cx)
+                .sizes
+                .get(TEXT_KEY)
+                .map_or(15., |z| z.clamp(TEXT_PX.0, TEXT_PX.1)),
             find_text: None,
             find_opts: FindOpts::default(),
             keep_case: false,
@@ -246,8 +302,8 @@ impl BookView {
         // The same chapter again (after an edit) keeps its place; another one starts at the top.
         let same = self.at == i;
         self.at = i;
+        self.mark_block = None;
         self.show_gen += 1;
-        self.land_at_end = false;
         let gen = self.show_gen;
         // The book isn't `Send`: only the chapter's bytes leave the UI thread, and the reading of
         // its HTML, the blocks and each picture's decoding happen in the background.
@@ -277,8 +333,12 @@ impl BookView {
                 this.retired.extend(this.pictures.values().cloned());
                 this.pictures = Rc::new(HashMap::new());
                 this.set_text(text, same);
-                if std::mem::take(&mut this.land_at_end) {
-                    this.scroll_to_end();
+                match std::mem::replace(&mut this.land, Land::Top) {
+                    Land::Top => {}
+                    Land::End => this.scroll_to_end(),
+                    Land::FirstMark => this.scroll_to_mark(Some(0)),
+                    Land::LastMark => this.scroll_to_mark(None),
+                    Land::Mark(k) => this.scroll_to_mark(Some(k)),
                 }
                 cx.notify();
                 // The pictures' bytes are copied here (the book is on this thread); decoding and
@@ -431,11 +491,26 @@ impl Render for BookView {
                 .into_any_element(),
             None => self.body(cx),
         };
+        use reading::{Bigger, FindInBook, NextMatch, PrevMatch, SaveBook, Smaller, UsualSize};
+        let reading = self.mode == Mode::Read;
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(t.bg)
+            .key_context(reading::BOOK)
+            .on_action(cx.listener(|this, _: &FindInBook, window, cx| {
+                this.set_mode(Mode::Find, cx);
+                if let Some((f, _, _)) = &this.find {
+                    window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveBook, _, cx| this.save(cx)))
+            .on_action(cx.listener(|this, _: &NextMatch, _, cx| this.step_mark(1, cx)))
+            .on_action(cx.listener(|this, _: &PrevMatch, _, cx| this.step_mark(-1, cx)))
+            .on_action(cx.listener(|this, _: &Bigger, _, cx| this.text_size(1., cx)))
+            .on_action(cx.listener(|this, _: &Smaller, _, cx| this.text_size(-1., cx)))
+            .on_action(cx.listener(|this, _: &UsualSize, _, cx| this.text_size(0., cx)))
             .child(
                 div()
                     .flex()
@@ -470,6 +545,61 @@ impl Render for BookView {
                         t,
                         cx.listener(|this, _, _, cx| this.go(1, cx)),
                     ))
+                    .when(!self.chapters.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(t.muted).child(format!(
+                            "{} of {}",
+                            self.at + 1,
+                            self.chapters.len()
+                        )))
+                    })
+                    .when(
+                        reading && self.marker.is_some() && !self.hits.is_empty(),
+                        |d| {
+                            d.child(icon_button(
+                                "book-prev-match",
+                                Icon::Up,
+                                "Previous match (⇧⌘G)",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.step_mark(-1, cx)),
+                            ))
+                            .child(icon_button(
+                                "book-next-match",
+                                Icon::Down,
+                                "Next match (⌘G)",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.step_mark(1, cx)),
+                            ))
+                        },
+                    )
+                    .when(reading, |d| {
+                        d.child(icon_button(
+                            "book-smaller",
+                            Icon::ZoomOut,
+                            "Smaller text (⌘-)",
+                            self.text_px > TEXT_PX.0,
+                            t,
+                            cx.listener(|this, _, _, cx| this.text_size(-1., cx)),
+                        ))
+                        .child(
+                            div()
+                                .id("book-size")
+                                .text_xs()
+                                .text_color(t.muted)
+                                .cursor_pointer()
+                                .child(format!("{}%", (self.text_px / 15. * 100.).round()))
+                                .on_click(cx.listener(|this, _, _, cx| this.text_size(0., cx))),
+                        )
+                        .child(icon_button(
+                            "book-bigger",
+                            Icon::ZoomIn,
+                            "Bigger text (⌘=)",
+                            self.text_px < TEXT_PX.1,
+                            t,
+                            cx.listener(|this, _, _, cx| this.text_size(1., cx)),
+                        ))
+                    })
                     .child(tab(Mode::Read, "Read", cx))
                     .child(tab(Mode::Source, "Edit the chapter", cx))
                     .child(tab(Mode::Contents, "Contents", cx))

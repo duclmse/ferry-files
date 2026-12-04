@@ -10,19 +10,29 @@ impl BookView {
         let Some(book) = self.book.clone() else {
             return;
         };
-        let m = book.borrow().meta().unwrap_or_default();
+        let m = match book.borrow().meta() {
+            Ok(m) => m,
+            Err(e) => {
+                self.note = Some((format!("Couldn't read the book's info: {e}"), true));
+                Default::default()
+            }
+        };
         let field = |text: &str, cx: &mut Context<Self>| {
             cx.new(|cx| TextField::new(text, text.len()..text.len(), cx))
         };
         self.meta = vec![
-            ("Title", field(&m.title, cx)),
+            ("Title *", field(&m.title, cx)),
             (
                 "Authors (semicolon between)",
                 field(&m.creators.join("; "), cx),
             ),
-            ("Language", field(&m.language, cx)),
+            ("Language * (such as en or vi)", field(&m.language, cx)),
             ("Publisher", field(&m.publisher, cx)),
             ("Date", field(&m.date, cx)),
+            (
+                "Identifier * (an ISBN, or urn:uuid:…)",
+                field(&m.identifier, cx),
+            ),
             (
                 "Subjects (comma or semicolon between)",
                 field(&m.subjects.join(", "), cx),
@@ -131,16 +141,15 @@ impl BookView {
                 .filter(|x| !x.is_empty())
                 .collect()
         };
-        let old = book.borrow().meta().unwrap_or_default();
         let m = Meta {
             title: get(0),
             creators: list(get(1), false),
             language: get(2),
             publisher: get(3),
             date: get(4),
-            subjects: list(get(5), true),
-            description: get(6),
-            ..old
+            identifier: get(5),
+            subjects: list(get(6), true),
+            description: get(7),
         };
         let r = book.borrow_mut().set_meta(&m);
         self.note = Some(match r {

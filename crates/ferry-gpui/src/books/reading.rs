@@ -3,7 +3,7 @@
 //! into the next (or previous) one. ← and → turn the chapter too; Page Down and Space scroll a
 //! page, and turn at the end.
 
-use super::{picture_block, resplice, BookView, PICTURE};
+use super::{picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{
     div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
 };
@@ -11,6 +11,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 gpui::actions!(book_read, [NextChapter, PrevChapter, PageDown, PageUp]);
+gpui::actions!(
+    book,
+    [FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize]
+);
+
+/// The whole book view's keys (the reading page's are `CONTEXT`'s).
+pub(super) const BOOK: &str = "Book";
 
 const CONTEXT: &str = "BookRead";
 
@@ -23,6 +30,17 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("space", PageDown, at),
         gpui::KeyBinding::new("pageup", PageUp, at),
         gpui::KeyBinding::new("shift-space", PageUp, at),
+    ]);
+    let at = Some(BOOK);
+    cx.bind_keys([
+        gpui::KeyBinding::new("cmd-f", FindInBook, at),
+        gpui::KeyBinding::new("cmd-s", SaveBook, at),
+        gpui::KeyBinding::new("cmd-g", NextMatch, at),
+        gpui::KeyBinding::new("cmd-shift-g", PrevMatch, at),
+        gpui::KeyBinding::new("cmd-=", Bigger, at),
+        gpui::KeyBinding::new("cmd-+", Bigger, at),
+        gpui::KeyBinding::new("cmd--", Smaller, at),
+        gpui::KeyBinding::new("cmd-0", UsualSize, at),
     ]);
 }
 
@@ -92,6 +110,120 @@ impl BookView {
         }
     }
 
+    /// The blocks of the chapter shown that hold a match, and how many each holds.
+    fn marked(&self) -> Vec<(usize, usize)> {
+        let Some(m) = &self.marker else {
+            return vec![];
+        };
+        self.text
+            .iter()
+            .enumerate()
+            .filter(|(_, (h, _))| *h != PICTURE)
+            .map(|(i, (_, w))| (i, m(w).len()))
+            .filter(|(_, n)| *n > 0)
+            .collect()
+    }
+
+    /// Scrolls to the block holding the chapter's match numbered `k` (None: the last one).
+    pub(super) fn scroll_to_mark(&mut self, k: Option<usize>) {
+        let marked = self.marked();
+        let to = match k {
+            None => marked.last().map(|m| m.0),
+            Some(mut k) => marked
+                .iter()
+                .find(|(_, n)| {
+                    let here = k < *n;
+                    k = k.saturating_sub(*n);
+                    here
+                })
+                .or(marked.last())
+                .map(|m| m.0),
+        };
+        if let Some(i) = to {
+            self.go_block(i);
+        }
+    }
+
+    fn go_block(&mut self, i: usize) {
+        self.mark_block = Some(i);
+        self.list.scroll_to(gpui::ListOffset {
+            item_ix: i,
+            offset_in_item: px(0.),
+        });
+    }
+
+    /// The next block with a match (`dir` 1) or the one before (-1): after the last one gone to
+    /// while it's in view, else after the top of the page; past the chapter's, the next (or
+    /// previous) chapter with one, round the book.
+    pub(super) fn step_mark(&mut self, dir: i32, cx: &mut Context<Self>) {
+        if self.marker.is_none() || self.hits.is_empty() {
+            return;
+        }
+        let top = self.list.logical_scroll_top().item_ix;
+        let from = self
+            .mark_block
+            .filter(|&b| self.list.bounds_for_item(b).is_some());
+        let marked: Vec<usize> = self.marked().into_iter().map(|m| m.0).collect();
+        let here = match (dir > 0, from) {
+            (true, Some(b)) => marked.iter().find(|&&i| i > b),
+            (true, None) => marked.iter().find(|&&i| i >= top),
+            (false, Some(b)) => marked.iter().rev().find(|&&i| i < b),
+            (false, None) => marked.iter().rev().find(|&&i| i < top),
+        };
+        if let Some(&i) = here {
+            self.go_block(i);
+            cx.notify();
+            return;
+        }
+        // Chapters with a match, in order; the one after (or before) this one, going round.
+        let with: Vec<usize> = self
+            .chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.hits.iter().any(|h| h.path == c.path))
+            .map(|(i, _)| i)
+            .collect();
+        let next = if dir > 0 {
+            with.iter().find(|&&i| i > self.at).or(with.first())
+        } else {
+            with.iter().rev().find(|&&i| i < self.at).or(with.last())
+        };
+        let Some(&i) = next else {
+            return;
+        };
+        if i == self.at {
+            self.scroll_to_mark(if dir > 0 { Some(0) } else { None });
+            cx.notify();
+            return;
+        }
+        self.show(i, cx);
+        if self.at == i {
+            self.land = if dir > 0 {
+                Land::FirstMark
+            } else {
+                Land::LastMark
+            };
+        }
+    }
+
+    /// Makes the reading text bigger (`by` > 0) or smaller, or (`by` 0) its usual size, and keeps
+    /// the size.
+    pub(super) fn text_size(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.text_px = if by == 0. {
+            15.
+        } else {
+            (self.text_px + by).clamp(TEXT_PX.0, TEXT_PX.1)
+        };
+        let mut p = crate::settings::prefs(cx);
+        p.sizes.insert(TEXT_KEY.to_string(), self.text_px);
+        cx.set_global(p);
+        cx.emit(super::BookEvent::Prefs);
+        // The blocks are measured again at the new size.
+        let n = self.list.item_count();
+        resplice(&self.list, n);
+        cx.notify();
+    }
+
     /// How far the end of the last row is below the page's bottom; None while it isn't drawn
     /// (so it's more than a screen or two away).
     fn below(&self) -> Option<Pixels> {
@@ -119,7 +251,9 @@ impl BookView {
         self.wheel = Wheel::default();
         self.show(to as usize, cx);
         // The chapter is read in the background: it's scrolled to its end when it's in.
-        self.land_at_end = dir < 0;
+        if dir < 0 {
+            self.land = super::Land::End;
+        }
     }
 
     fn wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
@@ -176,6 +310,15 @@ impl BookView {
             }
         });
         let (text, pictures, total) = (self.text.clone(), self.pictures.clone(), self.rows());
+        let (marker, size) = (self.marker.clone(), self.text_px);
+        let mark = gpui::HighlightStyle {
+            background_color: Some(if dark {
+                gpui::rgba(0x9a7b0099).into()
+            } else {
+                gpui::rgba(0xffd54f99).into()
+            }),
+            ..Default::default()
+        };
         let view = cx.entity();
         div()
             .id("book-text")
@@ -193,7 +336,7 @@ impl BookView {
             .size_full()
             .bg(p.bg)
             .text_color(p.fg)
-            .text_size(px(15.))
+            .text_size(px(size))
             .line_height(gpui::relative(1.55))
             .pt_4()
             .px(px(20.))
@@ -215,13 +358,21 @@ impl BookView {
                                     .when(*h > 0, |d| {
                                         d.font_weight(gpui::FontWeight::BOLD)
                                             .line_height(gpui::relative(1.3))
-                                            .text_size(px(match h {
-                                                1 => 22.,
-                                                2 => 19.,
-                                                _ => 16.,
-                                            }))
+                                            .text_size(px(size
+                                                * match h {
+                                                    1 => 22. / 15.,
+                                                    2 => 19. / 15.,
+                                                    _ => 16. / 15.,
+                                                }))
                                     })
-                                    .child(super::prose(words.clone())),
+                                    .child(super::prose(words.clone()).with_highlights(
+                                        marker.as_ref().map_or(vec![], |m| {
+                                            m(words)
+                                                .into_iter()
+                                                .map(|(a, b)| (a..b, mark))
+                                                .collect()
+                                        }),
+                                    )),
                             )
                             .into_any_element();
                     }

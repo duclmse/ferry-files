@@ -38,14 +38,39 @@ impl BookView {
                     .child(div().text_xs().text_color(t.muted).child(*label))
                     .child(f.clone())
             }))
-            .child(div().pt_2().child(word_button(
-                "meta-apply",
-                None,
-                "Change",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.apply_meta(cx)),
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child("A book needs a title, a language and an identifier (marked *)."),
+            )
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(word_button(
+                        "meta-apply",
+                        None,
+                        "Change",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.apply_meta(cx)),
+                    ))
+                    .child(word_button(
+                        "meta-discard",
+                        None,
+                        "Discard",
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.note = None;
+                            this.open_meta(cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
             .child(heading("Cover"))
             .child(
                 div()
@@ -213,14 +238,72 @@ impl BookView {
                                 |_, k| *k = !*k,
                             ))
                             .child(word_button(
+                                "book-replace-one",
+                                None,
+                                "Replace",
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| this.replace_next(cx)),
+                            ))
+                            .child(word_button(
                                 "book-replace",
                                 None,
                                 "Replace all",
                                 false,
                                 t,
-                                cx.listener(|this, _, _, cx| this.replace_all(cx)),
+                                cx.listener(|this, _, _, cx| this.ask_replace_all(cx)),
                             )),
                     )
+                    .when(self.confirm_all, |d| {
+                        let (what, with) = self
+                            .query(cx)
+                            .map_or((String::new(), String::new()), |(q, w)| (q.find, w));
+                        d.child(
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded(crate::theme::size::r8())
+                                .bg(t.hover)
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().child(format!(
+                                    "Replace every “{what}” with “{with}” in all chapters?"
+                                )))
+                                .child(word_button(
+                                    "book-replace-no",
+                                    None,
+                                    "Cancel",
+                                    false,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.confirm_all = false;
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(word_button(
+                                    "book-replace-yes",
+                                    None,
+                                    "Replace all",
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.replace_all(cx)),
+                                )),
+                        )
+                    })
+                    .when(!self.skipped.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(t.danger).child(format!(
+                            "Not searched, because their XHTML is broken: {}. Fix them in Edit the chapter.",
+                            self.skipped.join(", ")
+                        )))
+                    })
+                    .when(!self.hits.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(t.muted).child(
+                            "Click a match to read it there. ⌘G and ⇧⌘G go to the next and previous one.",
+                        ))
+                    })
                     .child(
                         div()
                             .id("book-hits")
@@ -228,14 +311,55 @@ impl BookView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .children(self.hits.iter().take(500).map(|(ch, s)| {
-                                div()
-                                    .py_1()
-                                    .border_b_1()
-                                    .border_color(t.line)
-                                    .child(div().text_xs().text_color(t.muted).child(ch.clone()))
-                                    .child(div().truncate().child(s.clone()))
-                            })),
+                            .children(self.hits.iter().take(self.hits_shown).enumerate().map(
+                                |(i, h)| {
+                                    let (path, k) = (h.path.clone(), h.k);
+                                    div()
+                                        .id(("book-hit", i))
+                                        .px_1()
+                                        .py_1()
+                                        .border_b_1()
+                                        .border_color(t.line)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(t.hover))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(t.muted)
+                                                .child(h.label.clone()),
+                                        )
+                                        .child(div().truncate().child(
+                                            gpui::StyledText::new(h.snippet.clone())
+                                                .with_highlights([(
+                                                    h.at.clone(),
+                                                    gpui::HighlightStyle {
+                                                        font_weight: Some(gpui::FontWeight::BOLD),
+                                                        color: Some(t.accent.into()),
+                                                        ..Default::default()
+                                                    },
+                                                )]),
+                                        ))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_hit(&path, k, window, cx)
+                                        }))
+                                },
+                            ))
+                            .when(self.hits.len() > self.hits_shown, |d| {
+                                d.child(div().py_2().child(word_button(
+                                    "book-hits-more",
+                                    None,
+                                    format!(
+                                        "Show more ({} not listed)",
+                                        self.hits.len() - self.hits_shown
+                                    ),
+                                    false,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.hits_shown += HITS_SHOWN;
+                                        cx.notify();
+                                    }),
+                                )))
+                            }),
                     )
                     .into_any_element()
             }

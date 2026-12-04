@@ -34,6 +34,7 @@ impl Pane {
                 cx.notify();
             }
             crate::books::BookEvent::Saved => this.load(cx),
+            crate::books::BookEvent::Prefs => cx.emit(PaneEvent::Moved),
         });
         self.book = Some((v, sub));
         cx.notify();

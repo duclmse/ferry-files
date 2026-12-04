@@ -5,11 +5,11 @@
 
 use crate::theme::theme;
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem,
-    ContentMask, Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, ContentMask,
+    Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
+    Window,
 };
 use std::ops::Range;
 
@@ -521,6 +521,8 @@ impl Render for TextField {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .w_full()
             .min_w_0()
+            .flex()
+            .flex_row()
             .overflow_hidden()
             .px_2()
             .py_1()
@@ -612,9 +614,23 @@ impl Element for Line {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
+        // Grows to fill the field (a flex row) rather than taking 100% of it: a percentage
+        // width came out as 0 in a column whose width wasn't known yet (the book's Info), which
+        // scrolled the whole text out of sight.
+        let style = Style {
+            flex_grow: 1.,
+            flex_shrink: 1.,
+            flex_basis: px(0.).into(),
+            min_size: gpui::Size {
+                width: px(0.).into(),
+                height: gpui::Length::Auto,
+            },
+            size: gpui::Size {
+                width: gpui::Length::Auto,
+                height: window.line_height().into(),
+            },
+            ..Default::default()
+        };
         (window.request_layout(style, [], cx), ())
     }
 
