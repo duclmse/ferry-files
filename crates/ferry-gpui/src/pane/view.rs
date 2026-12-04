@@ -279,6 +279,8 @@ impl Pane {
         self.view = view;
         self.focus_next = true;
         if self.view == View::Columns {
+            // The columns start at the folder shown, not at the folders it's in.
+            self.col_root = Some((self.src.clone(), self.path.clone()));
             self.load(cx);
         } else {
             self.close_zip();
