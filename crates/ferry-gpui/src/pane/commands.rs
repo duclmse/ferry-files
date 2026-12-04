@@ -102,6 +102,30 @@ impl Pane {
         .detach();
     }
 
+    /// Shows the work just started as counted by `meter`, with Stop, while it's on: the count is
+    /// drawn again a few times a second until the work is done.
+    fn counting(&mut self, doing: String, meter: Arc<Meter>, cx: &mut Context<Self>) {
+        self.notice = Some(Notice::Counting(doing, meter.clone()));
+        cx.notify();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(150))
+                .await;
+            let on = this.update(cx, |this, cx| {
+                let on =
+                    matches!(&this.notice, Some(Notice::Counting(_, m)) if Arc::ptr_eq(m, &meter));
+                if on {
+                    cx.notify();
+                }
+                on
+            });
+            if !matches!(on, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// The folder changed: list it again, and tell the panes that show it.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         let dir = (self.src.clone(), self.path.clone());
@@ -335,6 +359,8 @@ impl Pane {
         let (dev, mac, place) = (self.dev.clone(), self.src == "mac", self.label.clone());
         let src = self.src.clone();
         let n = items.len();
+        let meter = Meter::new(n);
+        let m = meter.clone();
         self.work_then(
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
@@ -345,6 +371,9 @@ impl Pane {
                 // The first that failed: what was done before it is still told and can be undone.
                 let mut failed: Option<String> = None;
                 for e in &items {
+                    if m.stopped() {
+                        break;
+                    }
                     let done = if mac {
                         // The user was asked to move to the Trash, so nothing else is done to a
                         // file that can't go there: Delete permanently is a choice of its own.
@@ -369,6 +398,12 @@ impl Pane {
                         failed = Some(e);
                         break;
                     }
+                    m.tick();
+                }
+                let done = trashed + gone.len();
+                let stopped = failed.is_none() && done < n;
+                if stopped && done == 0 {
+                    return Ok((Some("Stopped: nothing was deleted.".into()), None));
                 }
                 if let Some(e) = &failed {
                     if trashed == 0 && gone.is_empty() {
@@ -381,7 +416,9 @@ impl Pane {
                 };
                 let backed = gone.iter().any(|g| g.2.is_some());
                 let mut note = if let Some(e) = &failed {
-                    format!("Stopped after {} of {n}: {e}", trashed + gone.len())
+                    format!("Stopped after {done} of {n}: {e}")
+                } else if stopped {
+                    format!("Stopped after {done} of {n}.")
                 } else if trashed == n {
                     format!("Moved {what} to the {}.", trash_name())
                 } else if backed {
@@ -392,7 +429,7 @@ impl Pane {
                 } else {
                     format!("Deleted {what} from {place}.")
                 };
-                if failed.is_some() && trashed > 0 {
+                if (failed.is_some() || stopped) && trashed > 0 {
                     note.push_str(&format!(" {trashed} went to the {}.", trash_name()));
                 }
                 let undone = match items.as_slice() {
@@ -410,6 +447,9 @@ impl Pane {
             None,
             cx,
         );
+        if n > 1 {
+            self.counting(format!("Deleting {n} items"), meter, cx);
+        }
     }
 
     pub(super) fn paths(&self) -> Vec<String> {
@@ -495,11 +535,27 @@ impl Pane {
     pub(super) fn delete_forever_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
         let dev = self.dev.clone();
         let n = items.len();
+        let meter = Meter::new(n);
+        let m = meter.clone();
         self.work(
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
                 for e in &items {
-                    dev.remove_forever(&e.path).map_err(|e| e.to_string())?;
+                    if m.stopped() {
+                        let done = m.done();
+                        return Ok(Some(format!(
+                            "Stopped after {done} of {n}: {done} deleted permanently."
+                        )));
+                    }
+                    if let Err(err) = dev.remove_forever(&e.path) {
+                        let done = m.done();
+                        return Err(if done == 0 {
+                            err.to_string()
+                        } else {
+                            format!("Stopped after {done} of {n}: {err}")
+                        });
+                    }
+                    m.tick();
                 }
                 Ok(Some(match items.as_slice() {
                     [e] => format!("Deleted {} permanently.", e.name),
@@ -508,6 +564,9 @@ impl Pane {
             },
             cx,
         );
+        if n > 1 {
+            self.counting(format!("Deleting {n} items permanently"), meter, cx);
+        }
     }
 
     /// The one file picked, on the computer or copied to it from a device, for the system's

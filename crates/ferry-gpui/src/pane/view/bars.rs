@@ -523,9 +523,52 @@ impl Pane {
         });
         Some(match self.notice.as_ref()? {
             Notice::Working(w) => line(t.muted).child(format!("{w}…")).into_any_element(),
+            Notice::Counting(w, m) => {
+                let (done, total) = (m.done(), m.total.max(1));
+                let frac = done.min(total) as f32 / total as f32;
+                let stopping = m.stopped();
+                let stop = m.clone();
+                line(t.muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(if stopping {
+                                format!("{w}: stopping after the one it's on…")
+                            } else {
+                                format!("{w}: {done} of {total}…")
+                            })
+                            .child(
+                                div()
+                                    .h(px(4.))
+                                    .w_full()
+                                    .rounded(px(2.))
+                                    .bg(t.hover_strong)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(frac))
+                                            .rounded(px(2.))
+                                            .bg(t.accent),
+                                    ),
+                            ),
+                    )
+                    .child(icon_button(
+                        "stop-counting",
+                        Icon::Stop,
+                        "Stop after the item it's on now",
+                        !stopping,
+                        t,
+                        move |_, _, _| stop.stop.store(true, std::sync::atomic::Ordering::Relaxed),
+                    ))
+                    .into_any_element()
+            }
             Notice::Error(e) => line(t.danger)
                 .bg(t.danger_wash)
-                .child(div().flex_1().child(e.clone()))
+                .child(div().flex_1().min_w_0().child(e.clone()))
                 .child(icon_button(
                     "dismiss",
                     Icon::Close,
@@ -536,7 +579,7 @@ impl Pane {
                 ))
                 .into_any_element(),
             Notice::Done(m) => line(t.ok)
-                .child(div().flex_1().child(m.clone()))
+                .child(div().flex_1().min_w_0().child(m.clone()))
                 .when(cfg!(feature = "fsd") && self.global.is_some(), |d| {
                     d.child(icon_button(
                         "save-found",
@@ -579,7 +622,7 @@ impl Pane {
                 };
                 let items = items.clone();
                 line(t.text)
-                    .child(div().flex_1().child(words))
+                    .child(div().flex_1().min_w_0().child(words))
                     .child(word_button(
                         "delete-yes",
                         Some(Icon::Trash),
@@ -606,7 +649,7 @@ impl Pane {
                 };
                 let items = items.clone();
                 line(t.danger)
-                    .child(div().flex_1().child(words))
+                    .child(div().flex_1().min_w_0().child(words))
                     .child(word_button(
                         "forever-yes",
                         Some(Icon::Trash),

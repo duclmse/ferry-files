@@ -161,10 +161,42 @@ enum Notice {
     Error(String),
     Done(String),
     Working(String),
+    /// Work on several items, counted as it goes, with Stop.
+    Counting(String, Arc<Meter>),
     /// Delete these, once asked.
     Delete(Vec<Entry>),
     /// Delete these with no backup (the computer's only), once asked.
     DeleteForever(Vec<Entry>),
+}
+
+/// How far work on several items has got, and whether it was asked to stop: shared with the
+/// job, which counts each item done and looks at `stop` before the next.
+#[derive(Default)]
+struct Meter {
+    done: std::sync::atomic::AtomicUsize,
+    total: usize,
+    stop: std::sync::atomic::AtomicBool,
+}
+
+impl Meter {
+    fn new(total: usize) -> Arc<Self> {
+        Arc::new(Meter {
+            total,
+            ..Default::default()
+        })
+    }
+
+    fn done(&self) -> usize {
+        self.done.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn tick(&self) {
+        self.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 pub struct Pane {
