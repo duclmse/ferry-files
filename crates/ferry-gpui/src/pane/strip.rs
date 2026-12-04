@@ -5,10 +5,11 @@
 use super::*;
 use ferry_core::preview::archive;
 
-/// The narrowest and widest a column is dragged to, and the shown folder's column before.
+/// The narrowest and widest a column is dragged to.
 const COL_MIN: f32 = 140.0;
 const COL_MAX: f32 = 600.0;
-pub(super) const SHOWN_W: f32 = 280.0;
+/// The shown folder's column before it's dragged: as wide as the others.
+pub(super) const SHOWN_W: f32 = super::COLUMN_W;
 /// A column's right edge being dragged: the column's key (its folder, or `zip:n`).
 #[derive(Clone)]
 pub(super) struct ColGrip(String);
