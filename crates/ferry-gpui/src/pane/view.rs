@@ -133,6 +133,9 @@ impl Pane {
         };
         let name: gpui::AnyElement = match renaming {
             Some(f) => div().flex_1().child(f).into_any_element(),
+            None if self.view == View::Columns => {
+                super::strip::col_name(&e.name, e.dir).into_any_element()
+            }
             None => div().truncate().child(e.name.clone()).into_any_element(),
         };
         let mark = self.mark_of(e);
@@ -231,7 +234,7 @@ impl Pane {
                 cell(text, w, t)
             }))
             .when(self.view == View::Columns, |d| {
-                d.child(div().pr_2().child(super::strip::col_end(&e.name, e.dir, t)))
+                d.children(super::strip::col_end(e.dir, t).map(|c| div().pr_2().child(c)))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {

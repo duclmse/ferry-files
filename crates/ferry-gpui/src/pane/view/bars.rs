@@ -89,7 +89,7 @@ impl Pane {
     }
 
     /// The list's columns after the name as shown, in order, with their widths. The columns
-    /// view has none: its rows end in › or the extension (`strip::col_end`).
+    /// view has none: a folder's row ends in › (`strip::col_end`).
     pub(in crate::pane) fn shown_cols(&self, cx: &App) -> Vec<(&'static str, f32)> {
         let p = crate::settings::prefs_ref(cx);
         list_order(&p.list_cols)

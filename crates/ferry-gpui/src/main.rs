@@ -11,6 +11,7 @@ mod db;
 mod dupes;
 mod editor;
 mod epub_peek;
+mod fitted;
 mod folder;
 mod hex;
 mod icons;

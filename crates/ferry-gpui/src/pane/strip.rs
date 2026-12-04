@@ -237,6 +237,7 @@ impl Pane {
                 .track_scroll(scroll)
                 .flex_1()
                 .py_1()
+                .px_1p5()
                 // A sideways swipe scrolls the strip, not this column.
                 .map(|mut l| {
                     l.style().restrict_scroll_to_axis = Some(true);
@@ -324,6 +325,7 @@ impl Pane {
                     )
                     .flex_1()
                     .py_1()
+                    .px_1p5()
                     .map(|mut l| {
                         l.style().restrict_scroll_to_axis = Some(true);
                         l
@@ -556,8 +558,8 @@ pub(super) fn step_media(names: &[&str], dirs: &[bool], here: usize, by: isize) 
     }
 }
 
-/// A row of a column: its icon, name, and at its end › for a folder or the file's extension;
-/// marked when on the way.
+/// A row of a column, as the shown folder's rows are drawn in the column view: across the
+/// column, its icon, name (`col_name`) and › for a folder; marked when on the way.
 fn col_row(
     id: impl Into<gpui::ElementId>,
     name: &str,
@@ -571,7 +573,7 @@ fn col_row(
         .flex_row()
         .items_center()
         .gap_2()
-        .mx_1p5()
+        .w_full()
         .px_2()
         .h(px(ROW_H))
         .rounded(crate::theme::size::r8())
@@ -581,24 +583,39 @@ fn col_row(
             if dir { Icon::Folder } else { Icon::File },
             if dir { t.accent } else { t.muted },
         ))
-        .child(div().flex_1().min_w_0().truncate().child(name.to_string()))
-        .child(col_end(name, dir, t))
+        .child(col_name(name, dir))
+        .children(col_end(dir, t))
 }
 
-/// The end of a column's row: › for a folder, else the file's extension (nothing without one).
-pub(super) fn col_end(name: &str, dir: bool, t: Theme) -> gpui::AnyElement {
-    if dir {
-        return crate::widgets::sized_icon(Icon::Chevron, 12., t.subtle).into_any_element();
-    }
-    let ext = extension(name).unwrap_or_default();
+/// A name in the column view: whole when it fits, else cut short with an ellipsis before a
+/// file's extension, which always shows ("A very long na….pdf").
+pub(super) fn col_name(name: &str, dir: bool) -> gpui::Div {
+    let suffix = match name_parts(name, dir) {
+        (_, Some(ext)) => format!("…{ext}"),
+        (_, None) => "…".to_string(),
+    };
     div()
-        .flex_none()
-        .max_w(px(64.))
-        .truncate()
-        .text_xs()
-        .text_color(t.subtle)
-        .child(ext.to_string())
-        .into_any_element()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .child(crate::fitted::fitted(name.to_string(), suffix))
+}
+
+/// A name split before a file's extension (the dot with it); a folder's, or a name without
+/// one, is left whole.
+pub(super) fn name_parts(name: &str, dir: bool) -> (&str, Option<&str>) {
+    match extension(name).filter(|_| !dir) {
+        Some(ext) => {
+            let at = name.len() - ext.len() - 1;
+            (&name[..at], Some(&name[at..]))
+        }
+        None => (name, None),
+    }
+}
+
+/// The end of a column's row: › for a folder.
+pub(super) fn col_end(dir: bool, t: Theme) -> Option<gpui::AnyElement> {
+    dir.then(|| crate::widgets::sized_icon(Icon::Chevron, 12., t.subtle).into_any_element())
 }
 
 /// A file's extension: after the last dot, when something comes before it.
@@ -639,6 +656,16 @@ mod zip_tests {
             .map(|i| (i.name.as_str(), i.size, i.stored))
             .collect();
         assert_eq!(got, vec![("b", 7, false), ("x", 5, true)]);
+    }
+
+    #[test]
+    fn a_name_is_cut_before_a_files_extension() {
+        assert_eq!(name_parts("Cargo.toml", false), ("Cargo", Some(".toml")));
+        assert_eq!(name_parts("a.tar.gz", false), ("a.tar", Some(".gz")));
+        assert_eq!(name_parts("Cargo.toml", true), ("Cargo.toml", None));
+        assert_eq!(name_parts(".bashrc", false), (".bashrc", None));
+        assert_eq!(name_parts("README", false), ("README", None));
+        assert_eq!(name_parts("odd.", false), ("odd.", None));
     }
 
     #[test]
