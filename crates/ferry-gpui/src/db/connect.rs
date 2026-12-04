@@ -60,6 +60,31 @@ impl Saved {
     }
 }
 
+/// Connects to kept connection `saved` without the form, its password read from the keychain:
+/// a tab put back from the last run. The session, and whether it may change things.
+pub fn reconnect(
+    saved: &Saved,
+    mac: Arc<Device>,
+) -> Result<(Arc<dyn ferry_core::db::Session>, bool), String> {
+    let d = db::find_driver(&saved.driver)?;
+    let fields: HashMap<String, String> = saved.fields.iter().cloned().collect();
+    let ssh = (!saved.ssh.is_empty()).then(|| Ssh {
+        server: saved.ssh.clone(),
+        key_file: None,
+        secret: None,
+    });
+    let (s, allow) = db::connect(
+        &*d,
+        fields,
+        mac,
+        true,
+        Some(&saved.secret),
+        saved.allow,
+        ssh,
+    )?;
+    Ok((Arc::from(s), allow))
+}
+
 /// How many connections are kept; past it, the oldest ones without a name go first.
 const KEEP_MAX: usize = 50;
 

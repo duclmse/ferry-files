@@ -299,9 +299,11 @@ impl Ferry {
             .overflow_x_scroll()
             .children(tabs.iter().enumerate().map(|(i, p)| {
                 let p = p.read(cx);
-                let name: SharedString = match &p.global {
-                    Some(q) => format!("Search: {q}").into(),
-                    None => crate::pane::folder_name(&p.label, &p.path),
+                let name = p.tab_name(cx);
+                let kind = match p.kind() {
+                    crate::pane::TabKind::Files => Icon::Folder,
+                    crate::pane::TabKind::Database => Icon::Database,
+                    crate::pane::TabKind::Search => Icon::Search,
                 };
                 let shown = i == on;
                 div()
@@ -336,6 +338,11 @@ impl Ferry {
                     })
                     .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                     .group(SharedString::from(format!("tab-{side}-{i}")))
+                    .child(crate::widgets::sized_icon(
+                        kind,
+                        12.,
+                        if shown { t.muted } else { t.subtle },
+                    ))
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     // The close button shows only on the tab under the pointer; elsewhere
                     // it keeps its room, so names don't shift.

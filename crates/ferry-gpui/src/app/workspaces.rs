@@ -6,22 +6,7 @@ impl Ferry {
     /// The panes' tabs now, as a workspace called `name`. Only the computer's folders are kept
     /// (a phone or server gets a new id each time): others become the home folder.
     pub(super) fn snapshot(&self, name: String, cx: &gpui::App) -> Workspace {
-        let saved = |p: &Entity<Pane>| {
-            let p = p.read(cx);
-            SavedPane {
-                path: if p.src == "mac" {
-                    p.path.clone()
-                } else {
-                    places::home()
-                },
-                thumbs: p.view == crate::pane::View::Thumbs,
-                columns: p.view == crate::pane::View::Columns,
-                code: p.view == crate::pane::View::Code,
-                preview: p.preview_on,
-                tree: p.tree,
-                group: p.group,
-            }
-        };
+        let saved = |p: &Entity<Pane>| self.saved_pane(p, cx);
         Workspace {
             name,
             sides: self
@@ -30,6 +15,36 @@ impl Ferry {
                 .map(|t| t.iter().map(saved).collect())
                 .collect(),
             on: self.tab_on.clone(),
+        }
+    }
+
+    /// Tab `pane` as it's kept. Only the computer's folders are (a phone or server gets a new id
+    /// each time): others become the home folder. A Search tab keeps its search, a database tab
+    /// its file on the computer or its kept connection.
+    fn saved_pane(&self, pane: &Entity<Pane>, cx: &gpui::App) -> SavedPane {
+        let p = pane.read(cx);
+        let (mut db_file, mut db) = (None, None);
+        if let Some(v) = p.db_view() {
+            db = self.db_from(v);
+            if db.is_none() {
+                db_file = v.read(cx).file().map(str::to_string);
+            }
+        }
+        SavedPane {
+            path: if p.src == "mac" {
+                p.path.clone()
+            } else {
+                places::home()
+            },
+            thumbs: p.view == crate::pane::View::Thumbs,
+            columns: p.view == crate::pane::View::Columns,
+            code: p.view == crate::pane::View::Code,
+            preview: p.preview_on,
+            tree: p.tree,
+            group: p.group,
+            search: p.global.clone(),
+            db_file,
+            db,
         }
     }
 
@@ -97,6 +112,7 @@ impl Ferry {
                         p.view = sp.view();
                         p.preview_on = sp.preview;
                         (p.tree, p.group) = (sp.tree, sp.group);
+                        p.reopen = sp.reopen();
                         p
                     })
                 })
@@ -196,25 +212,7 @@ impl Ferry {
     }
 
     fn to_save(&self, cx: &gpui::App) -> Saved {
-        let panes = self
-            .panes
-            .iter()
-            .map(|p| p.read(cx))
-            .map(|p| SavedPane {
-                // A phone's or server's folder can't be found again: the home folder instead.
-                path: if p.src == "mac" {
-                    p.path.clone()
-                } else {
-                    places::home()
-                },
-                thumbs: p.view == crate::pane::View::Thumbs,
-                columns: p.view == crate::pane::View::Columns,
-                code: p.view == crate::pane::View::Code,
-                preview: p.preview_on,
-                tree: p.tree,
-                group: p.group,
-            })
-            .collect();
+        let panes = self.panes.iter().map(|p| self.saved_pane(p, cx)).collect();
         Saved {
             favs: self.favs.clone(),
             panes,

@@ -236,6 +236,11 @@ impl Pane {
             .when(self.view == View::Columns, |d| {
                 d.children(super::strip::col_end(e.dir, t).map(|c| div().pr_2().child(c)))
             })
+            // A found item's column has no room for its folder: it's in the tooltip.
+            .when(self.view == View::Columns && self.found.is_some(), |d| {
+                let tip: SharedString = e_path.clone().into();
+                d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+            })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                 cx.new(|_| d.clone())
@@ -281,11 +286,13 @@ impl Pane {
         }
         self.view = view;
         self.focus_next = true;
-        if self.view == View::Columns {
+        if self.view == View::Columns && self.found.is_none() {
             // The columns start at the folder shown, not at the folders it's in.
             self.col_root = Some((self.src.clone(), self.path.clone()));
             self.load(cx);
         } else {
+            // What's listed is laid out again, not read again: a search's results stay, in the
+            // column view too.
             self.close_zip();
             self.drop_next_col();
             self.rearrange();

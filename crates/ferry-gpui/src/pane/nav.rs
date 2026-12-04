@@ -80,7 +80,7 @@ impl Pane {
                 cx.notify();
             });
             self.dbv = Some((v.clone(), sub));
-            cx.emit(PaneEvent::DbOpened(v));
+            cx.emit(PaneEvent::DbOpened(v, None));
             cx.notify();
             return;
         }

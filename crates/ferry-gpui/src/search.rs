@@ -142,13 +142,13 @@ impl SearchView {
 }
 
 #[cfg(feature = "fsd")]
-fn find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+pub(crate) fn find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
     let f = ferry_core::fsd::find(q, offset, PAGE)?;
     Ok((f.entries, f.next))
 }
 
 #[cfg(not(feature = "fsd"))]
-fn find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+pub(crate) fn find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
     let _ = PAGE;
     Err("This build can't search with fsd: build it with --features fsd.".into())
 }

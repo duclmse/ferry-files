@@ -147,6 +147,9 @@ impl Pane {
                         if let Some((q, found, complete)) = this.pending_found.take() {
                             this.put_found(q, found, complete);
                         }
+                        if let Some(r) = this.reopen.take() {
+                            this.reopen_now(r, cx);
+                        }
                         if matches!(this.notice, Some(Notice::Error(_))) {
                             this.notice = None;
                         }

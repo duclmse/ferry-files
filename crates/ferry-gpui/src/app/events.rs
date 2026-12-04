@@ -93,7 +93,7 @@ impl Ferry {
                     cx,
                 );
             }
-            PaneEvent::DbOpened(v) => self.track_db(None, v.clone(), cx),
+            PaneEvent::DbOpened(v, from) => self.track_db(from.clone(), v.clone(), cx),
             PaneEvent::Retry(a) => {
                 let a = a.clone();
                 self.transfer_with(

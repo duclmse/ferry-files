@@ -117,6 +117,11 @@ impl DbView {
     pub fn session(&self) -> Option<Arc<dyn Session>> {
         self.session.clone()
     }
+
+    /// The database file on the computer it shows, if that's what it shows.
+    pub fn file(&self) -> Option<&str> {
+        (!self.server && self.on_computer).then_some(self.path.as_str())
+    }
 }
 
 /// A cell as shown in the grid.

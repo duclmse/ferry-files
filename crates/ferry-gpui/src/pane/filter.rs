@@ -28,6 +28,100 @@ impl Pane {
         cx.notify();
     }
 
+    /// Opens again what a tab put back from the last run showed (`reopen`): its search, run
+    /// again with fsd; its database file; or its kept connection, connected again.
+    pub(super) fn reopen_now(&mut self, r: Reopen, cx: &mut Context<Self>) {
+        let asked = self.asked;
+        match r {
+            Reopen::Search(q) => {
+                // A Search tab from the start, empty while fsd answers.
+                self.found = Some((q.clone(), false));
+                self.global = Some(q.clone());
+                self.place(vec![]);
+                self.searching = true;
+                cx.spawn(async move |this, cx| {
+                    let ask = q.clone();
+                    let got = cx
+                        .background_executor()
+                        .spawn(async move { crate::search::find(&ask, 0) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.asked != asked {
+                            return;
+                        }
+                        this.searching = false;
+                        match got {
+                            Ok((found, next)) => this.put_found(q, found, next.is_none()),
+                            Err(e) => {
+                                this.notice = Some(Notice::Error(format!(
+                                    "Couldn't search for {q} again: {e}"
+                                )))
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Reopen::DbFile(path) if self.src == "mac" => {
+                let name = basename(&path).to_string();
+                self.open_file(
+                    Entry {
+                        name,
+                        path,
+                        dir: false,
+                        size: 0,
+                        mtime: 0,
+                        hidden: false,
+                    },
+                    cx,
+                );
+            }
+            Reopen::DbFile(_) => {}
+            Reopen::DbConn(saved) => {
+                // Forgotten since: nothing to connect to.
+                if !crate::settings::prefs_ref(cx).db_conns.contains(&saved) {
+                    return;
+                }
+                let title = saved.title();
+                self.notice = Some(Notice::Working(format!("Connecting to “{title}” again")));
+                let mac = self.st.mac.clone();
+                cx.spawn(async move |this, cx| {
+                    let s = saved.clone();
+                    let got = cx
+                        .background_executor()
+                        .spawn(async move { crate::db::connect::reconnect(&s, mac) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.notice = None;
+                        if this.asked != asked {
+                            return;
+                        }
+                        match got {
+                            Ok((session, allow)) => {
+                                let driver = saved.driver.clone();
+                                this.open_db_session(session, allow, title, driver, cx);
+                                if let Some(v) = this.db_view().cloned() {
+                                    cx.emit(PaneEvent::DbOpened(v, Some(saved)));
+                                }
+                            }
+                            Err(e) => {
+                                this.notice = Some(Notice::Error(format!(
+                                    "Couldn't connect to “{title}” again ({}). Connect from \
+                                     the Developer view.",
+                                    e.trim_end_matches('.')
+                                )))
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn put_found(&mut self, query: String, found: Vec<Entry>, complete: bool) {
         let n = found.len();
         self.found = Some((query.clone(), complete));
@@ -103,6 +197,8 @@ impl Pane {
 
     /// Shows `v`: with open folders' items under them in the tree, else grouped.
     fn place(&mut self, mut v: Vec<Entry>) {
+        // The Editor's tree lists what's shown too.
+        self.code_rows = None;
         if self.tree_on() {
             let (es, depth) = folder::tree(&v, &self.kids);
             self.rows = (0..es.len()).map(Row::Item).collect();

@@ -34,7 +34,12 @@ feature. The root `AGENTS.md` applies here too.
   thumbnails or columns. Sorting by column or from the folder's menu (Sort by),
   selection with the mouse and keys, typing the start of a name to pick it,
   Escape to clear. Every tab comes back at launch; named workspaces keep sets
-  of tabs. Closing a tab, a side, a workspace or the window with unsaved edits
+  of tabs. A tab is a folder's files, a database or a Search tab
+  (`TabKind`, with its icon and name in the strip); a database tab comes back
+  as its file on the computer or its kept connection, connected again, and a
+  Search tab with its search run again (`Reopen`), each when the tab is first
+  shown. A search's results stay in all four views: the column view starts
+  with them, and the Editor's tree lists them. Closing a tab, a side, a workspace or the window with unsaved edits
   stops at the tab that has them. Each pane has its tab strip at its top, even
   with one tab: the folder's name, × to close, + at the end for a new tab. Drag a
   tab along the strip (dropped on a tab it goes there, on the empty end it goes

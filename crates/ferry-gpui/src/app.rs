@@ -612,6 +612,7 @@ impl Ferry {
                     p.view = sp.view();
                     p.preview_on = sp.preview;
                     (p.tree, p.group) = (sp.tree, sp.group);
+                    p.reopen = sp.reopen();
                     p
                 })
             })

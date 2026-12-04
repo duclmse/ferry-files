@@ -77,9 +77,30 @@ pub struct SavedPane {
     pub tree: bool,
     #[serde(default)]
     pub group: crate::folder::Group,
+    /// A Search tab: the search, run again when it's put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    /// A database file on the computer shown in the tab, opened again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_file: Option<String>,
+    /// A kept connection shown in the tab, connected again when the tab is first shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db: Option<crate::db::connect::Saved>,
 }
 
 impl SavedPane {
+    /// What the tab opens again once its folder is listed.
+    pub fn reopen(&self) -> Option<crate::pane::Reopen> {
+        use crate::pane::Reopen;
+        if let Some(q) = &self.search {
+            Some(Reopen::Search(q.clone()))
+        } else if let Some(f) = &self.db_file {
+            Some(Reopen::DbFile(f.clone()))
+        } else {
+            self.db.clone().map(Reopen::DbConn)
+        }
+    }
+
     pub fn view(&self) -> View {
         if self.code {
             View::Code
@@ -210,6 +231,7 @@ mod tests {
                 preview: false,
                 tree: true,
                 group: crate::folder::Group::Date,
+                ..Default::default()
             }],
             prefs: Default::default(),
             pairs: vec![],
@@ -249,5 +271,42 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("gpui.json.bak")).unwrap(), b"{");
         assert_eq!(std::fs::read(dir.join("gpui.json.bak2")).unwrap(), b"[");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_search_or_database_tab_is_kept_and_opened_again() {
+        use crate::pane::Reopen;
+        let plain: SavedPane = serde_json::from_str(r#"{"path":"/Users/me"}"#).unwrap();
+        assert!(plain.reopen().is_none());
+        let search = SavedPane {
+            path: "/Users/me".into(),
+            search: Some("ext:pdf".into()),
+            ..Default::default()
+        };
+        let back: SavedPane =
+            serde_json::from_str(&serde_json::to_string(&search).unwrap()).unwrap();
+        assert_eq!(back, search);
+        assert!(matches!(back.reopen(), Some(Reopen::Search(q)) if q == "ext:pdf"));
+        let file = SavedPane {
+            db_file: Some("/Users/me/a.sqlite".into()),
+            ..Default::default()
+        };
+        assert!(matches!(file.reopen(), Some(Reopen::DbFile(f)) if f == "/Users/me/a.sqlite"));
+        let conn = crate::db::connect::Saved {
+            name: "Prod".into(),
+            driver: "postgres".into(),
+            fields: vec![("host".into(), "db.local".into())],
+            ssh: String::new(),
+            secret: "db:postgres:host=db.local".into(),
+            allow: false,
+        };
+        let db = SavedPane {
+            db: Some(conn.clone()),
+            ..Default::default()
+        };
+        let back: SavedPane = serde_json::from_str(&serde_json::to_string(&db).unwrap()).unwrap();
+        assert!(matches!(back.reopen(), Some(Reopen::DbConn(c)) if c == conn));
+        // Nothing extra is written for a folder's tab.
+        assert!(!serde_json::to_string(&plain).unwrap().contains("search"));
     }
 }

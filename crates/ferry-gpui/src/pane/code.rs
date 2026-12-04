@@ -666,7 +666,13 @@ impl Pane {
             }
         }
         let mut out = vec![];
-        add(&mut out, &tree_order(&self.all), 0, &self.code_open);
+        // A search's results in place of the folder's files.
+        let top = if self.found.is_some() {
+            &self.entries
+        } else {
+            &self.all
+        };
+        add(&mut out, &tree_order(top), 0, &self.code_open);
         let out = Rc::new(out);
         self.code_rows = Some(out.clone());
         out
@@ -678,9 +684,10 @@ impl Pane {
             Some((e, _)) if self.peek_on => Some(e.path.clone()),
             _ => self.docs.get(self.doc_at).map(|d| Self::doc_path(d, cx)),
         };
-        let root = match self.path.as_str() {
-            "/" => self.label.clone(),
-            p => basename(p).to_string(),
+        let root = match (&self.found, self.path.as_str()) {
+            (Some((q, _)), _) => format!("Found for {q}"),
+            (None, "/") => self.label.clone(),
+            (None, p) => basename(p).to_string(),
         };
         let renaming = match &self.edit {
             Some((Edit::Rename(p, f), _)) => Some((p.clone(), f.clone())),

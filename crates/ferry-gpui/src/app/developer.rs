@@ -292,6 +292,17 @@ impl Ferry {
 
     /// Lists the database `view` open in a pane, under kept connection `from` (None: a file),
     /// with its tree shown, and shows the Developer view, where its tree is.
+    /// The kept connection database view `v` was opened from, if it was.
+    pub(super) fn db_from(
+        &self,
+        v: &Entity<crate::db::DbView>,
+    ) -> Option<crate::db::connect::Saved> {
+        self.dbs
+            .iter()
+            .find(|d| d.view.entity_id() == v.entity_id())
+            .and_then(|d| d.from.clone())
+    }
+
     pub(super) fn track_db(
         &mut self,
         from: Option<crate::db::connect::Saved>,

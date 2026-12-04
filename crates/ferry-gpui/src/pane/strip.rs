@@ -167,7 +167,12 @@ impl Pane {
         files: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let mut cols = self.left_columns(cx);
+        // What a search found has no folders on the way to it: its column comes first.
+        let mut cols = if self.found.is_some() {
+            vec![]
+        } else {
+            self.left_columns(cx)
+        };
         let here = self.path.clone();
         cols.push(self.col_frame(here, SHOWN_W, files, cx));
         cols.extend(self.next_column(cx));

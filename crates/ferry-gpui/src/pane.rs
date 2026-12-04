@@ -97,6 +97,23 @@ const SIZE_W: f32 = 80.0;
 /// off rather than the names.
 const NAME_MIN: f32 = 100.0;
 
+/// What a tab shows: a folder's files, a database, or what a search found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TabKind {
+    Files,
+    Database,
+    Search,
+}
+
+/// What a tab put back from the last run opens again, once its folder is listed: the search
+/// (run again), the database file, or the kept connection (connected again).
+#[derive(Clone, Debug)]
+pub enum Reopen {
+    Search(String),
+    DbFile(String),
+    DbConn(crate::db::connect::Saved),
+}
+
 /// What a pane tells the window.
 /// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -143,8 +160,9 @@ pub enum PaneEvent {
     RunScript { path: Option<String>, trial: bool },
     /// Run a stopped or failed copy or move again.
     Retry(Again),
-    /// A database file was opened here: the Developer view shows its tree.
-    DbOpened(Entity<crate::db::DbView>),
+    /// A database was opened here (a file, or a kept connection connected again): the Developer
+    /// view shows its tree.
+    DbOpened(Entity<crate::db::DbView>, Option<crate::db::connect::Saved>),
 }
 
 /// The preview's left edge, being dragged.
@@ -369,6 +387,8 @@ pub struct Pane {
     /// What fsd found anywhere on the computer, shown in place of the folder (a Search tab):
     /// the search. Going to a folder ends it.
     pub global: Option<String>,
+    /// What to open again once the folder is listed: a tab put back from the last run.
+    pub reopen: Option<Reopen>,
     /// Results waiting for the folder being listed, to be shown in its place.
     pending_found: Option<(String, Vec<Entry>, bool)>,
     /// Selected once the folder is listed again: what was just made or renamed.
@@ -544,6 +564,7 @@ impl Pane {
             from_view: Default::default(),
             pending_select: None,
             global: None,
+            reopen: None,
             pending_found: None,
             pending_act: None,
             act_now: None,
@@ -706,6 +727,26 @@ impl Pane {
             self.load(cx);
         } else {
             self.go(src, dir, cx);
+        }
+    }
+
+    /// What the tab shows.
+    pub fn kind(&self) -> TabKind {
+        if self.dbv.is_some() {
+            TabKind::Database
+        } else if self.global.is_some() {
+            TabKind::Search
+        } else {
+            TabKind::Files
+        }
+    }
+
+    /// The tab's name: the database's, the search's, else the folder's.
+    pub fn tab_name(&self, cx: &App) -> SharedString {
+        match (self.kind(), &self.dbv, &self.global) {
+            (TabKind::Database, Some((v, _)), _) => v.read(cx).name().into(),
+            (TabKind::Search, _, Some(q)) => format!("Search: {q}").into(),
+            _ => folder_name(&self.label, &self.path),
         }
     }
 
