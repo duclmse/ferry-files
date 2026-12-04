@@ -700,7 +700,8 @@ impl Render for ConnectView {
                                 }))
                         }))
                     }),
-            );
+            )
+            .scrollbars();
         div()
             .size_full()
             .flex()

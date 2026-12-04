@@ -4,6 +4,7 @@
 //! keychain, never to the list.
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, word_button};
@@ -498,5 +499,6 @@ impl Render for ServerForm {
                     )),
             )
             .children(kind_menu)
+            .scrollbars()
     }
 }

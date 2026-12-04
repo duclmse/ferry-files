@@ -4,6 +4,7 @@
 //! shortcuts.
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
 use ferry_core::settings::{self, Folder};
@@ -780,7 +781,8 @@ impl Render for SettingsView {
                                     .id("settings-body")
                                     .flex_1()
                                     .overflow_y_scroll()
-                                    .child(body),
+                                    .child(body)
+                                    .scrollbars(),
                             ),
                     ),
             )

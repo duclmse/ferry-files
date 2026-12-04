@@ -4,6 +4,7 @@
 //! stopped. Changes go through `Device::write`, which backs each book up first.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 use ferry_core::books::batch::Change;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -932,7 +933,8 @@ impl Render for LibraryView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .flex_1(),
+                .flex_1()
+                .scrollbars(),
             )
     }
 }

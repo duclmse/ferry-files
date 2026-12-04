@@ -386,6 +386,15 @@ that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
   it there panics ("RefCell already mutably borrowed"). Keep what the rows need
   in a field set in `render` before the list, as the PDF reader keeps the top
   page (`PdfView::top`, set in `lay_out`).
+- **Scroll bars**: everything that scrolls has the slim bar from
+  `scrollbar.rs`, shown while it scrolls and faded when still. End a scrolling
+  div or `uniform_list` with `.scrollbars()` (`use crate::scrollbar::Scrollbars`).
+  When something else keeps its position, pass that handle: `div_with(d, &h)`
+  or `uniform(l, Some(&h))` (a `.scrollbars()` there would track its own
+  handle and lose yours). A `list` is `scrollbar::list(id, l, &state)`, and a
+  view that scrolls itself (the terminal, the hex view) uses
+  `scrollbar::custom` with its position in pixels. The bar takes the element's
+  place in the layout, so call it last, after every style.
 - **A text field** fills its width only in a column: wrap it in
   `div().flex_1().flex().flex_col()` inside a row.
 - **Pictures**: `img(Arc<Image>)` for a file's bytes; `img(Arc<RenderImage>)`

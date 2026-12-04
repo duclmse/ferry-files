@@ -3,6 +3,7 @@
 //! It's shown in the sidebar's place; a result shows in the active pane, and Open in a new tab
 //! puts them all in a tab of their own.
 
+use crate::scrollbar::Scrollbars;
 use std::sync::Arc;
 
 use crate::icons::Icon;
@@ -284,7 +285,8 @@ impl Render for SearchView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .flex_1(),
+                .flex_1()
+                .scrollbars(),
             )
     }
 }

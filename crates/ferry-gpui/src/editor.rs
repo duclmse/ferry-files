@@ -700,7 +700,7 @@ impl Render for Editor {
                 .absolute()
                 .size_full()
             })
-            .child(
+            .child(crate::scrollbar::uniform(
                 gpui::uniform_list(
                     "editor-lines",
                     n,
@@ -715,7 +715,8 @@ impl Render for Editor {
                     l.style().restrict_scroll_to_axis = Some(true);
                     l
                 }),
-            );
+                Some(&self.scroll),
+            ));
         let body = body
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))

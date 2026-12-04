@@ -205,8 +205,10 @@ impl Ferry {
                 side = side.child(body);
             }
         }
-        side.children(self.side_menu(cx))
-            .children(self.place_menu(cx))
+        crate::scrollbar::div(
+            side.children(self.side_menu(cx))
+                .children(self.place_menu(cx)),
+        )
     }
 
     /// A section's heading: its name, which folds the section away, and its buttons, under a

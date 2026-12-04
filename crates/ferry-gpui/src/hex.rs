@@ -22,9 +22,6 @@ const CHUNK: u64 = 64 * 1024;
 const CHUNKS_KEPT: usize = 16;
 /// The most bytes copied at once.
 const COPY_MAX: u64 = 4 * 1024 * 1024;
-/// The scroll bar's width, and its thumb's least length.
-const BAR_W: f32 = 10.0;
-const THUMB_MIN: f32 = 24.0;
 
 /// Which of the two columns of bytes a selection was made in: it's copied as that.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -49,8 +46,6 @@ pub struct HexView {
     /// The bytes selected (the first picked and the last, either way round) and where.
     sel: Option<(u64, u64, Side)>,
     selecting: bool,
-    /// The scroll bar's thumb being dragged, by how far into it it was taken.
-    dragging: Option<f32>,
     goto: Entity<TextField>,
     focus: FocusHandle,
     /// Where the rows are drawn, as last laid out.
@@ -115,28 +110,11 @@ pub fn scroll_by(top: u64, by: i64, rows: u64, view: u64) -> u64 {
     to.min(max_top(rows, view))
 }
 
-/// The scroll bar's thumb for a track `track` tall: where it starts and how long it is. Its
-/// length is the share of the file in view, and its place the share above the view.
-pub fn thumb(rows: u64, view: u64, top: u64, track: f32) -> (f32, f32) {
-    if rows == 0 || view >= rows {
-        return (0.0, track);
-    }
-    let len = (track * view as f32 / rows as f32).clamp(THUMB_MIN.min(track), track);
-    let room = track - len;
-    let at = room * top as f32 / max_top(rows, view) as f32;
-    (at.clamp(0.0, room), len)
-}
-
-/// The top row for a thumb whose start is at `at` in a track `track` tall (the other way round
-/// from `thumb`).
-pub fn top_at(rows: u64, view: u64, at: f32, track: f32) -> u64 {
-    let (_, len) = thumb(rows, view, 0, track);
-    let room = track - len;
-    if room <= 0.0 {
-        return 0;
-    }
-    let share = (at / room).clamp(0.0, 1.0) as f64;
-    ((share * max_top(rows, view) as f64).round() as u64).min(max_top(rows, view))
+/// The top row for the scroll bar at `y` pixels of rows `ROW_H` tall (it reads the view as
+/// that tall a page).
+pub fn top_at(rows: u64, view: u64, y: f32) -> u64 {
+    let row = (f64::from(y.max(0.0)) / f64::from(ROW_H)).round() as u64;
+    row.min(max_top(rows, view))
 }
 
 /// "1f0 of 1.2 MB": where the top row starts and how big the file is.
@@ -231,7 +209,6 @@ impl HexView {
             mark: None,
             sel: None,
             selecting: false,
-            dragging: None,
             goto,
             focus: cx.focus_handle(),
             area: Rc::new(Cell::new(Bounds::default())),
@@ -386,18 +363,6 @@ impl HexView {
         }
         cx.notify();
     }
-
-    /// The scroll bar's track, as (top, height) in the window.
-    fn track(&self) -> (f32, f32) {
-        let b = self.area.get();
-        (f32::from(b.origin.y), f32::from(b.size.height))
-    }
-
-    fn drag_bar(&mut self, y: f32, grab: f32, cx: &mut Context<Self>) {
-        let (top, h) = self.track();
-        self.top = top_at(self.rows(), self.view_rows(), y - top - grab, h);
-        cx.notify();
-    }
 }
 
 impl Render for HexView {
@@ -502,44 +467,11 @@ impl Render for HexView {
                     .child(text_cells),
             );
         }
-        let (_, track_h) = self.track();
-        let (thumb_at, thumb_len) = thumb(rows, view, self.top, track_h);
         let area = self.area.clone();
-        let dragging = self.dragging.is_some();
-        let bar = div()
-            .id("hex-bar")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(BAR_W))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    // On the track, the thumb's middle goes where it was pressed.
-                    let (top, h) = this.track();
-                    let (_, len) = thumb(this.rows(), this.view_rows(), 0, h);
-                    let (at, _) = thumb(this.rows(), this.view_rows(), this.top, h);
-                    let y = f32::from(ev.position.y) - top;
-                    let grab = if y >= at && y <= at + len {
-                        y - at
-                    } else {
-                        len / 2.0
-                    };
-                    this.dragging = Some(grab);
-                    this.drag_bar(f32::from(ev.position.y), grab, cx);
-                }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(2.))
-                    .w(px(6.))
-                    .top(px(thumb_at))
-                    .h(px(thumb_len))
-                    .rounded(px(3.))
-                    .bg(if dragging { t.muted } else { t.line_strong }),
-            );
+        // The bar reads the rows as a page `ROW_H` a row, and moves the top row.
+        let bar_at = gpui::point(px(0.), px(self.top as f32 * ROW_H));
+        let bar_max = gpui::size(px(0.), px(max_top(rows, view) as f32 * ROW_H));
+        let me = cx.entity().downgrade();
         let readout = readout(self.top, self.size);
         div()
             .id("hex-view")
@@ -552,21 +484,14 @@ impl Render for HexView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
                     this.selecting = false;
-                    this.dragging = None;
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
                     this.selecting = false;
-                    this.dragging = None;
                 }),
             )
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                if let Some(grab) = this.dragging {
-                    this.drag_bar(f32::from(ev.position.y), grab, cx);
-                }
-            }))
             .child(
                 div()
                     .flex_none()
@@ -596,7 +521,8 @@ impl Render for HexView {
                     })
                     .child(div().text_xs().text_color(t.subtle).child(readout)),
             )
-            .child(
+            .child(crate::scrollbar::custom(
+                "hex-bar",
                 div()
                     .relative()
                     .flex_1()
@@ -616,9 +542,16 @@ impl Render for HexView {
                             .absolute()
                             .size_full(),
                     )
-                    .child(body)
-                    .child(bar),
-            )
+                    .child(body),
+                bar_at,
+                bar_max,
+                move |to, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.top = top_at(this.rows(), this.view_rows(), f32::from(to.y));
+                        cx.notify();
+                    });
+                },
+            ))
             .into_any_element()
     }
 }
@@ -648,18 +581,16 @@ mod tests {
 
     #[test]
     fn the_scroll_bar_stands_for_the_whole_file() {
-        // A 1 GB file: 64 Mi rows, 40 in view, in a 400 px track.
+        // A 1 GB file: 64 Mi rows, 40 in view.
         let rows = (1u64 << 30) / 16;
-        let (at, len) = thumb(rows, 40, 0, 400.0);
-        assert_eq!((at, len), (0.0, THUMB_MIN));
-        let (at, len) = thumb(rows, 40, max_top(rows, 40), 400.0);
-        assert!((at + len - 400.0).abs() < 0.01);
-        // A thumb halfway down is half the file.
-        let top = top_at(rows, 40, (400.0 - THUMB_MIN) / 2.0, 400.0);
+        let end = max_top(rows, 40) as f32 * ROW_H;
+        assert_eq!(top_at(rows, 40, 0.0), 0);
+        assert_eq!(top_at(rows, 40, end), max_top(rows, 40));
+        // The bar halfway down is half the file.
+        let top = top_at(rows, 40, end / 2.0);
         assert!(top.abs_diff(rows / 2) < 40, "{top}");
         // A file that fits has no room to move.
-        assert_eq!(thumb(10, 40, 0, 400.0), (0.0, 400.0));
-        assert_eq!(top_at(10, 40, 100.0, 400.0), 0);
+        assert_eq!(top_at(10, 40, 100.0), 0);
     }
 
     #[test]

@@ -822,13 +822,15 @@ impl Render for PdfView {
                 .absolute()
                 .size_full(),
             )
-            .child(
+            .child(crate::scrollbar::list(
+                "pdf-pages",
                 list(
                     self.list.clone(),
                     cx.processor(|this, i: usize, window, cx| this.page(i, window, cx)),
                 )
                 .size_full(),
-            )
+                &self.list,
+            ))
             .children(self.hover.clone().map(|(at, text)| {
                 deferred(
                     anchored()

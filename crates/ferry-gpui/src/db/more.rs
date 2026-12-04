@@ -347,6 +347,7 @@ impl DbView {
                         .map(|c| div().font_family(MONO).text_xs().child(c.clone())),
                 )
             })
+            .scrollbars()
             .into_any_element()
     }
 
@@ -427,6 +428,7 @@ impl DbView {
                         .child(format!("{} more tables left out.", d.left_out)),
                 )
             })
+            .scrollbars()
             .into_any_element()
     }
 }

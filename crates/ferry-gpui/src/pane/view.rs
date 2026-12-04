@@ -45,39 +45,42 @@ impl Pane {
             } else {
                 self.entries.len()
             };
-            uniform_list(
-                "files",
-                n,
-                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                    // Scrolled to the end of what's here: the next page.
-                    if range.end + MORE_NEAR >= n && this.more() {
-                        cx.defer_in(window, |this, _, cx| this.load_more(cx));
+            crate::scrollbar::uniform(
+                uniform_list(
+                    "files",
+                    n,
+                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                        // Scrolled to the end of what's here: the next page.
+                        if range.end + MORE_NEAR >= n && this.more() {
+                            cx.defer_in(window, |this, _, cx| this.load_more(cx));
+                        }
+                        // Worked out once for the rows of this frame.
+                        let cols = this.shown_cols(cx);
+                        range
+                            .map(|i| {
+                                if this.view != View::List {
+                                    return this.row(i, &cols, cx);
+                                }
+                                match this.rows.get(i).cloned() {
+                                    Some(Row::Item(j)) => this.row(j, &cols, cx),
+                                    Some(Row::Head(name, count)) => head_row(name, count, cx),
+                                    None => div().into_any_element(),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(self.scroll.clone())
+                .flex_1()
+                // In columns, a sideways swipe scrolls the strip of them.
+                .map(|mut l| {
+                    if self.view == View::Columns {
+                        l.style().restrict_scroll_to_axis = Some(true);
                     }
-                    // Worked out once for the rows of this frame.
-                    let cols = this.shown_cols(cx);
-                    range
-                        .map(|i| {
-                            if this.view != View::List {
-                                return this.row(i, &cols, cx);
-                            }
-                            match this.rows.get(i).cloned() {
-                                Some(Row::Item(j)) => this.row(j, &cols, cx),
-                                Some(Row::Head(name, count)) => head_row(name, count, cx),
-                                None => div().into_any_element(),
-                            }
-                        })
-                        .collect::<Vec<_>>()
+                    l
                 }),
+                Some(&self.scroll),
             )
-            .track_scroll(self.scroll.clone())
-            .flex_1()
-            // In columns, a sideways swipe scrolls the strip of them.
-            .map(|mut l| {
-                if self.view == View::Columns {
-                    l.style().restrict_scroll_to_axis = Some(true);
-                }
-                l
-            })
             .into_any_element()
         };
         div()

@@ -4,6 +4,7 @@
 //! window connects the app to the phone, as for a USB one.
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, word_button};
@@ -402,7 +403,8 @@ impl Render for WifiView {
                 })
                 .when_some(self.error.clone(), |d, e| {
                     d.child(div().text_color(t.danger).child(e))
-                }),
+                })
+                .scrollbars(),
             )
     }
 }

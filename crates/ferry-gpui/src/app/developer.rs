@@ -135,7 +135,7 @@ impl Ferry {
                 ));
             }
         }
-        v.children(self.db_menu(cx)).into_any_element()
+        crate::scrollbar::div(v.children(self.db_menu(cx))).into_any_element()
     }
 
     /// A section's heading, as the folders' sidebar has them: its name folds it away, and its

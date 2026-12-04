@@ -1,6 +1,7 @@
 //! The panes and their tabs: making, showing, stepping through and closing them, one pane or two.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 
 impl Ferry {
     pub(super) fn watch(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
@@ -419,7 +420,8 @@ impl Ferry {
                         let end = this.tabs[side].len();
                         this.move_tab((d.side, d.i), (side, end), window, cx)
                     })),
-            );
+            )
+            .scrollbars();
         // The first side's strip ends with the button that splits the window in two, or joins
         // it again; outside the strip, so it stays put when the tabs scroll.
         Some(

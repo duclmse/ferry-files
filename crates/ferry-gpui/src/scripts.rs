@@ -5,6 +5,7 @@
 //! through `Device`.
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, MONO};
 use crate::widgets::{icon, icon_button, word_button};
@@ -576,7 +577,7 @@ impl ScriptsView {
                 };
                 d.child(row)
             })
-            .child(
+            .child(crate::scrollbar::uniform(
                 uniform_list("script-out", n, move |range, _, _| {
                     range
                         .map(|i| {
@@ -596,7 +597,8 @@ impl ScriptsView {
                 .p_2()
                 .bg(t.hover)
                 .rounded(crate::theme::size::r8()),
-            )
+                Some(&self.scroll),
+            ))
             .into_any_element()
     }
 }
@@ -665,6 +667,7 @@ impl Render for ScriptsView {
                             .child(w),
                     )
                 })
+                .scrollbars()
                 .into_any_element(),
         };
         div()

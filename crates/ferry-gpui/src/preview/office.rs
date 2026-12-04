@@ -4,6 +4,7 @@
 
 use super::Shown;
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::theme::{theme, Theme};
 use crate::widgets::icon_button;
 use ferry_core::device::{Device, Entry};
@@ -368,7 +369,8 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                             }
                             cx.notify();
                         }))
-                })),
+                }))
+                .scrollbars(),
         )
         .child(icon_button(
             "sheet-copy",
@@ -447,23 +449,26 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
         let book = book.clone();
         let states = states.clone();
         let width = width.clone();
-        uniform_list(
-            "sheet-rows",
-            n_rows,
-            cx.processor(move |_, range: Range<usize>, _, cx| {
-                let t = theme(cx);
-                let sheet = &book.sheets[at];
-                let st = &states[at];
-                let (first, last) = visible(&st.col_x, x, width.get());
-                let last = last.min(sheet.cols);
-                range
-                    .map(|r| row(r, sheet, st, (first, last), x, sel, t, cx))
-                    .collect()
-            }),
+        crate::scrollbar::uniform(
+            uniform_list(
+                "sheet-rows",
+                n_rows,
+                cx.processor(move |_, range: Range<usize>, _, cx| {
+                    let t = theme(cx);
+                    let sheet = &book.sheets[at];
+                    let st = &states[at];
+                    let (first, last) = visible(&st.col_x, x, width.get());
+                    let last = last.min(sheet.cols);
+                    range
+                        .map(|r| row(r, sheet, st, (first, last), x, sel, t, cx))
+                        .collect()
+                }),
+            )
+            .track_scroll(v.scroll.clone())
+            .flex_1()
+            .w_full(),
+            Some(&v.scroll),
         )
-        .track_scroll(v.scroll.clone())
-        .flex_1()
-        .w_full()
     };
 
     let grid = div()
@@ -783,7 +788,8 @@ fn doc_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEleme
         .flex()
         .flex_col()
         .child(bar)
-        .child(
+        .child(crate::scrollbar::list(
+            "doc-blocks",
             list(v.list.clone(), move |ix, _, _| {
                 let n = Rc::new(Cell::new(ix * 1000));
                 let cx = DocCx {
@@ -812,7 +818,8 @@ fn doc_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEleme
             })
             .flex_1()
             .size_full(),
-        )
+            &v.list,
+        ))
         .into_any_element()
 }
 

@@ -158,7 +158,7 @@ impl Pane {
                 .absolute()
                 .size_full(),
             )
-            .child(
+            .child(crate::scrollbar::uniform(
                 uniform_list(
                     "tiles",
                     rows,
@@ -190,7 +190,8 @@ impl Pane {
                 )
                 .track_scroll(self.scroll.clone())
                 .size_full(),
-            )
+                Some(&self.scroll),
+            ))
             .into_any_element()
     }
 

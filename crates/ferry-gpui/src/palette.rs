@@ -429,7 +429,7 @@ impl Render for PaletteView {
             .when_some(self.finding.clone(), |d, w| {
                 d.child(div().px_2().text_color(t.muted).child(w))
             })
-            .child(
+            .child(crate::scrollbar::uniform(
                 uniform_list(
                     "palette",
                     n,
@@ -470,7 +470,8 @@ impl Render for PaletteView {
                 )
                 .track_scroll(self.scroll.clone())
                 .flex_1(),
-            )
+                Some(&self.scroll),
+            ))
     }
 }
 

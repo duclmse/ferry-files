@@ -135,7 +135,8 @@ impl Pane {
                 div().absolute().top(px(-6.)).left_full().child(
                     anchored()
                         .snap_to_window_with_margin(px(8.))
-                        .child(div().pl_1().child(sub.occlude())),
+                        // The scripts' submenu scrolls when there are many; the others don't.
+                        .child(div().pl_1().child(crate::scrollbar::div(sub.occlude()))),
                 ),
             )
             .into_any_element()

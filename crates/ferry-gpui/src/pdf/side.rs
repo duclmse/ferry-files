@@ -1,6 +1,7 @@
 //! The side panel (Contents, Search, Info), and the menus.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 
 impl PdfView {
     /// The Info tab's rows, read when it's first shown.
@@ -123,7 +124,8 @@ impl PdfView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(self.info_list(t)),
+                    .child(self.info_list(t))
+                    .scrollbars(),
             ),
             Side::Search => col.child(
                 div()
@@ -131,7 +133,8 @@ impl PdfView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(self.search_list(t, cx)),
+                    .child(self.search_list(t, cx))
+                    .scrollbars(),
             ),
             Side::Contents => self.contents_list(col, t, cx),
         }
@@ -196,7 +199,8 @@ impl PdfView {
                 }),
             )
             .flex_1()
-            .min_h_0(),
+            .min_h_0()
+            .scrollbars(),
         )
     }
 

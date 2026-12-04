@@ -1,6 +1,7 @@
 //! The panel for the mode picked (Source, Info, Check, Find…), drawn beside the chapter list.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 
 impl BookView {
     pub(super) fn body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -154,6 +155,7 @@ impl BookView {
                     .child(row("Fonts", s.fonts.to_string()))
                     .child(row("Where", self.path.clone()))
             }))
+            .scrollbars()
             .into_any_element(),
             Mode::Check => div()
                 .id("book-check")
@@ -179,6 +181,7 @@ impl BookView {
                         .collect(),
                     None => vec![],
                 })
+                .scrollbars()
                 .into_any_element(),
             Mode::Find => {
                 let Some((f, r, _)) = &self.find else {
@@ -359,7 +362,7 @@ impl BookView {
                                         cx.notify();
                                     }),
                                 )))
-                            }),
+                            }).scrollbars(),
                     )
                     .into_any_element()
             }

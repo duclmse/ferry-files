@@ -3,6 +3,7 @@
 //! opened from another view shows it too, and closing its last tab goes back to that view.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 
 /// The tree's right edge, dragged to make it wider or narrower.
 struct TreeEdge;
@@ -814,7 +815,8 @@ impl Pane {
                             this.tree_menu = Some((ev.position, None));
                             cx.notify();
                         }),
-                    ),
+                    )
+                    .scrollbars(),
             )
             .child(
                 crate::split::with_tip(div().id("tree-edge"))
@@ -943,7 +945,8 @@ impl Pane {
                         MouseButton::Middle,
                         cx.listener(|this, _, _, cx| this.close_peek(cx)),
                     )
-            }));
+            }))
+            .scrollbars();
         let main: Option<gpui::AnyView> = match &self.peek {
             Some((_, pv)) if self.peek_on => Some(pv.clone().into()),
             _ => self.docs.get(self.doc_at).map(|d| match d {

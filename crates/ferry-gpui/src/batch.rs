@@ -4,6 +4,7 @@
 //! ferry-core's (`rename`).
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
@@ -381,7 +382,8 @@ impl Render for BatchView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .flex_1(),
+                .flex_1()
+                .scrollbars(),
             )
     }
 }

@@ -3,6 +3,7 @@
 //! folders opened.
 
 use super::*;
+use crate::scrollbar::Scrollbars;
 use ferry_core::preview::archive;
 
 /// The narrowest and widest a column is dragged to.
@@ -171,21 +172,24 @@ impl Pane {
         cols.push(self.col_frame(here, SHOWN_W, files, cx));
         cols.extend(self.next_column(cx));
         cols.extend(self.zip_columns(cx));
-        div()
-            .id("col-strip")
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .overflow_x_scroll()
-            .track_scroll(&self.col_strip)
-            // Up and down scroll a column, not the strip sideways.
-            .map(|mut d| {
-                d.style().restrict_scroll_to_axis = Some(true);
-                d
-            })
-            .children(cols)
-            .into_any_element()
+        crate::scrollbar::div_with(
+            div()
+                .id("col-strip")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .overflow_x_scroll()
+                .track_scroll(&self.col_strip)
+                // Up and down scroll a column, not the strip sideways.
+                .map(|mut d| {
+                    d.style().restrict_scroll_to_axis = Some(true);
+                    d
+                })
+                .children(cols),
+            &self.col_strip,
+        )
+        .into_any_element()
     }
 
     /// The column view's columns to the left of the files: each folder the shown one is in,
@@ -196,58 +200,61 @@ impl Pane {
             .map(|c| {
                 let n = self.columns[c].1.len();
                 let scroll = self.col_scrolls.get(c).cloned().unwrap_or_default();
-                let list = uniform_list(
-                    ("column", c),
-                    n,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        let t = theme(cx);
-                        let Some((dir, es)) = this.columns.get(c) else {
-                            return vec![];
-                        };
-                        // The folder on the way to the one shown.
-                        let next = match this.columns.get(c + 1) {
-                            Some((d, _)) => d.clone(),
-                            None => this.path.clone(),
-                        };
-                        let shown: Vec<(usize, Entry)> = range
-                            .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
-                            .collect();
-                        let (src, dir) = (this.src.clone(), dir.clone());
-                        shown
-                            .into_iter()
-                            .map(|(i, e)| {
-                                let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
-                                let dir = dir.clone();
-                                col_row(
-                                    ("col-item", c * 100_000 + i),
-                                    &e.name,
-                                    e.dir,
-                                    e.path == next,
-                                    t,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if to_dir {
-                                            this.go(&src, path.clone(), cx)
-                                        } else {
-                                            this.pending_select = Some(path.clone());
-                                            this.go(&src, dir.clone(), cx)
-                                        }
-                                    },
-                                ))
-                            })
-                            .collect::<Vec<_>>()
+                let list = crate::scrollbar::uniform(
+                    uniform_list(
+                        ("column", c),
+                        n,
+                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                            let t = theme(cx);
+                            let Some((dir, es)) = this.columns.get(c) else {
+                                return vec![];
+                            };
+                            // The folder on the way to the one shown.
+                            let next = match this.columns.get(c + 1) {
+                                Some((d, _)) => d.clone(),
+                                None => this.path.clone(),
+                            };
+                            let shown: Vec<(usize, Entry)> = range
+                                .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
+                                .collect();
+                            let (src, dir) = (this.src.clone(), dir.clone());
+                            shown
+                                .into_iter()
+                                .map(|(i, e)| {
+                                    let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
+                                    let dir = dir.clone();
+                                    col_row(
+                                        ("col-item", c * 100_000 + i),
+                                        &e.name,
+                                        e.dir,
+                                        e.path == next,
+                                        t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            if to_dir {
+                                                this.go(&src, path.clone(), cx)
+                                            } else {
+                                                this.pending_select = Some(path.clone());
+                                                this.go(&src, dir.clone(), cx)
+                                            }
+                                        },
+                                    ))
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(scroll.clone())
+                    .flex_1()
+                    .py_1()
+                    .px_1p5()
+                    // A sideways swipe scrolls the strip, not this column.
+                    .map(|mut l| {
+                        l.style().restrict_scroll_to_axis = Some(true);
+                        l
                     }),
-                )
-                .track_scroll(scroll)
-                .flex_1()
-                .py_1()
-                .px_1p5()
-                // A sideways swipe scrolls the strip, not this column.
-                .map(|mut l| {
-                    l.style().restrict_scroll_to_axis = Some(true);
-                    l
-                });
+                    Some(&scroll),
+                );
                 let key = self.columns[c].0.clone();
                 self.col_frame(key, COLUMN_W, list, cx)
             })
@@ -303,6 +310,7 @@ impl Pane {
                 l.style().restrict_scroll_to_axis = Some(true);
                 l
             })
+            .scrollbars()
             .into_any_element(),
         };
         Some(self.col_frame(dir.clone(), COLUMN_W, body, cx))
@@ -441,6 +449,7 @@ impl Pane {
                         l.style().restrict_scroll_to_axis = Some(true);
                         l
                     })
+                    .scrollbars()
                     .into_any_element()
                 };
                 let body = div().flex_1().min_h_0().flex().flex_col().child(body).when(

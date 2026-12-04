@@ -6,6 +6,7 @@
 
 use crate::books::Picture;
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, toggle_button};
@@ -903,37 +904,40 @@ impl EpubPeek {
 
     /// The chapters, indented as the contents are, the one shown marked.
     fn chapters_panel(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("epub-chapters")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.chapters_scroll)
-            .border_r_1()
-            .border_color(t.line)
-            .px_1()
-            .py_1()
-            .children(self.chapters.iter().enumerate().map(|(i, ch)| {
-                let on = self.at == Some(i);
-                div()
-                    .id(("epub-chapter", i))
-                    .pl(px(10. * ch.depth.saturating_sub(1) as f32 + 8.))
-                    .pr_2()
-                    .py_0p5()
-                    .rounded(crate::theme::size::r6())
-                    .text_sm()
-                    .truncate()
-                    .cursor_pointer()
-                    .when(on, |d| {
-                        d.bg(t.selected).font_weight(gpui::FontWeight::MEDIUM)
-                    })
-                    .hover(|s| s.bg(t.hover))
-                    .child(if ch.label.is_empty() {
-                        ch.path.clone()
-                    } else {
-                        ch.label.clone()
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(Some(i), cx)))
-            }))
+        crate::scrollbar::div_with(
+            div()
+                .id("epub-chapters")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.chapters_scroll)
+                .border_r_1()
+                .border_color(t.line)
+                .px_1()
+                .py_1()
+                .children(self.chapters.iter().enumerate().map(|(i, ch)| {
+                    let on = self.at == Some(i);
+                    div()
+                        .id(("epub-chapter", i))
+                        .pl(px(10. * ch.depth.saturating_sub(1) as f32 + 8.))
+                        .pr_2()
+                        .py_0p5()
+                        .rounded(crate::theme::size::r6())
+                        .text_sm()
+                        .truncate()
+                        .cursor_pointer()
+                        .when(on, |d| {
+                            d.bg(t.selected).font_weight(gpui::FontWeight::MEDIUM)
+                        })
+                        .hover(|s| s.bg(t.hover))
+                        .child(if ch.label.is_empty() {
+                            ch.path.clone()
+                        } else {
+                            ch.label.clone()
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(Some(i), cx)))
+                })),
+            &self.chapters_scroll,
+        )
     }
 
     /// The Find panel: the box, what was found, and the matches by chapter.
@@ -1064,7 +1068,8 @@ impl EpubPeek {
                                 .child(format!("and {more} more")),
                         )
                     })
-            }));
+            }))
+            .scrollbars();
         div()
             .size_full()
             .flex()
@@ -1380,7 +1385,8 @@ impl Render for EpubPeek {
                     t,
                 };
                 // Only the blocks in view (and some around them) are built and laid out.
-                body.child(
+                body.child(crate::scrollbar::list(
+                    "epub-blocks",
                     list(self.list.clone(), move |ix, _, _| {
                         let row = div().pb_3();
                         if ix >= draw.doc.ch.blocks.len() {
@@ -1412,9 +1418,12 @@ impl Render for EpubPeek {
                         row.child(draw.block(ix)).into_any_element()
                     })
                     .size_full(),
-                )
+                    &self.list,
+                ))
             }
         };
+        // The page's bar; a chapter's list has its own, and this one never shows beside it.
+        let body = crate::scrollbar::div_with(body, &self.scroll);
         let side = if self.finding {
             Some((FIND, self.find_panel(t, cx).into_any_element()))
         } else if self.chapters_open && !self.chapters.is_empty() {

@@ -342,70 +342,74 @@ impl BookView {
             .px(px(20.))
             .child(
                 // Only the blocks in view (and a little around them) are built and laid out.
-                list(self.list.clone(), move |i, _, _| {
-                    let last = i + 1 == total;
-                    // Each row has its own space below it, as a list has no gap.
-                    let row = div().pb(px(if last { 60. } else { 12. }));
-                    if let Some((h, words)) = text.get(i) {
-                        if *h == PICTURE {
+                crate::scrollbar::list(
+                    "book-blocks",
+                    list(self.list.clone(), move |i, _, _| {
+                        let last = i + 1 == total;
+                        // Each row has its own space below it, as a list has no gap.
+                        let row = div().pb(px(if last { 60. } else { 12. }));
+                        if let Some((h, words)) = text.get(i) {
+                            if *h == PICTURE {
+                                return row
+                                    .child(picture_block(pictures.get(words.as_ref())))
+                                    .into_any_element();
+                            }
                             return row
-                                .child(picture_block(pictures.get(words.as_ref())))
+                                .child(
+                                    div()
+                                        .when(*h > 0, |d| {
+                                            d.font_weight(gpui::FontWeight::BOLD)
+                                                .line_height(gpui::relative(1.3))
+                                                .text_size(px(size
+                                                    * match h {
+                                                        1 => 22. / 15.,
+                                                        2 => 19. / 15.,
+                                                        _ => 16. / 15.,
+                                                    }))
+                                        })
+                                        .child(super::prose(words.clone()).with_highlights(
+                                            marker.as_ref().map_or(vec![], |m| {
+                                                m(words)
+                                                    .into_iter()
+                                                    .map(|(a, b)| (a..b, mark))
+                                                    .collect()
+                                            }),
+                                        )),
+                                )
                                 .into_any_element();
                         }
-                        return row
-                            .child(
-                                div()
-                                    .when(*h > 0, |d| {
-                                        d.font_weight(gpui::FontWeight::BOLD)
-                                            .line_height(gpui::relative(1.3))
-                                            .text_size(px(size
-                                                * match h {
-                                                    1 => 22. / 15.,
-                                                    2 => 19. / 15.,
-                                                    _ => 16. / 15.,
-                                                }))
-                                    })
-                                    .child(super::prose(words.clone()).with_highlights(
-                                        marker.as_ref().map_or(vec![], |m| {
-                                            m(words)
-                                                .into_iter()
-                                                .map(|(a, b)| (a..b, mark))
-                                                .collect()
+                        let label = next.clone().unwrap_or_default();
+                        let view = view.clone();
+                        row.child(
+                            div()
+                                .mt(px(36.))
+                                .pt_3()
+                                .border_t_1()
+                                .border_color(p.quiet)
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap_1()
+                                .text_size(px(13.))
+                                .text_color(p.quiet)
+                                .child("Next chapter:")
+                                .child(
+                                    div()
+                                        .id("book-next-note")
+                                        .cursor_pointer()
+                                        .underline()
+                                        .child(label)
+                                        .on_click(move |_, _, cx| {
+                                            view.update(cx, |this, cx| this.turn(1, cx))
                                         }),
-                                    )),
-                            )
-                            .into_any_element();
-                    }
-                    let label = next.clone().unwrap_or_default();
-                    let view = view.clone();
-                    row.child(
-                        div()
-                            .mt(px(36.))
-                            .pt_3()
-                            .border_t_1()
-                            .border_color(p.quiet)
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_1()
-                            .text_size(px(13.))
-                            .text_color(p.quiet)
-                            .child("Next chapter:")
-                            .child(
-                                div()
-                                    .id("book-next-note")
-                                    .cursor_pointer()
-                                    .underline()
-                                    .child(label)
-                                    .on_click(move |_, _, cx| {
-                                        view.update(cx, |this, cx| this.turn(1, cx))
-                                    }),
-                            ),
-                    )
-                    .into_any_element()
-                })
-                .size_full(),
+                                ),
+                        )
+                        .into_any_element()
+                    })
+                    .size_full(),
+                    &self.list,
+                ),
             )
             .into_any_element()
     }

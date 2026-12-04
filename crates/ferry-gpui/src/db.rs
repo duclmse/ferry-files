@@ -5,6 +5,7 @@
 //! server's file is a copy, which isn't changed. The sessions are ferry-core's (`db`).
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, MONO};
 use crate::widgets::{icon, icon_button, word_button};
@@ -82,8 +83,10 @@ pub struct DbView {
     last_sql: Option<String>,
     /// The computer, where the scripts are kept.
     mac: Arc<Device>,
-    /// The tree's branches closed, and the tables whose columns are shown (read, or being).
+    /// The tree's sections closed (they start open), its folders open (they start closed), and
+    /// the tables whose columns are shown (read, or being).
     closed: HashSet<String>,
+    opened: HashSet<String>,
     cols: HashMap<TableRef, Option<Result<Vec<ferry_core::db::Node>, String>>>,
     /// The scripts' folder, its folders' items as listed, and the folders open.
     sql_dir: String,
@@ -173,8 +176,8 @@ impl DbView {
             deleting: None,
             last_sql: None,
             mac,
-            // The Tables section starts closed: the first table is shown beside it anyway.
-            closed: HashSet::from(["tables".to_string()]),
+            closed: HashSet::new(),
+            opened: HashSet::new(),
             cols: HashMap::new(),
             scripts_open: HashSet::from([sql_dir.clone()]),
             sql_dir,
@@ -529,7 +532,8 @@ impl Render for DbView {
             .flex()
             .flex_col()
             .child(self.tabs_bar(cx))
-            .child(sql_row)
+            // The SQL to run gives rows, so it's over them only.
+            .when(self.tab == Tab::Rows, |d| d.child(sql_row))
             .children(confirm)
             .children(note);
         div()
@@ -641,6 +645,7 @@ impl Render for DbView {
                             .child(
                                 div()
                                     .w(px(grid_w))
+                                    .min_w_full()
                                     .h_full()
                                     .flex()
                                     .flex_col()
@@ -700,9 +705,11 @@ impl Render for DbView {
                                                     .collect::<Vec<_>>()
                                             }),
                                         )
-                                        .flex_1(),
+                                        .flex_1()
+                                        .scrollbars(),
                                     ),
-                            );
+                            )
+                            .scrollbars();
                         let right = div()
                             .flex_1()
                             .min_w_0()

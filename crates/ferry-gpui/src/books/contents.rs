@@ -5,6 +5,7 @@
 
 use super::{BookView, Mode};
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::icon_button;
@@ -368,7 +369,8 @@ impl BookView {
                             cx.notify();
                         }
                     }))
-            }));
+            }))
+            .scrollbars();
         div()
             .size_full()
             .flex()

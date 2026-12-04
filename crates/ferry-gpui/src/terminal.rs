@@ -876,6 +876,13 @@ impl Render for TermView {
         let (rows, cols) = (rows.get(), cols.get());
         let cur = (!screen.hide_cursor() && focused && screen.scrollback() == 0)
             .then(|| screen.cursor_position());
+        // The scrollback's bar, in lines from its top. A full-screen program's screen has none.
+        let (back, off) = if screen.alternate_screen() {
+            (0, 0)
+        } else {
+            (screen.scrollback_len(), screen.scrollback())
+        };
+        let me = cx.entity().downgrade();
         let lines: Vec<_> = (0..rows)
             .map(|r| {
                 let c = cur.filter(|c| c.0 == r).map(|c| c.1);
@@ -970,7 +977,8 @@ impl Render for TermView {
                         cx.listener(|_, _, _, cx| cx.emit(TermEvent::Hide)),
                     )),
             )
-            .child(
+            .child(crate::scrollbar::custom(
+                "term-bar",
                 div()
                     .id("term-screen")
                     .key_context(CONTEXT)
@@ -1010,7 +1018,19 @@ impl Render for TermView {
                                     .child(text)
                             }))
                     })),
-            )
+                gpui::point(px(0.), px((back - off) as f32 * line_h)),
+                gpui::size(px(0.), px(back as f32 * line_h)),
+                move |to, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        let back = this.parser.screen().scrollback_len();
+                        let lines = (f32::from(to.y) / this.line_h).round() as usize;
+                        this.parser
+                            .screen_mut()
+                            .set_scrollback(back.saturating_sub(lines));
+                        cx.notify();
+                    });
+                },
+            ))
     }
 }
 

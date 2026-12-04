@@ -10,6 +10,7 @@ use crate::folder;
 use crate::hex::HexView;
 use crate::icons::Icon;
 use crate::pdf::{OpenedPdf, PdfPrefs, PdfView};
+use crate::scrollbar::Scrollbars;
 use crate::theme::{theme, Theme, MONO};
 use ferry_core::device::{Device, Entry};
 use ferry_core::preview::text::{piece, PIECE, TEXT_CAP};
@@ -865,7 +866,8 @@ impl Render for Preview {
                                     .collect()
                             }),
                         )
-                        .flex_1(),
+                        .flex_1()
+                        .scrollbars(),
                     )
                     .when(more > 0, |d| {
                         d.child(
@@ -1094,6 +1096,7 @@ impl Render for Preview {
                             .child("0123456789 !?&@#%(){}"),
                     )
                     .children([12., 16., 24., 36., 56.].map(sample))
+                    .scrollbars()
                     .into_any_element()
             }
             Shown::FontBytes(..) => note(String::new(), t.muted),
@@ -1139,16 +1142,20 @@ impl Render for Preview {
                     note("Empty".into(), t.muted)
                 } else if wrap {
                     let me = cx.entity().downgrade();
-                    list(self.wrapped.clone(), move |i, _, cx| {
-                        let Some(me) = me.upgrade() else {
-                            return div().into_any_element();
-                        };
-                        me.update(cx, |this, cx| this.text_row(i, numbers, true, cx))
-                    })
-                    .flex_1()
-                    .font_family(MONO)
-                    .text_xs()
-                    .py_1()
+                    crate::scrollbar::list(
+                        "preview-wrapped",
+                        list(self.wrapped.clone(), move |i, _, cx| {
+                            let Some(me) = me.upgrade() else {
+                                return div().into_any_element();
+                            };
+                            me.update(cx, |this, cx| this.text_row(i, numbers, true, cx))
+                        })
+                        .flex_1()
+                        .font_family(MONO)
+                        .text_xs()
+                        .py_1(),
+                        &self.wrapped,
+                    )
                     .into_any_element()
                 } else {
                     uniform_list(
@@ -1168,6 +1175,7 @@ impl Render for Preview {
                     )
                     .flex_1()
                     .py_1()
+                    .scrollbars()
                     .into_any_element()
                 };
                 // Selecting: the pane's copy and select-all keys act on this while it has focus.

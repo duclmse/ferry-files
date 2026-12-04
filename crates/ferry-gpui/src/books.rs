@@ -6,6 +6,7 @@
 
 use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon, icon_button, toggle_button, word_button};
@@ -737,7 +738,8 @@ impl Render for BookView {
                                         c.label.clone()
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| this.show(i, cx)))
-                            })),
+                            }))
+                            .scrollbars(),
                         cx,
                     ))
                     .child(div().flex_1().min_w_0().h_full().child(body)),

@@ -3,6 +3,7 @@
 //! (backed up first). The search is ferry-core's (`dupes`).
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::theme::theme;
 use crate::widgets::{check_box, icon, icon_button, word_button};
 use ferry_core::device::{basename, dirname};
@@ -668,6 +669,7 @@ impl Render for DupesView {
                     }),
                 )
                 .flex_1()
+                .scrollbars()
                 .into_any_element()
             })
     }

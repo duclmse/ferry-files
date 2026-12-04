@@ -4,6 +4,7 @@
 //! turn), through ferry-core's `safety`.
 
 use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon_button, word_button};
@@ -406,6 +407,7 @@ impl Render for BackupsView {
                     }),
                 )
                 .flex_1()
+                .scrollbars()
                 .into_any_element()
             })
     }
