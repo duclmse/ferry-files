@@ -552,15 +552,6 @@ impl Render for DupesView {
             .when(searching, |d| {
                 d.child(div().px_3().py_1().text_color(t.muted).child(progress))
             })
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
             .children(self.summary(cx))
             .child(if n == 0 {
                 div()
@@ -671,6 +662,16 @@ impl Render for DupesView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
+            })
+            // Notices are at the bottom.
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
             })
     }
 }

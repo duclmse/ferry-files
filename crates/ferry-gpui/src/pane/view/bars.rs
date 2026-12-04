@@ -511,7 +511,7 @@ impl Pane {
                 .items_center()
                 .gap_2()
                 .mx_2()
-                .mb_1()
+                .my_1()
                 .px_3()
                 .py_1p5()
                 .rounded(crate::theme::size::r8())

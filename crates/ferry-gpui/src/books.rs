@@ -694,15 +694,6 @@ impl Render for BookView {
                         )),
                 )
             })
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
             .child(
                 div()
                     .flex_1()
@@ -744,6 +735,16 @@ impl Render for BookView {
                     ))
                     .child(div().flex_1().min_w_0().h_full().child(body)),
             )
+            // Notices are at the bottom.
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
+            })
     }
 }
 

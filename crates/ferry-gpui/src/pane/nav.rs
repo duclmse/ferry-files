@@ -79,7 +79,8 @@ impl Pane {
                 this.focus_next = true;
                 cx.notify();
             });
-            self.dbv = Some((v, sub));
+            self.dbv = Some((v.clone(), sub));
+            cx.emit(PaneEvent::DbOpened(v));
             cx.notify();
             return;
         }

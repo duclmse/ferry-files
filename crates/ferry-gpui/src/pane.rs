@@ -143,6 +143,8 @@ pub enum PaneEvent {
     RunScript { path: Option<String>, trial: bool },
     /// Run a stopped or failed copy or move again.
     Retry(Again),
+    /// A database file was opened here: the Developer view shows its tree.
+    DbOpened(Entity<crate::db::DbView>),
 }
 
 /// The preview's left edge, being dragged.
@@ -707,6 +709,11 @@ impl Pane {
         }
     }
 
+    /// The database shown in place of the files, if one is.
+    pub fn db_view(&self) -> Option<&Entity<crate::db::DbView>> {
+        self.dbv.as_ref().map(|d| &d.0)
+    }
+
     /// What in this pane has changes not saved, if anything: a file being edited or a book.
     pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
         if self.editors().any(|e| e.read(cx).is_dirty()) {
@@ -797,8 +804,8 @@ impl Render for Pane {
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
                 )
-                .children(self.notice_line(cx))
                 .child(div().flex_1().min_h_0().child(pl))
+                .children(self.notice_line(cx))
                 .into_any_element();
         }
         // The Editor: the toolbar, then the tree and the tabs in place of the files and the
@@ -840,7 +847,6 @@ impl Render for Pane {
                 .bg(t.bg)
                 .text_color(t.text)
                 .child(self.toolbar(window, cx))
-                .children(self.notice_line(cx))
                 .children(self.compare_bar(cx))
                 .child(
                     div()
@@ -853,6 +859,8 @@ impl Render for Pane {
                         .child(self.code_view(cx))
                         .children(self.term_strip(cx)),
                 )
+                // Notices are at the bottom, over the status bar (the editor's here).
+                .children(self.notice_line(cx))
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
@@ -967,7 +975,6 @@ impl Render for Pane {
             .text_color(t.text)
             .child(self.toolbar(window, cx))
             .children(self.filter_line(cx))
-            .children(self.notice_line(cx))
             .children(self.compare_bar(cx))
             .child(
                 div()
@@ -980,6 +987,8 @@ impl Render for Pane {
                     .child(self.files_row(files, cx))
                     .children(self.term_strip(cx)),
             )
+            // Notices are at the bottom, over the status bar.
+            .children(self.notice_line(cx))
             .child(self.status(cx))
             .children(self.context_menu(cx))
             .children(self.col_menu(cx))

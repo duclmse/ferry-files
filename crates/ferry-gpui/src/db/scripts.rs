@@ -3,7 +3,7 @@
 //! script opens in the Editor, in a tab of its own beside Rows, where Run runs it (or the part
 //! selected) and ⌘S saves it.
 
-use super::tree::{note_row, section_head, tree_row};
+use super::tree::{note_row, tree_row};
 use super::*;
 use crate::editor::{Editor, EditorEvent};
 use ferry_core::db::script;
@@ -328,61 +328,74 @@ impl DbView {
         cx.notify();
     }
 
-    /// The scripts' rows in the tree: the section's heading, then its folders and scripts.
-    pub(super) fn scripts_rows(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    /// The scripts' rows in the tree, `base` deep: their folder (open at first), with its
+    /// buttons on its hover, then its folders and scripts.
+    pub(super) fn scripts_rows(
+        &self,
+        base: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let t = theme(cx);
         let open = !self.closed.contains("scripts");
         let root = self.sql_dir.clone();
         let (r1, r2) = (root.clone(), root.clone());
-        let mut rows = vec![
-            section_head("db-scripts", "SQL scripts", None, open, false, t)
-                .group("db-scripts")
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("scripts".into(), cx)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .invisible()
-                        .group_hover("db-scripts", |s| s.visible())
-                        .child(icon_button(
-                            "db-script-new",
-                            Icon::FilePlus,
-                            "New SQL script",
-                            true,
-                            t,
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.start_naming(Naming::NewScript(r1.clone()), window, cx)
-                            }),
-                        ))
-                        .child(icon_button(
-                            "db-script-folder",
-                            Icon::FolderPlus,
-                            "New folder",
-                            true,
-                            t,
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.start_naming(Naming::NewFolder(r2.clone()), window, cx)
-                            }),
-                        ))
-                        .child(icon_button(
-                            "db-script-refresh",
-                            Icon::Refresh,
-                            "List the scripts again",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.relist_scripts(cx)
-                            }),
-                        )),
-                )
-                .into_any_element(),
-        ];
+        let mut rows = vec![tree_row(
+            "db-scripts",
+            base,
+            Some(open),
+            Icon::Folder,
+            t.accent,
+            "SQL scripts",
+            t,
+        )
+        .text_color(t.muted)
+        .group("db-scripts")
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("scripts".into(), cx)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .invisible()
+                .group_hover("db-scripts", |s| s.visible())
+                .child(icon_button(
+                    "db-script-new",
+                    Icon::FilePlus,
+                    "New SQL script",
+                    true,
+                    t,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_naming(Naming::NewScript(r1.clone()), window, cx)
+                    }),
+                ))
+                .child(icon_button(
+                    "db-script-folder",
+                    Icon::FolderPlus,
+                    "New folder",
+                    true,
+                    t,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_naming(Naming::NewFolder(r2.clone()), window, cx)
+                    }),
+                ))
+                .child(icon_button(
+                    "db-script-refresh",
+                    Icon::Refresh,
+                    "List the scripts again",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.relist_scripts(cx)
+                    }),
+                )),
+        )
+        .into_any_element()];
         if open {
             let mut n = 0;
-            self.script_dir_rows(&root, 0, &mut n, &mut rows, cx);
+            self.script_dir_rows(&root, base + 1, &mut n, &mut rows, cx);
         }
         rows
     }
@@ -428,7 +441,7 @@ impl DbView {
         );
         if items.is_empty() && !naming_here {
             rows.push(note_row(
-                if depth == 1 {
+                if dir == self.sql_dir {
                     "No scripts yet."
                 } else {
                     "Empty."

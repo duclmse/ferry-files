@@ -793,15 +793,6 @@ impl Render for LibraryView {
                         )),
                 )
             })
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
             .child(
                 uniform_list(
                     "books",
@@ -936,6 +927,16 @@ impl Render for LibraryView {
                 .flex_1()
                 .scrollbars(),
             )
+            // Notices are at the bottom.
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
+            })
     }
 }
 

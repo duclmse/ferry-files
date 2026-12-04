@@ -434,6 +434,10 @@ pub struct Ferry {
     db_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
     /// The kept database connection waiting for Forget to be confirmed.
     db_forgetting: Option<usize>,
+    /// The databases open in the panes, as the Developer view lists them, and the kept
+    /// connection picked there (as kept, so it stays picked when others come or go).
+    dbs: Vec<developer::OpenDb>,
+    db_pick: Option<crate::db::connect::Saved>,
     /// Syncs kept in the sidebar, to run again.
     pairs: Vec<Pair>,
     /// Phones connected over Wi-Fi before, as (name, address), newest first.
@@ -667,6 +671,8 @@ impl Ferry {
             dev_on: false,
             db_menu: None,
             db_forgetting: None,
+            dbs: vec![],
+            db_pick: None,
             wifi: saved.wifi.clone(),
             wifi_view: None,
             palette: None,

@@ -103,6 +103,22 @@ pub struct DbView {
 
 impl EventEmitter<DbEvent> for DbView {}
 
+impl DbView {
+    /// What it's called in the Developer view: the file's name, or the connection's.
+    pub fn name(&self) -> String {
+        if self.name.is_empty() {
+            "Database".into()
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// The session, once open.
+    pub fn session(&self) -> Option<Arc<dyn Session>> {
+        self.session.clone()
+    }
+}
+
 /// A cell as shown in the grid.
 fn shown(c: &Cell) -> SharedString {
     match c {
@@ -534,8 +550,7 @@ impl Render for DbView {
             .child(self.tabs_bar(cx))
             // The SQL to run gives rows, so it's over them only.
             .when(self.tab == Tab::Rows, |d| d.child(sql_row))
-            .children(confirm)
-            .children(note);
+            .children(confirm);
         div()
             .size_full()
             .flex()
@@ -630,10 +645,6 @@ impl Render for DbView {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .on_drag_move(crate::split::follow(TABLES))
-                    .on_drop(crate::split::done)
-                    .child(crate::split::column(&TABLES, 200.,
-                        self.tree(cx), cx))
                     .map(|d| {
                         let grid =
                         div()
@@ -720,6 +731,8 @@ impl Render for DbView {
                         d.child(self.main_area(right, grid, cx))
                     }),
             )
+            // Notices are at the bottom, over the status bar.
+            .children(note)
             .child(self.status_bar(cx))
     }
 }
@@ -954,14 +967,6 @@ impl DbView {
             })
     }
 }
-
-/// The database's tables, down the left of its grid.
-const TABLES: crate::split::Part = crate::split::Part {
-    key: "db-tables",
-    from: crate::split::From::Left,
-    min: 140.,
-    rest: 300.,
-};
 
 #[cfg(test)]
 mod tests {

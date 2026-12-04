@@ -170,6 +170,8 @@ pub enum ConnectEvent {
         title: String,
         /// The driver's name ("postgres", "mysql"…), for laying out its SQL.
         driver: String,
+        /// The kept connection it's from, as kept.
+        saved: Saved,
     },
     /// The connections kept changed.
     Kept(Vec<Saved>),
@@ -516,12 +518,13 @@ impl ConnectView {
                 match (got, go) {
                     (Ok((s, allow)), Go::Connect) => {
                         this.note = None;
-                        this.keep(saved, cx);
+                        this.keep(saved.clone(), cx);
                         cx.emit(ConnectEvent::Opened {
                             session: Arc::from(s),
                             allow,
                             title,
                             driver,
+                            saved,
                         });
                     }
                     (Ok((s, _)), Go::Test) => {

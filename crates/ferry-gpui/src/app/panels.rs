@@ -98,11 +98,24 @@ impl Ferry {
                     allow,
                     title,
                     driver,
+                    saved,
                 } => {
                     this.panel = None;
-                    let pane = this.active_pane();
+                    // Connected again after losing it: in the pane that showed it.
+                    let pane = this
+                        .dbs
+                        .iter()
+                        .filter(|d| d.from.as_ref() == Some(saved))
+                        .find_map(|d| d.view.upgrade())
+                        .and_then(|v| this.db_pane(&v, cx))
+                        .and_then(|(side, tab)| this.tabs.get(side)?.get(tab).cloned())
+                        .unwrap_or_else(|| this.active_pane());
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
                     pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, cx));
+                    if let Some(v) = pane.read(cx).db_view().cloned() {
+                        this.track_db(Some(saved.clone()), v, cx);
+                    }
+                    this.db_pick = Some(saved.clone());
                     cx.notify();
                 }
             }

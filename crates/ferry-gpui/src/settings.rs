@@ -767,15 +767,6 @@ impl Render for SettingsView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .when_some(self.note.clone(), |d, (w, bad)| {
-                                d.child(
-                                    div()
-                                        .px_4()
-                                        .pt_2()
-                                        .text_color(if bad { t.danger } else { t.ok })
-                                        .child(w),
-                                )
-                            })
                             .child(
                                 div()
                                     .id("settings-body")
@@ -783,7 +774,19 @@ impl Render for SettingsView {
                                     .overflow_y_scroll()
                                     .child(body)
                                     .scrollbars(),
-                            ),
+                            )
+                            // Notices are at the bottom.
+                            .when_some(self.note.clone(), |d, (w, bad)| {
+                                d.child(
+                                    div()
+                                        .px_4()
+                                        .py_2()
+                                        .border_t_1()
+                                        .border_color(t.line)
+                                        .text_color(if bad { t.danger } else { t.ok })
+                                        .child(w),
+                                )
+                            }),
                     ),
             )
     }

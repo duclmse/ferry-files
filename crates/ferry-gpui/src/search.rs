@@ -219,16 +219,6 @@ impl Render for SearchView {
                         }),
                     )),
             )
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .text_color(if bad { t.danger } else { t.muted })
-                        .child(w),
-                )
-            })
             .child(
                 uniform_list(
                     "search-found",
@@ -288,5 +278,16 @@ impl Render for SearchView {
                 .flex_1()
                 .scrollbars(),
             )
+            // Notices are at the bottom.
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(if bad { t.danger } else { t.muted })
+                        .child(w),
+                )
+            })
     }
 }

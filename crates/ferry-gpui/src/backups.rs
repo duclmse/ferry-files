@@ -308,15 +308,6 @@ impl Render for BackupsView {
                     .border_color(t.line)
                     .child(self.filter.clone()),
             )
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
             .child(if n == 0 {
                 div()
                     .p_4()
@@ -409,6 +400,16 @@ impl Render for BackupsView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
+            })
+            // Notices are at the bottom.
+            .when_some(self.note.clone(), |d, (w, bad)| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(if bad { t.danger } else { t.ok })
+                        .child(w),
+                )
             })
     }
 }

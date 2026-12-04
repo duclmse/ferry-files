@@ -155,6 +155,15 @@ Things to know:
   SQL, a table's structure, the diagram of tables and foreign keys, exports to
   Downloads (CSV, JSON, SQL), and, where changes are allowed, changing a cell,
   adding and deleting rows.
+  A database's tree (tables, views, columns, SQL scripts) is in the Developer
+  view, under its connection (or, for a file, its own row): `Ferry::dbs` lists
+  the `DbView`s open in panes, and the sidebar draws each one's
+  `DbView::side_rows`. A click on a kept connection only picks it; Connect in
+  its menu shows the view already open for it, and connects again only when
+  that session no longer answers.
+- **Notices are at the bottom**, over the status bar: the pane's notice line,
+  and the notes of the database view, books, the Library, Search, Duplicates,
+  Backups and Settings. Form messages stay beside their buttons.
 - **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`.

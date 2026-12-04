@@ -64,29 +64,78 @@ impl Ferry {
             cx,
         ));
         if !dbs_folded {
-            if conns.is_empty() {
+            if conns.is_empty() && self.dbs.is_empty() {
                 v = v.child(hint(
                     "No connections yet: point at Databases and click +.",
                     t,
                 ));
             }
+            let kept = prefs(cx).db_conns;
             for (i, (title, driver)) in conns.into_iter().enumerate() {
+                let saved = kept[i].clone();
+                let live = self.live_db(&saved);
+                let picked =
+                    self.db_pick.as_ref() == Some(&saved) || self.db_menu.is_some_and(|m| m.1 == i);
+                let pick = saved.clone();
                 v = v.child(
-                    row(("dev-db", i), Icon::Database, title, Some(driver), t)
-                        .when(self.db_menu.is_some_and(|m| m.1 == i), |d| {
-                            d.bg(t.selected_idle)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_databases(Some((i, true)), cx)
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                this.db_menu = Some((ev.position, i));
-                                cx.notify();
-                            }),
-                        ),
+                    db_row(
+                        ("dev-db", i),
+                        title,
+                        Some(driver),
+                        live.as_ref()
+                            .map(|(v, unfolded)| (v.entity_id(), *unfolded)),
+                        picked,
+                        t,
+                        cx,
+                    )
+                    // A click only picks it: Connect is in its menu.
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.db_pick = Some(pick.clone());
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.db_menu = Some((ev.position, i));
+                            cx.notify();
+                        }),
+                    ),
                 );
+                if let Some((view, true)) = live {
+                    v = v.child(db_tree(("dev-db-tree", i), &view, cx));
+                }
+            }
+            // Databases open that aren't a kept connection's: files, and connections changed
+            // since. A click shows the pane they're in.
+            for (n, d) in self.dbs.iter().enumerate() {
+                let Some(view) = d.view.upgrade() else {
+                    continue;
+                };
+                if d.from
+                    .as_ref()
+                    .is_some_and(|f| prefs_ref_conns(cx).contains(f))
+                {
+                    continue;
+                }
+                let name = view.read(cx).name();
+                let shown = view.clone();
+                v = v.child(
+                    db_row(
+                        ("dev-db-open", n),
+                        name,
+                        Some(if d.from.is_some() { "open" } else { "file" }.into()),
+                        Some((view.entity_id(), d.unfolded)),
+                        false,
+                        t,
+                        cx,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.show_db(&shown, window, cx)),
+                    ),
+                );
+                if d.unfolded {
+                    v = v.child(db_tree(("dev-db-open-tree", n), &view, cx));
+                }
             }
         }
 
@@ -173,7 +222,7 @@ impl Ferry {
             .child(super::sidebar::on_hover(group, button))
     }
 
-    /// A kept connection's menu: Connect, Change, Duplicate and Forget.
+    /// A kept connection's menu: Connect (or, connected, show it), Change, Duplicate and Forget.
     fn db_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, i) = self.db_menu?;
         let t = theme(cx);
@@ -181,7 +230,7 @@ impl Ferry {
                     ic: Icon,
                     label: &'static str,
                     cx: &mut Context<Self>,
-                    f: fn(&mut Self, usize, &mut Context<Self>)| {
+                    f: fn(&mut Self, usize, &mut Window, &mut Context<Self>)| {
             crate::widgets::menu_item(
                 id,
                 ic,
@@ -189,9 +238,9 @@ impl Ferry {
                 "",
                 true,
                 t,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     this.db_menu = None;
-                    f(this, i, cx);
+                    f(this, i, window, cx);
                     cx.notify();
                 }),
             )
@@ -202,21 +251,21 @@ impl Ferry {
                 Icon::Plug,
                 "Connect",
                 cx,
-                |this, i, cx| this.open_databases(Some((i, true)), cx),
+                |this, i, window, cx| this.connect_db(i, window, cx),
             ))
             .child(item(
                 "dev-db-edit",
                 Icon::Edit,
                 "Change…",
                 cx,
-                |this, i, cx| this.open_databases(Some((i, false)), cx),
+                |this, i, _, cx| this.open_databases(Some((i, false)), cx),
             ))
             .child(item(
                 "dev-db-dup",
                 Icon::Copy,
                 "Duplicate",
                 cx,
-                |this, i, cx| this.duplicate_db(i, cx),
+                |this, i, _, cx| this.duplicate_db(i, cx),
             ))
             .child(crate::widgets::separator(t))
             .child(item(
@@ -224,7 +273,7 @@ impl Ferry {
                 Icon::Trash,
                 "Forget…",
                 cx,
-                |this, i, _| this.db_forgetting = Some(i),
+                |this, i, _, _| this.db_forgetting = Some(i),
             ));
         Some(
             gpui::deferred(
@@ -239,6 +288,144 @@ impl Ferry {
             )
             .with_priority(1),
         )
+    }
+
+    /// Lists the database `view` open in a pane, under kept connection `from` (None: a file),
+    /// with its tree shown, and shows the Developer view, where its tree is.
+    pub(super) fn track_db(
+        &mut self,
+        from: Option<crate::db::connect::Saved>,
+        view: Entity<crate::db::DbView>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = view.entity_id();
+        if self.dbs.iter().any(|d| d.view.entity_id() == id) {
+            return;
+        }
+        // Another view of the connection, still open after it was lost, isn't its now.
+        if from.is_some() {
+            for d in &mut self.dbs {
+                if d.from == from {
+                    d.from = None;
+                }
+            }
+        }
+        let subs = [
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.observe_release(&view, move |this, _, cx| {
+                this.dbs.retain(|d| d.view.entity_id() != id);
+                cx.notify();
+            }),
+        ];
+        self.dbs.push(OpenDb {
+            from,
+            view: view.downgrade(),
+            unfolded: true,
+            _subs: subs,
+        });
+        self.dev_on = true;
+        self.sidebar_on = true;
+        self.search_on = false;
+        cx.notify();
+    }
+
+    /// The view open for kept connection `saved`, and whether its tree is shown.
+    fn live_db(
+        &self,
+        saved: &crate::db::connect::Saved,
+    ) -> Option<(Entity<crate::db::DbView>, bool)> {
+        self.dbs
+            .iter()
+            .filter(|d| d.from.as_ref() == Some(saved))
+            .find_map(|d| Some((d.view.upgrade()?, d.unfolded)))
+    }
+
+    /// Shows or hides the tree of the database `id` under its row.
+    fn fold_db(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        if let Some(d) = self.dbs.iter_mut().find(|d| d.view.entity_id() == id) {
+            d.unfolded = !d.unfolded;
+        }
+        cx.notify();
+    }
+
+    /// The side and tab of the pane showing database `view`.
+    pub(super) fn db_pane(
+        &self,
+        view: &Entity<crate::db::DbView>,
+        cx: &gpui::App,
+    ) -> Option<(usize, usize)> {
+        self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            tabs.iter()
+                .position(|p| p.read(cx).db_view() == Some(view))
+                .map(|tab| (side, tab))
+        })
+    }
+
+    /// Brings the pane showing database `view` forward, and its tree.
+    fn show_db(
+        &mut self,
+        view: &Entity<crate::db::DbView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = view.entity_id();
+        if let Some(d) = self.dbs.iter_mut().find(|d| d.view.entity_id() == id) {
+            d.unfolded = true;
+        }
+        self.panel = None;
+        self.history_on = false;
+        if let Some((side, tab)) = self.db_pane(view, cx) {
+            if self.tab_on.get(side) != Some(&tab) {
+                self.show_tab(side, tab, window, cx);
+            }
+            self.activate(side, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Connect, from kept connection `i`'s menu. Already connected, it's shown again rather
+    /// than connected again: unless the connection was lost meanwhile, which is asked off the
+    /// UI thread, as the server may be slow to say.
+    fn connect_db(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = prefs(cx).db_conns.get(i).cloned() else {
+            return;
+        };
+        self.db_pick = Some(saved.clone());
+        let live = self
+            .live_db(&saved)
+            .and_then(|(v, _)| Some((v.read(cx).session()?, v)));
+        let Some((session, view)) = live else {
+            self.open_databases(Some((i, true)), cx);
+            return;
+        };
+        self.show_db(&view, window, cx);
+        cx.spawn(async move |this, cx| {
+            let ok = cx
+                .background_executor()
+                .spawn(async move { session.tree(&[]).is_ok() })
+                .await;
+            if ok {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                // Where it's kept now: the list may have changed meanwhile.
+                let Some(i) = prefs(cx).db_conns.iter().position(|s| *s == saved) else {
+                    return;
+                };
+                this.active_pane().update(cx, |p, cx| {
+                    p.tell(
+                        format!(
+                            "The connection to “{}” was lost: connecting again.",
+                            saved.title()
+                        ),
+                        false,
+                        cx,
+                    )
+                });
+                this.open_databases(Some((i, true)), cx);
+            });
+        })
+        .detach();
     }
 
     /// Keeps the database connections `list`, in the settings and in the database panel when
@@ -359,4 +546,90 @@ fn row(
         .child(icon(i, t.subtle))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(note.map(|n| div().flex_none().text_xs().text_color(t.subtle).child(n)))
+}
+
+/// A database open in a pane, as the Developer view lists it.
+pub(super) struct OpenDb {
+    /// The kept connection it's from, as it was kept when connected; None: a file.
+    pub(super) from: Option<crate::db::connect::Saved>,
+    pub(super) view: gpui::WeakEntity<crate::db::DbView>,
+    /// Its tree is shown under it.
+    unfolded: bool,
+    _subs: [Subscription; 2],
+}
+
+fn prefs_ref_conns(cx: &gpui::App) -> &[crate::db::connect::Saved] {
+    &crate::settings::prefs_ref(cx).db_conns
+}
+
+/// A database's row: a twisty when it's open (`fold`: which view, and whether its tree is
+/// shown), its name and driver; `picked`, it's highlighted.
+fn db_row(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    note: Option<String>,
+    fold: Option<(gpui::EntityId, bool)>,
+    picked: bool,
+    t: Theme,
+    cx: &mut Context<Ferry>,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .mx(px(super::sidebar::SIDE_MX))
+        .pl(super::sidebar::side_pl(0))
+        .pr_2()
+        .h(px(crate::theme::size::row()))
+        .rounded(crate::theme::size::r8())
+        .when(picked, |d| d.bg(t.selected_idle))
+        .when(!picked, |d| d.hover(|s| s.bg(t.hover)))
+        .active(|s| s.bg(t.hover_strong))
+        .cursor_pointer()
+        .child(
+            div()
+                .id("twisty")
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(crate::theme::size::r4())
+                .when_some(fold, |d, (view, open)| {
+                    let tip = if open {
+                        "Hide its tables"
+                    } else {
+                        "Show its tables"
+                    };
+                    d.child(crate::widgets::sized_icon(
+                        if open { Icon::ChevDown } else { Icon::Forward },
+                        12.,
+                        t.muted,
+                    ))
+                    .hover(|s| s.bg(t.hover_strong))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.fold_db(view, cx)
+                    }))
+                }),
+        )
+        .child(icon(
+            Icon::Database,
+            if fold.is_some() { t.accent } else { t.subtle },
+        ))
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .children(note.map(|n| div().flex_none().text_xs().text_color(t.subtle).child(n)))
+}
+
+/// Database `view`'s tree, under its row.
+fn db_tree(
+    id: impl Into<gpui::ElementId>,
+    view: &Entity<crate::db::DbView>,
+    cx: &mut Context<Ferry>,
+) -> impl IntoElement {
+    let rows = view.update(cx, |v, cx| v.side_rows(1, cx));
+    div().id(id).flex().flex_col().children(rows)
 }

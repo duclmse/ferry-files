@@ -1,4 +1,4 @@
-//! The tree down the left of the database view: its schemas (when there's more than the one),
+//! The database's tree, shown under it in the Developer view: its schemas (when there's more than the one),
 //! their tables and views, each table's columns, in the Tables section, and the SQL scripts in
 //! a section after it.
 
@@ -13,9 +13,10 @@ pub struct Listed {
     pub view: bool,
 }
 
-/// A row's height in the tree, and how far each level is indented.
+/// A row's height in the tree, and how far each level is indented: as the sidebar's rows, which
+/// it's shown among.
 const ROW: f32 = 24.;
-const INDENT: f32 = 14.;
+const INDENT: f32 = 16.;
 
 /// The tables and views, schema by schema.
 pub(super) fn tables(s: &dyn Session) -> Result<Vec<Listed>, String> {
@@ -92,16 +93,18 @@ pub(super) fn tree_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap(px(6.))
         .h(px(ROW))
         .flex_none()
+        .mx_1()
         .pl(px(4. + depth as f32 * INDENT))
         .pr_1()
+        .rounded(crate::theme::size::r8())
         .hover(|s| s.bg(t.hover))
         .cursor_pointer()
         .child(
             div()
-                .size(px(14.))
+                .size(px(16.))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -112,55 +115,6 @@ pub(super) fn tree_row(
         )
         .child(sized_icon(i, 14., icon_c).flex_none())
         .child(div().flex_1().min_w_0().truncate().child(label))
-}
-
-/// A section's heading in the tree (Tables, SQL scripts), as the sidebar's are: its name, which
-/// opens or closes it, and how many it holds, under a line unless it's the `first`.
-pub(super) fn section_head(
-    id: &'static str,
-    title: impl Into<SharedString>,
-    count: Option<usize>,
-    open: bool,
-    first: bool,
-    t: crate::theme::Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .flex_none()
-        .mx_1()
-        .pl_1()
-        .pr_0p5()
-        .py_1p5()
-        .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
-        .text_sm()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(t.text)
-        .cursor_pointer()
-        .child(
-            div()
-                .size(px(14.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(sized_icon(
-                    if open { Icon::ChevDown } else { Icon::Forward },
-                    12.,
-                    t.subtle,
-                )),
-        )
-        .child(div().truncate().child(title.into()))
-        .children(count.map(|n| {
-            div()
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(t.subtle)
-                .child(n.to_string())
-        }))
-        .child(div().flex_1())
 }
 
 impl DbView {
@@ -215,46 +169,18 @@ impl DbView {
         .detach();
     }
 
-    /// The tree: the database's section (its folders of tables and views, closed at first),
-    /// then the SQL scripts section.
-    pub(super) fn tree(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let t = theme(cx);
+    /// The database's tree, for the Developer view to show under its connection, `base` deep:
+    /// its folders of tables and views (closed at first), then its SQL scripts.
+    pub fn side_rows(&self, base: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut rows: Vec<gpui::AnyElement> = vec![];
-        let open = !self.closed.contains("db");
-        let title = if self.name.is_empty() {
-            "Database".to_string()
-        } else {
-            self.name.clone()
-        };
-        rows.push(
-            section_head("db-sec-db", title, None, open, true, t)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("db".into(), cx)))
-                .into_any_element(),
-        );
-        if open {
-            self.table_rows(&mut rows, cx);
-        }
-        rows.extend(self.scripts_rows(cx));
-        div()
-            .id("db-tables")
-            .w_full()
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .py_1()
-            .overflow_y_scroll()
-            .bg(t.side)
-            .border_r_1()
-            .border_color(t.line)
-            .children(rows)
-            .scrollbars()
-            .into_any_element()
+        self.table_rows(base, &mut rows, cx);
+        rows.extend(self.scripts_rows(base, cx));
+        rows
     }
 
     /// The database section's rows: a branch for each schema when there's more than the one,
     /// then a folder of its tables (each with its columns when shown) and one of its views.
-    fn table_rows(&self, rows: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
+    fn table_rows(&self, base: usize, rows: &mut Vec<gpui::AnyElement>, cx: &mut Context<Self>) {
         let t = theme(cx);
         let groups = grouped(&self.tables);
         let branches = groups.len() > 1
@@ -267,14 +193,14 @@ impl DbView {
             n
         };
         for (schema, tables, views) in &groups {
-            let mut depth = 0;
+            let mut depth = base;
             if branches {
                 let key = format!("s\n{schema}");
                 let open = self.opened.contains(&key);
                 rows.push(
                     tree_row(
                         ("db-tree", next()),
-                        0,
+                        base,
                         Some(open),
                         Icon::Database,
                         t.muted,
@@ -287,7 +213,7 @@ impl DbView {
                 if !open {
                     continue;
                 }
-                depth = 1;
+                depth = base + 1;
             }
             for (view, list) in [(false, tables), (true, views)] {
                 if list.is_empty() {
@@ -395,8 +321,11 @@ impl DbView {
                 }
             }
         }
+        if self.tables.is_empty() && self.busy {
+            rows.push(note_row("Reading…", base, t));
+        }
         if self.tables.is_empty() && self.session.is_some() && !self.busy {
-            rows.push(note_row("No tables.", 0, t));
+            rows.push(note_row("No tables.", base, t));
         }
     }
 }
@@ -412,7 +341,7 @@ pub(super) fn note_row(
         .min_h(px(ROW))
         .flex()
         .items_center()
-        .pl(px(4. + depth as f32 * INDENT + 18.))
+        .pl(px(8. + depth as f32 * INDENT + 22.))
         .pr_2()
         .text_sm()
         .text_color(t.subtle)
