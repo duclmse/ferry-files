@@ -82,6 +82,7 @@ impl Pane {
         } else {
             self.selected.clear();
             self.show_preview(cx);
+            self.paste_label = paste_label(cx).into();
         }
         self.menu = Some((ev.position, i.is_some()));
         self.sub = None;
@@ -299,6 +300,34 @@ impl Pane {
                 }))
                 .into_any_element()
         };
+        let n = self.selected.len();
+        let many = n > 1;
+        let counted = |label: &str| -> SharedString {
+            if many {
+                format!("{label} {n} items").into()
+            } else {
+                label.to_string().into()
+            }
+        };
+        let item_s = |id: &'static str,
+                      i: Icon,
+                      label: SharedString,
+                      keys: &'static str,
+                      enabled: bool,
+                      act: Box<dyn gpui::Action>,
+                      cx: &mut Context<Self>|
+         -> gpui::AnyElement {
+            act_item(id, i, label, keys, enabled, act, t, cx)
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if *on && this.sub.is_some() {
+                        this.sub = None;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        };
+        let facts = cx.try_global::<crate::app::MenuFacts>();
+        let split = facts.is_some_and(|f| f.split);
         let mut m = menu_box(t);
         if on_item {
             m = m
@@ -311,12 +340,16 @@ impl Pane {
                     Box::new(Open),
                     cx,
                 ))
-                .child(item(
+                .child(item_s(
                     "m-rename",
                     Icon::Rename,
-                    "Rename…",
+                    if many {
+                        format!("Rename {n} items…").into()
+                    } else {
+                        "Rename…".into()
+                    },
                     "F2",
-                    one,
+                    one || self.found.is_none(),
                     Box::new(Rename),
                     cx,
                 ))
@@ -332,19 +365,19 @@ impl Pane {
                     ))
                 })
                 .child(separator(t))
-                .child(item(
+                .child(item_s(
                     "m-copy",
                     Icon::Copy,
-                    "Copy",
+                    counted("Copy"),
                     keys("⌘C", "Ctrl+C"),
                     true,
                     Box::new(Copy),
                     cx,
                 ))
-                .child(item(
+                .child(item_s(
                     "m-cut",
                     Icon::Move,
-                    "Cut",
+                    counted("Cut"),
                     keys("⌘X", "Ctrl+X"),
                     true,
                     Box::new(Cut),
@@ -483,10 +516,14 @@ impl Pane {
                     cx,
                 ))
                 .child(separator(t))
-                .child(item(
+                .child(item_s(
                     "m-delete",
                     Icon::Trash,
-                    "Delete…",
+                    if many {
+                        format!("Delete {n} items…").into()
+                    } else {
+                        "Delete…".into()
+                    },
                     keys("⌘⌫", "Delete"),
                     true,
                     Box::new(Delete),
@@ -533,10 +570,10 @@ impl Pane {
                         cx,
                     ))
                 })
-                .child(item(
+                .child(item_s(
                     "m-paste",
                     Icon::Copy,
-                    "Paste",
+                    self.paste_label.clone(),
                     keys("⌘V", "Ctrl+V"),
                     true,
                     Box::new(Paste),
@@ -590,6 +627,32 @@ impl Pane {
                 .child(separator(t))
                 .child(self.sort_menu(cx))
                 .child(self.group_menu(cx))
+                .child(item(
+                    "m-hidden",
+                    Icon::Eye,
+                    if self.hidden {
+                        "Hide hidden files"
+                    } else {
+                        "Show hidden files"
+                    },
+                    keys("⌘.", "Ctrl+."),
+                    true,
+                    Box::new(ToggleHidden),
+                    cx,
+                ))
+                .child(item(
+                    "m-split",
+                    Icon::Columns,
+                    if split {
+                        "Hide the second pane"
+                    } else {
+                        "Show a second pane"
+                    },
+                    keys("⌘\\", "Ctrl+\\"),
+                    true,
+                    Box::new(crate::app::Split),
+                    cx,
+                ))
                 .child(separator(t))
                 .child(item(
                     "m-dupes",
@@ -661,7 +724,7 @@ impl Pane {
 fn act_item(
     id: &'static str,
     i: Icon,
-    label: &'static str,
+    label: impl Into<SharedString>,
     keys: &'static str,
     enabled: bool,
     act: Box<dyn gpui::Action>,
@@ -682,4 +745,44 @@ fn act_item(
             cx.notify();
         }),
     )
+}
+
+/// What Paste pastes, for its label: files copied in Finder since the app's last Copy, else the
+/// app's own copied or cut files.
+fn paste_label(cx: &App) -> String {
+    let facts = cx.try_global::<crate::app::MenuFacts>();
+    let finder = crate::app::system_files();
+    if !finder.is_empty() && facts.is_none_or(|f| f.wrote != finder) {
+        let first = finder
+            .first()
+            .map(|p| ferry_core::device::basename(p).to_string());
+        return paste_words(first.as_deref(), finder.len(), false);
+    }
+    match facts.and_then(|f| f.clip.as_ref()) {
+        Some((first, n, moving)) => paste_words(Some(first), *n, *moving),
+        None => paste_words(None, 0, false),
+    }
+}
+
+/// "Paste “name”", "Paste 3 items", or "Move …" after Cut.
+fn paste_words(first: Option<&str>, n: usize, moving: bool) -> String {
+    let verb = if moving { "Move" } else { "Paste" };
+    match (n, first) {
+        (1, Some(name)) => format!("{verb} “{name}”"),
+        (0, _) => verb.to_string(),
+        (n, _) => format!("{verb} {n} items"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_says_what_it_pastes() {
+        assert_eq!(paste_words(None, 0, false), "Paste");
+        assert_eq!(paste_words(Some("a.txt"), 1, false), "Paste “a.txt”");
+        assert_eq!(paste_words(Some("a.txt"), 3, false), "Paste 3 items");
+        assert_eq!(paste_words(Some("a.txt"), 1, true), "Move “a.txt”");
+    }
 }

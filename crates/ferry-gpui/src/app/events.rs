@@ -3,6 +3,21 @@
 use super::*;
 
 impl Ferry {
+    /// Tells the files' menus what Paste would paste now.
+    pub(super) fn share_clip(&self, cx: &mut Context<Self>) {
+        let clip = self.clip.as_ref().map(|c| {
+            let first = c
+                .paths
+                .first()
+                .map(|p| ferry_core::device::basename(p).to_string());
+            (first.unwrap_or_default(), c.paths.len(), c.moving)
+        });
+        let wrote = self.wrote.clone();
+        let facts = cx.default_global::<MenuFacts>();
+        facts.clip = clip;
+        facts.wrote = wrote;
+    }
+
     pub(super) fn pane_event(
         &mut self,
         pane: Entity<Pane>,
@@ -135,6 +150,7 @@ impl Ferry {
                     paths: paths.clone(),
                     moving: *moving,
                 });
+                self.share_clip(cx);
                 let words = match failed {
                     // The app's own clipboard still has them.
                     Some(e) => format!("{e} Paste still works in Ferry."),
@@ -172,6 +188,7 @@ impl Ferry {
                 self.transfer(src, paths, pane, moving, cx);
                 if moving && self.next_job != before {
                     self.clip = None;
+                    self.share_clip(cx);
                 }
             }
             PaneEvent::ToOther { paths, moving } => {

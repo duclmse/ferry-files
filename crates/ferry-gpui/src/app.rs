@@ -195,8 +195,21 @@ impl Panel {
     }
 }
 
+/// What the files' menus say about the app's state: what Paste pastes, and whether a second
+/// pane is shown. The app keeps it up to date.
+#[derive(Default)]
+pub struct MenuFacts {
+    /// The app's own copied or cut files: the first one's name, how many, and whether a cut.
+    pub clip: Option<(String, usize, bool)>,
+    /// The files the app last put on the system clipboard, told apart from Finder's.
+    pub wrote: Vec<String>,
+    pub split: bool,
+}
+
+impl gpui::Global for MenuFacts {}
+
 /// The files on the system clipboard (copied in Finder or File Explorer), as app paths.
-fn system_files() -> Vec<String> {
+pub(crate) fn system_files() -> Vec<String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.get().file_list())
         .map(|v| {
@@ -781,6 +794,12 @@ impl Render for Ferry {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let n = self.panes.len();
+        if cx
+            .try_global::<MenuFacts>()
+            .is_none_or(|f| f.split != (n > 1))
+        {
+            cx.default_global::<MenuFacts>().split = n > 1;
+        }
         let inset = crate::theme::size::INSET;
         // A raised sheet of paper on the frame, for the panes and the panels.
         let paper = |lit: bool| {

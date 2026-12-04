@@ -345,9 +345,25 @@ impl Pane {
             .text_color(t.subtle)
             .border_t_1()
             .border_color(t.line)
-            .child(div().flex_1().child(words))
-            .when_some(self.free_text(), |d, f| d.child(div().pr_3().child(f)))
-            .child(div().pr_2().child(self.label.clone()))
+            // In a narrow pane the counts are cut short, not run into the free space.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_3()
+                    .flex()
+                    .child(crate::fitted::fitted(words, 0)),
+            )
+            .when_some(self.free_text(), |d, f| {
+                d.child(div().flex_none().whitespace_nowrap().pr_3().child(f))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .pr_2()
+                    .child(self.label.clone()),
+            )
             .child(self.view_seg(cx))
     }
 

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The least the files are given beside the preview, as `settings::preview_width` leaves them.
+const FILES_MIN: f32 = 240.;
+
 /// The terminal under the files: its height, as its top edge was dragged.
 pub(super) const TERM: crate::split::Part = crate::split::Part {
     key: "terminal",
@@ -63,7 +66,16 @@ impl Pane {
             .min_h_0()
             .flex()
             .flex_row()
-            .child(files)
+            // The files keep the room `preview_width` leaves them: the preview's width is shared
+            // by the panes, so in a narrower pane (split) it gives way rather than hiding them.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(FILES_MIN))
+                    .flex()
+                    .flex_row()
+                    .child(files),
+            )
             .on_drag_move(
                 cx.listener(|_, e: &gpui::DragMoveEvent<PreviewEdge>, _, cx| {
                     let room = f32::from(e.bounds.size.width);
@@ -82,8 +94,9 @@ impl Pane {
                     div()
                         .relative()
                         .when(wide, |d| d.flex_1())
-                        .when(!wide, |d| d.w(px(w)).flex_none())
+                        .when(!wide, |d| d.w(px(w)).flex_shrink())
                         .min_w_0()
+                        .overflow_hidden()
                         .child(self.preview.clone())
                         // Its left edge, dragged to make it wider or narrower.
                         .when(!wide, |d| {
