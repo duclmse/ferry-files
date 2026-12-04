@@ -54,6 +54,10 @@ actions!(
         PathUp,
         PathDown,
         PathComplete,
+        ReadBook,
+        CheckBook,
+        ShowAsText,
+        ShowAsBytes,
     ]
 );
 

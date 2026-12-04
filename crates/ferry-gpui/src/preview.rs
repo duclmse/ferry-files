@@ -57,6 +57,11 @@ pub enum As {
     Zip,
 }
 
+/// Whether a file of this name is an EPUB book.
+pub(crate) fn is_epub(name: &str) -> bool {
+    ext(name) == "epub"
+}
+
 /// Whether a file of this name is a PDF.
 pub(crate) fn is_pdf(name: &str) -> bool {
     ext(name) == "pdf"
@@ -421,6 +426,14 @@ impl Preview {
         self.free_picture(cx);
         self.shown = Shown::Several(n, bytes);
         cx.notify();
+    }
+
+    /// Shows the file shown now as text, or as its bytes (the files' menu, as Open as does).
+    pub fn show_as_text(&mut self, bytes: bool, cx: &mut Context<Self>) {
+        let how = Some(if bytes { As::Bytes } else { As::Text });
+        if self.last.is_some() && self.forced != how {
+            self.show_as(how, cx);
+        }
     }
 
     /// Shows the file shown now another way (`None`: its own).

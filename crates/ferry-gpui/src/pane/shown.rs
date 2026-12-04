@@ -99,6 +99,57 @@ impl Pane {
         cx.notify();
     }
 
+    /// The EPUB picked, opened in the book view: to read and edit, or checked first.
+    fn picked_book(&self) -> Option<String> {
+        match self.chosen().as_slice() {
+            [e] if !e.dir && is_epub(&e.name) => Some(e.path.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn read_book(&mut self, _: &ReadBook, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.picked_book() {
+            self.open_book(p, cx);
+        }
+    }
+
+    pub(super) fn check_book(&mut self, _: &CheckBook, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.picked_book() {
+            self.open_book(p, cx);
+            if let Some((b, _)) = &self.book {
+                b.update(cx, |b, _| b.check_first());
+            }
+        }
+    }
+
+    /// Show as text / as bytes: the preview shows the file picked that way, shown if it was
+    /// hidden.
+    fn show_picked_as(&mut self, bytes: bool, cx: &mut Context<Self>) {
+        if !matches!(self.chosen().as_slice(), [e] if !e.dir) {
+            return;
+        }
+        if !self.preview_on {
+            self.preview_on = true;
+            cx.emit(PaneEvent::Moved);
+            self.show_preview(cx);
+        }
+        self.preview.update(cx, |p, cx| p.show_as_text(bytes, cx));
+        cx.notify();
+    }
+
+    pub(super) fn show_as_text(&mut self, _: &ShowAsText, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_picked_as(false, cx);
+    }
+
+    pub(super) fn show_as_bytes(
+        &mut self,
+        _: &ShowAsBytes,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_picked_as(true, cx);
+    }
+
     pub(super) fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice() {
             if !e.dir {

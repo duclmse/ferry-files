@@ -6,7 +6,7 @@
 use crate::editor::{Editor, EditorEvent};
 use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;
-use crate::preview::Preview;
+use crate::preview::{is_epub, Preview};
 use crate::terminal::{TermEvent, TermView};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
@@ -827,6 +827,10 @@ impl Render for Pane {
             .on_action(cx.listener(Self::add_fav))
             .on_action(cx.listener(Self::open_in_tab))
             .on_action(cx.listener(Self::edit_text))
+            .on_action(cx.listener(Self::read_book))
+            .on_action(cx.listener(Self::check_book))
+            .on_action(cx.listener(Self::show_as_text))
+            .on_action(cx.listener(Self::show_as_bytes))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))
             .on_action(cx.listener(Self::type_path))

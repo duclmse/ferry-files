@@ -158,6 +158,8 @@ pub struct BookView {
     list: gpui::ListState,
     read_focus: gpui::FocusHandle,
     wheel: reading::Wheel,
+    /// Check the book as soon as it's open (Check the book, in the files' menu).
+    check_first: bool,
 }
 
 impl EventEmitter<BookEvent> for BookView {}
@@ -189,6 +191,9 @@ impl BookView {
                         this.chapters = book.chapters().unwrap_or_default();
                         this.book = Some(Rc::new(RefCell::new(book)));
                         this.show(0, cx);
+                        if this.check_first {
+                            this.set_mode(Mode::Check, cx);
+                        }
                     }
                     Err(e) => this.error = Some(e),
                 }
@@ -242,7 +247,13 @@ impl BookView {
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
             read_focus: cx.focus_handle(),
             wheel: reading::Wheel::default(),
+            check_first: false,
         }
+    }
+
+    /// Checks the book as soon as it's open, rather than showing its first chapter to read.
+    pub fn check_first(&mut self) {
+        self.check_first = true;
     }
 
     /// Whether the book, or the chapter being edited, has changes not saved.

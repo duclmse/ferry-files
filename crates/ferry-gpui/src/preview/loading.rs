@@ -359,7 +359,7 @@ pub(super) fn read(
     if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
         return zip(&dev, e);
     }
-    if ext(&e.name) == "epub" {
+    if is_epub(&e.name) {
         return Shown::ToEpub(e);
     }
     if let Some(shown) = office::read(&dev, &e) {

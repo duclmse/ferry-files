@@ -280,6 +280,7 @@ impl Pane {
         let t = theme(cx);
         let one = self.selected.len() == 1;
         let one_file = one && self.chosen().first().is_some_and(|e| !e.dir);
+        let one_book = one_file && self.chosen().first().is_some_and(|e| is_epub(&e.name));
         let mac = cfg!(target_os = "macos");
         let item = |id: &'static str,
                     i: Icon,
@@ -374,6 +375,44 @@ impl Pane {
                     "",
                     one && self.chosen().first().is_some_and(|e| !e.dir),
                     Box::new(EditText),
+                    cx,
+                ))
+                .when(one_book, |m| {
+                    m.child(item(
+                        "m-read-book",
+                        Icon::Book,
+                        "Read and edit the book",
+                        "",
+                        true,
+                        Box::new(ReadBook),
+                        cx,
+                    ))
+                    .child(item(
+                        "m-check-book",
+                        Icon::Check,
+                        "Check the book",
+                        "",
+                        true,
+                        Box::new(CheckBook),
+                        cx,
+                    ))
+                })
+                .child(item(
+                    "m-as-text",
+                    Icon::FileText,
+                    "Show as text",
+                    "",
+                    one_file,
+                    Box::new(ShowAsText),
+                    cx,
+                ))
+                .child(item(
+                    "m-as-bytes",
+                    Icon::Code,
+                    "Show as bytes",
+                    "",
+                    one_file,
+                    Box::new(ShowAsBytes),
                     cx,
                 ))
                 .child(item(
