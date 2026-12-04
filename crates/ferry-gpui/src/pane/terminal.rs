@@ -106,15 +106,24 @@ impl Pane {
                         // Its left edge, dragged to make it wider or narrower.
                         .when(!wide, |d| {
                             d.child(
-                                div()
-                                    .id("preview-edge")
+                                crate::split::with_tip(div().id("preview-edge"))
                                     .absolute()
                                     .top_0()
                                     .bottom_0()
                                     .left_0()
                                     .w(px(6.))
                                     .cursor_col_resize()
-                                    .on_drag(PreviewEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                                    .on_drag(PreviewEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+                                    .on_click(cx.listener(|_, ev: &gpui::ClickEvent, _, cx| {
+                                        if ev.click_count() >= 2 {
+                                            let mut p = crate::settings::prefs(cx);
+                                            p.preview_w =
+                                                crate::settings::Prefs::default().preview_w;
+                                            cx.set_global(p);
+                                            cx.emit(PaneEvent::Moved);
+                                            cx.notify();
+                                        }
+                                    })),
                             )
                         }),
                 )

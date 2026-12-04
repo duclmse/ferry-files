@@ -108,7 +108,29 @@ pub fn edge(part: &Part) -> Stateful<gpui::Div> {
             .w(px(crate::theme::size::INSET))
             .cursor_col_resize(),
     };
-    d.on_drag(Edge(key), |_, _, _, cx| cx.new(|_| gpui::Empty))
+    with_tip(d)
+        .on_drag(Edge(key), |_, _, _, cx| cx.new(|_| gpui::Empty))
+        .on_click(move |ev, window, cx| {
+            if ev.click_count() < 2 {
+                return;
+            }
+            let mut p = crate::settings::prefs(cx);
+            if p.sizes.remove(key).is_some() {
+                cx.set_global(p);
+                window.dispatch_action(Box::new(Remember), cx);
+                window.refresh();
+            }
+        })
+}
+
+/// An edge's tooltip: how to drag it, and that a double-click puts its own size back.
+pub fn with_tip(d: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
+    d.tooltip(|_, cx| {
+        crate::widgets::Tip::view(
+            "Drag to resize; double-click for the size it started at".into(),
+            cx,
+        )
+    })
 }
 
 /// A column on the left (`From::Left`) at its dragged width, or `default`, with its edge over

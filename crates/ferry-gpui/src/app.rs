@@ -942,15 +942,23 @@ impl Render for Ferry {
                         })
                         // Its right edge, dragged to make it wider or narrower.
                         .child(
-                            div()
-                                .id("sidebar-edge")
+                            crate::split::with_tip(div().id("sidebar-edge"))
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
                                 .right_0()
                                 .w(px(6.))
                                 .cursor_col_resize()
-                                .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                                .on_drag(SidebarEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+                                .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                    if ev.click_count() >= 2 {
+                                        let mut p = prefs(cx);
+                                        p.sidebar_w = Prefs::default().sidebar_w;
+                                        cx.set_global(p);
+                                        this.remember(cx);
+                                        cx.notify();
+                                    }
+                                })),
                         ),
                 )
             })

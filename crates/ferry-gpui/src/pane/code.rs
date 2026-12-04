@@ -812,15 +812,23 @@ impl Pane {
                     ),
             )
             .child(
-                div()
-                    .id("tree-edge")
+                crate::split::with_tip(div().id("tree-edge"))
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .right_0()
                     .w(px(6.))
                     .cursor_col_resize()
-                    .on_drag(TreeEdge, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                    .on_drag(TreeEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+                    .on_click(cx.listener(|_, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.click_count() >= 2 {
+                            let mut p = crate::settings::prefs(cx);
+                            p.tree_w = crate::settings::Prefs::default().tree_w;
+                            cx.set_global(p);
+                            cx.emit(PaneEvent::Moved);
+                            cx.notify();
+                        }
+                    })),
             );
         let names: Vec<String> = self.docs.iter().map(|d| Self::doc_path(d, cx)).collect();
         let tabs = div()
