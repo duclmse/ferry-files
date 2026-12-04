@@ -153,7 +153,7 @@ impl Pane {
 
     /// A box in place of the folder's buttons, to type a path to go to (⌘L).
     pub(super) fn type_path(&mut self, _: &TypePath, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.shown_path(&self.path);
+        let now = self.shown_path(&self.bar_path());
         let field = cx.new(|cx| TextField::new(&now, 0..now.len(), cx));
         let events = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| {
             match ev {
@@ -342,6 +342,15 @@ impl Pane {
         cx.notify();
     }
 
+    /// The folder the path bar names: the last column's in the column view (the folder picked,
+    /// when it has one), else the one shown.
+    pub(in crate::pane) fn bar_path(&self) -> String {
+        match &self.next_col {
+            Some((dir, _)) if self.view == View::Columns => dir.clone(),
+            _ => self.path.clone(),
+        }
+    }
+
     /// The folder's path, a button per folder in it, from the left; a press on the space after
     /// them types a path. When they don't all fit in the room they had when last drawn, the ones
     /// in the middle are left out.
@@ -359,7 +368,7 @@ impl Pane {
         // Each folder's name and its path, the top first.
         let mut folders = vec![(top, "/".to_string())];
         let mut at = String::new();
-        for name in self.path.split('/').filter(|s| !s.is_empty()) {
+        for name in self.bar_path().split('/').filter(|s| !s.is_empty()) {
             at = format!("{at}/{name}");
             folders.push((name.to_string(), at.clone()));
         }
