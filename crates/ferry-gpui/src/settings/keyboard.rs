@@ -2,12 +2,15 @@
 
 use super::*;
 use crate::keys::{self, COMMANDS};
+use crate::text_field::{FieldEvent, TextField};
 
 /// What the Keyboard tab holds: the command whose new key is awaited, and what listens for it.
 #[derive(Default)]
 pub(super) struct Keyboard {
     pub(super) waiting: Option<&'static str>,
     listening: Option<gpui::Subscription>,
+    /// The box that finds commands or keys, made when the tab is first drawn.
+    query: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
 }
 
 impl SettingsView {
@@ -81,17 +84,78 @@ impl SettingsView {
         keys::bind_all(&changed, cx);
     }
 
-    pub(super) fn keys(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Puts every command's own key back.
+    fn reset_all_keys(&mut self, cx: &mut Context<Self>) {
+        self.set(|p| p.keys.clear(), cx);
+        keys::bind_all(&prefs(cx).keys, cx);
+        self.note = Some(("Every command has its own key again.".into(), false));
+        cx.notify();
+    }
+
+    pub(super) fn keys(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let p = prefs(cx);
+        let field = self
+            .keyboard
+            .query
+            .get_or_insert_with(|| {
+                let f = cx.new(|cx| {
+                    let mut f = TextField::new("", 0..0, cx);
+                    f.set_hint("Search commands or keys");
+                    f
+                });
+                let sub = cx.subscribe(&f, |_, _, _: &FieldEvent, cx| cx.notify());
+                (f, sub)
+            })
+            .0
+            .clone();
+        let q = field.read(cx).text().trim().to_lowercase();
+        let shows = |what: &str, key: &str| {
+            q.is_empty() || what.to_lowercase().contains(&q) || key.to_lowercase().contains(&q)
+        };
+        let commands: Vec<(usize, &keys::Command)> = COMMANDS
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| shows(c.what, &keys::shown(&current(&p, c.id))))
+            .collect();
+        let also: Vec<_> = KEYS
+            .iter()
+            .filter(|(what, m, o)| shows(what, if cfg!(target_os = "macos") { m } else { o }))
+            .collect();
+        let none = commands.is_empty() && also.is_empty();
         div()
             .p_4()
             .flex()
             .flex_col()
+            .child(
+                div()
+                    .pb_2()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(field))
+                    .child(icon_button(
+                        "key-reset-all",
+                        Icon::Restore,
+                        "Reset all shortcuts: every command gets its own key back",
+                        !p.keys.is_empty(),
+                        t,
+                        cx.listener(|this, _, _, cx| this.reset_all_keys(cx)),
+                    )),
+            )
             .child(div().pb_2().text_color(t.muted).child(
                 "Change a key by pressing Change, then the new key. Escape leaves it as it was.",
             ))
-            .children(COMMANDS.iter().enumerate().map(|(i, c)| {
+            .when(none, |d| {
+                d.child(
+                    div()
+                        .py_2()
+                        .text_color(t.muted)
+                        .child("No command or key matches."),
+                )
+            })
+            .children(commands.into_iter().map(|(i, c)| {
                 let key = current(&p, c.id);
                 let changed = p.keys.contains_key(c.id);
                 let waiting = self.keyboard.waiting == Some(c.id);
@@ -133,8 +197,10 @@ impl SettingsView {
                         ))
                     })
             }))
-            .child(div().pt_4().pb_2().text_color(t.muted).child("Also"))
-            .children(KEYS.iter().map(|(what, m, o)| {
+            .when(!also.is_empty(), |d| {
+                d.child(div().pt_4().pb_2().text_color(t.muted).child("Also"))
+            })
+            .children(also.into_iter().map(|(what, m, o)| {
                 div()
                     .flex()
                     .flex_row()

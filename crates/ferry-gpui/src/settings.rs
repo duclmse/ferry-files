@@ -619,8 +619,9 @@ fn check(
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let tab = |id: Tab, words: &'static str, cx: &mut Context<Self>| {
-            let on = self.tab == id;
+        let shown = self.tab;
+        let tab = move |id: Tab, words: &'static str, cx: &mut Context<Self>| {
+            let on = shown == id;
             div()
                 .id(words)
                 .px_3()
