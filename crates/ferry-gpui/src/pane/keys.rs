@@ -58,6 +58,7 @@ actions!(
         CheckBook,
         ShowAsText,
         ShowAsBytes,
+        OpenAsZip,
     ]
 );
 

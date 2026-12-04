@@ -272,6 +272,9 @@ pub struct Pane {
     /// for it, so an older one is let go.
     zip: Option<strip::ZipCols>,
     zip_asked: usize,
+    /// Files Open as ZIP in columns was used on (an EPUB, an Office file): picked in the
+    /// column view, they get a ZIP's columns too.
+    as_zip: std::collections::HashSet<String>,
     /// The folder picked in the column view, listed in the column after the shown folder's
     /// (None while it's read); and the last listing asked for, so an older one is let go.
     next_col: Option<(String, Option<strip::Listing>)>,
@@ -461,6 +464,7 @@ impl Pane {
             col_ws: HashMap::new(),
             zip: None,
             zip_asked: 0,
+            as_zip: Default::default(),
             next_col: None,
             next_col_asked: 0,
             view_width: Rc::new(Cell::new(0.0)),
@@ -834,6 +838,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::check_book))
             .on_action(cx.listener(Self::show_as_text))
             .on_action(cx.listener(Self::show_as_bytes))
+            .on_action(cx.listener(Self::open_as_zip))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))
             .on_action(cx.listener(Self::type_path))

@@ -461,7 +461,9 @@ impl Pane {
         let want = (self.view == View::Columns && self.selected.len() == 1)
             .then(|| self.chosen().into_iter().next())
             .flatten()
-            .filter(|e| !e.dir && crate::preview::is_zip(&e.name));
+            .filter(|e| {
+                !e.dir && (crate::preview::is_zip(&e.name) || self.as_zip.contains(&e.path))
+            });
         let Some(e) = want else {
             self.close_zip();
             return false;

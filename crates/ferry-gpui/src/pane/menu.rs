@@ -448,6 +448,27 @@ impl Pane {
                     Box::new(ShowAsBytes),
                     cx,
                 ))
+                // The column view opens a ZIP's folders as more columns; any file can be tried
+                // as one (an EPUB, an Office file), as in the Tauri app.
+                .when(
+                    self.view == View::Columns
+                        && one_file
+                        && self
+                            .chosen()
+                            .first()
+                            .is_some_and(|e| !crate::preview::is_zip(&e.name)),
+                    |m| {
+                        m.child(item(
+                            "m-as-zip",
+                            Icon::Columns,
+                            "Open as ZIP in columns",
+                            "",
+                            true,
+                            Box::new(OpenAsZip),
+                            cx,
+                        ))
+                    },
+                )
                 .child(item(
                     "m-look",
                     Icon::Eye,

@@ -150,6 +150,17 @@ impl Pane {
         self.show_picked_as(true, cx);
     }
 
+    /// Open as ZIP in columns: the picked file's insides as more columns, as a ZIP's are.
+    pub(super) fn open_as_zip(&mut self, _: &OpenAsZip, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice() {
+            if !e.dir {
+                self.as_zip.insert(e.path.clone());
+                self.show_preview(cx);
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice() {
             if !e.dir {
