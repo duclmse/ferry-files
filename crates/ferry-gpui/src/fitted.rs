@@ -1,7 +1,8 @@
-//! One line of text cut to the width it is given, ending in a suffix when it doesn't fit
-//! ("A very long na….pdf"). GPUI's own `truncate` cuts a text to the width it is first measured
-//! at and keeps that, so in a flex row that shrinks it afterwards the text is clipped instead;
-//! this cuts it when it is placed, at its real width.
+//! One line of text cut to the width it is given, with an ellipsis when it doesn't fit and its
+//! tail (a file's extension) then drawn against the right edge, so the extensions of cut names
+//! line up ("A very long na…   .pdf"). GPUI's own `truncate` cuts a text to the width it is first
+//! measured at and keeps that, so in a flex row that shrinks it afterwards the text is clipped
+//! instead; this cuts it when it is placed, at its real width.
 
 use gpui::{
     px, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -10,20 +11,27 @@ use gpui::{
 
 pub struct Fitted {
     text: SharedString,
-    suffix: SharedString,
+    /// How many bytes at the end are its tail, kept whole when the rest is cut.
+    tail: usize,
 }
 
-/// `text` on one line, cut short to fit and ended with `suffix` when it doesn't.
-pub fn fitted(text: impl Into<SharedString>, suffix: impl Into<SharedString>) -> Fitted {
-    Fitted {
-        text: text.into(),
-        suffix: suffix.into(),
-    }
+/// `text` on one line. When it doesn't fit, the text before its last `tail` bytes is cut short
+/// with an ellipsis and the tail is drawn against the right edge.
+pub fn fitted(text: impl Into<SharedString>, tail: usize) -> Fitted {
+    let text = text.into();
+    let tail = if text.is_char_boundary(text.len().saturating_sub(tail)) {
+        tail.min(text.len())
+    } else {
+        0
+    };
+    Fitted { text, tail }
 }
 
-/// The line as shaped for its bounds.
+/// The lines as shaped for its bounds: the text (or its cut head), and the tail to put at the
+/// right edge when it was cut.
 pub struct Placed {
     line: ShapedLine,
+    tail: Option<ShapedLine>,
     line_height: Pixels,
 }
 
@@ -91,20 +99,42 @@ impl Element for Fitted {
         let line_height = style
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
-        let mut runs = vec![style.to_run(self.text.len())];
-        let text = cx
+        let shape = |text: SharedString, window: &mut Window| {
+            let runs = [style.to_run(text.len())];
+            window
+                .text_system()
+                .shape_line(text, font_size, &runs, None)
+        };
+        let whole = shape(self.text.clone(), window);
+        if whole.width <= bounds.size.width {
+            return Some(Placed {
+                line: whole,
+                tail: None,
+                line_height,
+            });
+        }
+        let at = self.text.len() - self.tail;
+        let tail =
+            (at < self.text.len()).then(|| shape(self.text[at..].to_string().into(), window));
+        let room = bounds.size.width - tail.as_ref().map_or(px(0.), |t| t.width);
+        let mut runs = vec![style.to_run(at)];
+        let head = cx
             .text_system()
             .line_wrapper(style.font(), font_size)
             .truncate_line(
-                self.text.clone(),
-                bounds.size.width,
-                &self.suffix,
+                self.text[..at].to_string().into(),
+                room.max(px(0.)),
+                "…",
                 &mut runs,
             );
         let line = window
             .text_system()
-            .shape_line(text, font_size, &runs, None);
-        Some(Placed { line, line_height })
+            .shape_line(head, font_size, &runs, None);
+        Some(Placed {
+            line,
+            tail,
+            line_height,
+        })
     }
 
     fn paint(
@@ -118,7 +148,28 @@ impl Element for Fitted {
         cx: &mut App,
     ) {
         if let Some(p) = placed {
-            let _ = p.line.paint(bounds.origin, p.line_height, window, cx);
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                let _ = p.line.paint(bounds.origin, p.line_height, window, cx);
+                if let Some(tail) = &p.tail {
+                    let at = gpui::point(bounds.right() - tail.width, bounds.top());
+                    let _ = tail.paint(at, p.line_height, window, cx);
+                }
+            });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tail_is_kept_whole_or_not_at_all() {
+        assert_eq!(fitted("report.pdf", 4).tail, 4);
+        assert_eq!(fitted("pdf", 9).tail, 3);
+        // Inside a character: no tail rather than a broken one.
+        assert_eq!(fitted("tiếng", 3).tail, 0);
+        assert_eq!(fitted("tiếng", 2).tail, 2);
+        assert_eq!(fitted("", 3).tail, 0);
     }
 }

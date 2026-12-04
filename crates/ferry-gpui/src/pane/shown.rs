@@ -176,6 +176,8 @@ impl Pane {
     pub(super) fn show_preview(&mut self, cx: &mut Context<Self>) {
         // In columns, a ZIP picked gets its columns, and a file picked in them is what's shown.
         let from_zip = self.follow_zip(cx).then(|| self.zip_shown()).flatten();
+        // And a folder picked gets a column listing it.
+        self.follow_folder(cx);
         if !self.preview_on {
             return;
         }

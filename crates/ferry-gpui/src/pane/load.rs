@@ -33,6 +33,10 @@ impl Pane {
             } else {
                 vec![]
             };
+        // The picked folder's column is listed again once the selection is back.
+        if self.columns_stale {
+            self.drop_next_col();
+        }
         self.columns_stale = false;
         self.columns_how = (hidden, sort);
         // Gone to another folder: the tree's open folders were in the one before. Here still,

@@ -272,6 +272,10 @@ pub struct Pane {
     /// for it, so an older one is let go.
     zip: Option<strip::ZipCols>,
     zip_asked: usize,
+    /// The folder picked in the column view, listed in the column after the shown folder's
+    /// (None while it's read); and the last listing asked for, so an older one is let go.
+    next_col: Option<(String, Option<strip::Listing>)>,
+    next_col_asked: usize,
     /// How wide the thumbnail view was when last drawn, for how many tiles go in a row.
     view_width: Rc<Cell<f32>>,
     selected: BTreeSet<usize>,
@@ -455,6 +459,8 @@ impl Pane {
             col_ws: HashMap::new(),
             zip: None,
             zip_asked: 0,
+            next_col: None,
+            next_col_asked: 0,
             view_width: Rc::new(Cell::new(0.0)),
             selected: BTreeSet::new(),
             typed: String::new(),

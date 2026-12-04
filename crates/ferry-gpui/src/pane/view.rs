@@ -133,10 +133,7 @@ impl Pane {
         };
         let name: gpui::AnyElement = match renaming {
             Some(f) => div().flex_1().child(f).into_any_element(),
-            None if self.view == View::Columns => {
-                super::strip::col_name(&e.name, e.dir).into_any_element()
-            }
-            None => div().truncate().child(e.name.clone()).into_any_element(),
+            None => super::strip::col_name(&e.name, e.dir).into_any_element(),
         };
         let mark = self.mark_of(e);
         // In the tree: a folder's arrow (or room for one), indented by its depth.
@@ -285,6 +282,7 @@ impl Pane {
             self.load(cx);
         } else {
             self.close_zip();
+            self.drop_next_col();
             self.rearrange();
         }
         cx.emit(PaneEvent::Moved);

@@ -19,6 +19,9 @@ impl Render for ColGrip {
     }
 }
 
+/// A folder's files as listed for its column, or why they couldn't be.
+pub(super) type Listing = Result<Arc<Vec<Entry>>, String>;
+
 /// A ZIP's items (the first few thousand) and how many it has in all.
 type Listed = (Arc<Vec<archive::Packed>>, u64);
 
@@ -165,6 +168,7 @@ impl Pane {
         let mut cols = self.left_columns(cx);
         let here = self.path.clone();
         cols.push(self.col_frame(here, SHOWN_W, files, cx));
+        cols.extend(self.next_column(cx));
         cols.extend(self.zip_columns(cx));
         div()
             .id("col-strip")
@@ -247,6 +251,112 @@ impl Pane {
                 self.col_frame(key, COLUMN_W, list, cx)
             })
             .collect()
+    }
+
+    /// The column of the folder picked in the shown one: what's in it, drawn as the columns to
+    /// the left are. A click goes into the folder with the item picked, so a folder picked
+    /// there gets its own column next.
+    fn next_column(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (dir, got) = self.next_col.as_ref()?;
+        let t = theme(cx);
+        let note = |words: String| {
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(t.subtle)
+                .child(words)
+                .into_any_element()
+        };
+        let body = match got {
+            // Nothing while it's read: most folders are read before it would show.
+            None => div().into_any_element(),
+            Some(Err(e)) => note(e.clone()),
+            Some(Ok(es)) if es.is_empty() => note("Empty".into()),
+            Some(Ok(es)) => uniform_list(
+                "next-column",
+                es.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    let t = theme(cx);
+                    let Some((dir, Some(Ok(es)))) = &this.next_col else {
+                        return vec![];
+                    };
+                    let (src, dir) = (this.src.clone(), dir.clone());
+                    range
+                        .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
+                        .map(|(i, e)| {
+                            let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
+                            col_row(("next-item", i), &e.name, e.dir, false, t).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.pending_select = Some(path.clone());
+                                    this.go(&src, dir.clone(), cx)
+                                }),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1()
+            .py_1()
+            .px_1p5()
+            .map(|mut l| {
+                l.style().restrict_scroll_to_axis = Some(true);
+                l
+            })
+            .into_any_element(),
+        };
+        Some(self.col_frame(dir.clone(), COLUMN_W, body, cx))
+    }
+
+    /// Follows what's picked in the column view: a folder alone gets a column listing it (read
+    /// in the background), anything else none.
+    pub(super) fn follow_folder(&mut self, cx: &mut Context<Self>) {
+        let want = (self.view == View::Columns && self.selected.len() == 1)
+            .then(|| self.chosen().into_iter().next())
+            .flatten()
+            .filter(|e| e.dir);
+        let Some(e) = want else {
+            self.drop_next_col();
+            return;
+        };
+        if self.next_col.as_ref().is_some_and(|p| p.0 == e.path) {
+            return;
+        }
+        self.next_col_asked += 1;
+        let asked = self.next_col_asked;
+        self.next_col = Some((e.path.clone(), None));
+        let (dev, hidden, sort) = (self.dev.clone(), self.hidden, self.sort);
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    folder::read_with(&dev, &e.path, hidden)
+                        .map(|mut es| {
+                            folder::sort(&mut es, sort);
+                            Arc::new(es)
+                        })
+                        .map_err(|e| format!("Couldn't list this folder: {e}"))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.next_col_asked != asked {
+                    return;
+                }
+                if let Some(p) = &mut this.next_col {
+                    p.1 = Some(got);
+                }
+                this.col_strip.scroll_to_item(this.columns.len() + 1);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The picked folder's column goes.
+    pub(super) fn drop_next_col(&mut self) {
+        if self.next_col.take().is_some() {
+            self.next_col_asked += 1;
+        }
     }
 
     /// The picked ZIP's columns: a note while it's read or when it can't be, else the top and
@@ -587,18 +697,15 @@ fn col_row(
         .children(col_end(dir, t))
 }
 
-/// A name in the column view: whole when it fits, else cut short with an ellipsis before a
-/// file's extension, which always shows ("A very long na….pdf").
+/// A name in the column and list views: whole when it fits, else cut short with an ellipsis and
+/// a file's extension against the right edge, so cut names' extensions line up.
 pub(super) fn col_name(name: &str, dir: bool) -> gpui::Div {
-    let suffix = match name_parts(name, dir) {
-        (_, Some(ext)) => format!("…{ext}"),
-        (_, None) => "…".to_string(),
-    };
+    let tail = name_parts(name, dir).1.map_or(0, str::len);
     div()
         .flex_1()
         .min_w_0()
         .flex()
-        .child(crate::fitted::fitted(name.to_string(), suffix))
+        .child(crate::fitted::fitted(name.to_string(), tail))
 }
 
 /// A name split before a file's extension (the dot with it); a folder's, or a name without
