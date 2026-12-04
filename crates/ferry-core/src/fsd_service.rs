@@ -69,7 +69,10 @@ fn fsd_exe() -> Option<PathBuf> {
     dirs.extend(dev);
     // The one scripts/build-ferry.sh builds, for a debug build run from the source tree.
     #[cfg(debug_assertions)]
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libs/fsd/bin"));
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        dirs.push(root.canonicalize().unwrap_or(root).join("libs/fsd/bin"));
+    }
     dirs.push(home.join(".cargo").join("bin"));
     if cfg!(target_os = "macos") {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
@@ -671,8 +674,14 @@ pub fn status() -> FsdStatus {
 pub fn install() -> Result<FsdStatus, String> {
     {
         let exe = fsd_exe().ok_or_else(|| {
+            // A development build carries none until the build script makes it.
+            let how = if cfg!(debug_assertions) {
+                "Build it with scripts/build-ferry.sh --debug, then try again."
+            } else {
+                "Put it where it can be found, then try again."
+            };
             format!(
-                "Can't find {} on the {}. Put it where it can be found, then try again.",
+                "Can't find {} on the {}. {how}",
                 exe_name(),
                 crate::platform::COMPUTER
             )

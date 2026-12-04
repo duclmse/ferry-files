@@ -288,6 +288,8 @@ pub struct Editor {
     save_to: Option<SaveTo>,
     /// Drawn at the end of the status bar: the pane's view buttons, in the Editor view.
     pub trailer: Option<Trailer>,
+    /// A text box in a form: no status bar.
+    bare: bool,
 }
 
 /// Something the editor's owner puts at the end of its status bar.
@@ -388,6 +390,7 @@ impl Editor {
             leaving: false,
             save_to: None,
             trailer: None,
+            bare: false,
         };
         this.recolour(cx);
         this
@@ -438,6 +441,21 @@ impl Editor {
 
     fn text(&self) -> String {
         self.lines.join("\n")
+    }
+
+    /// A text box in a form: no status bar, and Save (⌘S) only says so (`EditorEvent::Saved`):
+    /// the owner reads `all_text`.
+    pub fn text_box(text: String, cx: &mut Context<Self>) -> Self {
+        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+        let mut e = Editor::new(dev, "text.txt".into(), text, String::new(), cx);
+        e.bare = true;
+        e.save_to(|_| Ok(()));
+        e
+    }
+
+    /// All of the text, lines joined with LF.
+    pub fn all_text(&self) -> String {
+        self.text()
     }
 
     /// What Run runs in an SQL script: the selection, else all of the text.
@@ -742,7 +760,7 @@ impl Render for Editor {
                     .child(body)
                     .children(find_bar),
             )
-            .child(self.status_bar(cx))
+            .children((!self.bare).then(|| self.status_bar(cx)))
     }
 }
 

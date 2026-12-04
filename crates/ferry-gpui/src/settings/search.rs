@@ -3,6 +3,7 @@
 //! folders it indexes and what it leaves out. Ferry only changes a service it installed.
 
 use super::*;
+use crate::editor::{Editor, EditorEvent};
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
 
@@ -15,6 +16,8 @@ pub(super) struct Search {
     confirming: Option<&'static str>,
     busy: bool,
     pub(super) field: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+    /// What fsd leaves out, a pattern a line, saved with ⌘S or Save.
+    skip_box: Option<(gpui::Entity<Editor>, [gpui::Subscription; 2])>,
 }
 
 impl SettingsView {
@@ -43,7 +46,10 @@ impl SettingsView {
             let _ = this.update(cx, |this, cx| {
                 this.search.status = Some(status);
                 match settings {
-                    Ok(s) => this.search.settings = Some(s.settings),
+                    Ok(s) => {
+                        this.search.settings = Some(s.settings);
+                        this.fill_skip_box(cx);
+                    }
                     Err(e) => this.note = Some((e, true)),
                 }
                 cx.notify();
@@ -96,6 +102,39 @@ impl SettingsView {
         .detach();
     }
 
+    /// The left-out box shows the patterns as saved (tidied: blanks and repeats gone), unless
+    /// it holds changes not saved yet.
+    fn fill_skip_box(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.search.settings else {
+            return;
+        };
+        let text = s.skip.join("\n");
+        if let Some((b, _)) = &self.search.skip_box {
+            let b = b.read(cx);
+            if b.is_dirty() || b.all_text() == text {
+                return;
+            }
+        }
+        let b = cx.new(|cx| Editor::text_box(text, cx));
+        let sub = cx.subscribe(&b, |this, b, ev: &EditorEvent, cx| {
+            if let EditorEvent::Saved = ev {
+                let lines: Vec<String> = b
+                    .read(cx)
+                    .all_text()
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                // Saved: filled again with the list as fsd keeps it.
+                this.search.skip_box = None;
+                this.change(move |s| s.skip = lines, cx);
+            }
+        });
+        // Typing shows or hides Save.
+        let seen = cx.observe(&b, |_, _, cx| cx.notify());
+        self.search.skip_box = Some((b, [sub, seen]));
+    }
+
     fn change(&mut self, f: impl FnOnce(&mut FsdSettings), cx: &mut Context<Self>) {
         let Some(mut s) = self.search.settings.clone() else {
             return;
@@ -111,6 +150,7 @@ impl SettingsView {
                     Ok(saved) => {
                         this.search.settings = Some(saved.settings);
                         this.note = Some((saved.note, false));
+                        this.fill_skip_box(cx);
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -384,15 +424,49 @@ impl SettingsView {
                             |s| s.text = !s.text,
                             cx,
                         ))
-                        .when(!s.skip.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .pt_2()
-                                    .text_xs()
-                                    .text_color(t.muted)
-                                    .child(format!("Left out: {}", s.skip.join(", "))),
-                            )
-                        })
+                        .children(self.search.skip_box.as_ref().map(|(b, _)| {
+                            let dirty = b.read(cx).is_dirty();
+                            let b = b.clone();
+                            let saver = b.clone();
+                            div()
+                                .pt_2()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(div().flex_1().text_color(t.muted).child(
+                                            "Left out: a pattern a line, such as **/node_modules/**",
+                                        ))
+                                        .when(dirty, |d| {
+                                            d.child(word_button(
+                                                "fsd-skip-save",
+                                                None,
+                                                "Save",
+                                                true,
+                                                t,
+                                                move |_, window, cx| {
+                                                    saver.update(cx, |e, cx| e.keep(window, cx))
+                                                },
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(180.))
+                                        .flex()
+                                        .flex_col()
+                                        .border_1()
+                                        .border_color(t.line)
+                                        .rounded(crate::theme::size::r4())
+                                        .overflow_hidden()
+                                        .child(b),
+                                )
+                        }))
                 },
             )
             .into_any_element()
