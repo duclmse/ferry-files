@@ -241,6 +241,14 @@ impl Ferry {
         for r in &self.recent {
             go(&mut out, "Recent", "mac", r, format!("{} ({r})", name(r)));
         }
+        for (i, c) in prefs(cx).db_conns.iter().enumerate() {
+            out.push(Choice {
+                group: "Database",
+                label: format!("Connect to {}", c.title()),
+                keys: "",
+                cmd: Cmd::Act(Box::new(ConnectDb(i))),
+            });
+        }
         for (i, w) in self.workspaces.iter().enumerate() {
             out.push(Choice {
                 group: "Workspace",

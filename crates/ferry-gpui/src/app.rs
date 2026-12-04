@@ -85,6 +85,11 @@ actions!(
     ]
 );
 
+/// Connects to kept database connection `.0` (from the palette).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ferry, no_json)]
+pub struct ConnectDb(pub usize);
+
 /// Opens named workspace `.0` (from the palette).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = ferry, no_json)]
@@ -862,6 +867,11 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
             .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(None, cx)))
+            .on_action(cx.listener(|this, a: &ConnectDb, _, cx| {
+                if a.0 < prefs(cx).db_conns.len() {
+                    this.open_databases(Some((a.0, true)), cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
