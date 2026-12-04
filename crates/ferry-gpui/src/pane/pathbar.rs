@@ -468,9 +468,9 @@ impl Pane {
                             .child(name)
                             // A press here is a click on the folder, not on the bar.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.go(&src, path.clone(), cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_place(&src, path.clone(), cx)
+                            })),
                     )
             }))
     }

@@ -254,6 +254,10 @@ pub struct Pane {
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
     /// with their files.
     columns: Vec<(String, Arc<Vec<Entry>>)>,
+    /// The column view's first column, (device, folder), when a place was opened (a folder in
+    /// the path or the sidebar): the columns start there rather than at the top. Going above it
+    /// starts them where that is; another device clears it.
+    col_root: Option<(String, String)>,
     /// Shown hidden files and the sort the columns were listed with, and whether the next
     /// listing reads them again (a refresh) instead of keeping those still on the way.
     columns_how: (bool, Sort),
@@ -443,6 +447,7 @@ impl Pane {
             thumbs: thumbcache::Cache::new(THUMBS_KEPT),
             thumb_notify: false,
             columns: vec![],
+            col_root: None,
             columns_how: (false, Sort::default()),
             columns_stale: false,
             col_scrolls: vec![],
@@ -516,6 +521,17 @@ impl Pane {
         if self.switch(src, path, cx) {
             self.back.push(was);
             self.forward.clear();
+        }
+    }
+
+    /// As `go`, the column view then starting at `path`: a place opened from the path or the
+    /// sidebar. Here already, the columns start there.
+    pub fn open_place(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
+        self.col_root = Some((src.to_string(), path.clone()));
+        if src == self.src && path == self.path {
+            self.load(cx);
+        } else {
+            self.go(src, path, cx);
         }
     }
 

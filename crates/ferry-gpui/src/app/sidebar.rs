@@ -51,7 +51,7 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         let pane = self.active_pane();
-        pane.update(cx, |p, cx| p.go(&src, path, cx));
+        pane.update(cx, |p, cx| p.open_place(&src, path, cx));
         pane.read(cx).focus(window);
     }
 

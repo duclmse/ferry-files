@@ -293,7 +293,7 @@ impl Ferry {
                     window.defer(cx, move |window, cx| window.dispatch_action(a, cx));
                 }
                 PaletteEvent::Run(Cmd::Go(src, path)) => {
-                    pane.update(cx, |p, cx| p.go(src, path.clone(), cx))
+                    pane.update(cx, |p, cx| p.open_place(src, path.clone(), cx))
                 }
                 PaletteEvent::Run(Cmd::Show(path)) => {
                     pane.update(cx, |p, cx| p.show_file("mac", path.clone(), cx))

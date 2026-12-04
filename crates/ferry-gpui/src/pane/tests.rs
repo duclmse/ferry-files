@@ -126,3 +126,29 @@ fn a_zip_folder_lists_its_folders_first_made_up_from_names_too() {
     assert_eq!(a, ["y", "x.txt"]);
     assert!(zip_items(&items, "C/").is_empty());
 }
+
+#[test]
+fn the_columns_start_at_the_place_opened() {
+    use super::load::next_root;
+    let root = |s: &str, r: &str| Some((s.to_string(), r.to_string()));
+    // Down inside it, and at it: kept.
+    assert_eq!(
+        next_root(root("mac", "/a"), "mac", "/a/b/c"),
+        root("mac", "/a")
+    );
+    assert_eq!(next_root(root("mac", "/a"), "mac", "/a"), root("mac", "/a"));
+    // Above it, or beside it ("/ab" isn't in "/a"): starts where that is.
+    assert_eq!(
+        next_root(root("mac", "/a/b"), "mac", "/a"),
+        root("mac", "/a")
+    );
+    assert_eq!(
+        next_root(root("mac", "/a"), "mac", "/ab"),
+        root("mac", "/ab")
+    );
+    // The top holds everything.
+    assert_eq!(next_root(root("mac", "/"), "mac", "/x/y"), root("mac", "/"));
+    // Another device, or none opened: from the top.
+    assert_eq!(next_root(root("mac", "/a"), "phone", "/a/b"), None);
+    assert_eq!(next_root(None, "mac", "/a"), None);
+}

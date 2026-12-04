@@ -17,6 +17,8 @@ impl Pane {
         let asked = self.asked;
         let (dev, path) = (self.dev.clone(), self.path.clone());
         let columns = self.view == View::Columns;
+        self.col_root = next_root(self.col_root.take(), &self.src, &path);
+        let root = self.col_root.as_ref().map(|r| r.1.clone());
         let hidden = self.hidden;
         let sort = self.sort;
         // In columns, gone up from a folder (←, Back, a column to the left): the folder on the
@@ -58,7 +60,7 @@ impl Pane {
                     let mut left = vec![];
                     if columns {
                         let mut at = path.clone();
-                        while at != "/" && left.len() < COLUMNS {
+                        while at != "/" && Some(&at) != root.as_ref() && left.len() < COLUMNS {
                             let up = dirname(&at);
                             // Reached the top, or a path whose parent is itself.
                             if up == at {
@@ -200,6 +202,25 @@ impl Pane {
         }
         // Gone to another folder: the folders' widths dragged to stay, not the ZIP's.
         self.col_ws.retain(|k, _| !k.starts_with("zip:"));
+    }
+}
+
+/// The column view's first folder, (device, folder), once `path` on `src` is shown: kept while
+/// the folder shown is in it, moved up to it when gone above, dropped on another device.
+pub(super) fn next_root(
+    root: Option<(String, String)>,
+    src: &str,
+    path: &str,
+) -> Option<(String, String)> {
+    match root {
+        Some((s, r)) if s == src => {
+            if r == path || crate::app::inside(&r, path) {
+                Some((s, r))
+            } else {
+                Some((s, path.to_string()))
+            }
+        }
+        _ => None,
     }
 }
 
