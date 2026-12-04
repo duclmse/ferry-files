@@ -32,9 +32,10 @@ pub(in crate::app) fn side_icon_pl(level: usize) -> gpui::Pixels {
     px(side_at(level) + SIDE_TWISTY + SIDE_GAP - SIDE_MX)
 }
 
-/// Where a note under a section's rows starts, from the sidebar's edge: under their icons.
+/// Where a note under a section's rows starts, from the sidebar's edge: under the section's
+/// name.
 pub(in crate::app) fn side_note_pl() -> gpui::Pixels {
-    px(side_at(1) + SIDE_TWISTY + SIDE_GAP)
+    px(side_at(0) + SIDE_TWISTY + SIDE_GAP)
 }
 
 impl Ferry {
