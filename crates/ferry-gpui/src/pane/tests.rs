@@ -1,6 +1,6 @@
 //! Tests for the pane's helpers: columns, counts, steps and typed names.
 
-use super::{col_w, list_order, COL_MAX, DATE_W};
+use super::{col_w, list_order, COL_MAX, COL_MIN, DATE_W, SIZE_W};
 
 #[test]
 fn columns_keep_the_order_dragged_to() {
@@ -11,6 +11,11 @@ fn columns_keep_the_order_dragged_to() {
     assert_eq!(col_w(&p, "date"), DATE_W);
     p.list_w.insert("date".into(), 9000.);
     assert_eq!(col_w(&p, "date"), COL_MAX);
+    // A size dragged narrow keeps the room it needs; other columns go narrower.
+    p.list_w.insert("size".into(), 58.9);
+    assert_eq!(col_w(&p, "size"), SIZE_W);
+    p.list_w.insert("kind".into(), 10.);
+    assert_eq!(col_w(&p, "kind"), COL_MIN);
 }
 
 #[test]

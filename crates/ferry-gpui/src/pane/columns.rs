@@ -35,6 +35,16 @@ pub(super) const COL_WIDTHS: [(&str, f32); 3] =
     [("kind", KIND_W), ("date", DATE_W), ("size", SIZE_W)];
 /// The narrowest and widest a column is dragged to.
 pub(super) const COL_MIN: f32 = 50.0;
+
+/// The narrowest column `key` is dragged to: a size ("341.8 KB") is no use cut, so the Size
+/// column keeps the room it starts with.
+pub(super) fn col_min(key: &str) -> f32 {
+    if key == "size" {
+        SIZE_W
+    } else {
+        COL_MIN
+    }
+}
 pub(super) const COL_MAX: f32 = 400.0;
 
 /// The columns in the order dragged to (`stored`), then any it doesn't name.
@@ -64,7 +74,7 @@ pub(super) fn col_w(p: &crate::settings::Prefs, key: &str) -> f32 {
         .copied()
         .or_else(|| COL_WIDTHS.iter().find(|c| c.0 == key).map(|c| c.1))
         .unwrap_or(KIND_W)
-        .clamp(COL_MIN, COL_MAX)
+        .clamp(col_min(key), COL_MAX)
 }
 
 /// A column header being dragged to another place: its key and label.
@@ -101,7 +111,8 @@ pub(super) fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
         .w(px(w))
         .flex_none()
         .px_2()
-        .truncate()
+        .flex()
         .text_color(t.muted)
-        .child(text)
+        // Cut with an ellipsis at the width it's drawn at (`truncate` clips a letter instead).
+        .child(crate::fitted::fitted(text, 0))
 }

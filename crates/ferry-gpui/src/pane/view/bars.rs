@@ -186,7 +186,7 @@ impl Pane {
         head.on_drag_move(
             cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
                 if let Some((key, x0, w0)) = this.resizing {
-                    let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(COL_MIN, COL_MAX);
+                    let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(col_min(key), COL_MAX);
                     // In place: this runs for every pixel dragged.
                     if cx.has_global::<crate::settings::Prefs>() {
                         cx.global_mut::<crate::settings::Prefs>()
