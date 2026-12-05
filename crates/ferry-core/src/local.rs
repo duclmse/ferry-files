@@ -130,8 +130,14 @@ impl Transport for Local {
         for item in rd.flatten() {
             let name = item.file_name().to_string_lossy().into_owned();
             let p = crate::device::join(path, &name);
-            // Follows symlinks; broken ones are skipped.
-            if let Ok(m) = fs::metadata(native(&p)) {
+            // The listing's own details: on Windows they come with the name, where asking for
+            // each file again opened it (1.3 s for a folder of 20,000). A symlink is followed
+            // (on Windows a junction too); a broken one is skipped.
+            let m = match item.metadata() {
+                Ok(m) if m.file_type().is_symlink() => fs::metadata(native(&p)),
+                m => m,
+            };
+            if let Ok(m) = m {
                 out.push(entry(&p, &m));
             }
         }

@@ -389,7 +389,8 @@ impl Device {
         let path = norm(path)?;
         let _g = self.lock();
         let mut entries = self.t.listdir(&path)?;
-        entries.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+        // Each name lowercased once, not at every comparison.
+        entries.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
         Ok(entries)
     }
 

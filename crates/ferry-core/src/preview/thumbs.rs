@@ -326,6 +326,17 @@ pub enum Fitted {
     Original(Vec<u8>),
 }
 
+/// `img` shrunk to fit `side`×`side`. Shrunk to half or less, each pixel is the average of the
+/// ones it covers (`thumbnail`), which looks the same as the triangle filter there and takes about
+/// half the time: a 6000×4000 photo took 0.33 s to shrink with the filter.
+fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
+    if img.width().max(img.height()) >= side * 2 {
+        img.thumbnail(side, side)
+    } else {
+        img.resize(side, side, FilterType::Triangle)
+    }
+}
+
 /// The photo `path` for the preview (see `Fitted`), cached like thumbnails.
 pub fn fitted(
     src: &str,
@@ -357,7 +368,7 @@ pub fn fitted(
         return Ok(Fitted::Original(data));
     };
     let img = if img.width().max(img.height()) > FIT {
-        img.resize(FIT, FIT, FilterType::Triangle)
+        shrunk(&img, FIT)
     } else {
         img
     };
@@ -431,7 +442,7 @@ pub fn fit_png(png: Vec<u8>) -> Result<Fitted, String> {
     if img.width().max(img.height()) <= FIT {
         return Ok(Fitted::Original(png));
     }
-    let (out, mime) = to_bytes(img.resize(FIT, FIT, FilterType::Triangle), 85)?;
+    let (out, mime) = to_bytes(shrunk(&img, FIT), 85)?;
     Ok(Fitted::Smaller(out, mime))
 }
 
@@ -591,5 +602,17 @@ mod tests {
         let (_, mime) = encode(DynamicImage::new_rgba8(10, 10)).unwrap();
         assert_eq!(mime, "image/png");
         assert!(supported("/a/B.JPG") && supported("/a/b.epub") && !supported("/a/b.txt"));
+    }
+
+    #[test]
+    fn shrunk_fits_the_side_either_way() {
+        // By averaging (6000 is over twice 2560), and with the filter (3000 isn't).
+        for (w, h, want) in [(6000, 4000, (2560, 1707)), (3000, 2000, (2560, 1707))] {
+            let s = shrunk(&DynamicImage::new_rgba8(w, h), FIT);
+            assert_eq!((s.width(), s.height()), want, "{w}×{h}");
+            assert!(s.color().has_alpha());
+        }
+        let tall = shrunk(&DynamicImage::new_rgb8(1000, 9000), FIT);
+        assert_eq!((tall.width(), tall.height()), (284, 2560));
     }
 }

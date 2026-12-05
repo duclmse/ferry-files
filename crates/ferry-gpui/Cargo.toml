@@ -65,37 +65,13 @@ resvg = { version = "0.45", default-features = false }
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]
 
-# Code colours in a debug build: syntect's regexes unoptimised are tens of times slower, so a file
-# of a few hundred KB took seconds. The root workspace optimises all its dependencies this way.
-[profile.dev.package.syntect]
+# A debug build optimises every dependency (GPUI, ferry-core and what they use), as the root
+# workspace does; only this crate is left as it is, to debug. Unoptimised, a photo of a few dozen MB
+# took 16 s to show (decoded, shrunk and written again: 0.8 s optimised), code colours took seconds
+# for a file of a few hundred KB (syntect's regexes), and tree-sitter parsed several times slower.
+[profile.dev.package."*"]
 opt-level = 2
-[profile.dev.package.fancy-regex]
-opt-level = 2
-[profile.dev.package.regex-syntax]
-opt-level = 2
-[profile.dev.package.regex-automata]
-opt-level = 2
-[profile.dev.package.flate2]
-opt-level = 2
-[profile.dev.package.miniz_oxide]
-opt-level = 2
-[profile.dev.package.bincode]
-opt-level = 2
-# tree-sitter's parser and grammars (C, built at the profile's level): unoptimised they parse
-# several times slower.
-[profile.dev.package.tree-sitter]
-opt-level = 2
-[profile.dev.package.tree-sitter-java]
-opt-level = 2
-[profile.dev.package.tree-sitter-go]
-opt-level = 2
-[profile.dev.package.tree-sitter-rust]
-opt-level = 2
-[profile.dev.package.tree-sitter-javascript]
-opt-level = 2
-[profile.dev.package.tree-sitter-typescript]
-opt-level = 2
-[profile.dev.package.tree-sitter-python]
-opt-level = 2
-[profile.dev.package.tree-sitter-json]
-opt-level = 2
+# image's resizing, with overflow checks, took twice as long even optimised.
+[profile.dev.package.image]
+overflow-checks = false
+debug-assertions = false
