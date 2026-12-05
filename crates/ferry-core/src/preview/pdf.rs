@@ -316,6 +316,14 @@ pub fn layer(doc: &PdfDocument, n: usize) -> Result<super::pdfium::Layer, String
     super::pdfium::layer_of(doc, n.checked_sub(1).ok_or("No such page.")?)
 }
 
+/// Page `n`'s (from 1) links alone, without its text: reading a page's text for its links took
+/// about 20 ms a page of small print (its links, under 1 ms), and held up drawing pages, which
+/// wait for PDFium meanwhile.
+pub fn links(doc: &PdfDocument, n: usize) -> Result<Vec<super::pdfium::Link>, String> {
+    let p = super::pdfium::page(doc, n.checked_sub(1).ok_or("No such page.")?)?;
+    Ok(super::pdfium::links(&p))
+}
+
 #[cfg(test)]
 mod tests {
     use lopdf::{dictionary, Bookmark, Document, Object, ObjectId};
@@ -659,7 +667,8 @@ mod tests {
             crate::preview::pdfium::sizes(&bytes),
             [[612.0, 792.0], [792.0, 612.0]]
         );
-        let links = super::layer(&bytes, 1).unwrap().links;
+        let links = super::links(&bytes, 1).unwrap();
+        assert_eq!(super::layer(&bytes, 1).unwrap().links, links);
         let to: Vec<_> = links.iter().map(|l| (l.page, l.uri.as_deref())).collect();
         assert_eq!(to, [(None, Some("https://example.com/a")), (Some(2), None)]);
         let [x, y, w, h] = links[0].b;

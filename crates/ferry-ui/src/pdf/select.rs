@@ -143,9 +143,8 @@ impl PdfView {
         cx.spawn(async move |this, cx| {
             let links = cx
                 .background_executor()
-                .spawn(async move { src.doc().and_then(|d| pdf::layer(&d, i + 1)) })
+                .spawn(async move { src.doc().and_then(|d| pdf::links(&d, i + 1)) })
                 .await
-                .map(|l| l.links)
                 .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.links.insert(i, Arc::new(links));
