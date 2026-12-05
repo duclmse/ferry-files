@@ -42,36 +42,60 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// The text size, in percent of 15 px, and its bounds.
 const ZOOM_KEY: &str = "epub-zoom";
 
-/// How far (px) the wheel has to push past an edge to turn the chapter, and the pause (ms)
-/// between pushes that starts the count again.
-const TURN: f32 = 240.;
-const PAUSE: u64 = 250;
+/// How far (px) the wheel has to push on past an edge to turn the chapter (two notches of a
+/// mouse's wheel); the pause (ms) in the wheel's movement after reaching the edge before
+/// pushing counts, so a fling that reaches it stops there; and the pause that starts the
+/// count again.
+const TURN: f32 = 120.;
+const SETTLE: u64 = 150;
+const PAUSE: u64 = 1500;
 
-/// Counts the wheel's push past the start or end of a chapter.
+/// Counts the wheel's push on past the start or end of a chapter.
 #[derive(Default)]
 struct Turner {
     pushed: f32,
     last: u64,
     dir: i8,
+    /// The wheel paused at the edge, so pushes count.
+    ready: bool,
 }
 
 impl Turner {
-    /// A wheel movement of `dy` px (positive: toward the end) at `now` ms, the chapter being at
-    /// `edge`. Some(1) or Some(-1) when the push is enough to turn.
-    fn push(&mut self, dy: f32, edge: Option<i8>, now: u64) -> Option<isize> {
+    /// Starting at `now` ms: the wheel's movement going on from before doesn't count.
+    fn at(now: u64) -> Turner {
+        Turner {
+            last: now,
+            ..Default::default()
+        }
+    }
+
+    /// A wheel movement of `dy` px (positive: toward the end) at `now` ms, `edge` saying
+    /// whether the chapter is at its edge that way. Some(1) or Some(-1) when the push is
+    /// enough to turn.
+    fn push(&mut self, dy: f32, edge: bool, now: u64) -> Option<isize> {
         let dir = if dy > 0. { 1 } else { -1 };
-        if dy == 0. || edge != Some(dir) {
+        let gap = now.saturating_sub(self.last);
+        self.last = now;
+        if dy == 0. || !edge || dir != self.dir {
             self.pushed = 0.;
+            self.ready = false;
+            // Reaching the edge (or turning back at it) doesn't count; what follows a pause
+            // does.
+            self.dir = if edge && dy != 0. { dir } else { 0 };
             return None;
         }
-        if dir != self.dir || now.saturating_sub(self.last) > PAUSE {
+        if !self.ready {
+            if gap < SETTLE {
+                return None;
+            }
+            self.ready = true;
+        }
+        if gap > PAUSE {
             self.pushed = 0.;
         }
-        self.dir = dir;
-        self.last = now;
         self.pushed += dy.abs();
         if self.pushed >= TURN {
-            self.pushed = 0.;
+            *self = Turner::at(now);
             return Some(dir as isize);
         }
         None
@@ -598,7 +622,7 @@ impl EpubPeek {
         if i.is_none() {
             self.land_end = false;
         }
-        self.turner = Turner::default();
+        self.turner = Turner::at(self.clock.elapsed().as_millis() as u64);
         self.text = None;
         self.to_hit = false;
         self.to_anchor = None;
@@ -690,27 +714,23 @@ impl EpubPeek {
         }
     }
 
-    /// Where the chapter's list is scrolled to: -1 at its top, 1 at its end.
-    fn edge(&self) -> Option<i8> {
+    /// Whether the chapter's list is scrolled to its top, and to its end (both, when it all
+    /// fits).
+    fn edges(&self) -> (bool, bool) {
         if self.at.is_none() || !matches!(self.text, Some(Ok(_))) {
-            return None;
+            return (false, false);
         }
         let max = f32::from(self.list.max_offset_for_scrollbar().height);
         let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
-        if at <= 0.5 {
-            Some(-1)
-        } else if at >= max - 1. {
-            Some(1)
-        } else {
-            None
-        }
+        (at <= 0.5, at >= max - 1.)
     }
 
     /// Scrolling on past the end (or the start) turns the chapter.
     fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
         let dy = -f32::from(ev.delta.pixel_delta(window.line_height()).y);
         let now = self.clock.elapsed().as_millis() as u64;
-        let edge = self.edge();
+        let (top, end) = self.edges();
+        let edge = if dy > 0. { end } else { top };
         if let Some(by) = self.turner.push(dy, edge, now) {
             self.go(by, cx);
         }
@@ -722,14 +742,14 @@ impl EpubPeek {
         if k.modifiers.secondary() || k.modifiers.alt {
             return;
         }
-        let edge = self.edge();
+        let (top, end) = self.edges();
         match (k.key.as_str(), k.modifiers.shift) {
             ("escape", _) if self.finding => self.close_find(cx),
             ("enter", shift) if self.finding => self.step(if shift { -1 } else { 1 }, cx),
             ("right", false) if self.at.is_some() => self.go(1, cx),
             ("left", false) if self.at.is_some() => self.go(-1, cx),
-            ("pagedown" | "space", false) if edge == Some(1) => self.go(1, cx),
-            ("pageup" | "space", true) if edge == Some(-1) => self.go(-1, cx),
+            ("pagedown" | "space", false) if end => self.go(1, cx),
+            ("pageup" | "space", true) if top => self.go(-1, cx),
             _ => {}
         }
     }
@@ -1780,18 +1800,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wheel_turns_the_chapter_only_after_a_push_at_its_edge() {
-        let mut t = Turner::default();
-        assert_eq!(t.push(100., None, 0), None, "not at the end");
-        assert_eq!(t.push(100., Some(1), 10), None);
-        assert_eq!(t.push(100., Some(1), 20), None);
-        assert_eq!(t.push(100., Some(1), 30), Some(1));
-        assert_eq!(t.push(100., Some(1), 40), None, "counting again");
-        assert_eq!(t.push(-300., Some(1), 50), None, "the wrong way");
-        assert_eq!(t.push(-300., Some(-1), 60), Some(-1));
-        // A pause between pushes starts the count again.
-        assert_eq!(t.push(200., Some(1), 100), None);
-        assert_eq!(t.push(200., Some(1), 100 + PAUSE + 1), None);
+    fn the_wheel_turns_the_chapter_after_a_pause_and_a_push_at_its_edge() {
+        let mut t = Turner::at(0);
+        assert_eq!(t.push(60., false, 1000), None, "not at the end");
+        // A fling that reaches the end stops there, however far it goes on.
+        assert_eq!(t.push(60., true, 1020), None);
+        assert_eq!(t.push(600., true, 1040), None);
+        // A mouse's wheel, a notch at a time after a pause: two notches turn it.
+        assert_eq!(t.push(60., true, 1400), None);
+        assert_eq!(t.push(60., true, 1700), Some(1));
+        // The new chapter: the wheel going on doesn't turn it again till it pauses.
+        assert_eq!(t.push(60., true, 1720), None);
+        assert_eq!(t.push(60., true, 1740), None);
+        assert_eq!(t.push(60., true, 1760), None);
+        // Back the other way: the start's edge, counted the same.
+        assert_eq!(t.push(-60., true, 2000), None, "the way changed");
+        assert_eq!(t.push(-60., true, 2200), None);
+        assert_eq!(t.push(-60., true, 2300), Some(-1));
+        // A long pause between notches starts the count again.
+        assert_eq!(t.push(60., true, 3000), None);
+        assert_eq!(t.push(60., true, 3200), None);
+        assert_eq!(t.push(60., true, 3200 + PAUSE + 1), None);
+        assert_eq!(t.push(60., true, 3200 + PAUSE + 200), Some(1));
     }
 
     fn doc(html: &str) -> Doc {
