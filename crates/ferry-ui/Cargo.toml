@@ -75,3 +75,7 @@ opt-level = 2
 [profile.dev.package.image]
 overflow-checks = false
 debug-assertions = false
+
+[dev-dependencies]
+# GPUI's test platform, for driving a view in tests (a click on a PDF's link).
+gpui = { version = "=0.2.2", features = ["test-support"] }

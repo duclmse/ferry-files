@@ -183,14 +183,15 @@ impl PdfView {
     }
 
     /// A click at `at` on the screen: a link there goes to its page, or opens its web or mail
-    /// address.
-    pub(super) fn follow_link(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// address. Whether there was one.
+    pub(super) fn follow_link(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         match self.link_at(at) {
             Some((Some(p), _)) => self.go_page(p, cx),
             Some((None, Some(uri))) if pdfium::openable(&uri) => {
                 let _ = ferry_core::platform::open_url(&uri);
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 }

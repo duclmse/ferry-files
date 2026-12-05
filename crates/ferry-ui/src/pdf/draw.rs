@@ -320,18 +320,27 @@ impl PdfView {
                     )
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                         // A drag selects, and a second click selects a word: only a click
-                        // follows a link.
-                        if ev.click_count() != 1 || this.sel_range().is_some_and(|(a, b)| a != b) {
+                        // follows a link. A hand moves a pixel or two while it clicks, which
+                        // over a link's words selected a letter and the link was ignored.
+                        let gpui::ClickEvent::Mouse(m) = ev else {
+                            return;
+                        };
+                        let moved = (m.up.position - m.down.position).magnitude();
+                        if ev.click_count() != 1 || moved > CLICK_SLOP {
                             return;
                         }
-                        if let gpui::ClickEvent::Mouse(m) = ev {
-                            this.follow_link(m.up.position, cx);
+                        if this.follow_link(m.up.position, cx) {
+                            this.sel = None;
+                            cx.notify();
                         }
                     })),
             )
             .into_any_element()
     }
 }
+
+/// How far the pointer may move between pressing and letting go for it to be a click.
+const CLICK_SLOP: f64 = 4.0;
 
 /// A pixel's colours turned round and its hue turned back, as the Tauri app's CSS
 /// `invert(1) hue-rotate(180deg)`: white paper goes black, and pictures keep their colours

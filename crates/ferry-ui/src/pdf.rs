@@ -92,6 +92,8 @@ use std::sync::Arc;
 mod draw;
 mod find;
 mod geom;
+#[cfg(test)]
+mod link_tests;
 mod places;
 mod select;
 mod side;
