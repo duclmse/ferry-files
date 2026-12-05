@@ -504,7 +504,9 @@ impl Pane {
 
     pub(in crate::pane) fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let t = theme(cx);
-        let line = |color| {
+        let line = |color: gpui::Rgba| {
+            // Edged in its colour, so it stands apart from the list under it.
+            let edge = gpui::Rgba { a: 0.45, ..color };
             div()
                 .flex()
                 .flex_row()
@@ -515,6 +517,8 @@ impl Pane {
                 .px_3()
                 .py_1p5()
                 .rounded(crate::theme::size::r8())
+                .border_1()
+                .border_color(edge)
                 .text_color(color)
         };
         let dismiss = cx.listener(|this, _, _, cx| {

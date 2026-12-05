@@ -195,6 +195,22 @@ enum Notice {
     DeleteForever(Vec<Entry>),
 }
 
+impl Notice {
+    /// What says this one is still on show, for a notice that goes by itself after
+    /// `NOTICE_FADES`: done, an error or one with Retry. Work going on and questions stay.
+    fn fades(&self) -> Option<String> {
+        match self {
+            Notice::Done(m) => Some(format!("done {m}")),
+            Notice::Error(m) => Some(format!("error {m}")),
+            Notice::Again(m, e, _) => Some(format!("again {e} {m}")),
+            _ => None,
+        }
+    }
+}
+
+/// How long a notice that goes by itself stays.
+const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// A copy or move to run again: its items on `src`, into the folder `to` (device, folder). Kept
 /// in `gpui.json` when it wasn't finished at a quit (`Saved::unfinished`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -397,6 +413,8 @@ pub struct Pane {
     /// Set when that listing is in, so the next draw (which has the window) does it.
     act_now: Option<FolderAct>,
     notice: Option<Notice>,
+    /// The notice that goes by itself (`Notice::fades`) on show, and when it goes.
+    notice_fading: Option<String>,
     /// While comparing: the folder compared and its items' marks against the other pane's.
     cmp: Option<(String, HashMap<String, &'static str>)>,
     /// Files were compared by content too.
@@ -569,6 +587,7 @@ impl Pane {
             act_now: None,
 
             notice: None,
+            notice_fading: None,
             cmp: None,
             cmp_content: false,
             diff_only: false,
@@ -793,6 +812,30 @@ impl Pane {
         }
     }
 
+    /// A new notice that goes by itself is taken away after `NOTICE_FADES`, unless another
+    /// has taken its place by then.
+    fn fade_notice(&mut self, cx: &mut Context<Self>) {
+        let now = self.notice.as_ref().and_then(Notice::fades);
+        if now == self.notice_fading {
+            return;
+        }
+        self.notice_fading = now.clone();
+        let Some(key) = now else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FADES).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().and_then(Notice::fades).as_ref() == Some(&key) {
+                    this.notice = None;
+                    this.notice_fading = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
             Notice::Error(words)
@@ -806,6 +849,7 @@ impl Pane {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        self.fade_notice(cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).
