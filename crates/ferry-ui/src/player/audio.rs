@@ -8,7 +8,6 @@ pub(super) fn play_sound(
     ctl: mpsc::Receiver<SoundCtl>,
     volume: f32,
     speed: f32,
-    paused: bool,
 ) {
     let Ok((_stream, handle)) = rodio::OutputStream::try_default() else {
         return;
@@ -18,9 +17,6 @@ pub(super) fn play_sound(
     };
     sink.set_volume(volume);
     sink.set_speed(speed);
-    if paused {
-        sink.pause();
-    }
     sink.append(Pcm {
         out: std::io::BufReader::with_capacity(64 * 1024, out),
     });

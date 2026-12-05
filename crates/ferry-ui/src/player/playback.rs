@@ -84,21 +84,12 @@ impl PlayerView {
                 Err(e) => self.error = Some(e),
             }
         }
-        if info.sound {
-            match decode::sound(&input, at) {
-                Ok(mut child) => {
-                    if let Some(out) = child.stdout.take() {
-                        let (tx, rx) = mpsc::channel();
-                        let (volume, rate) = (self.volume, self.rate as f32);
-                        std::thread::spawn(move || play_sound(out, rx, volume, rate, !play));
-                        run.sound = Some(tx);
-                    }
-                    run.children.push(child);
-                }
-                Err(e) => self.error = Some(e),
-            }
-        }
         self.run = Some(run);
+        // The sound only once it plays: a video waiting paused (the preview's, a step through
+        // a folder) doesn't start a second ffmpeg or open the sound device.
+        if play {
+            self.start_sound(at);
+        }
         self.origin = at;
         self.from = at;
         self.shown = 0;
@@ -109,6 +100,34 @@ impl PlayerView {
             self.peek(cx);
         }
         cx.notify();
+    }
+
+    /// Starts the sound at `at` seconds, playing, for the run going on, if it has sound and
+    /// none yet.
+    fn start_sound(&mut self, at: f64) {
+        let (Some(input), Some(info)) = (self.input.clone(), self.info.as_ref()) else {
+            return;
+        };
+        if !info.sound || self.run.as_ref().is_none_or(|r| r.sound.is_some()) {
+            return;
+        }
+        let (volume, rate) = (self.volume, self.rate as f32);
+        match decode::sound(&input, at) {
+            Ok(mut child) => {
+                let out = child.stdout.take();
+                let Some(run) = self.run.as_mut() else {
+                    let _ = child.kill();
+                    return;
+                };
+                if let Some(out) = out {
+                    let (tx, rx) = mpsc::channel();
+                    std::thread::spawn(move || play_sound(out, rx, volume, rate));
+                    run.sound = Some(tx);
+                }
+                run.children.push(child);
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
     /// Waiting paused: shows the first picture when ffmpeg has it (for a moment only).
@@ -482,6 +501,8 @@ impl PlayerView {
             self.since = Some(Instant::now());
             if let Some(s) = self.run.as_ref().and_then(|r| r.sound.as_ref()) {
                 let _ = s.send(SoundCtl::Play);
+            } else {
+                self.start_sound(self.from);
             }
             self.tick(cx);
         }
