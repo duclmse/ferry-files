@@ -9,21 +9,52 @@ impl PlayerView {
         if self.subs_on.iter().any(|(j, _)| *j == i) {
             return;
         }
-        let Some(Track { path, dev, .. }) = self.tracks.get(i).cloned() else {
+        let Some(t) = self.tracks.get(i) else {
             return;
         };
+        // Those inside the video are read once ffmpeg's address for it is there (`add_inner`).
+        let now = t.inner.is_none() || self.input.is_some();
         if self.subs_on.len() >= subs::SHOWN_MAX {
             self.subs_on.remove(0);
         }
         self.subs_on.push((i, vec![]));
         self.sub_error = None;
         cx.notify();
+        if now {
+            self.read_track(i, cx);
+        }
+    }
+
+    /// Reads the cues of the subtitles `i` of `tracks`, shown, in the background.
+    fn read_track(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(Track {
+            name,
+            path,
+            dev,
+            inner,
+            ..
+        }) = self.tracks.get(i).cloned()
+        else {
+            return;
+        };
+        let input = self.input.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { subs::read(&dev, &path).map(|v| subs::cues(&v)) })
+                .spawn(async move {
+                    let vtt = match (inner, input) {
+                        (Some(at), Some(input)) => decode::sub_text(&input, at),
+                        (Some(_), None) => Err("The video isn't open yet.".into()),
+                        (None, _) => subs::read(&dev, &path),
+                    };
+                    vtt.map(|v| subs::cues(&v))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // Found by name: the list may have changed while it was read.
+                let Some(i) = this.tracks.iter().position(|t| t.name == name) else {
+                    return;
+                };
                 let Some(at) = this.subs_on.iter().position(|(j, _)| *j == i) else {
                     return;
                 };
@@ -53,6 +84,42 @@ impl PlayerView {
             self.show_track(i, cx);
         }
         cx.notify();
+    }
+
+    /// Adds the subtitles inside the video, found when it was opened, and reads those already
+    /// picked to show.
+    pub(super) fn add_inner(&mut self, found: &[decode::InnerSub], cx: &mut Context<Self>) {
+        for s in found {
+            if !self.tracks.iter().any(|t| t.name == s.name) {
+                self.tracks.push(Track {
+                    name: s.name.clone(),
+                    path: self.media.path.clone(),
+                    dev: self.media.dev.clone(),
+                    inner: Some(s.index),
+                    lang: s.lang.clone(),
+                });
+            }
+        }
+        let waiting: Vec<usize> = self
+            .subs_on
+            .iter()
+            .filter(|(i, c)| c.is_empty() && self.tracks[*i].inner.is_some())
+            .map(|(i, _)| *i)
+            .collect();
+        for i in waiting {
+            self.read_track(i, cx);
+        }
+        self.tracks_found(cx);
+    }
+
+    /// One look for subtitles is done; when both are, those to show first are shown, unless
+    /// some were picked already.
+    pub(super) fn tracks_found(&mut self, cx: &mut Context<Self>) {
+        self.finding = self.finding.saturating_sub(1);
+        if self.finding == 0 && !self.subs_picked {
+            let first = self.first_tracks(cx);
+            self.set_shown(first, cx);
+        }
     }
 
     /// Adds a subtitle file, in place of one with the same name; its index.
@@ -95,11 +162,8 @@ impl PlayerView {
         }
         for path in subs {
             let name = ferry_core::device::basename(path).to_string();
-            let i = self.add_track(Track {
-                name: name.clone(),
-                path: path.clone(),
-                dev: dev.clone(),
-            });
+            self.subs_picked = true;
+            let i = self.add_track(Track::file(name.clone(), path.clone(), dev.clone()));
             self.show_track(i, cx);
             self.flash(format!("Subtitles: {name}"), cx);
         }
@@ -114,6 +178,7 @@ impl PlayerView {
             );
             return;
         }
+        self.subs_picked = true;
         if !self.subs_on.is_empty() {
             self.last_shown = self.subs_on.iter().map(|(i, _)| *i).collect();
             self.set_shown(vec![], cx);
@@ -141,9 +206,9 @@ impl PlayerView {
     /// The subtitle files shown first: one in each of the languages in Settings > Video, in
     /// that order; none of them there, the first file.
     pub(super) fn first_tracks(&self, cx: &App) -> Vec<usize> {
-        let names: Vec<String> = self.tracks.iter().map(|t| t.name.clone()).collect();
-        let langs = subs::pref_langs(&crate::settings::prefs(cx).sub_langs);
-        subs::default_shown(&names, &langs)
+        let langs: Vec<Option<String>> = self.tracks.iter().map(|t| t.lang.clone()).collect();
+        let prefs = subs::pref_langs(&crate::settings::prefs(cx).sub_langs);
+        subs::shown_first(&langs, &prefs)
     }
 
     /// The subtitles menu: Off, then each file, ticked when shown; drawn over what's drawn
@@ -169,6 +234,7 @@ impl PlayerView {
             t,
             cx.listener(|this, _, _, cx| {
                 this.subs_menu = None;
+                this.subs_picked = true;
                 this.set_shown(vec![], cx);
                 this.flash("Subtitles off".into(), cx);
             }),
@@ -183,6 +249,7 @@ impl PlayerView {
                 true,
                 t,
                 cx.listener(move |this, _, _, cx| {
+                    this.subs_picked = true;
                     if on {
                         this.hide_track(i, cx)
                     } else {
@@ -200,7 +267,7 @@ impl PlayerView {
                 .max_w(px(260.))
                 .text_xs()
                 .text_color(t.muted)
-                .child("Up to two at once: the second shows at the top."),
+                .child("Up to two at once: the second shows at the top. Those in the video take a moment to read."),
         );
         Some(
             gpui::deferred(

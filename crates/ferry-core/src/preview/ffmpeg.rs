@@ -116,6 +116,9 @@ struct Stream {
     pix_fmt: Option<String>,
     #[serde(default)]
     disposition: Disposition,
+    /// Its language and title, when the file gives them.
+    #[serde(default)]
+    tags: std::collections::HashMap<String, String>,
 }
 
 #[derive(Deserialize, Debug, Default, Clone)]

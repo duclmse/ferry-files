@@ -22,6 +22,98 @@ pub struct Info {
     /// The picture's size, when it has moving pictures (not only a cover).
     pub size: Option<(u32, u32)>,
     pub sound: bool,
+    /// The subtitles inside it that are text (pictures, as on DVDs and Blu-rays, can't be
+    /// shown).
+    pub subs: Vec<InnerSub>,
+}
+
+/// A subtitle stream inside a video.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InnerSub {
+    /// Its stream's number in the file.
+    pub index: usize,
+    /// What the menu calls it: its title and language, as the file gives them.
+    pub name: String,
+    /// Its language's code (`subs::lang_code`).
+    pub lang: Option<String>,
+}
+
+/// Subtitle codecs that are text, which ffmpeg turns into WebVTT.
+const TEXT_SUBS: &[&str] = &[
+    "subrip",
+    "srt",
+    "ass",
+    "ssa",
+    "webvtt",
+    "mov_text",
+    "text",
+    "microdvd",
+    "subviewer",
+    "subviewer1",
+    "sami",
+    "realtext",
+    "mpl2",
+    "pjs",
+    "vplayer",
+    "jacosub",
+    "stl",
+];
+
+fn inner_subs(streams: &[super::Stream]) -> Vec<InnerSub> {
+    streams
+        .iter()
+        .filter(|s| s.codec_type == "subtitle" && TEXT_SUBS.contains(&s.codec_name.as_str()))
+        .enumerate()
+        .map(|(n, s)| {
+            let tag = |k: &str| s.tags.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+            let language = tag("language").filter(|l| *l != "und");
+            let lang = language.and_then(crate::preview::subs::lang_code);
+            let words = match (tag("title"), language) {
+                (Some(t), Some(l)) if !t.to_lowercase().contains(&l.to_lowercase()) => {
+                    format!("{t} ({l})")
+                }
+                (Some(t), _) => t.to_string(),
+                (None, Some(l)) => l.to_string(),
+                (None, None) => format!("{}", n + 1),
+            };
+            InnerSub {
+                index: s.index,
+                name: format!("In the video: {words}"),
+                lang,
+            }
+        })
+        .collect()
+}
+
+/// The subtitle stream `index` of `input`, as WebVTT. Slow: ffmpeg reads the whole file, as a
+/// stream's subtitles are spread through it.
+pub fn sub_text(input: &str, index: usize) -> Result<String, String> {
+    let t = tools().ok_or(NO_FFMPEG)?;
+    let out = platform::command(&t.ffmpeg)
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(input)
+        .args([
+            "-map",
+            &format!("0:{index}"),
+            "-vn",
+            "-an",
+            "-f",
+            "webvtt",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Can't start ffmpeg: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why.lines().last().unwrap_or("").trim();
+        return Err(format!("ffmpeg couldn't read them. {why}")
+            .trim()
+            .to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// What ffmpeg reads the file as: its path on the computer, else an address of `serve`'s that
@@ -59,6 +151,7 @@ pub fn info(input: &str) -> Result<Info, String> {
         duration,
         size: video.and_then(|s| Some((s.width?, s.height?))),
         sound: p.streams.iter().any(|s| s.codec_type == "audio"),
+        subs: inner_subs(&p.streams),
     })
 }
 
@@ -145,6 +238,100 @@ mod tests {
         assert_eq!(super::fit(1920, 1080, 960, 960), (960, 540));
         assert_eq!(super::fit(640, 480, 1920, 1080), (640, 480));
         assert_eq!(super::fit(1081, 1921, 500, 500), (280, 500));
+    }
+
+    #[test]
+    fn text_subtitles_inside_are_named_by_title_and_language() {
+        let sub = |index, codec: &str, tags: &[(&str, &str)]| crate::preview::ffmpeg::Stream {
+            index,
+            codec_type: "subtitle".into(),
+            codec_name: codec.into(),
+            tags: tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+        let found = super::inner_subs(&[
+            sub(2, "subrip", &[("language", "eng")]),
+            sub(3, "hdmv_pgs_subtitle", &[("language", "fre")]),
+            sub(4, "ass", &[("language", "vie"), ("title", "Signs")]),
+            sub(5, "mov_text", &[("language", "und")]),
+            sub(
+                6,
+                "subrip",
+                &[("language", "eng"), ("title", "English SDH")],
+            ),
+        ]);
+        let names: Vec<(usize, &str, Option<&str>)> = found
+            .iter()
+            .map(|s| (s.index, s.name.as_str(), s.lang.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (2, "In the video: eng", Some("en")),
+                (4, "In the video: Signs (vie)", Some("vi")),
+                (5, "In the video: 3", None),
+                (6, "In the video: English SDH", Some("en")),
+            ]
+        );
+    }
+
+    /// A short MKV with an English SRT and a Vietnamese ASS inside is read back: both are
+    /// found and their lines come out as WebVTT. Needs ffmpeg; without it there's nothing to
+    /// check.
+    #[test]
+    fn subtitles_inside_an_mkv_are_found_and_read() {
+        let Some(t) = super::tools() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (srt, ass, mkv) = (
+            dir.path().join("a.srt"),
+            dir.path().join("b.ass"),
+            dir.path().join("v.mkv"),
+        );
+        std::fs::write(&srt, "1\n00:00:00,200 --> 00:00:00,900\nHello there\n").unwrap();
+        std::fs::write(
+            &ass,
+            "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.20,0:00:00.90,Default,,0,0,0,,Xin chào\n",
+        )
+        .unwrap();
+        let made = crate::platform::command(&t.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=64x48:d=1",
+            ])
+            .arg("-i")
+            .arg(&srt)
+            .arg("-i")
+            .arg(&ass)
+            .args(["-map", "0", "-map", "1", "-map", "2", "-c:v", "mpeg4"])
+            .args([
+                "-metadata:s:s:0",
+                "language=eng",
+                "-metadata:s:s:1",
+                "language=vie",
+            ])
+            .arg(&mkv)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let input = mkv.to_string_lossy().to_string();
+        let info = super::info(&input).unwrap();
+        let langs: Vec<Option<&str>> = info.subs.iter().map(|s| s.lang.as_deref()).collect();
+        assert_eq!(langs, [Some("en"), Some("vi")]);
+        let en = super::sub_text(&input, info.subs[0].index).unwrap();
+        let vi = super::sub_text(&input, info.subs[1].index).unwrap();
+        let line = |vtt: &str| crate::preview::subs::at(&crate::preview::subs::cues(vtt), 0.5);
+        assert_eq!(line(&en), "Hello there");
+        assert_eq!(line(&vi), "Xin chào");
     }
 
     #[test]

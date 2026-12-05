@@ -467,15 +467,21 @@ pub fn pref_langs(s: &str) -> Vec<String> {
 /// that order; none of them there, the first file.
 pub fn default_shown(names: &[String], prefs: &[String]) -> Vec<usize> {
     let langs: Vec<Option<String>> = names.iter().map(|n| track_lang(n)).collect();
+    shown_first(&langs, prefs)
+}
+
+/// Which of the subtitles in the languages `langs` show at first: one in each of the
+/// languages `prefs`, in that order; none of them there, the first.
+pub fn shown_first(langs: &[Option<String>], prefs: &[String]) -> Vec<usize> {
     let mut out = vec![];
     for p in prefs {
         if let Some(i) =
-            (0..names.len()).find(|i| langs[*i].as_ref() == Some(p) && !out.contains(i))
+            (0..langs.len()).find(|i| langs[*i].as_ref() == Some(p) && !out.contains(i))
         {
             out.push(i);
         }
     }
-    if out.is_empty() && !names.is_empty() {
+    if out.is_empty() && !langs.is_empty() {
         out.push(0);
     }
     out

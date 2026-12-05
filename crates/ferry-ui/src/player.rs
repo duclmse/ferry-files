@@ -138,12 +138,29 @@ pub struct Media {
     pub part: Option<(u64, u64)>,
 }
 
-/// A subtitle file: its name, its path and the device it is on.
+/// Subtitles: a file (its name, its path and the device it is on), or a stream inside the
+/// video (`inner`, its number there).
 #[derive(Clone)]
 struct Track {
     name: String,
     path: String,
     dev: Arc<Device>,
+    inner: Option<usize>,
+    /// Its language's code, for those shown first.
+    lang: Option<String>,
+}
+
+impl Track {
+    fn file(name: String, path: String, dev: Arc<Device>) -> Self {
+        let lang = subs::track_lang(&name);
+        Track {
+            name,
+            path,
+            dev,
+            inner: None,
+            lang,
+        }
+    }
 }
 
 impl Media {
@@ -195,9 +212,14 @@ pub struct PlayerView {
     resumed: Option<f64>,
     /// When where it is was last noted.
     noted: Instant,
-    /// The subtitle files beside it and those dropped on it; those shown (`subs_on`) (up to `subs::SHOWN_MAX`, the
-    /// second at the top), with their cues once read; and those shown before C hid them.
+    /// The subtitle files beside it and those dropped on it, then the subtitles inside it;
+    /// those shown (`subs_on`) (up to `subs::SHOWN_MAX`, the second at the top), with their
+    /// cues once read; and those shown before C hid them.
     tracks: Vec<Track>,
+    /// How many of the looks for subtitles (beside it, inside it) are still going; when none
+    /// are, those to show first are shown, unless some were picked (`subs_picked`).
+    finding: u8,
+    subs_picked: bool,
     subs_on: Vec<(usize, Vec<subs::Cue>)>,
     last_shown: Vec<usize>,
     sub_error: Option<String>,
@@ -324,34 +346,29 @@ impl PlayerView {
                     .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| {
                     let dev = this.media.dev.clone();
-                    let dropped = std::mem::take(&mut this.tracks);
+                    let had = std::mem::take(&mut this.tracks);
+                    let on: Vec<(String, Vec<subs::Cue>)> = this
+                        .subs_on
+                        .drain(..)
+                        .filter_map(|(i, c)| had.get(i).map(|t| (t.name.clone(), c)))
+                        .collect();
                     this.tracks = found
                         .into_iter()
-                        .map(|(name, path)| Track {
-                            name,
-                            path,
-                            dev: dev.clone(),
+                        .map(|(name, path)| Track::file(name, path, dev.clone()))
+                        .collect();
+                    // Those dropped (or found inside) before these were found stay after
+                    // them, shown as they were.
+                    for t in had {
+                        this.add_track(t);
+                    }
+                    this.subs_on = on
+                        .into_iter()
+                        .filter_map(|(n, c)| {
+                            let i = this.tracks.iter().position(|t| t.name == n)?;
+                            Some((i, c))
                         })
                         .collect();
-                    // Any dropped before these were found stay, shown.
-                    if !dropped.is_empty() {
-                        let shown: Vec<String> = this
-                            .subs_on
-                            .iter()
-                            .filter_map(|(i, _)| dropped.get(*i).map(|t| t.name.clone()))
-                            .collect();
-                        this.subs_on.clear();
-                        for t in dropped {
-                            let on = shown.contains(&t.name);
-                            let i = this.add_track(t);
-                            if on {
-                                this.show_track(i, cx);
-                            }
-                        }
-                        return;
-                    }
-                    let first = this.first_tracks(cx);
-                    this.set_shown(first, cx);
+                    this.tracks_found(cx);
                 });
             })
             .detach();
@@ -380,6 +397,7 @@ impl PlayerView {
                         let back = start.is_none().then(|| resume_at(&key, info.duration));
                         let back = back.flatten();
                         this.input = Some(input);
+                        this.add_inner(&info.subs, cx);
                         this.info = Some(info);
                         if this.error.is_none() {
                             this.resumed = back;
@@ -389,7 +407,10 @@ impl PlayerView {
                             this.begin(start.or(back).unwrap_or(0.0), play, cx);
                         }
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) => {
+                        this.error = Some(e);
+                        this.tracks_found(cx);
+                    }
                 }
                 cx.notify();
             });
@@ -406,6 +427,8 @@ impl PlayerView {
                 }
             })
         };
+        let subs_picked = carry.is_some();
+        let finding = if part.is_none() { 2 } else { 1 };
         let (tracks, shown) = carry.map_or((vec![], vec![]), |c| (c.tracks, c.shown));
         let mut me = PlayerView {
             media: m,
@@ -417,6 +440,8 @@ impl PlayerView {
             resumed: None,
             noted: Instant::now(),
             tracks,
+            finding,
+            subs_picked,
             subs_on: vec![],
             last_shown: vec![],
             sub_error: None,
