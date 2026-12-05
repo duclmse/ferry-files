@@ -766,7 +766,7 @@ impl Element for Line {
                             bounds.bottom(),
                         ),
                     ),
-                    t.selected,
+                    t.text_sel,
                 )),
                 None,
             )

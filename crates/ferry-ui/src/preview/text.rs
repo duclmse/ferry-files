@@ -435,7 +435,7 @@ impl Preview {
                     .map(|(r, k, on)| {
                         let mut s = style_of(k, &t);
                         if on {
-                            s.background_color = Some(t.selected.into());
+                            s.background_color = Some(t.text_sel.into());
                         }
                         (r, s)
                     })

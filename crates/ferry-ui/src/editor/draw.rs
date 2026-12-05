@@ -276,7 +276,7 @@ impl Editor {
                 } else {
                     x_of(full.len()) + cw
                 };
-                marks.push((a, b, t.selected));
+                marks.push((a, b, t.text_sel));
             }
         }
         // Marks wholly out of view aren't drawn; the text area clips the rest.

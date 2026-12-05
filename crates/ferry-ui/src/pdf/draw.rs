@@ -206,10 +206,7 @@ impl PdfView {
             _ => vec![],
         };
         let th = theme(cx);
-        let chosen_bg = gpui::Rgba {
-            a: 0.35,
-            ..th.accent
-        };
+        let chosen_bg = th.text_sel;
         let current_bg = gpui::Rgba {
             a: 0.6,
             ..th.accent

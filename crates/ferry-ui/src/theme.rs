@@ -133,6 +133,8 @@ pub struct Theme {
     pub selected: Rgba,
     /// A selected row in a pane that isn't the active one.
     pub selected_idle: Rgba,
+    /// Selected text: the accent, strongly enough to see which letters are in it.
+    pub text_sel: Rgba,
     pub accent: Rgba,
     pub accent_hover: Rgba,
     pub accent_pressed: Rgba,
@@ -180,6 +182,7 @@ impl Theme {
                     hover_strong: at(ink, 0.09),
                     selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.08),
+                    text_sel: at(accent, 0.42),
                     accent: rgb(accent),
                     accent_hover: rgb(hover),
                     accent_pressed: rgb(pressed),
@@ -220,6 +223,7 @@ impl Theme {
                     hover_strong: at(ink, 0.08),
                     selected: at(accent, 0.12),
                     selected_idle: at(ink, 0.07),
+                    text_sel: at(accent, 0.32),
                     accent: rgb(accent),
                     accent_hover: rgb(hover),
                     accent_pressed: rgb(pressed),

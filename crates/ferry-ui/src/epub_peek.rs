@@ -1593,7 +1593,7 @@ impl Draw {
                 )
             });
         let chosen = HighlightStyle {
-            background_color: Some(gpui::Hsla::from(t.accent).opacity(0.35)),
+            background_color: Some(t.text_sel.into()),
             ..Default::default()
         };
         let sel = self
