@@ -542,6 +542,24 @@ struct Line {
     field: Entity<TextField>,
 }
 
+/// Where a caret at `x` (on the screen) is drawn: on whole device pixels and as wide everywhere
+/// (2 at 1×, 3 at 2×), never left of `left`, the edge of the box it's in. Drawn where it falls,
+/// a thin bar is blended across the pixels it covers part of, so it looked thicker in one
+/// place than another, and at the box's edge could fade almost away.
+pub fn caret_bounds(
+    x: Pixels,
+    left: Pixels,
+    top: Pixels,
+    height: Pixels,
+    scale: f32,
+) -> Bounds<Pixels> {
+    let s = scale.max(0.5);
+    let dev = |v: Pixels| f32::from(v) * s;
+    let at = dev(x).round().max(dev(left).ceil());
+    let w = (1.5 * s).round().max(1.0);
+    Bounds::new(point(px(at / s), top), size(px(w / s), height))
+}
+
 /// The scroll offset (how far the text is moved left) that keeps a caret at `caret` in a box
 /// `width` wide, starting from `scroll`. The text is `text_w` wide. A little room is left to
 /// the right of the caret so it isn't against the edge.
@@ -727,16 +745,14 @@ impl Element for Line {
         let sel = field.selected.clone();
         let (selection, caret) = if sel.is_empty() {
             let x = line.x_for_index(field.to_shown(field.cursor()));
-            (
-                None,
-                Some(fill(
-                    Bounds::new(
-                        point(bounds.left() + x, bounds.top()),
-                        size(px(1.5), bounds.size.height),
-                    ),
-                    t.accent,
-                )),
-            )
+            let at = caret_bounds(
+                bounds.left() + x,
+                bounds.left() + scroll,
+                bounds.top(),
+                bounds.size.height,
+                window.scale_factor(),
+            );
+            (None, Some(fill(at, t.accent)))
         } else {
             (
                 Some(fill(
@@ -807,6 +823,21 @@ impl Element for Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caret_is_on_whole_pixels_and_as_wide_everywhere() {
+        let at = |x: f32, scale: f32| {
+            let b = caret_bounds(px(x), px(10.), px(0.), px(20.), scale);
+            (f32::from(b.origin.x), f32::from(b.size.width))
+        };
+        assert_eq!(at(20.3, 1.), (20., 2.));
+        assert_eq!(at(20.7, 1.), (21., 2.));
+        assert_eq!(at(20.3, 2.), (20.5, 1.5));
+        // Not left of the box, where it would be cut off.
+        assert_eq!(at(9.6, 1.), (10., 2.));
+        assert_eq!(at(10.2, 1.), (10., 2.));
+        assert_eq!(at(10.2, 1.5), (10., 2. / 1.5));
+    }
 
     #[test]
     fn scroll_follows_the_caret() {

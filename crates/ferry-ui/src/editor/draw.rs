@@ -281,7 +281,10 @@ impl Editor {
         }
         // Marks wholly out of view aren't drawn; the text area clips the rest.
         marks.retain(|(_, b, _)| *b > 0.0);
-        let caret = (self.cursor.0 == i).then(|| x_of(self.cursor.1));
+        // Left of the view (scrolled past) it isn't drawn.
+        let caret = (self.cursor.0 == i)
+            .then(|| x_of(self.cursor.1))
+            .filter(|x| *x >= 0.0);
         let current = self.cursor.0 == i;
         let drawn = self.drawn.clone();
         div()
@@ -335,14 +338,24 @@ impl Editor {
                             .child(StyledText::new(text).with_highlights(highlights)),
                     )
                     .when_some(caret, |d, x| {
+                        // Painted on whole pixels, inside the text's left edge (`caret_bounds`).
+                        let colour = t.accent;
                         d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(x))
-                                .w(px(1.5))
-                                .h(px(LINE_H))
-                                .bg(t.accent),
+                            canvas(
+                                |_, _, _| {},
+                                move |b, _, window, _| {
+                                    let at = crate::text_field::caret_bounds(
+                                        b.left() + px(x),
+                                        b.left(),
+                                        b.top(),
+                                        b.size.height,
+                                        window.scale_factor(),
+                                    );
+                                    window.paint_quad(gpui::fill(at, colour));
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
                         )
                     }),
             )
