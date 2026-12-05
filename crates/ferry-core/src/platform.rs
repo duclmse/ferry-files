@@ -243,7 +243,10 @@ pub fn run_for_service(program: &Path, args: &[String]) -> Result<(), String> {
 
 /// The thumbnail Windows shows for the file in Explorer (pictures, videos, PDFs, documents and
 /// whatever else has a thumbnail handler), about `px` on its longest side. None when there's
-/// none: Windows' generic icons aren't used.
+/// none: Windows' generic icons aren't used. It comes from Windows' thumbnail cache (the
+/// thumbcache_*.db files Explorer keeps) when the file is in it, in 3-10 ms; else Windows makes
+/// it with the file's thumbnail handler and keeps it there (about 60 ms for a 1920×1200 JPEG).
+/// Ferry keeps its own copy too (`preview::thumbs`), so either happens once a file.
 #[cfg(windows)]
 pub fn system_thumb(path: &Path, px: u32) -> Option<image::DynamicImage> {
     let path = path.to_path_buf();
