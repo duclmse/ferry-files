@@ -127,7 +127,7 @@ const CRUMB_EXTRA: f32 = 12. + 16. + 2.;
 
 impl Pane {
     /// A folder of the pane as the field shows it: native on the computer.
-    fn shown_path(&self, app: &str) -> String {
+    pub(in crate::pane) fn shown_path(&self, app: &str) -> String {
         if self.src == "mac" {
             platform::native(app).display().to_string()
         } else {

@@ -768,6 +768,16 @@ impl Pane {
         }
     }
 
+    /// What a tab's name in full is, for its tooltip: the folder's whole path (native on the
+    /// computer, after the device's name elsewhere), else its name.
+    pub fn tab_tip(&self, cx: &App) -> SharedString {
+        match self.kind() {
+            TabKind::Files if self.src == "mac" => self.shown_path(&self.path).into(),
+            TabKind::Files => format!("{}: {}", self.label, self.path).into(),
+            _ => self.tab_name(cx),
+        }
+    }
+
     /// The database shown in place of the files, if one is.
     pub fn db_view(&self) -> Option<&Entity<crate::db::DbView>> {
         self.dbv.as_ref().map(|d| &d.0)

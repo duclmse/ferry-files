@@ -300,6 +300,7 @@ impl Ferry {
             .children(tabs.iter().enumerate().map(|(i, p)| {
                 let p = p.read(cx);
                 let name = p.tab_name(cx);
+                let tip = p.tab_tip(cx);
                 let kind = match p.kind() {
                     crate::pane::TabKind::Files => Icon::Folder,
                     crate::pane::TabKind::Database => Icon::Database,
@@ -344,6 +345,8 @@ impl Ferry {
                         if shown { t.muted } else { t.subtle },
                     ))
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    // Cut with an ellipsis when long; the whole path shows on hovering.
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                     // The close button shows only on the tab under the pointer; elsewhere
                     // it keeps its room, so names don't shift.
                     .when(!only, |d| {
