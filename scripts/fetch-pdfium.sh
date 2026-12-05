@@ -4,6 +4,7 @@
 # the source tree finds it there too. The version matches pdfium-render's `pdfium_8125` bindings.
 # PDFium is BSD-3-Clause (with Apache and other third-party licenses): they go in the bundle too.
 set -euo pipefail
+# scripts/build-ferry.ps1 fetches the same on Windows: change it too.
 version="${PDFIUM_VERSION:-8125}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/libs/pdfium"
@@ -25,7 +26,7 @@ case "$(uname -s)" in
     ;;
   *) echo "No prebuilt PDFium for $(uname -s)." >&2; exit 1 ;;
 esac
-if [ -f "$out/$lib" ] && [ "$(cat "$out/VERSION.txt" 2>/dev/null)" = "$version $asset" ]; then
+if [ -f "$out/$(basename "$lib")" ] && [ "$(cat "$out/VERSION.txt" 2>/dev/null)" = "$version $asset" ]; then
   echo "PDFium $version already in $out."
   exit 0
 fi

@@ -11,6 +11,7 @@
 # There's no such build for macOS: there, install ffmpeg (brew install ffmpeg) and the app finds
 # it on the PATH.
 set -euo pipefail
+# scripts/build-ferry.ps1 fetches the same on Windows: change it too.
 series="${FFMPEG_SERIES:-8.1}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/libs/ffmpeg"

@@ -47,8 +47,11 @@ One config file drives everything. `fsd` reads all of it, `fs` reads only
 ```sh
 # Windows (PowerShell)
 scripts\fs\build.ps1                 # fsd, fs and both extensions, release mode
-scripts\fs\install.ps1               # copies fsd.exe and fs.exe, writes a config
+scripts\fs\install.ps1               # copies fsd.exe and fs.exe, writes a config that
+                                     # indexes every drive inside the PC (not USB ones)
 scripts\fs\install.ps1 -Service      # the same, and registers the Windows service (admin)
+scripts\build-fs.ps1 [-Zip]          # build.ps1, then a folder (and zip) to install on
+                                     # another PC: target\release\bundle\fs, with install.ps1
 
 # Linux / macOS
 scripts/fs/build.sh                  # fsd and fs; add -p fs-ext-rar2zip / -p fs-ext-sftpd
