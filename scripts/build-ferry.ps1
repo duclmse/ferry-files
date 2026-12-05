@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Builds Ferry (crates/ferry-gpui) for Windows and bundles it with what it runs with, in
+Builds Ferry (crates/ferry-ui) for Windows and bundles it with what it runs with, in
 PowerShell: scripts/build-ferry.sh does the same from Git Bash, and on macOS and Linux.
 
 .DESCRIPTION
-The bundle is a Ferry folder in crates/ferry-gpui/target/<profile>/bundle, holding:
+The bundle is a Ferry folder in crates/ferry-ui/target/<profile>/bundle, holding:
 - Ferry.exe, with the app's icon built in (build.rs).
 - ferry-fsd.exe, the search daemon, where fsd_service.rs looks first. It's built from the
   workspace's fs-server into libs/fsd, so it speaks the app's protocol version, and built again
@@ -38,7 +38,7 @@ $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is many times slow
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $root = Split-Path -Parent $PSScriptRoot
-$appDir = Join-Path $root 'crates\ferry-gpui'
+$appDir = Join-Path $root 'crates\ferry-ui'
 $libs = Join-Path $root 'libs'
 $profileName = if ($DebugBuild) { 'debug' } else { 'release' }
 $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'

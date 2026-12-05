@@ -1,14 +1,15 @@
 # CLAUDE.md - fs
 
-These rules cover the fs crates, `crates/fs-*`. `crates/ferry-db-protocol`,
-`crates/ferry-core` and `crates/ferry-gpui` are Ferry's and follow the root
+These rules cover the fs crates, `crates/fs-*`. `crates/ferry-db-*`,
+`crates/ferry-core` and `crates/ferry-ui` are Ferry's and follow the root
 `AGENTS.md`.
 
 ## Build commands
 
 The fs crates are members of Ferry's workspace (the repo root's `Cargo.toml`,
-one `Cargo.lock`, one `target/` at the root). `--workspace` takes in Ferry too,
-and a plain `cargo build` builds only Ferry's UI. The root `.cargo/config.toml`
+one `Cargo.lock`, one `target/` at the root). `--workspace` and a plain
+`cargo build` take in Ferry's backend and database drivers too; Ferry's UI
+(`crates/ferry-ui`) is outside the workspace. The root `.cargo/config.toml`
 has aliases for the fs crates alone (`fs-build`, `fs-check`, `fs-test`,
 `fs-clippy`, `fs-doc`), and its `[env]` holds fs's `LIBSQLITE3_FLAGS`.
 
@@ -214,12 +215,12 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
   `mutating` router in `api/fs.rs`.
 - The client must stay thin: `fs-cli` depends only on `fs-protocol`, never on
   `fs-server` or an extension crate. New client features go through IPC.
-  Ferry (`crates/ferry-core`, feature `fsd`, used by `crates/ferry-gpui`) is
+  Ferry (`crates/ferry-core`, feature `fsd`, used by `crates/ferry-ui`) is
   a client too and follows the same rule.
 - A change to the wire format in `ipc_protocol.rs` (a variant added, moved or
   changed, a field added) bumps `PROTOCOL_VERSION`, and Ferry must
   build in the same change: `cargo test -p ferry-core --features fsd`, with
-  `crates/ferry-gpui` still building.
+  `crates/ferry-ui` still building.
   A client meeting an fsd of another version gets `VersionMismatch` (magic
   and version are read before the message), so add variants at the end of
   an enum and keep `bytes_other_clients_rely_on` passing unless the version

@@ -6,7 +6,7 @@
 //!   GPUI's windows start with. `show` gives the windows, and their class for windows opened
 //!   later, the icon in the accent: the title bar, the taskbar and Alt+Tab show it. Explorer,
 //!   the Start menu and pinned shortcuts read the exe, so they keep the orange.
-//! - Linux: the desktop file `assets/ferry-gpui.desktop` names the drawn icon, found by the
+//! - Linux: the desktop file `assets/ferry-ui.desktop` names the drawn icon, found by the
 //!   windows' app id (`APP_ID`). Under X11, `show` also puts the icon in the accent on the
 //!   windows (`_NET_WM_ICON`), which KDE's and most other taskbars show; GNOME's dock keeps the
 //!   desktop file's. Under Wayland a window can't give its own icon to most desktops, so it
@@ -15,7 +15,7 @@
 use crate::theme::Accent;
 
 /// The windows' app id, the name the desktop file and its icon go by on Linux.
-pub const APP_ID: &str = "ferry-gpui";
+pub const APP_ID: &str = "ferry-ui";
 
 /// The icon as drawn, in orange.
 const SVG: &str = include_str!("../assets/icon.svg");

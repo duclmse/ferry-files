@@ -93,14 +93,14 @@ toolchain on macOS (see [docs/gpui.md](docs/gpui.md)), and Vulkan and its develo
 on Linux.
 
 ```sh
-cd crates/ferry-gpui && cargo run --release   # run it
+cd crates/ferry-ui && cargo run --release   # run it
 scripts/build-ferry.sh [--debug]              # build and bundle it
 scriptsuild-ferry.ps1 [-Debug] [-Zip]        # the same on Windows, from PowerShell
 cargo test -p ferry-core                      # backend tests (root)
-cd crates/ferry-gpui && cargo test            # the app's tests
+cd crates/ferry-ui && cargo test            # the app's tests
 ```
 
-`scripts/build-ferry.sh` bundles the app into `crates/ferry-gpui/target/<profile>/bundle/`:
+`scripts/build-ferry.sh` bundles the app into `crates/ferry-ui/target/<profile>/bundle/`:
 `Ferry.app` on macOS, a `Ferry` folder elsewhere. It fetches what's missing in `libs/` (not
 committed) and builds fsd, so a plain `cargo run` doesn't need them, but PDFs and some video
 won't work without them:
@@ -112,7 +112,7 @@ won't work without them:
   Windows and Linux bundles carry. Without it (and on macOS, where there's no such build:
   `brew install ffmpeg`) the app uses an ffmpeg on the PATH, and without either, MKV, AVI, WMV,
   WMA and the like don't play.
-- **fsd**: searches through fsd are the `fsd` cargo feature, on by default in `ferry-gpui`. The
+- **fsd**: searches through fsd are the `fsd` cargo feature, on by default in `ferry-ui`. The
   bundle step builds fsd from `crates/fs-server` into `libs/fsd` (when missing or older than its
   crates) and carries it as `ferry-fsd`; a plain `cargo run` looks for it in `libs/fsd/bin`.
 
@@ -125,7 +125,7 @@ cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
 
 ## Layout
 
-- `crates/ferry-gpui`: the app, drawn with GPUI. It has its own workspace, `Cargo.lock` and
+- `crates/ferry-ui`: the app, drawn with GPUI. It has its own workspace, `Cargo.lock` and
   `target/` (GPUI's pinned versions would move the fs crates' lock): build and run it in its
   folder. [docs/gpui.md](docs/gpui.md) says what's done, what isn't, and how to work on it.
 - `crates/ferry-core/src/`: the backend. It knows nothing of the UI.
@@ -139,8 +139,9 @@ cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
     and syncing; `files.rs`: finding by name, removing whole folders, copies for other apps.
   - `fsd.rs` (feature `fsd`): searching with fsd; `state.rs`: what's connected and open
     (`AppState`); `platform.rs`: what differs between operating systems.
-- `crates/`: the workspace's other crates (`ferry-gpui` is outside it). `ferry-core` is the backend
-  (above); `ferry-db-protocol` is what the database extensions speak. The `fs-*` crates are the fs project, with its history: fsd (the indexing
+- `crates/`: the workspace's other crates (`ferry-ui` is outside it). `ferry-core` is the backend
+  (above); `ferry-db-protocol` is what the database extensions speak, and `ferry-db-mysql` and
+  `ferry-db-redis` are two of them (MySQL and MariaDB; Redis and Valkey). The `fs-*` crates are the fs project, with its history: fsd (the indexing
   daemon, `fs-server`), the `fs` command line (`fs-cli`), the wire format and client
   (`fs-protocol`), and the rar2zip and sftpd extensions. `cargo fs-build`, `fs-test` and
   `fs-clippy` build, test and lint them alone. Ferry uses only `fs-protocol`, to talk to

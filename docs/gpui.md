@@ -1,6 +1,6 @@
-# Working on Ferry (crates/ferry-gpui)
+# Working on Ferry (crates/ferry-ui)
 
-`crates/ferry-gpui` is Ferry, the app, drawn with [GPUI](https://gpui.rs), the
+`crates/ferry-ui` is Ferry, the app, drawn with [GPUI](https://gpui.rs), the
 GPU UI framework Zed is built on. It sits on `crates/ferry-core`, so a file
 listed, opened or copied goes through ferry-core's code, and its backups.
 
@@ -190,7 +190,7 @@ To do, in about the order they matter:
 
 ## Build, run, test
 
-Run these in `crates/ferry-gpui`:
+Run these in `crates/ferry-ui`:
 
 ```sh
 cargo run --release [-- FOLDER]  # run it, on FOLDER if given (a debug build draws more slowly)
@@ -222,7 +222,7 @@ on the PATH works too.
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
 `icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch on
 macOS, built into the exe on Windows (`build.rs`, with `winresource`; mingw-w64's
-`windres` when cross-building), and found through the app id `ferry-gpui` on
+`windres` when cross-building), and found through the app id `ferry-ui` on
 Linux, once the desktop file and icon are installed. `app_icon::show` redraws it in
 the accent colour (with resvg) at launch and when the accent changes: on the Dock;
 on Windows on the windows and their class (title bar, taskbar, Alt+Tab; Explorer
@@ -230,8 +230,8 @@ and pinned shortcuts keep the exe's orange); under X11 as the windows'
 `_NET_WM_ICON`. Under Wayland, and in GNOME's dock, it stays the desktop file's.
 
 ```sh
-install -Dm644 assets/ferry-gpui.desktop ~/.local/share/applications/ferry-gpui.desktop
-install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-gpui.png
+install -Dm644 assets/ferry-ui.desktop ~/.local/share/applications/ferry-ui.desktop
+install -Dm644 assets/icon.png ~/.local/share/icons/hicolor/512x512/apps/ferry-ui.png
 ```
 
 On Windows, the window draws with DirectX. On macOS it uses Metal, and needs
@@ -247,7 +247,7 @@ future Rust will reject. That's GPUI's to fix.
 
 ### Why it's built apart
 
-ferry-gpui isn't a member of the repo's workspace (`exclude` in the root
+ferry-ui isn't a member of the repo's workspace (`exclude` in the root
 `Cargo.toml`): it has its own `[workspace]`, `Cargo.lock` and `target/`. GPUI
 pins some dependencies below the versions in Ferry's lock, and in one workspace
 those would move for the fs crates too. So ferry-core is resolved again in this

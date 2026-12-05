@@ -25,11 +25,13 @@ impl Format {
     }
 }
 
-/// How SQL writes bytes: SQLite's X'00ff', Postgres's '\x00ff'.
+/// How SQL writes bytes: SQLite's X'00ff', Postgres's '\x00ff'. MySQL quotes names with
+/// backticks and reads a backslash in a string as an escape, so it's doubled there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dialect {
     Sqlite,
     Postgres,
+    Mysql,
 }
 
 /// A whole value.
@@ -56,8 +58,12 @@ fn io(e: std::io::Error) -> String {
     format!("Couldn't write the file: {e}")
 }
 
-fn quote_name(n: &str) -> String {
-    format!("\"{}\"", n.replace('"', "\"\""))
+/// A name as the dialect's SQL writes it.
+pub fn quote_name(n: &str, dialect: Dialect) -> String {
+    match dialect {
+        Dialect::Mysql => format!("`{}`", n.replace('`', "``")),
+        Dialect::Sqlite | Dialect::Postgres => format!("\"{}\"", n.replace('"', "\"\"")),
+    }
 }
 
 fn csv_field(s: &str) -> String {
@@ -110,7 +116,7 @@ impl<W: Write> Writer<W> {
             columns,
             table: table
                 .iter()
-                .map(|t| quote_name(t))
+                .map(|t| quote_name(t, dialect))
                 .collect::<Vec<_>>()
                 .join("."),
             rows: 0,
@@ -150,7 +156,11 @@ impl<W: Write> Writer<W> {
                 )
             }
             Format::Sql => {
-                let cols: Vec<String> = self.columns.iter().map(|c| quote_name(c)).collect();
+                let cols: Vec<String> = self
+                    .columns
+                    .iter()
+                    .map(|c| quote_name(c, self.dialect))
+                    .collect();
                 let vals: Vec<String> = vals.iter().map(|v| literal(v, self.dialect)).collect();
                 format!(
                     "INSERT INTO {} ({}) VALUES ({});\n",
@@ -182,11 +192,14 @@ pub fn literal(v: &Val, dialect: Dialect) -> String {
     match v {
         Val::Null => "NULL".into(),
         Val::Num(s) if json_number(s) => s.clone(),
+        Val::Num(s) | Val::Text(s) if dialect == Dialect::Mysql => {
+            format!("'{}'", s.replace('\\', r"\\").replace('\'', "''"))
+        }
         Val::Num(s) | Val::Text(s) => format!("'{}'", s.replace('\'', "''")),
         Val::Bytes(b) => {
             let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
             match dialect {
-                Dialect::Sqlite => format!("X'{hex}'"),
+                Dialect::Sqlite | Dialect::Mysql => format!("X'{hex}'"),
                 Dialect::Postgres => format!("'\\x{hex}'"),
             }
         }
@@ -256,6 +269,12 @@ mod tests {
             literal(&Val::Bytes(vec![1, 2]), Dialect::Postgres),
             "'\\x0102'"
         );
+        assert_eq!(
+            literal(&Val::Text(r"a\'b".into()), Dialect::Mysql),
+            r"'a\\''b'"
+        );
+        assert_eq!(literal(&Val::Bytes(vec![1]), Dialect::Mysql), "X'01'");
+        assert_eq!(quote_name("a`b", Dialect::Mysql), "`a``b`");
         assert!(json_number("-12.5e3") && json_number("0.5") && !json_number("012"));
     }
 }

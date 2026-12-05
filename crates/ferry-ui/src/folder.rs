@@ -521,7 +521,7 @@ mod tests {
 
     #[test]
     fn reads_a_folder_without_hidden_files() {
-        let dir = std::env::temp_dir().join(format!("ferry-gpui-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ferry-ui-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("inner")).unwrap();
         std::fs::write(dir.join("a.txt"), b"hello").unwrap();
         std::fs::write(dir.join(".hidden"), b"").unwrap();
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_cant_page_comes_whole() {
-        let dir = std::env::temp_dir().join(format!("ferry-gpui-page-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ferry-ui-page-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for n in ["a", "b", ".c"] {
             std::fs::write(dir.join(n), b"").unwrap();

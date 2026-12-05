@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn only_missing_folders_are_gone() {
         let here = std::env::temp_dir().to_string_lossy().to_string();
-        let nope = format!("{here}/ferry-gpui-no-such-folder-9f3a");
+        let nope = format!("{here}/ferry-ui-no-such-folder-9f3a");
         let gone = gone_paths(vec![here.clone(), nope.clone()]);
         assert!(gone.contains(&nope) && !gone.contains(&here));
     }

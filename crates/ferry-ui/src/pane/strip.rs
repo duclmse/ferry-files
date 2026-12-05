@@ -103,7 +103,7 @@ pub(super) fn zip_items(items: &[archive::Packed], prefix: &str) -> Vec<ZipItem>
 
 /// The scratch folder a file picked in a ZIP is unpacked to, for the preview: this run's own.
 fn unpack_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("ferry-gpui-zipped-{}", std::process::id()))
+    std::env::temp_dir().join(format!("ferry-ui-zipped-{}", std::process::id()))
 }
 
 impl Pane {

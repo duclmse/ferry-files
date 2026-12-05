@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Ferry (crates/ferry-gpui) and bundles it with what it runs with:
+# Builds Ferry (crates/ferry-ui) and bundles it with what it runs with:
 # - fsd, the search daemon, as ferry-fsd beside the program (where fsd_service.rs looks first).
 #   It's built from the workspace's fs-server into libs/fsd, so it speaks the app's protocol
 #   version, and built again only when it's missing or its crates have changed since.
@@ -9,13 +9,13 @@
 # - On Linux and Windows, an LGPL ffmpeg (scripts/fetch-ffmpeg.sh), fetched when missing; on
 #   macOS one in libs/ffmpeg is carried if there, else the app uses one on the PATH.
 #
-# The bundle goes in crates/ferry-gpui/target/<profile>/bundle: Ferry.app on macOS, a Ferry
+# The bundle goes in crates/ferry-ui/target/<profile>/bundle: Ferry.app on macOS, a Ferry
 # folder elsewhere. On macOS, APPLE_SIGNING_IDENTITY signs it ("-" or unset: ad hoc).
 #
 # usage: scripts/build-ferry.sh [--debug] [--rebuild-fsd]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-app_dir="$root/crates/ferry-gpui"
+app_dir="$root/crates/ferry-ui"
 libs="$root/libs"
 
 profile=release
@@ -154,7 +154,7 @@ else
   if has "$libs/ffmpeg"; then cp -R "$libs/ffmpeg" "$dir/ffmpeg"; fi
   copy_licenses "$dir/licenses"
   if [ -z "$ext" ]; then
-    cp "$app_dir/assets/ferry-gpui.desktop" "$app_dir/assets/icon.png" "$dir/"
+    cp "$app_dir/assets/ferry-ui.desktop" "$app_dir/assets/icon.png" "$dir/"
   fi
   echo "Ferry $version: $dir"
 fi

@@ -768,6 +768,56 @@ disconnecting a connection whose tabs hold unsaved row changes is refused, as
 in the sidebar. Escape closes the open form, then the dialog. The dialog lives
 in the main area, so it opens with the sidebar hidden too.
 
+## MySQL and Redis drivers
+
+Extension drivers, each its own crate and executable: `crates/ferry-db-mysql`
+(MySQL and MariaDB) and `crates/ferry-db-redis` (Redis and Valkey). They depend
+only on `ferry-db-protocol`, not on ferry-core, and nothing bundles them yet:
+build one and put it in the drivers folder, then turn it on in Settings >
+Databases. Both have `host` and `port` fields, so "Through SSH" works for them.
+
+- **MySQL** (`mysql` crate, pure Rust: rustls with ring, flate2's Rust zlib).
+  - Two connections. The SQL one keeps its state between statements (`USE`,
+    variables, transactions), and a query's rows are read from the server as
+    they're paged through, on a thread of its own. Running another query lets
+    the old results go: the rest is read off the connection, and after 2
+    seconds the query is stopped with `KILL QUERY` (not at once, which could hit
+    the connection's next query). The other connection browses the tree and
+    tables, counts and saves edits; its UPDATEs count matched rows
+    (`CLIENT_FOUND_ROWS`), so saving a value as it was still finds its row.
+  - Tables page by primary key (`(k) > (?) ORDER BY k LIMIT ?`), else by
+    offset; edits need a primary key, and run in one transaction.
+  - Read-only: both connections run `SET SESSION TRANSACTION READ ONLY`, and the
+    driver checks the server took it. Typed SQL must also be one statement
+    starting with SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE, VALUES, HELP or
+    USE, with no `INTO OUTFILE`/`DUMPFILE` and no `/*! … */` comments.
+  - Cancel runs `KILL QUERY` from a third connection, for whichever connection
+    is busy. Exports use `Dialect::Mysql` (backtick names, backslashes doubled).
+  - TLS choices as Postgres's; "auto" checks the certificate except on this
+    computer. `prefer_socket` is off, so 127.0.0.1 through a tunnel isn't
+    swapped for a local server's socket.
+- **Redis** (`redis` crate, sync, rustls with ring; RESP3 when the server has
+  it, else RESP2).
+  - Each numbered database is a schema (`db0`…) with one table, `keys`: key,
+    type, ttl (seconds), size and value. Strings show their first 4 KB
+    (GETRANGE); collections show their first 10 items as JSON. A cell's whole
+    value is read again by key.
+  - The filter is a SCAN pattern. Keys can't be sorted: SCAN has no order.
+  - The query box runs one command, typed as for redis-cli, on a connection of
+    its own (SELECT and MULTI carry over). A list reply is rows of `#, value`,
+    a map's `field, value`. SUBSCRIBE, MONITOR, QUIT and others that would
+    leave the connection unreadable are refused.
+  - Edits (strings only for values; ttl; renaming; adding a string; deleting)
+    are checked under WATCH and made in one MULTI, so a key changed meanwhile
+    saves nothing.
+  - Read-only is the driver's own list of commands that only read: Redis has no
+    read-only session. Cancel sends `CLIENT UNBLOCK … ERROR` for a blocked
+    command, and stops a walk through the keys at its next SCAN.
+- **Tested** through the protocol, as Ferry runs a driver (`tests/server.rs`,
+  ignored without a server), against MySQL 8.4, MariaDB 11, Redis 7 and
+  Redis 5 (RESP2) in Docker. Redis before 6 has no KEEPTTL, so values aren't
+  typed there. Not tested: TLS, SSH tunnels, and the drivers in the app.
+
 ## SQL scripts
 
 Each connection can have a folder of SQL scripts. Two connections can use the

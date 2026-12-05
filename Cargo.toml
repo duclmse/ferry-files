@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# GPUI pins versions (core-foundation, proc-macro-crate) below what the fs crates' lock has:
-# the app keeps its own Cargo.lock and target/, so it can't move theirs.
-exclude = ["crates/ferry-gpui"]
+# The app keeps its own Cargo.lock and target/: GPUI is before 1.0 and pins exact versions
+# (core-foundation, taffy, cocoa), which would hold back the fs crates' and drivers' ones here.
+exclude = ["crates/ferry-ui"]
 
 # Used by the fs crates (`{ workspace = true }`).
 [workspace.dependencies]

@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn what_was_left_comes_back() {
-        let dir = std::env::temp_dir().join(format!("ferry-gpui-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ferry-ui-store-{}", std::process::id()));
         let at = dir.join("gpui.json");
         assert_eq!(load(&at), Saved::default());
         let saved = Saved {
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_file_that_cant_be_read_is_kept_not_replaced() {
-        let dir = std::env::temp_dir().join(format!("ferry-gpui-bad-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ferry-ui-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = dir.join("gpui.json");
         std::fs::write(&at, b"{").unwrap();

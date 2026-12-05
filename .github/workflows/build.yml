@@ -52,7 +52,7 @@ jobs:
         with:
           workspaces: |
             .
-            crates/ferry-gpui
+            crates/ferry-ui
 
       # The PDFium tests need it; the bundle carries it.
       - name: PDFium
@@ -62,8 +62,12 @@ jobs:
       - name: Backend tests
         run: cargo test -p ferry-core --features fsd
 
+      # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
+      - name: Database driver tests
+        run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-redis
+
       - name: App tests
-        working-directory: crates/ferry-gpui
+        working-directory: crates/ferry-ui
         run: cargo test
 
       # Builds fsd into libs/fsd and bundles it beside the app, with PDFium (and ffmpeg on
@@ -75,5 +79,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ferry-${{ runner.os }}
-          path: crates/ferry-gpui/target/debug/bundle/
+          path: crates/ferry-ui/target/debug/bundle/
           if-no-files-found: warn
