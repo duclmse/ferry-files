@@ -1207,12 +1207,22 @@ impl Render for EpubPeek {
                 }),
             ))
             .child(icon_button(
-                "epub-contents",
-                Icon::Contents,
-                "Cover and contents",
-                self.at.is_some(),
+                "epub-find",
+                Icon::Search,
+                if self.finding {
+                    "Close Find"
+                } else {
+                    "Find in the book"
+                },
+                !self.opening && self.error.is_none(),
                 t,
-                cx.listener(|this, _, _, cx| this.show(None, cx)),
+                cx.listener(|this, _, window, cx| {
+                    if this.finding {
+                        this.close_find(cx)
+                    } else {
+                        this.open_find(window, cx)
+                    }
+                }),
             ))
             .child(icon_button(
                 "epub-prev",
@@ -1239,24 +1249,6 @@ impl Render for EpubPeek {
                     .text_color(t.muted)
                     .child(place),
             )
-            .child(icon_button(
-                "epub-find",
-                Icon::Search,
-                if self.finding {
-                    "Close Find"
-                } else {
-                    "Find in the book"
-                },
-                !self.opening && self.error.is_none(),
-                t,
-                cx.listener(|this, _, window, cx| {
-                    if this.finding {
-                        this.close_find(cx)
-                    } else {
-                        this.open_find(window, cx)
-                    }
-                }),
-            ))
             .child(icon_button(
                 "epub-edit",
                 Icon::Edit,
