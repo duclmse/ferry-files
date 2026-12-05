@@ -460,7 +460,14 @@ pub struct Ferry {
     /// they're being listed.
     side_open: SideOpen,
     /// A sidebar folder's menu: where it was opened, and the folder (device, path).
-    place_menu: Option<(gpui::Point<gpui::Pixels>, String, String)>,
+    /// A sidebar folder's menu: where it opened, the row's id, its device and path.
+    place_menu: Option<(gpui::Point<gpui::Pixels>, SharedString, String, String)>,
+    /// A sidebar folder being renamed in its row: the row's id and the field for its name.
+    side_rename: Option<(
+        SharedString,
+        Entity<crate::text_field::TextField>,
+        Subscription,
+    )>,
     _subs: Vec<Subscription>,
     /// The panes' events, dropped with the panes when a workspace is opened.
     watches: Vec<Subscription>,
@@ -684,6 +691,7 @@ impl Ferry {
             side_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
+            side_rename: None,
             _subs: vec![
                 appearance,
                 prefs_sub,

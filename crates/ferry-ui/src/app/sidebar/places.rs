@@ -96,10 +96,107 @@ impl Ferry {
         mac
     }
 
+    /// A field in place of a sidebar folder's name, to type a new one: the row stays where it
+    /// is, and no folder is opened for it. Return renames it; Escape leaves it.
+    pub(in crate::app) fn start_side_rename(
+        &mut self,
+        row: SharedString,
+        src: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::text_field::{FieldEvent, TextField};
+        let name = basename(&path).to_string();
+        let f = cx.new(|cx| TextField::new(&name, 0..name.len(), cx));
+        let sub = cx.subscribe_in(&f, window, move |this, _, ev: &FieldEvent, window, cx| {
+            match ev {
+                FieldEvent::Submit(text) => {
+                    let name = text.trim().to_string();
+                    this.side_rename_to(src.clone(), path.clone(), name, cx);
+                }
+                FieldEvent::Cancel => {}
+                FieldEvent::Changed(_) => return,
+            }
+            this.side_rename = None;
+            this.active_pane().read(cx).focus(window);
+            cx.notify();
+        });
+        window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+        self.side_rename = Some((row, f, sub));
+        cx.notify();
+    }
+
+    /// Renames the sidebar folder `path` on `src` to `name`, in the background; what showed it
+    /// or was in it follows (a pane inside it goes to its new path).
+    fn side_rename_to(&mut self, src: String, path: String, name: String, cx: &mut Context<Self>) {
+        let old = basename(&path).to_string();
+        if name.is_empty() || name == old {
+            return;
+        }
+        let fail = |this: &mut Self, why: String, cx: &mut Context<Self>| {
+            this.active_pane().update(cx, |p, cx| p.tell(why, true, cx));
+        };
+        if name.contains(['/', '\\']) {
+            return fail(self, format!("A name can't have / or \\ in it: {name}"), cx);
+        }
+        let dev = match self.st.source(Some(&src)) {
+            Ok(d) => d,
+            Err(e) => return fail(self, e.to_string(), cx),
+        };
+        cx.spawn(async move |this, cx| {
+            let (p, n) = (path.clone(), name.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move { dev.rename(&p, &n).map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(now) => {
+                    let u = Undo::Renames {
+                        src: src.clone(),
+                        items: vec![(now.clone(), old.clone())],
+                    };
+                    this.favs_follow(&u, false, cx);
+                    this.undos.push((format!("Renamed {old} to {name}"), u));
+                    this.folder_moved(&src, &path, &now, cx);
+                }
+                Err(why) => fail(this, why, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// After the folder `old` on `src` became `new`: its folder is listed again, in the sidebar
+    /// and the panes showing it; panes inside it go to the same place in `new`.
+    fn folder_moved(&mut self, src: &str, old: &str, new: &str, cx: &mut Context<Self>) {
+        let dir = dirname(old);
+        self.side_open
+            .retain(|(s, p), _| !(s == src && (p == old || inside(old, p))));
+        if self.side_open.contains_key(&(src.to_string(), dir.clone())) {
+            self.side_list(src.to_string(), dir.clone(), cx);
+        }
+        for pane in self.every() {
+            let shown = self.panes.contains(&pane);
+            pane.update(cx, |p, cx| {
+                if p.src != src {
+                    return;
+                }
+                p.doc_moved(old, new, cx);
+                if p.path == dir {
+                    p.reload(shown, cx);
+                } else if p.path == old || inside(old, &p.path) {
+                    let to = format!("{new}{}", &p.path[old.len()..]);
+                    p.go(src, to, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
     /// A sidebar folder's menu: ways to open it, where else to see it, its path, Favourites,
     /// and Eject for a disk that can be taken out.
     pub(in crate::app) fn place_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (at, src, path) = self.place_menu.clone()?;
+        let (at, row, src, path) = self.place_menu.clone()?;
         let t = theme(cx);
         let mac = src == "mac";
         let close = |this: &mut Self, cx: &mut Context<Self>| {
@@ -286,37 +383,36 @@ impl Ferry {
             } else {
                 "Delete folder if empty…".to_string()
             };
-            let acts = [
-                (
-                    "place-rename",
-                    Icon::Rename,
-                    "Rename".to_string(),
-                    crate::pane::FolderAct::Rename,
-                ),
-                (
-                    "place-delete",
-                    Icon::Trash,
-                    delete,
-                    crate::pane::FolderAct::Delete,
-                ),
-            ];
-            for (id, i, label, act) in acts {
-                let (s, p) = (src.clone(), path.clone());
-                m = m.child(crate::widgets::menu_item(
-                    id,
-                    i,
-                    label,
-                    "",
-                    !read_only,
-                    t,
-                    cx.listener(move |this, _, window, cx| {
-                        close(this, cx);
-                        let pane = this.active_pane();
-                        pane.update(cx, |pane, cx| pane.act_on(&s, p.clone(), act, cx));
-                        pane.read(cx).focus(window);
-                    }),
-                ));
-            }
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                "place-rename",
+                Icon::Rename,
+                "Rename",
+                "",
+                !read_only,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.start_side_rename(row.clone(), s.clone(), p.clone(), window, cx);
+                }),
+            ));
+            let (s, p) = (src.clone(), path.clone());
+            m = m.child(crate::widgets::menu_item(
+                "place-delete",
+                Icon::Trash,
+                delete,
+                "",
+                !read_only,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    let pane = this.active_pane();
+                    pane.update(cx, |pane, cx| {
+                        pane.act_on(&s, p.clone(), crate::pane::FolderAct::Delete, cx)
+                    });
+                    pane.read(cx).focus(window);
+                }),
+            ));
         }
         if mac {
             let fav = self.favs.contains(&path);

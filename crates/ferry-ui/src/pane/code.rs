@@ -265,7 +265,7 @@ impl Pane {
 
     /// After `old` was renamed `new`: the open files in it (or it) have their new paths, and
     /// the tree's folder stays open.
-    pub(super) fn doc_moved(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+    pub fn doc_moved(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
         let inside = format!("{old}/");
         let moved = |p: &str| {
             if p == old {

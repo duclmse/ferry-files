@@ -118,7 +118,6 @@ pub enum Reopen {
 /// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FolderAct {
-    Rename,
     Delete,
 }
 
@@ -712,7 +711,7 @@ impl Pane {
         self.hidden
     }
 
-    /// Picks the folder `path` on `src` in its parent folder, then renames or deletes it there:
+    /// Picks the folder `path` on `src` in its parent folder, then deletes it there:
     /// a sidebar folder's menu.
     pub fn act_on(&mut self, src: &str, path: String, act: FolderAct, cx: &mut Context<Self>) {
         self.pending_act = Some(act);
@@ -813,7 +812,6 @@ impl Render for Pane {
         if let Some(act) = self.act_now.take() {
             if self.selected.len() == 1 {
                 match act {
-                    FolderAct::Rename => self.rename(&Rename, window, cx),
                     FolderAct::Delete => self.delete(&Delete, window, cx),
                 }
             }

@@ -23,6 +23,11 @@ impl Ferry {
             let p = self.active_pane().read(cx);
             p.src == src && p.path == path
         };
+        let renaming = self
+            .side_rename
+            .as_ref()
+            .filter(|(row, _, _)| *row == id)
+            .map(|(_, f, _)| f.clone());
         let twisty = tree.then(|| {
             let state = self.side_open.get(&(src.clone(), path.clone()));
             let open = state.is_some();
@@ -53,7 +58,7 @@ impl Ferry {
                 })
         });
         div()
-            .id(id)
+            .id(id.clone())
             .flex()
             .flex_row()
             .items_center()
@@ -74,13 +79,22 @@ impl Ferry {
                 None => div().size(px(SIDE_TWISTY)).flex_none().into_any_element(),
             })
             .child(icon(i, if here { t.accent } else { t.muted }))
-            .child(div().flex_1().truncate().child(name))
+            .child(match renaming {
+                // Pressing in the field places the caret; it doesn't open the folder.
+                Some(f) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(f)
+                    .into_any_element(),
+                None => div().flex_1().truncate().child(name).into_any_element(),
+            })
             .on_mouse_down(gpui::MouseButton::Right, {
-                let (src, path) = (src.clone(), path.clone());
+                let (row, src, path) = (id.clone(), src.clone(), path.clone());
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.side_menu = None;
-                    this.place_menu = Some((ev.position, src.clone(), path.clone()));
+                    this.place_menu = Some((ev.position, row.clone(), src.clone(), path.clone()));
                     cx.notify();
                 })
             })
