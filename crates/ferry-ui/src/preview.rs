@@ -3,7 +3,7 @@
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
 use self::ahead::{Kept, KEPT};
-use self::pictures::{clamp_pan, natural_size, too_soft, PanDrag, PAD};
+use self::pictures::{clamp_pan, natural_size, step_zone, too_soft, PanDrag, PAD};
 use self::select::Sel;
 use crate::epub_peek::{EpubPeek, EpubPeekEvent};
 use crate::folder;
@@ -953,12 +953,12 @@ impl Render for Preview {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .w(px(48.))
-                        .when(left, |d| d.left_0())
-                        .when(!left, |d| d.right_0())
+                        .w(px(step_zone(sw)))
+                        .when(left, |d| d.left_0().justify_start())
+                        .when(!left, |d| d.right_0().justify_end())
                         .flex()
                         .items_center()
-                        .justify_center()
+                        .px_3()
                         .cursor_pointer()
                         .child(div().opacity(0.).group_hover(id, |s| s.opacity(1.)).child(
                             crate::widgets::icon(
@@ -966,8 +966,9 @@ impl Render for Preview {
                                 if full { gpui::white().into() } else { t.muted },
                             ),
                         ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.was_dragged() {
+                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                            // The second click of a double click doesn't step again.
+                            if ev.click_count() == 1 && !this.was_dragged() {
                                 cx.emit(PreviewEvent::Step(if left { -1 } else { 1 }));
                             }
                         }))

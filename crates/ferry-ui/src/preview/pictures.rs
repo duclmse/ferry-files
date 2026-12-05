@@ -109,6 +109,13 @@ pub fn zoom_about(pan: (f32, f32), at: (f32, f32), old: f32, new: f32) -> (f32, 
     (at.0 - (at.0 - pan.0) * k, at.1 - (at.1 - pan.1) * k)
 }
 
+/// How wide each side of the picture's stage is where a click goes to the previous or next
+/// picture: half the stage but 100 px, leaving the middle 200 px for double clicks; at least
+/// 48 px.
+pub fn step_zone(stage_w: f32) -> f32 {
+    (stage_w / 2. - 100.).max(48.)
+}
+
 /// A picture's own width and height: the header's when it has them (what's decoded may be a
 /// shrunk copy), shaped as the decoded picture is (the header's may be before an EXIF turn).
 pub fn natural_size(dims: Option<(u32, u32)>, decoded: Option<(f32, f32)>) -> Option<(f32, f32)> {
@@ -360,6 +367,13 @@ impl Preview {
         window.focus(&self.focus);
         if ev.click_count >= 2 {
             self.drag = None;
+            // In a side's step area, a double click is two steps' clicks, not a zoom.
+            let x = f32::from(ev.position.x) - self.stage_at.get().0;
+            let w = self.stage.get().0;
+            let zone = step_zone(w);
+            if x < zone || x > w - zone {
+                return;
+            }
             let at = self.offset_from_middle(ev.position);
             self.toggle_fit(at, cx);
             return;
@@ -671,6 +685,12 @@ mod tests {
         assert!(too_soft(nat, dec, 1.0));
         // Not shrunk: nothing better to load.
         assert!(!too_soft(nat, nat, 8.0));
+    }
+
+    #[test]
+    fn the_step_areas_leave_the_middle_200_px() {
+        assert_eq!(step_zone(1000.), 400.);
+        assert_eq!(step_zone(250.), 48.);
     }
 
     #[test]
