@@ -124,6 +124,9 @@ pub struct EpubPeek {
     /// The chapters' side list is showing (the Find panel takes its place while it's open).
     chapters_open: bool,
     chapters_scroll: ScrollHandle,
+    /// The chapters' menu under the chapter's name, open where it was clicked.
+    chapter_menu: Option<Point<Pixels>>,
+    chapter_menu_scroll: ScrollHandle,
     /// Scroll to this id once the chapter has been read (a link's fragment).
     to_anchor: Option<String>,
     /// The text selected, whether the mouse is down, and the link it went down on.
@@ -440,6 +443,8 @@ impl EpubPeek {
             extra: HashMap::new(),
             chapters_open: true,
             chapters_scroll: ScrollHandle::new(),
+            chapter_menu: None,
+            chapter_menu_scroll: ScrollHandle::new(),
             to_anchor: None,
             sel: None,
             dragging: None,
@@ -940,6 +945,75 @@ impl EpubPeek {
         )
     }
 
+    /// The chapters' menu, from a click on the chapter's name: the cover and contents, then
+    /// the chapters indented as the contents are, the one shown marked.
+    fn chapter_menu_view(&self, t: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.chapter_menu?;
+        let row = |id: (&'static str, usize), depth: usize, on: bool, label: String| {
+            div()
+                .id(id)
+                .pl(px(10. * depth as f32 + 8.))
+                .pr_2()
+                .py_0p5()
+                .rounded(crate::theme::size::r6())
+                .text_sm()
+                .truncate()
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.bg(t.selected).font_weight(gpui::FontWeight::MEDIUM)
+                })
+                .hover(|s| s.bg(t.hover))
+                .child(label)
+        };
+        let menu = crate::widgets::menu_box(t)
+            .id("epub-chapter-menu")
+            .max_w(px(420.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .track_scroll(&self.chapter_menu_scroll)
+            .occlude()
+            .child(
+                row(
+                    ("epub-menu-cover", 0),
+                    0,
+                    self.at.is_none(),
+                    "Cover and contents".into(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.chapter_menu = None;
+                    this.show(None, cx)
+                })),
+            )
+            .children(self.chapters.iter().enumerate().map(|(i, ch)| {
+                let label = if ch.label.is_empty() {
+                    ch.path.clone()
+                } else {
+                    ch.label.clone()
+                };
+                row(
+                    ("epub-menu-ch", i),
+                    ch.depth.saturating_sub(1),
+                    self.at == Some(i),
+                    label,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.chapter_menu = None;
+                    this.land_end = false;
+                    this.show(Some(i), cx)
+                }))
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.chapter_menu = None;
+                cx.notify();
+            }));
+        Some(gpui::deferred(
+            gpui::anchored()
+                .position(at)
+                .snap_to_window()
+                .child(crate::scrollbar::div_with(menu, &self.chapter_menu_scroll)),
+        ))
+    }
+
     /// The Find panel: the box, what was found, and the matches by chapter.
     fn find_panel(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let status = match (&self.found, self.searching) {
@@ -1189,6 +1263,8 @@ impl Render for EpubPeek {
             .gap_1()
             .px_3()
             .pb_2()
+            .border_b_1()
+            .border_color(t.line)
             .child(icon_button(
                 "epub-chapters-toggle",
                 Icon::Sidebar,
@@ -1241,13 +1317,44 @@ impl Render for EpubPeek {
                 cx.listener(|this, _, _, cx| this.go(1, cx)),
             ))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(place),
+                div().flex_1().min_w_0().flex().child(
+                    // The chapter's name opens the chapters' menu, to go to another.
+                    div()
+                        .id("epub-place")
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(crate::theme::size::r6())
+                        .text_xs()
+                        .text_color(t.muted)
+                        .when(n > 0, |d| {
+                            d.cursor_pointer()
+                                .hover(|s| s.bg(t.hover).text_color(t.text))
+                                .tooltip(|_, cx| {
+                                    crate::widgets::Tip::view("Go to a chapter".into(), cx)
+                                })
+                                .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                    this.chapter_menu = match this.chapter_menu {
+                                        Some(_) => None,
+                                        None => {
+                                            let below = gpui::point(px(0.), px(12.));
+                                            let item = this.at.map_or(0, |i| i + 1);
+                                            this.chapter_menu_scroll.scroll_to_item(item);
+                                            Some(ev.position() + below)
+                                        }
+                                    };
+                                    cx.notify();
+                                }))
+                        })
+                        .child(div().min_w_0().truncate().child(place))
+                        .when(n > 0, |d| {
+                            d.child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted))
+                        }),
+                ),
             )
             .child(icon_button(
                 "epub-edit",
@@ -1448,6 +1555,7 @@ impl Render for EpubPeek {
             .flex()
             .flex_col()
             .child(bar)
+            .children(self.chapter_menu_view(t, cx))
             .child(
                 div()
                     .flex_1()
