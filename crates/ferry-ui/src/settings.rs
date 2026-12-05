@@ -114,6 +114,15 @@ pub struct Prefs {
     /// The languages of the subtitles the player shows first ("en, vi"; `subs::pref_langs`).
     #[serde(default)]
     pub sub_langs: String,
+    /// How subtitles look (`player::SubStyle`): their size in percent of the player's own,
+    /// their colour ("" white, "yellow"), and how dark the box behind them is, in percent (0:
+    /// no box, the words edged in black).
+    #[serde(default = "hundred")]
+    pub sub_size: u32,
+    #[serde(default)]
+    pub sub_color: String,
+    #[serde(default = "seventy")]
+    pub sub_box: u32,
     /// The speed the player plays at while held (`player::HOLD_SPEEDS`).
     #[serde(default = "two")]
     pub hold_speed: f64,
@@ -169,6 +178,14 @@ fn two() -> f64 {
     2.0
 }
 
+fn hundred() -> u32 {
+    100
+}
+
+fn seventy() -> u32 {
+    70
+}
+
 fn yes() -> bool {
     true
 }
@@ -204,6 +221,9 @@ impl Default for Prefs {
             list_cols: vec![],
             list_w: Default::default(),
             sub_langs: String::new(),
+            sub_size: hundred(),
+            sub_color: String::new(),
+            sub_box: seventy(),
             hold_speed: two(),
             turn_controls: false,
             script_folder: String::new(),

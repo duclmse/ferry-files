@@ -551,6 +551,7 @@ impl Render for PlayerView {
             .subs_on
             .get(1)
             .map_or(String::new(), |(_, c)| subs::at(c, shown_at));
+        let style = SubStyle::of(crate::settings::prefs_ref(cx));
         let sub_size = px(if self.full { 28. } else { 18. });
         let area = self.area.clone();
         let edge = self.edge(cx);
@@ -661,10 +662,10 @@ impl Render for PlayerView {
                 )
             })
             .when(!words.is_empty(), |d| {
-                d.child(sub_line(words, sub_size, false))
+                d.child(sub_line(words, sub_size, false, style))
             })
             .when(!top_words.is_empty(), |d| {
-                d.child(sub_line(top_words, sub_size, true))
+                d.child(sub_line(top_words, sub_size, true, style))
             })
             .when_some(self.sub_error.clone(), |d, e| {
                 d.child(
@@ -847,26 +848,98 @@ impl Render for PlayerView {
     }
 }
 
-/// A line of subtitles over the picture, at its bottom or its top.
-fn sub_line(words: String, size: Pixels, top: bool) -> gpui::Div {
+/// Subtitles' sizes, colours and boxes in Settings > Video: what's stored and what it's called.
+pub const SUB_SIZES: &[(u32, &str)] = &[
+    (80, "Small"),
+    (100, "Medium"),
+    (130, "Large"),
+    (160, "Larger"),
+];
+pub const SUB_COLORS: &[(&str, &str)] = &[("", "White"), ("yellow", "Yellow")];
+pub const SUB_BOXES: &[(u32, &str)] = &[(70, "Dark box"), (40, "Light box"), (0, "No box")];
+
+/// How subtitles look, from Settings > Video.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SubStyle {
+    /// Times the player's own size.
+    pub scale: f32,
+    pub color: gpui::Rgba,
+    /// How dark the box behind the words is (0: none, the words edged instead).
+    pub back: f32,
+}
+
+impl SubStyle {
+    pub fn of(p: &crate::settings::Prefs) -> SubStyle {
+        SubStyle {
+            scale: p.sub_size.clamp(50, 250) as f32 / 100.,
+            color: match p.sub_color.as_str() {
+                "yellow" => gpui::rgb(0xffe14d),
+                _ => gpui::rgb(0xffffff),
+            },
+            back: p.sub_box.min(100) as f32 / 100.,
+        }
+    }
+}
+
+/// A line of subtitles over the picture, at its bottom or its top, `size` before the style's
+/// scale.
+fn sub_line(words: String, size: Pixels, top: bool, style: SubStyle) -> gpui::Div {
     let row = div().absolute().left_0().right_0().flex().justify_center();
     let row = if top {
         row.top(px(24.))
     } else {
         row.bottom(px(24.))
     };
-    row.child(
+    row.child(sub_words(words, size * style.scale, style))
+}
+
+/// The words of a subtitle line as `style` has them: on a box, or edged in black.
+pub fn sub_words(words: String, size: Pixels, style: SubStyle) -> gpui::Div {
+    let words: gpui::SharedString = words.into();
+    let edge = (size * 0.06).max(px(1.));
+    let line = div()
+        .relative()
+        .max_w(gpui::relative(0.9))
+        .px_2()
+        .py_1()
+        .rounded(crate::theme::size::r6())
+        .text_size(size)
+        .text_center();
+    if style.back > 0. {
+        return line
+            .bg(gpui::Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: style.back,
+            })
+            .text_color(style.color)
+            .child(words);
+    }
+    // No box: the words drawn in black a little off each way first, as an edge round them.
+    let offsets: [(f32, f32); 8] = [
+        (-1., 0.),
+        (1., 0.),
+        (0., -1.),
+        (0., 1.),
+        (-1., -1.),
+        (1., 1.),
+        (-1., 1.),
+        (1., -1.),
+    ];
+    line.children(offsets.map(|(x, y)| {
         div()
-            .max_w(gpui::relative(0.9))
+            .absolute()
+            .top(edge * y)
+            .bottom(-edge * y)
+            .left(edge * x)
+            .right(-edge * x)
             .px_2()
             .py_1()
-            .rounded(crate::theme::size::r6())
-            .bg(gpui::rgba(0x000000b0))
-            .text_color(gpui::white())
-            .text_size(size)
-            .text_center()
-            .child(words),
-    )
+            .text_color(gpui::black())
+            .child(words.clone())
+    }))
+    .child(div().relative().text_color(style.color).child(words))
 }
 
 #[cfg(test)]
@@ -878,6 +951,26 @@ mod tests {
         assert!(super::plays("Clip.MP4") && super::plays("a.flac") && !super::plays("a.txt"));
         assert_eq!(super::speed_label(1.5), "1.5×");
         assert_eq!(super::speed_label(2.0), "2×");
+    }
+
+    #[test]
+    fn subtitles_look_as_settings_say() {
+        let mut p = crate::settings::Prefs::default();
+        let s = super::SubStyle::of(&p);
+        assert_eq!((s.scale, s.back), (1.0, 0.7));
+        assert_eq!(s.color, gpui::rgb(0xffffff));
+        p.sub_size = 130;
+        p.sub_color = "yellow".into();
+        p.sub_box = 0;
+        let s = super::SubStyle::of(&p);
+        assert_eq!((s.scale, s.back), (1.3, 0.0));
+        assert_eq!(s.color, gpui::rgb(0xffe14d));
+        // Settings saved before these were there read as the defaults.
+        let old: crate::settings::Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            super::SubStyle::of(&old),
+            super::SubStyle::of(&Default::default())
+        );
     }
 
     #[test]

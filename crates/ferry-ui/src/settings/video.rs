@@ -1,6 +1,6 @@
 //! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): the speed held to
-//! play at, whether the controls turn with a video turned on its side, and the languages of the
-//! subtitles the player shows first.
+//! play at, whether the controls turn with a video turned on its side, the languages of the
+//! subtitles the player shows first, and how subtitles look.
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
@@ -106,6 +106,81 @@ impl SettingsView {
                         .child(format!("Read as: {}", langs.join(", "))),
                 )
             })
+            .child(div().mt_4().child("How subtitles look"))
+            .child(self.sub_style_rows(cx))
             .into_any_element()
+    }
+
+    /// Subtitles' size, colour and box, each a row of choices, then a line as they'd show.
+    fn sub_style_rows(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::player::{SubStyle, SUB_BOXES, SUB_COLORS, SUB_SIZES};
+        let t = theme(cx);
+        let p = prefs(cx);
+        let row = |label: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(div().w(px(60.)).text_color(t.muted).child(label))
+        };
+        let sizes = SUB_SIZES.iter().map(|&(v, label)| {
+            crate::widgets::word_button(
+                ("sub-size", v as usize),
+                None,
+                label,
+                p.sub_size == v,
+                t,
+                cx.listener(move |this, _, _, cx| this.set(move |p| p.sub_size = v, cx)),
+            )
+        });
+        let colors = SUB_COLORS.iter().enumerate().map(|(i, &(v, label))| {
+            crate::widgets::word_button(
+                ("sub-color", i),
+                None,
+                label,
+                p.sub_color == v,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.set(move |p| p.sub_color = v.to_string(), cx)
+                }),
+            )
+        });
+        let boxes = SUB_BOXES.iter().map(|&(v, label)| {
+            crate::widgets::word_button(
+                ("sub-box", v as usize),
+                None,
+                label,
+                p.sub_box == v,
+                t,
+                cx.listener(move |this, _, _, cx| this.set(move |p| p.sub_box = v, cx)),
+            )
+        });
+        let style = SubStyle::of(&p);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(row("Size").children(sizes))
+            .child(row("Colour").children(colors))
+            .child(row("Behind").children(boxes))
+            .child(
+                // A sample, on a grey like a picture's, at the player's size in a window.
+                div()
+                    .mt_1()
+                    .max_w(px(420.))
+                    .h(px(96.))
+                    .rounded(crate::theme::size::r8())
+                    .bg(gpui::rgb(0x6b7780))
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .pb_3()
+                    .child(crate::player::sub_words(
+                        "Subtitles look like this.".into(),
+                        px(18.) * style.scale,
+                        style,
+                    )),
+            )
     }
 }
