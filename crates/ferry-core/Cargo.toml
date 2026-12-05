@@ -27,6 +27,8 @@ percent-encoding = "2"
 # Opening files and addresses in their default apps (what Tauri's opener plugin uses).
 open = { version = "5", features = ["shellexecute-on-windows"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.
+fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",

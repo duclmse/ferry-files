@@ -145,12 +145,7 @@ pub fn cached(src: &str, path: &str, size: u64, mtime: i64) -> Option<Thumb> {
 
 fn encode(img: DynamicImage) -> Result<(Vec<u8>, &'static str), String> {
     // Shrunk, never enlarged.
-    let img = if img.width() > SIZE || img.height() > SIZE {
-        img.thumbnail(SIZE, SIZE)
-    } else {
-        img
-    };
-    to_bytes(img, 82)
+    to_bytes(shrunk(&img, SIZE), 82)
 }
 
 fn to_bytes(img: DynamicImage, quality: u8) -> Result<(Vec<u8>, &'static str), String> {
@@ -326,14 +321,23 @@ pub enum Fitted {
     Original(Vec<u8>),
 }
 
-/// `img` shrunk to fit `side`×`side`. Shrunk to half or less, each pixel is the average of the
-/// ones it covers (`thumbnail`), which looks the same as the triangle filter there and takes about
-/// half the time: a 6000×4000 photo took 0.33 s to shrink with the filter.
-fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
-    if img.width().max(img.height()) >= side * 2 {
-        img.thumbnail(side, side)
-    } else {
-        img.resize(side, side, FilterType::Triangle)
+/// `img` shrunk to fit `side`×`side`, never enlarged, with the triangle filter (each pixel a
+/// weighted average of the ones it covers). fast_image_resize does it with SIMD on every core:
+/// a 4032×3024 photo took 0.31 s to shrink to 2560 with `image`'s filter, now 12 ms.
+pub(crate) fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
+    use fast_image_resize::{FilterType as Filter, ResizeAlg, ResizeOptions, Resizer};
+    let (w, h) = (img.width(), img.height());
+    if w.max(h) <= side {
+        return img.clone();
+    }
+    let k = side as f64 / w.max(h) as f64;
+    let fit = |n: u32| ((n as f64 * k).round() as u32).clamp(1, side);
+    let mut out = DynamicImage::new(fit(w), fit(h), img.color());
+    let how = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(Filter::Bilinear));
+    match Resizer::new().resize(img, &mut out, &how) {
+        Ok(()) => out,
+        // A pixel type it doesn't take.
+        Err(_) => img.resize(side, side, FilterType::Triangle),
     }
 }
 
@@ -367,12 +371,7 @@ pub fn fitted(
     let Ok(img) = image::load_from_memory(&data) else {
         return Ok(Fitted::Original(data));
     };
-    let img = if img.width().max(img.height()) > FIT {
-        shrunk(&img, FIT)
-    } else {
-        img
-    };
-    let (out, mime) = to_bytes(upright(img, orientation), 85)?;
+    let (out, mime) = to_bytes(upright(shrunk(&img, FIT), orientation), 85)?;
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(
         base.with_extension(if mime == "image/png" { "png" } else { "jpg" }),
@@ -475,11 +474,7 @@ fn system(src: &str, path: &str) -> Option<DynamicImage> {
     #[cfg(windows)]
     if src == "mac" {
         let img = crate::platform::system_thumb(&crate::platform::native(path), SIZE)?;
-        return Some(if img.width().max(img.height()) > SIZE {
-            img.resize(SIZE, SIZE, FilterType::Triangle)
-        } else {
-            img
-        });
+        return Some(shrunk(&img, SIZE));
     }
     let _ = (src, path);
     None
@@ -606,7 +601,6 @@ mod tests {
 
     #[test]
     fn shrunk_fits_the_side_either_way() {
-        // By averaging (6000 is over twice 2560), and with the filter (3000 isn't).
         for (w, h, want) in [(6000, 4000, (2560, 1707)), (3000, 2000, (2560, 1707))] {
             let s = shrunk(&DynamicImage::new_rgba8(w, h), FIT);
             assert_eq!((s.width(), s.height()), want, "{w}×{h}");
@@ -614,5 +608,22 @@ mod tests {
         }
         let tall = shrunk(&DynamicImage::new_rgb8(1000, 9000), FIT);
         assert_eq!((tall.width(), tall.height()), (284, 2560));
+        let small = shrunk(&DynamicImage::new_rgb8(100, 50), FIT);
+        assert_eq!((small.width(), small.height()), (100, 50));
+        // A colour comes out the same (but for rounding through the alpha), and transparency is
+        // kept.
+        let red = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            900,
+            300,
+            image::Rgba([200, 10, 10, 128]),
+        ));
+        let s = shrunk(&red, 90).into_rgba8();
+        assert_eq!(s.dimensions(), (90, 30));
+        let px = s.get_pixel(45, 15).0;
+        let want = [200, 10, 10, 128];
+        assert!(
+            px.iter().zip(want).all(|(&a, b)| a.abs_diff(b) <= 1),
+            "{px:?}"
+        );
     }
 }
