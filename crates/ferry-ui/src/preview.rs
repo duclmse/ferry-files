@@ -36,7 +36,7 @@ mod zipped;
 use self::fonts::{font_data, FONT_EXTS, FONT_MAX};
 use self::loading::{about, ext, picture_format};
 use self::pictures::is_heif;
-use self::pictures::{turn, turned_size};
+use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
@@ -157,7 +157,7 @@ enum Shown {
     Several(usize, u64),
     Loading(String),
     /// A picture, with its width and height when its header gives them.
-    Picture(String, Arc<Image>, Option<(u32, u32)>),
+    Picture(String, Pic, Option<(u32, u32)>),
     /// The bytes, in the hex view.
     Bytes(String, gpui::Entity<HexView>),
     /// A file to show in the hex view, made on the UI thread.
@@ -245,8 +245,8 @@ pub(super) enum Sharp {
 /// A file as the caches know it: device key, path, size and modified time.
 type FileId = (String, String, u64, i64);
 
-/// A picture read ahead: its bytes and the size its header gives.
-type Read = (Arc<Image>, Option<(u32, u32)>);
+/// A picture read ahead: decoded when it could be, and the size its header gives.
+type Read = (Pic, Option<(u32, u32)>);
 
 impl gpui::EventEmitter<PreviewEvent> for Preview {}
 
@@ -381,8 +381,8 @@ impl Preview {
 
     /// Frees the picture shown (and its turned copy) before something else is shown.
     pub(super) fn free_picture(&mut self, cx: &mut Context<Self>) {
-        if let Shown::Picture(_, image, _) = &self.shown {
-            image.clone().remove_asset(cx);
+        if let Shown::Picture(_, pic, _) = &self.shown {
+            pic.forget(cx);
         }
         if let Some(r) = self.pic_render.take() {
             self.doomed.push(r);
@@ -508,7 +508,7 @@ impl Preview {
             Some(Pending {
                 shown: Shown::Picture(_, image, _),
                 ..
-            }) => image.clone().use_render_image(window, cx).is_some(),
+            }) => image.render(window, cx).is_some(),
             _ => false,
         };
         if !ready {
@@ -614,7 +614,7 @@ impl Render for Preview {
         let mut soft = false;
         if let Shown::Picture(_, image, dims) = &self.shown {
             let (image, dims) = (image.clone(), *dims);
-            let decoded = image.use_render_image(window, cx);
+            let decoded = image.render(window, cx);
             self.pic_render = decoded.clone();
             let size = decoded.as_ref().map(|r| {
                 let s = r.size(0);
@@ -917,7 +917,7 @@ impl Render for Preview {
             Shown::Picture(_, image, _) => {
                 let source: gpui::ImageSource = match &self.turned {
                     Some((_, r)) => r.clone().into(),
-                    None => image.clone().into(),
+                    None => image.source(),
                 };
                 let stage = self.stage.clone();
                 let stage_at = self.stage_at.clone();

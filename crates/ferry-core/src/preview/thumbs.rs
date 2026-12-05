@@ -341,21 +341,29 @@ pub(crate) fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
     }
 }
 
-/// The photo `path` for the preview (see `Fitted`), cached like thumbnails.
-pub fn fitted(
-    src: &str,
-    dev: &Device,
-    path: &str,
-    size: u64,
-    mtime: i64,
-) -> Result<Fitted, String> {
+/// A photo for the preview, as `fitted` gives it.
+pub enum Fit {
+    /// Shrunk to fit FIT×FIT and upright, decoded: shown as they are, with nothing to decode.
+    Pixels(image::RgbaImage),
+    /// The file itself: no bigger than FIT×FIT and upright already, or not a picture this
+    /// can decode.
+    File(Vec<u8>),
+}
+
+/// The photo `path` for the preview (see `Fit`). A shrunk one is cached as a JPEG (a PNG with
+/// transparency), written after it's handed back, so encoding it doesn't hold the preview up:
+/// that took about 0.1 s for each photo, and decoding it again as long.
+pub fn fitted(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Result<Fit, String> {
     let dir = previews_dir();
     let base = dir.join(key(src, path, size, mtime, FIT));
-    for (ext, mime) in [("jpg", "image/jpeg"), ("png", "image/png")] {
+    for ext in ["jpg", "png"] {
         let at = base.with_extension(ext);
         if let Ok(data) = std::fs::read(&at) {
-            touch(&at);
-            return Ok(Fitted::Smaller(data, mime));
+            // One cut short (by a crash while it was written) is made again.
+            if let Ok(img) = image::load_from_memory(&data) {
+                touch(&at);
+                return Ok(Fit::Pixels(img.into_rgba8()));
+            }
         }
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
@@ -366,18 +374,32 @@ pub fn fitted(
         .ok()
         .and_then(|r| r.into_dimensions().ok());
     if dims.is_none_or(|(w, h)| w.max(h) <= FIT) && orientation <= 1 {
-        return Ok(Fitted::Original(data));
+        return Ok(Fit::File(data));
     }
     let Ok(img) = image::load_from_memory(&data) else {
-        return Ok(Fitted::Original(data));
+        return Ok(Fit::File(data));
     };
-    let (out, mime) = to_bytes(upright(shrunk(&img, FIT), orientation), 85)?;
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(
-        base.with_extension(if mime == "image/png" { "png" } else { "jpg" }),
-        &out,
-    );
-    Ok(Fitted::Smaller(out, mime))
+    let img = upright(shrunk(&img, FIT), orientation);
+    let pixels = img.to_rgba8();
+    std::thread::spawn(move || {
+        if let Ok((out, mime)) = to_bytes(img, 85) {
+            let ext = if mime == "image/png" { "png" } else { "jpg" };
+            store(&dir, &base.with_extension(ext), &out);
+        }
+    });
+    Ok(Fit::Pixels(pixels))
+}
+
+/// Writes `data` to `at` whole or not at all (through a file beside it), so a preview read
+/// while it's written isn't cut short.
+fn store(dir: &Path, at: &Path, data: &[u8]) {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let _ = std::fs::create_dir_all(dir);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = at.with_extension(format!("part-{}-{n}", std::process::id()));
+    if std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, at).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// The photo `path` at its full size and upright, for zooming past what `fitted` gives. The

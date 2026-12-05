@@ -144,11 +144,11 @@ impl Preview {
     /// Forgets a picture waiting to be decoded, freeing it.
     pub(super) fn drop_pending(&mut self, cx: &mut Context<Self>) {
         if let Some(Pending {
-            shown: Shown::Picture(_, image, _),
+            shown: Shown::Picture(_, pic, _),
             ..
         }) = self.next_pic.take()
         {
-            image.remove_asset(cx);
+            pic.forget(cx);
         }
     }
 
@@ -251,11 +251,7 @@ impl Preview {
                 match got {
                     Ok((bytes, format)) => {
                         this.next_pic = Some(Pending {
-                            shown: Shown::Picture(
-                                name,
-                                Arc::new(Image::from_bytes(format, bytes)),
-                                dims,
-                            ),
+                            shown: Shown::Picture(name, Pic::file(format, bytes), dims),
                             keep_view: true,
                             sharp: true,
                         });
@@ -405,22 +401,22 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
     if e.size > thumbs::MAX_SOURCE {
         return Shown::About(e);
     }
-    // Big photos come shrunk, as the Tauri app's preview has them (and cached alike).
+    // Big photos come shrunk, as the Tauri app's preview has them (and cached alike); all
+    // come decoded here, off the UI thread, but those GPUI draws itself.
     let got = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
         dev.read_range(&e.path, 0, e.size)
-            .map(|b| (b, format))
+            .map(|b| Pic::file(format, b))
             .map_err(|e| e.to_string())
     } else {
         thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| match f {
-            thumbs::Fitted::Smaller(b, "image/png") => (b, ImageFormat::Png),
-            thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
-            thumbs::Fitted::Original(b) => match format {
+            thumbs::Fit::Pixels(px) => Pic::pixels(px),
+            thumbs::Fit::File(b) => match format {
                 // A GIF too big to hold all its frames decoded stays a still.
                 ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
-                    Some(png) => (png, ImageFormat::Png),
-                    None => (b, format),
+                    Some(png) => Pic::decoded(ImageFormat::Png, png),
+                    None => Pic::file(format, b),
                 },
-                _ => (b, format),
+                _ => Pic::decoded(format, b),
             },
         })
     };
@@ -430,9 +426,7 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
         .ok()
         .and_then(|head| media::picture(&head));
     match got {
-        Ok((bytes, format)) => {
-            Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
-        }
+        Ok(pic) => Shown::Picture(e.name, pic, dims),
         Err(why) => Shown::Failed(why),
     }
 }
@@ -490,7 +484,7 @@ pub(super) fn heif(dev: &Device, e: Entry) -> Shown {
                 }
                 thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
             };
-            Shown::Picture(e.name, Arc::new(Image::from_bytes(format, bytes)), dims)
+            Shown::Picture(e.name, Pic::decoded(format, bytes), dims)
         }
         _ => Shown::About(e),
     }

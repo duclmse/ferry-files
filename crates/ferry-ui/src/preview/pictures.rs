@@ -7,6 +7,75 @@ pub const MAX_ZOOM: f32 = 8.0;
 /// The space between a picture's stage and the card's edge.
 pub const PAD: f32 = 8.0;
 
+/// A picture to show: decoded already (off the UI thread, as a photo is shrunk or read ahead),
+/// or a file GPUI decodes when it's first drawn (an animated GIF, an SVG).
+#[derive(Clone)]
+pub enum Pic {
+    Pixels(Arc<gpui::RenderImage>),
+    File(Arc<Image>),
+}
+
+impl Pic {
+    /// A file's bytes as `format`.
+    pub fn file(format: ImageFormat, bytes: Vec<u8>) -> Pic {
+        Pic::File(Arc::new(Image::from_bytes(format, bytes)))
+    }
+
+    /// Decoded pixels (RGBA) as GPUI draws them (BGRA).
+    pub fn pixels(mut rgba: image::RgbaImage) -> Pic {
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        Pic::Pixels(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+            rgba,
+        )])))
+    }
+
+    /// A file decoded here (by `image`), so it's ready when it's shown; one it can't decode, or
+    /// that moves (a GIF) or is drawn (an SVG), is left to GPUI.
+    pub fn decoded(format: ImageFormat, bytes: Vec<u8>) -> Pic {
+        let own = match format {
+            ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
+            ImageFormat::Png => Some(image::ImageFormat::Png),
+            ImageFormat::Webp => Some(image::ImageFormat::WebP),
+            ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
+            _ => None,
+        };
+        match own.and_then(|f| image::load_from_memory_with_format(&bytes, f).ok()) {
+            Some(img) => Pic::pixels(img.into_rgba8()),
+            None => Pic::file(format, bytes),
+        }
+    }
+
+    /// Its pixels, once decoded: at once for `Pixels`; a file's from GPUI's assets, which
+    /// decode it in the background (None until then).
+    pub fn render(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Option<Arc<gpui::RenderImage>> {
+        match self {
+            Pic::Pixels(r) => Some(r.clone()),
+            Pic::File(i) => i.clone().use_render_image(window, cx),
+        }
+    }
+
+    pub fn source(&self) -> gpui::ImageSource {
+        match self {
+            Pic::Pixels(r) => r.clone().into(),
+            Pic::File(i) => i.clone().into(),
+        }
+    }
+
+    /// Lets GPUI forget a file's decoded copy. (What's drawn leaves the atlas through
+    /// `doomed`, as `render` gave it.)
+    pub fn forget(&self, cx: &mut gpui::App) {
+        if let Pic::File(i) = self {
+            i.clone().remove_asset(cx);
+        }
+    }
+}
+
 /// How a picture is fitted to the preview until it's zoomed by hand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum PicFit {
