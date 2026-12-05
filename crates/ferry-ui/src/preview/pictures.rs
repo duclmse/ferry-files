@@ -158,6 +158,10 @@ pub fn toggle_zoom(zoom: Option<f32>, now: f32) -> Option<f32> {
     }
 }
 
+/// The offset that shows a picture taller than the room from its top (and in the middle
+/// across): `clamp_pan` brings it down to as far as the picture reaches.
+pub const FROM_TOP: (f32, f32) = (0., f32::INFINITY);
+
 /// The picture's offset from the middle of the room, kept so no space opens between its edge and
 /// the room's when it's bigger than the room (and 0 on an axis where it isn't).
 pub fn clamp_pan(pan: (f32, f32), content: (f32, f32), room: (f32, f32)) -> (f32, f32) {
@@ -325,7 +329,7 @@ impl Preview {
             "-" => self.zoom_button(1. / ZOOM_STEP, cx),
             "0" => {
                 self.zoom = None;
-                self.pan = (0., 0.);
+                self.pan = FROM_TOP;
                 cx.notify();
             }
             _ => return,
@@ -359,8 +363,9 @@ impl Preview {
         };
         let now = self.current_zoom(cx);
         let z = clamp_zoom(z, self.whole());
+        let pan = clamp_pan(self.pan, (nat.0 * now, nat.1 * now), self.room);
         self.pan = clamp_pan(
-            zoom_about(self.pan, at, now, z),
+            zoom_about(pan, at, now, z),
             (nat.0 * z, nat.1 * z),
             self.room,
         );
@@ -380,7 +385,7 @@ impl Preview {
             Some(z) => self.zoom_at(z, at, cx),
             None => {
                 self.zoom = None;
-                self.pan = (0., 0.);
+                self.pan = FROM_TOP;
                 cx.notify();
             }
         }
@@ -718,6 +723,17 @@ mod tests {
             clamp_pan((20., 0.), (1000., 1000.), (400., 300.)),
             (20., 0.)
         );
+    }
+
+    #[test]
+    fn a_tall_picture_shows_from_its_top() {
+        // 1000 high in 300: its top at the room's, 350 below the middle; one that fits stays put.
+        assert_eq!(clamp_pan(FROM_TOP, (400., 1000.), (400., 300.)), (0., 350.));
+        assert_eq!(clamp_pan(FROM_TOP, (400., 200.), (400., 300.)), (0., 0.));
+        // Zooming from there stays finite.
+        let pan = clamp_pan(FROM_TOP, (400., 1000.), (400., 300.));
+        let z = zoom_about(pan, (0., 0.), 1.0, 2.0);
+        assert!(z.0.is_finite() && z.1.is_finite());
     }
 
     #[test]

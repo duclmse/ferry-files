@@ -353,7 +353,7 @@ impl Preview {
             wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
             fonts: Default::default(),
             zoom: None,
-            pan: (0., 0.),
+            pan: pictures::FROM_TOP,
             drag: None,
             nat: None,
             room: (0., 0.),
@@ -519,7 +519,7 @@ impl Preview {
         };
         if !p.keep_view {
             self.zoom = None;
-            self.pan = (0., 0.);
+            self.pan = pictures::FROM_TOP;
             self.drag = None;
         }
         self.free_picture(cx);
