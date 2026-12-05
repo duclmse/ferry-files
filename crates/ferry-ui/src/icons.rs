@@ -91,6 +91,7 @@ icons! {
     Play => "play", r#"<path d="M5 3.5v9l7.5-4.5z"/>"#;
     Pause => "pause", r#"<path d="M5.5 3.5v9M10.5 3.5v9"/>"#;
     Quieter => "quieter", r#"<path d="M2 6.5h2.5L8 3.5v9L4.5 9.5H2z"/><path d="M10.5 6.5a2.2 2.2 0 0 1 0 3"/>"#;
+    Muted => "muted", r#"<path d="M2 6.5h2.5L8 3.5v9L4.5 9.5H2z"/><path d="M10.5 6.5l3 3M13.5 6.5l-3 3"/>"#;
     Louder => "louder", r#"<path d="M2 6.5h2.5L8 3.5v9L4.5 9.5H2z"/><path d="M10.5 6.5a2.2 2.2 0 0 1 0 3M12.5 4.5a5.5 5.5 0 0 1 0 7"/>"#;
     Blank => "blank", "";
     Code => "code", r#"<path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9.25 3l-2.5 10"/>"#;

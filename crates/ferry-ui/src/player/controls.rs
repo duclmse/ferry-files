@@ -81,49 +81,7 @@ impl PlayerView {
                 .into_any_element()
         });
         items.push(self.seek_bar(edge, shown_at, t, cx).into_any_element());
-        items.push(
-            icon_button(
-                "player-quieter",
-                Icon::Quieter,
-                "Quieter",
-                self.volume > 0.0,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    let v = this.volume - 0.1;
-                    this.set_volume(v, cx)
-                }),
-            )
-            .into_any_element(),
-        );
-        let pct = format!("{}%", (self.volume * 100.0).round());
-        items.push(if vertical {
-            div()
-                .text_xs()
-                .text_color(t.muted)
-                .child(pct)
-                .into_any_element()
-        } else {
-            div()
-                .w(px(40.))
-                .text_sm()
-                .text_color(t.muted)
-                .child(pct)
-                .into_any_element()
-        });
-        items.push(
-            icon_button(
-                "player-louder",
-                Icon::Louder,
-                "Louder",
-                self.volume < 1.0,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    let v = this.volume + 0.1;
-                    this.set_volume(v, cx)
-                }),
-            )
-            .into_any_element(),
-        );
+        items.push(self.volume_control(vertical, t, cx).into_any_element());
         if !self.tracks.is_empty() {
             items.push(
                 div()
@@ -211,6 +169,61 @@ impl PlayerView {
             .when(!vertical, |d| d.flex_row().h(px(40.)).px_3())
             .on_hover(move |on, _, _| on_controls.set(*on))
             .children(items)
+    }
+
+    /// The volume: its button (sound off, or back on) shows how loud it is, with a bar of it
+    /// beside; the wheel over either makes it louder or quieter.
+    fn volume_control(
+        &mut self,
+        vertical: bool,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let v = self.volume;
+        let i = volume_icon(v);
+        let tip = format!(
+            "Volume {}% (M: sound off or on; the wheel: louder or quieter)",
+            (v * 100.0).round()
+        );
+        let (long, thin) = (px(56.), px(4.));
+        let bar = div()
+            .flex_none()
+            .rounded(px(2.))
+            .bg(t.hover_strong)
+            .when(vertical, |d| {
+                d.w(thin).h(long).flex().flex_col().justify_end()
+            })
+            .when(!vertical, |d| d.h(thin).w(long))
+            .child(
+                div()
+                    .rounded(px(2.))
+                    .bg(t.accent)
+                    .when(vertical, |d| d.w_full().h(gpui::relative(v)))
+                    .when(!vertical, |d| d.h_full().w(gpui::relative(v))),
+            );
+        div()
+            .id("player-volume")
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(vertical, |d| d.flex_col())
+            .child(icon_button(
+                "player-mute",
+                i,
+                tip,
+                true,
+                t,
+                cx.listener(|this, _, _, cx| this.toggle_mute(cx)),
+            ))
+            .child(bar)
+            .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                cx.stop_propagation();
+                let by = wheel_volume(ev.delta.pixel_delta(px(20.)).y.into());
+                if by != 0.0 {
+                    let v = this.volume + by;
+                    this.set_volume(v, cx);
+                }
+            }))
     }
 
     /// The seek bar: the time played as a fill, a time (and picture) over the pointer, and
@@ -346,5 +359,36 @@ impl PlayerView {
             Edge::Left => tip.left(px(22.)).top(px(start)),
             Edge::Right => tip.right(px(22.)).top(px(start)),
         }
+    }
+}
+
+/// The volume button's picture for volume `v` (0 to 1).
+fn volume_icon(v: f32) -> Icon {
+    if v <= 0.0 {
+        Icon::Muted
+    } else if v < 0.5 {
+        Icon::Quieter
+    } else {
+        Icon::Louder
+    }
+}
+
+/// How much the wheel moved `dy` pixels (up is more) changes the volume: 5% a notch (20 px).
+fn wheel_volume(dy: f32) -> f32 {
+    (dy / 20.0 * 0.05).clamp(-0.25, 0.25)
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+
+    #[test]
+    fn the_volume_shows_and_follows_the_wheel() {
+        assert!(matches!(volume_icon(0.0), Icon::Muted));
+        assert!(matches!(volume_icon(0.3), Icon::Quieter));
+        assert!(matches!(volume_icon(0.8), Icon::Louder));
+        assert!((wheel_volume(20.0) - 0.05).abs() < 1e-6);
+        assert!((wheel_volume(-20.0) + 0.05).abs() < 1e-6);
+        assert_eq!(wheel_volume(1000.0), 0.25);
     }
 }
