@@ -367,6 +367,26 @@ pub fn fitted(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Res
         }
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
+    let (fit, img) = fit_of(data);
+    if let Some(img) = img {
+        std::thread::spawn(move || {
+            if let Ok((out, mime)) = to_bytes(img, 85) {
+                let ext = if mime == "image/png" { "png" } else { "jpg" };
+                store(&dir, &base.with_extension(ext), &out);
+            }
+        });
+    }
+    Ok(fit)
+}
+
+/// A photo's bytes for the preview as `fitted` gives them, kept nowhere (one in a ZIP).
+pub fn fit_bytes(data: Vec<u8>) -> Fit {
+    fit_of(data).0
+}
+
+/// A photo's bytes as they're shown: as they are when small enough and upright, else shrunk
+/// and turned upright (and that picture, to cache).
+fn fit_of(data: Vec<u8>) -> (Fit, Option<DynamicImage>) {
     let orientation = exif(&data).map_or(1, |x| x.orientation);
     // The size is in the header: no need to decode a photo that's small enough.
     let dims = ImageReader::new(Cursor::new(&data))
@@ -374,20 +394,14 @@ pub fn fitted(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Res
         .ok()
         .and_then(|r| r.into_dimensions().ok());
     if dims.is_none_or(|(w, h)| w.max(h) <= FIT) && orientation <= 1 {
-        return Ok(Fit::File(data));
+        return (Fit::File(data), None);
     }
     let Ok(img) = image::load_from_memory(&data) else {
-        return Ok(Fit::File(data));
+        return (Fit::File(data), None);
     };
     let img = upright(shrunk(&img, FIT), orientation);
     let pixels = img.to_rgba8();
-    std::thread::spawn(move || {
-        if let Ok((out, mime)) = to_bytes(img, 85) {
-            let ext = if mime == "image/png" { "png" } else { "jpg" };
-            store(&dir, &base.with_extension(ext), &out);
-        }
-    });
-    Ok(Fit::Pixels(pixels))
+    (Fit::Pixels(pixels), Some(img))
 }
 
 /// Writes `data` to `at` whole or not at all (through a file beside it), so a preview read

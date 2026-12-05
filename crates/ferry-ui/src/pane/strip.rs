@@ -44,7 +44,7 @@ pub(super) struct ZipCols {
 pub(super) enum ZipShown {
     /// The file copied out on the computer, with where it's from.
     Copy(Entry, crate::preview::ZipContext),
-    /// A PDF read in place.
+    /// A PDF, video or sound read in place, or a picture read into memory.
     InPlace(crate::preview::ZipFile),
     /// Words: it's too big, or couldn't be read.
     Note(String, String, crate::preview::ZipContext),
@@ -568,13 +568,14 @@ impl Pane {
         }
         self.zip_asked += 1;
         let asked = self.zip_asked;
-        let context = crate::preview::ZipContext::of(&zip.name, &item.path, false);
+        let context = crate::preview::ZipContext::of(&item.path, false);
         // A PDF is read in place; so is a video or sound stored as it is, when ffmpeg is there
-        // to play it. Anything else is copied out first.
+        // to play it; a picture is read into memory. Anything else is copied out first.
         let plays_in_place = item.stored
             && crate::player::plays(&item.name)
             && ferry_core::preview::ffmpeg::tools().is_some();
-        if crate::preview::is_pdf(&item.name) || plays_in_place {
+        let picture = crate::preview::zipped_picture(&item.name, item.size).is_some();
+        if crate::preview::is_pdf(&item.name) || plays_in_place || picture {
             z.shown = Some(ZipShown::InPlace(crate::preview::ZipFile {
                 zip,
                 path: item.path.clone(),

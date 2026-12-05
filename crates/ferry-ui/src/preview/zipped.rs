@@ -1,5 +1,5 @@
-//! A file inside a ZIP shown in the preview: a PDF read in place, where it is told from, and the
-//! way back to the ZIP's listing.
+//! A file inside a ZIP shown in the preview: a PDF, video or sound read in place, a picture read
+//! into memory, and the way back to the ZIP's listing.
 
 use super::*;
 use ferry_core::preview::zipped;
@@ -61,8 +61,9 @@ impl Preview {
         cx.notify();
     }
 
-    /// Shows a file packed in a ZIP when it's a kind the preview reads in place (a PDF): true
-    /// when it's taken, false when the caller should unpack it and show that.
+    /// Shows a file packed in a ZIP when it's a kind the preview reads in place (a PDF, a video
+    /// or sound stored as it is, a picture): true when it's taken, false when the caller should
+    /// unpack it and show that.
     pub fn show_zip_file(
         &mut self,
         key: String,
@@ -82,19 +83,24 @@ impl Preview {
         let media = crate::player::plays(&name)
             && f.stored
             && ferry_core::preview::ffmpeg::tools().is_some();
-        if ext(&name) != "pdf" && !media {
+        let picture = zipped_picture(&name, f.size);
+        if ext(&name) != "pdf" && !media && picture.is_none() {
             return false;
         }
         self.asked += 1;
         self.showing = None;
         self.free_picture(cx);
         self.zip_showing = Some((id, inner));
-        self.context = Some(ZipContext::of(&f.zip.name, &f.path, back));
+        self.context = Some(ZipContext::of(&f.path, back));
         self.shown = Shown::Loading(name.clone());
         cx.notify();
         let asked = self.asked;
         if media {
             self.play_zipped(dev, f, name, asked, cx);
+            return true;
+        }
+        if let Some(format) = picture {
+            self.picture_zipped(dev, f, name, format, asked, cx);
             return true;
         }
         cx.spawn(async move |this, cx| {
@@ -131,6 +137,47 @@ impl Preview {
         })
         .detach();
         true
+    }
+
+    /// Shows the picture `f` from its ZIP, read into memory (its range when it's stored as it
+    /// is, else unpacked as it's read): no copy of it is made on the computer.
+    fn picture_zipped(
+        &mut self,
+        dev: Arc<Device>,
+        f: ZipFile,
+        name: String,
+        format: ImageFormat,
+        asked: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let shown = cx
+                .background_executor()
+                .spawn(async move {
+                    match zipped::read_inner(
+                        &dev,
+                        &f.zip.path,
+                        f.zip.size,
+                        &f.path,
+                        thumbs::MAX_SOURCE,
+                    ) {
+                        Ok(data) => loading::picture_bytes(name, format, data),
+                        Err(why) => Shown::Failed(why),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    if let Shown::Picture(_, pic, _) = shown {
+                        pic.forget(cx);
+                    }
+                    return;
+                }
+                this.shown = shown;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Plays the video or sound `f`, stored as it is in its ZIP, from where it lies in the ZIP.
@@ -192,15 +239,16 @@ pub struct ZipFile {
     pub stored: bool,
 }
 
+/// The picture type of the file `name` in a ZIP, `size` bytes unpacked, when the preview reads
+/// it from the ZIP into memory.
+pub fn zipped_picture(name: &str, size: u64) -> Option<ImageFormat> {
+    picture_format(name).filter(|_| size <= thumbs::MAX_SOURCE)
+}
+
 impl ZipContext {
-    /// "In a ZIP · name/folder" and the file's inner path, for the file `path` in the ZIP `zip`.
-    pub fn of(zip: &str, path: &str, back: bool) -> Self {
-        let folder = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    /// For the file `path` in a ZIP.
+    pub fn of(path: &str, back: bool) -> Self {
         ZipContext {
-            line: format!(
-                "In a ZIP · {zip}{}{folder}",
-                if folder.is_empty() { "" } else { "/" }
-            ),
             path: path.to_string(),
             back,
         }
@@ -212,13 +260,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_context_names_the_zip_and_folder() {
-        let c = ZipContext::of("a.zip", "docs/deep/x.pdf", false);
-        assert_eq!(c.line, "In a ZIP · a.zip/docs/deep");
-        assert_eq!(c.path, "docs/deep/x.pdf");
-        assert_eq!(
-            ZipContext::of("a.zip", "x.pdf", true).line,
-            "In a ZIP · a.zip"
-        );
+    fn pictures_in_a_zip_are_read_in_memory_up_to_a_size() {
+        assert_eq!(zipped_picture("a/b.JPG", 1000), Some(ImageFormat::Jpeg));
+        assert_eq!(zipped_picture("a/b.png", thumbs::MAX_SOURCE + 1), None);
+        assert_eq!(zipped_picture("a/b.txt", 10), None);
     }
 }

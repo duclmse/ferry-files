@@ -40,7 +40,7 @@ use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
-pub use zipped::ZipFile;
+pub use zipped::{zipped_picture, ZipFile};
 
 const LINE_H: f32 = 18.0;
 
@@ -146,7 +146,6 @@ impl ZipTree {
 /// whether there's a way back to the ZIP's listing.
 #[derive(Clone)]
 pub struct ZipContext {
-    pub line: String,
     pub path: String,
     pub back: bool,
 }
@@ -1201,9 +1200,9 @@ impl Render for Preview {
                     .into_any_element()
             }
         };
-        // A file from inside a ZIP: where it is, and the way back.
-        let body = match self.context.clone() {
-            Some(c) => div()
+        // A file opened from the preview's listing of a ZIP: the way back to it.
+        let body = match &self.context {
+            Some(c) if c.back => div()
                 .flex_1()
                 .min_h_0()
                 .flex()
@@ -1213,35 +1212,18 @@ impl Render for Preview {
                         .flex_none()
                         .px_3()
                         .pb_1()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(t.subtle)
-                        .when(c.back, |d| {
-                            d.child(crate::widgets::icon_button(
-                                "zip-back",
-                                Icon::Back,
-                                "Back to the ZIP",
-                                true,
-                                t,
-                                cx.listener(|this, _, _, cx| this.zip_back(cx)),
-                            ))
-                        })
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .child(div().truncate().child(c.line))
-                                .child(div().truncate().child(c.path)),
-                        ),
+                        .child(crate::widgets::icon_button(
+                            "zip-back",
+                            Icon::Back,
+                            "Back to the ZIP",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.zip_back(cx)),
+                        )),
                 )
                 .child(body)
                 .into_any_element(),
-            None => body,
+            _ => body,
         };
         // While a picture is held for the next one, the name is the next one's.
         let waiting = self.holding || self.next_pic.is_some();
@@ -1279,6 +1261,14 @@ impl Render for Preview {
         let measures = measures.join(" · ");
         // Under it: the kind, when it changed, and the folder it's in; the path is the tooltip.
         let (info, full_path) = match &self.last {
+            // A file from inside a ZIP: its path there, on hovering its name.
+            _ if self.context.is_some() => (
+                String::new(),
+                self.context
+                    .as_ref()
+                    .map(|c| c.path.clone())
+                    .unwrap_or_default(),
+            ),
             Some((_, _, e)) if title.is_some() => (
                 format!(
                     "{} · {} · {}",
@@ -1340,14 +1330,16 @@ impl Render for Preview {
                                             .child(measures),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(t.subtle)
-                                    .child(info),
-                            ),
+                            .when(!info.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(t.subtle)
+                                        .child(info),
+                                )
+                            }),
                     )
                     .when(is_text, |d| {
                         let p = crate::settings::prefs(cx);

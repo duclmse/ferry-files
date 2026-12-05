@@ -408,17 +408,7 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
             .map(|b| Pic::file(format, b))
             .map_err(|e| e.to_string())
     } else {
-        thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| match f {
-            thumbs::Fit::Pixels(px) => Pic::pixels(px),
-            thumbs::Fit::File(b) => match format {
-                // A GIF too big to hold all its frames decoded stays a still.
-                ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
-                    Some(png) => Pic::decoded(ImageFormat::Png, png),
-                    None => Pic::file(format, b),
-                },
-                _ => Pic::decoded(format, b),
-            },
-        })
+        thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| pic_of_fit(format, f))
     };
     // Its width and height, from the header (a shrunk copy's would be smaller).
     let dims = dev
@@ -429,6 +419,34 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
         Ok(pic) => Shown::Picture(e.name, pic, dims),
         Err(why) => Shown::Failed(why),
     }
+}
+
+/// A picture as `fitted` (or `fit_bytes`) gives it, ready for GPUI.
+fn pic_of_fit(format: ImageFormat, f: thumbs::Fit) -> Pic {
+    match f {
+        thumbs::Fit::Pixels(px) => Pic::pixels(px),
+        thumbs::Fit::File(b) => match format {
+            // A GIF too big to hold all its frames decoded stays a still.
+            ImageFormat::Gif => match pictures::still_if_big(&b, pictures::GIF_BUDGET) {
+                Some(png) => Pic::decoded(ImageFormat::Png, png),
+                None => Pic::file(format, b),
+            },
+            _ => Pic::decoded(format, b),
+        },
+    }
+}
+
+/// The picture `name` from its bytes `data` (one read from inside a ZIP), as `picture` shows a
+/// file: shrunk when big, with its size from the header.
+pub(super) fn picture_bytes(name: String, format: ImageFormat, data: Vec<u8>) -> Shown {
+    let head = &data[..(media::HEAD as usize).min(data.len())];
+    let dims = media::picture(head);
+    let pic = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
+        Pic::file(format, data)
+    } else {
+        pic_of_fit(format, thumbs::fit_bytes(data))
+    };
+    Shown::Picture(name, pic, dims)
 }
 
 /// The picture type a file's first bytes say it is.
@@ -577,6 +595,35 @@ pub(super) fn about(e: &Entry, thumb: Option<Arc<gpui::RenderImage>>, t: Theme) 
 mod tests {
     use super::*;
     use ferry_core::preview::archive::Packed;
+
+    #[test]
+    fn a_picture_from_its_bytes_is_shrunk_when_big_and_keeps_its_size() {
+        let png = |w, h| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(w, h)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .unwrap();
+            out.into_inner()
+        };
+        let Shown::Picture(name, pic, dims) =
+            picture_bytes("big.png".into(), ImageFormat::Png, png(5000, 40))
+        else {
+            panic!("not a picture");
+        };
+        assert_eq!((name.as_str(), dims), ("big.png", Some((5000, 40))));
+        let wide = |pic: &Pic| match pic {
+            Pic::Pixels(r) => r.size(0).width.0,
+            Pic::File(_) => panic!("not decoded"),
+        };
+        assert!(wide(&pic) < 5000, "a big one comes shrunk");
+        let Shown::Picture(_, pic, dims) =
+            picture_bytes("s.png".into(), ImageFormat::Png, png(20, 10))
+        else {
+            panic!("not a picture");
+        };
+        assert_eq!(dims, Some((20, 10)));
+        assert_eq!(wide(&pic), 20, "a small one keeps its size");
+    }
 
     #[test]
     fn a_zip_in_one_folder_opens_with_it_open_and_folders_toggle() {

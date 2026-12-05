@@ -1,6 +1,7 @@
 //! Files packed in a ZIP, read for the preview. One stored as it is is read in place, a range at
 //! a time (`stored_span`, `crate::device_reader::PartReader`); a compressed one is unpacked as it
-//! is read, into a scratch file (`extracted`), so no size of it is held in memory.
+//! is read, into a scratch file (`extracted`), so no size of it is held in memory. A picture is
+//! read into memory instead (`read_inner`), with no scratch file.
 
 use crate::device::Device;
 use crate::preview::archive;
@@ -42,6 +43,34 @@ pub fn stored_span(
     )?;
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, span));
     Ok(span)
+}
+
+/// The file `name` packed in the ZIP, read into memory: a stored one from where it lies, a
+/// compressed one unpacked as it's read. Refused when it's more than `max` bytes.
+pub fn read_inner(
+    dev: &Device,
+    path: &str,
+    zip_size: u64,
+    name: &str,
+    max: u64,
+) -> Result<Vec<u8>, String> {
+    let too_big = || format!("{name} is too big to show from inside the ZIP.");
+    match stored_span(dev, path, zip_size, name)? {
+        Some((_, n)) if n > max => Err(too_big()),
+        Some((at, n)) => {
+            let data = dev.read_range(path, at, n).map_err(msg)?;
+            if (data.len() as u64) < n {
+                return Err("The ZIP ends sooner than it says.".into());
+            }
+            Ok(data)
+        }
+        None => archive::unpack(
+            zip_size,
+            &mut |at, len| dev.read_range(path, at, len).map_err(msg),
+            name,
+            max,
+        ),
+    }
 }
 
 /// The scratch file name for a file in a ZIP: the key's hash, then its own name (so a viewer
@@ -165,6 +194,14 @@ mod tests {
         }
         let missing = extracted(&dev, &p, size, "nope.bin", &out);
         assert!(missing.is_err());
+        // Read into memory too, whole, and refused over the cap.
+        for name in ["s/big.bin", "d/big.bin"] {
+            assert!(
+                read_inner(&dev, &p, size, name, 1 << 30).unwrap() == big,
+                "{name}"
+            );
+            assert!(read_inner(&dev, &p, size, name, 1000).is_err(), "{name}");
+        }
         // Nothing half-made is left behind.
         let left: Vec<_> = std::fs::read_dir(&out)
             .unwrap()
