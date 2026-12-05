@@ -432,7 +432,13 @@ impl PlayerView {
             },
         );
         match opened {
-            Ok(_) => self.close(window, cx),
+            Ok(_) => {
+                // Under X11 a new window needs the icon in the accent put on it too.
+                if cx.has_global::<crate::settings::Prefs>() {
+                    crate::app_icon::show(cx.global::<crate::settings::Prefs>().accent);
+                }
+                self.close(window, cx)
+            }
             Err(e) => {
                 self.error = Some(format!("Couldn't open a window for it: {e}"));
                 cx.notify();

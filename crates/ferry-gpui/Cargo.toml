@@ -24,8 +24,14 @@ winresource = "0.1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
-# The Dock icon redrawn in the accent colour (app_icon.rs); GPUI already brings this version.
-resvg = { version = "0.45", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The windows' icon in the accent colour (app_icon.rs); the version GPUI already uses.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The windows' icon in the accent colour under X11 (app_icon.rs); the version GPUI already uses.
+x11rb = "0.13"
 
 [dependencies]
 # Pinned: GPUI is before 1.0, and its API changes between releases.
@@ -53,6 +59,8 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 wuff = "0.2.10"
 # The editor moves over a character as it is seen (é, 👍🏽, a flag), not a code point of it.
 unicode-segmentation = "1"
+# The app's icon redrawn in the accent colour (app_icon.rs); GPUI already brings this version.
+resvg = { version = "0.45", default-features = false }
 
 # Its own workspace, outside Ferry's (see `exclude` in the root Cargo.toml).
 [workspace]

@@ -2157,8 +2157,10 @@ dependencies = [
  "ttf-parser 0.25.1",
  "unicode-segmentation",
  "vt100",
+ "windows 0.61.3",
  "winresource",
  "wuff",
+ "x11rb",
 ]
 
 [[package]]

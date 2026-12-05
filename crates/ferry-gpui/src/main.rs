@@ -2,6 +2,10 @@
 //! (`crates/ferry-core`). Most of the Tauri app is here; what isn't yet is listed in
 //! `docs/gpui.md` ("Not ported yet").
 
+// A release build on Windows opens no console window beside its own. (Child programs run
+// without one too: `platform::command`, and the terminal's ConPTY.)
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod app_icon;
 mod backups;

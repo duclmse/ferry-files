@@ -206,7 +206,9 @@ change, Settings > Search's index) is the `fsd` feature, on by default here.
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep this crate building.
 
-`scripts/build-ferry.sh [--debug] [--rebuild-fsd]` (at the repo root) builds
+`scripts/build-ferry.sh [--debug] [--rebuild-fsd]` (at the repo root; on Windows
+from Git Bash, or `scripts/build-ferry.ps1 [-Debug] [-RebuildFsd] [-Zip]` from
+PowerShell) builds
 the app and bundles it into `target/<profile>/bundle/` here: `Ferry.app` on
 macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd` (when missing
 or older than its crates) and carries it as `ferry-fsd`, fetches PDFium (and
@@ -221,7 +223,11 @@ The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
 `icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch on
 macOS, built into the exe on Windows (`build.rs`, with `winresource`; mingw-w64's
 `windres` when cross-building), and found through the app id `ferry-gpui` on
-Linux, once the desktop file and icon are installed:
+Linux, once the desktop file and icon are installed. `app_icon::show` redraws it in
+the accent colour (with resvg) at launch and when the accent changes: on the Dock;
+on Windows on the windows and their class (title bar, taskbar, Alt+Tab; Explorer
+and pinned shortcuts keep the exe's orange); under X11 as the windows'
+`_NET_WM_ICON`. Under Wayland, and in GNOME's dock, it stays the desktop file's.
 
 ```sh
 install -Dm644 assets/ferry-gpui.desktop ~/.local/share/applications/ferry-gpui.desktop
@@ -254,7 +260,7 @@ it back to the workspace.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                        | Starts the app: assets, keys (`keys::bind_all`), the window, one `AppState` (phones' sessions closed on quitting).                                                              |
 | `app.rs`, `app/`                 | The window (`Ferry`): its state, start and drawing in `app.rs`; the rest by subject in `app/` (`tabs`, `sidebar`, `activity`, `events`, `transfers`, `compare`, `devices`, `servers`, `panels`, `commands`, `workspaces`, `history`). `app/sidebar.rs` puts the sections together; each section is its own file in `app/sidebar/` (`places`, `saved`, `devices`, `servers`, and `tree` for the rows). |
-| `app_icon.rs`                    | The app's icon on each system (the Dock on macOS; the exe's resource on Windows; the app id on Linux). |
+| `app_icon.rs`                    | The app's icon on each system, in the accent colour (the Dock on macOS; the windows on Windows and X11; the app id on Linux). |
 | `split.rs`                       | Parts dragged to resize: the edge (`split::edge`), a left column with its edge (`split::column`), the listener that follows the pointer (`split::follow`, checking the edge's key, as every drag-move listener hears every drag of its type) and the sizes in `Prefs::sizes`, saved when let go. |
 | `pane.rs`, `pane/`               | A pane: its state and drawing in `pane.rs`; by subject in `pane/` (`load` (listing a folder), `nav`, `pathbar` (the path bar), `commands`, `menu`, `filter`, `compare`, `drag`, `shown`, `columns`, `keys`, `words`, `helpers`, `terminal`, `code` (the Editor view), `view` with `view/bars` and `view/thumbs`; tests in `tests`). |
 | `preview.rs`, `preview/`, `pdf.rs`, `pdf/` | The preview beside a pane's list (`preview/`: `loading`, `text`, `pictures`, `fonts`); the PDF reader (`pdf/`: `draw`, `view`, `select`, `find`, `side`). |
