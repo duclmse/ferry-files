@@ -123,7 +123,10 @@ impl Transport for Local {
     /// Lists hidden files too, like the phone transports; the app hides them unless asked.
     fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
         if cfg!(windows) && path == "/" {
-            return Ok(drive_letters().into_iter().map(|d| top(&d)).collect());
+            return Ok(crate::platform::drive_letters()
+                .into_iter()
+                .map(|d| top(&d))
+                .collect());
         }
         let rd = fs::read_dir(native(path)).map_err(|e| io(path, e))?;
         let mut out = vec![];
@@ -142,6 +145,11 @@ impl Transport for Local {
             }
         }
         Ok(out)
+    }
+
+    /// The system orders reads and writes itself, and a write is a rename over the file.
+    fn reads_alone(&self) -> bool {
+        true
     }
 
     fn stat(&self, path: &str) -> Result<Option<Entry>> {
@@ -315,14 +323,6 @@ impl Transport for Local {
             })
             .collect()
     }
-}
-
-/// The drives, "C:" and so on, on Windows; nothing elsewhere.
-fn drive_letters() -> Vec<String> {
-    (b'A'..=b'Z')
-        .map(|c| format!("{}:", c as char))
-        .filter(|d| cfg!(windows) && native(&format!("/{d}")).is_dir())
-        .collect()
 }
 
 /// "/" on Windows, which holds the drives, or one of the drives in it.

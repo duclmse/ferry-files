@@ -664,6 +664,38 @@ pub fn drives() -> Vec<(String, String)> {
     out
 }
 
+/// The drives, "C:" and so on, on Windows; nothing elsewhere. The letters in use come from
+/// GetLogicalDrives, where each of the 26 was tried in turn. Only a removable or optical drive is
+/// looked into, to leave out a card reader or disc drive with nothing in it; a network drive
+/// isn't, as one that's not connected held the listing up for seconds (it fails when opened).
+pub fn drive_letters() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+        // GetDriveTypeW's documented return values.
+        const DRIVE_NO_ROOT_DIR: u32 = 1;
+        const DRIVE_REMOVABLE: u32 = 2;
+        const DRIVE_CDROM: u32 = 5;
+        let used = unsafe { GetLogicalDrives() };
+        (0..26u8)
+            .filter(|i| used & (1 << i) != 0)
+            .map(|i| format!("{}:", (b'A' + i) as char))
+            .filter(|d| {
+                let root: Vec<u16> = format!("{d}\\").encode_utf16().chain([0]).collect();
+                match unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) } {
+                    DRIVE_NO_ROOT_DIR => false,
+                    DRIVE_REMOVABLE | DRIVE_CDROM => Path::new(&format!("{d}\\")).is_dir(),
+                    _ => true,
+                }
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        vec![]
+    }
+}
+
 /// The drives inside this PC, as native paths ("C:\\"), for fsd to index by default: fixed
 /// drives other than ones on USB, FireWire or an SD card (`external_drive`), which come and go.
 /// Network drives aren't fixed. Only on Windows; empty elsewhere.
@@ -933,13 +965,29 @@ pub fn mounts_typed(text: &str) -> Vec<(String, String, String)> {
 /// "USB stick (E:)", "Local Disk (C:)".
 #[cfg(windows)]
 fn drives_here() -> Vec<(String, String)> {
-    use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW};
+    use windows::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+    // GetDriveTypeW's documented return value for a network drive.
+    const DRIVE_REMOTE: u32 = 4;
     let mask = unsafe { GetLogicalDrives() };
+    let remote = |d: &str| {
+        let root: Vec<u16> = format!("{d}\\").encode_utf16().chain([0]).collect();
+        unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) == DRIVE_REMOTE }
+    };
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:", (b'A' + i) as char))
-        .filter(|d| Path::new(&format!("{d}\\")).is_dir())
         .map(|d| {
+            let r = remote(&d);
+            (d, r)
+        })
+        // A network drive isn't looked into: one not connected held the list up for seconds.
+        .filter(|(d, remote)| *remote || Path::new(&format!("{d}\\")).is_dir())
+        .map(|(d, remote)| {
+            if remote {
+                return (format!("Network Drive ({d})"), format!("/{d}"));
+            }
             let root: Vec<u16> = format!("{d}\\").encode_utf16().chain([0]).collect();
             let mut label = [0u16; 261];
             let ok = unsafe {

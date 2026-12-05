@@ -57,6 +57,12 @@ pub trait Transport: Send + Sync {
     fn quick_dirs(&self) -> Vec<(String, String)>;
     fn listdir(&self, path: &str) -> Result<Vec<Entry>>;
     fn stat(&self, path: &str) -> Result<Option<Entry>>;
+    /// Whether listing, stat and reading may run beside the device's other work, without waiting
+    /// for its lock: true where the system takes them in any order (the computer's own disks,
+    /// where a write is a rename). A phone's protocol takes one thing at a time.
+    fn reads_alone(&self) -> bool {
+        false
+    }
     /// The file's bytes and a version string that changes whenever the file changes.
     fn read(&self, path: &str) -> Result<(Vec<u8>, String)>;
     /// Up to `len` bytes of the file from `start`, without reading the rest of it; fewer at the
@@ -344,6 +350,13 @@ impl Device {
         self.op.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The lock, for a read, unless the transport reads alongside its other work
+    /// (`Transport::reads_alone`): a big file read on a slow disk or a share held up listing the
+    /// next folder. A read can't break a write's check-then-write.
+    fn read_lock(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        (!self.t.reads_alone()).then(|| self.lock())
+    }
+
     pub fn kind(&self) -> &'static str {
         self.t.kind()
     }
@@ -387,7 +400,7 @@ impl Device {
 
     pub fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
         let path = norm(path)?;
-        let _g = self.lock();
+        let _g = self.read_lock();
         let mut entries = self.t.listdir(&path)?;
         // Each name lowercased once, not at every comparison.
         entries.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
@@ -429,13 +442,13 @@ impl Device {
 
     pub fn stat(&self, path: &str) -> Result<Option<Entry>> {
         let path = norm(path)?;
-        let _g = self.lock();
+        let _g = self.read_lock();
         self.t.stat(&path)
     }
 
     pub fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
         let path = norm(path)?;
-        let _g = self.lock();
+        let _g = self.read_lock();
         self.t.read(&path)
     }
 
