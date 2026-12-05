@@ -156,6 +156,10 @@ pub struct EpubPeek {
     /// The text selected, whether the mouse is down, and the link it went down on.
     sel: Option<Sel>,
     dragging: Option<Option<String>>,
+    /// Where the mouse went down, so a click that slips a pixel or two still follows a link.
+    pressed: Option<Point<Pixels>>,
+    /// A web address a link goes to, asked about before the browser opens it.
+    web_ask: Option<String>,
     over_link: bool,
     /// Where each unit of the chapter shown is on screen (those drawn last frame), for the mouse.
     spots: Spots,
@@ -472,6 +476,8 @@ impl EpubPeek {
             to_anchor: None,
             sel: None,
             dragging: None,
+            pressed: None,
+            web_ask: None,
             over_link: false,
             spots: Rc::new(RefCell::new(HashMap::new())),
             turner: Turner::default(),
@@ -744,6 +750,10 @@ impl EpubPeek {
         }
         let (top, end) = self.edges();
         match (k.key.as_str(), k.modifiers.shift) {
+            ("escape", _) if self.web_ask.is_some() => {
+                self.web_ask = None;
+                cx.notify();
+            }
             ("escape", _) if self.finding => self.close_find(cx),
             ("enter", shift) if self.finding => self.step(if shift { -1 } else { 1 }, cx),
             ("right", false) if self.at.is_some() => self.go(1, cx),
@@ -781,9 +791,8 @@ impl EpubPeek {
                     self.to_anchor = fragment;
                 }
             }
-            Link::Web(url) => {
-                let _ = ferry_core::platform::open_url(&url);
-            }
+            // Leaving the book for the browser is asked about first.
+            Link::Web(url) => self.web_ask = Some(url),
             Link::Nowhere => {}
         }
         cx.notify();
@@ -828,6 +837,7 @@ impl EpubPeek {
             .filter(|h| h.1)
             .and_then(|((u, i), _)| self.link_of(u, i));
         self.dragging = hit.map(|_| link);
+        self.pressed = Some(pos);
         cx.notify();
     }
 
@@ -862,15 +872,13 @@ impl EpubPeek {
         let Some(link) = self.dragging.take() else {
             return;
         };
-        if self.sel.is_some_and(|s| s.is_empty()) {
+        let still = self.pressed.take().is_some_and(|p| still_click(p, pos));
+        // A click on a link follows it, even when the mouse slipped and selected a letter.
+        if let Some(href) = link.filter(|_| still) {
             self.sel = None;
-            let now = self
-                .at_point(pos, false)
-                .filter(|h| h.1)
-                .and_then(|((u, i), _)| self.link_of(u, i));
-            if let Some(href) = link.filter(|l| Some(l) == now.as_ref()) {
-                self.follow(&href, cx);
-            }
+            self.follow(&href, cx);
+        } else if self.sel.is_some_and(|s| s.is_empty()) {
+            self.sel = None;
         }
         cx.notify();
     }
@@ -1575,6 +1583,52 @@ impl Render for EpubPeek {
             .flex()
             .flex_col()
             .child(bar)
+            .children(self.web_ask.clone().map(|url| {
+                // Asked under the bar, before the browser opens.
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .bg(t.hover)
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("Open {url} in the browser?")),
+                    )
+                    .child(crate::widgets::word_button(
+                        "epub-web-cancel",
+                        None,
+                        "Cancel",
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.web_ask = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(crate::widgets::word_button(
+                        "epub-web-open",
+                        Some(Icon::OpenOut),
+                        "Open",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(url) = this.web_ask.take() {
+                                let _ = ferry_core::platform::open_url(&url);
+                            }
+                            cx.notify();
+                        }),
+                    ))
+            }))
             .children(self.chapter_menu_view(t, cx))
             .child(
                 div()
@@ -1779,6 +1833,14 @@ impl Draw {
     }
 }
 
+/// How far (px) the mouse may move between going down and up for a click on a link.
+const CLICK_SLOP: f64 = 4.0;
+
+/// Whether the mouse, down at `down` and up at `up`, clicked rather than dragged.
+fn still_click(down: Point<Pixels>, up: Point<Pixels>) -> bool {
+    (up - down).magnitude() <= CLICK_SLOP
+}
+
 /// The chapters' list, down the left.
 const CHAPTERS: crate::split::Part = crate::split::Part {
     key: "epub-chapters",
@@ -1879,6 +1941,14 @@ mod tests {
             focus: (1, 1)
         }
         .is_empty());
+    }
+
+    #[test]
+    fn a_click_that_slips_a_little_is_still_a_click() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert!(still_click(at(10., 10.), at(10., 10.)));
+        assert!(still_click(at(10., 10.), at(12., 13.)));
+        assert!(!still_click(at(10., 10.), at(20., 10.)));
     }
 
     #[test]
