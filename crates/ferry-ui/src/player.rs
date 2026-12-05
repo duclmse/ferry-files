@@ -116,6 +116,8 @@ pub fn plays(name: &str) -> bool {
 
 pub enum PlayerEvent {
     Close,
+    /// ‹ or › in the preview's player: the folder's media before (-1) or after (1).
+    Step(isize),
 }
 
 /// What a player is opened on, kept to open it again in a window of its own.

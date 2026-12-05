@@ -912,7 +912,6 @@ impl Render for Preview {
                 .flex()
                 .flex_col()
                 .child(div().flex_1().min_h_0().child(view.clone()))
-                .child(self.media_bar(t, cx))
                 .into_any_element(),
             Shown::Picture(_, image, _) => {
                 let source: gpui::ImageSource = match &self.turned {

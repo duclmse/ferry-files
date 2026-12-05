@@ -1,5 +1,5 @@
 //! A video or sound file in the preview: the player (`player.rs`) inline, paused at first, with
-//! ‹ › under it to go to the folder's media before and after. Without ffmpeg there's a plain
+//! ‹ › beside its Play to go to the folder's media before and after. Without ffmpeg there's a plain
 //! note and a button to open the file in its app. The decoding stops when something else is shown.
 
 use super::*;
@@ -53,43 +53,17 @@ impl Preview {
         let view = cx.new(|cx| PlayerView::inline(m, cx));
         let shown = name.clone();
         // Popped out to a window of its own: the player here closes.
-        self.view_sub = Some(cx.subscribe(&view, move |this, _, _: &PlayerEvent, cx| {
+        self.view_sub = Some(cx.subscribe(&view, move |this, _, ev: &PlayerEvent, cx| {
+            if let PlayerEvent::Step(by) = ev {
+                cx.emit(PreviewEvent::Step(*by));
+                return;
+            }
             this.showing = None;
             this.free_picture(cx);
             this.shown = Shown::Popped(shown.clone());
             cx.notify();
         }));
         Shown::Player(name, view)
-    }
-
-    /// Under the player: the media before and after this one in the folder.
-    pub(super) fn media_bar(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::widgets::icon_button;
-        div()
-            .flex_none()
-            .h(px(40.))
-            .px_2()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .child(icon_button(
-                "media-prev",
-                Icon::Back,
-                "Previous video or sound in the folder",
-                true,
-                t,
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
-            ))
-            .child(icon_button(
-                "media-next",
-                Icon::Forward,
-                "Next video or sound in the folder",
-                true,
-                t,
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
-            ))
     }
 
     /// The card shown when ffmpeg isn't there to play `e`.

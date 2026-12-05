@@ -115,7 +115,10 @@ impl Pane {
                 part: None,
             };
             let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
-            let sub = cx.subscribe(&v, |this, _, _: &crate::player::PlayerEvent, cx| {
+            let sub = cx.subscribe(&v, |this, _, ev: &crate::player::PlayerEvent, cx| {
+                if !matches!(ev, crate::player::PlayerEvent::Close) {
+                    return;
+                }
                 this.player = None;
                 this.focus_next = true;
                 cx.notify();
