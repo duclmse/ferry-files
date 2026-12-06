@@ -500,6 +500,13 @@ impl Preview {
         self.read_ahead(cx);
     }
 
+    /// A new picture is shown unzoomed, from its top.
+    fn fresh_view(&mut self) {
+        self.zoom = None;
+        self.pan = pictures::FROM_TOP;
+        self.drag = None;
+    }
+
     /// A picture decoded while another is on show takes its place (the zoom and pan start over,
     /// unless it's the same one at its own size).
     fn swap_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -517,9 +524,7 @@ impl Preview {
             return;
         };
         if !p.keep_view {
-            self.zoom = None;
-            self.pan = pictures::FROM_TOP;
-            self.drag = None;
+            self.fresh_view();
         }
         self.free_picture(cx);
         self.holding = false;

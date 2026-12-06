@@ -173,6 +173,7 @@ impl Preview {
                     }
                     return;
                 }
+                this.fresh_view();
                 this.shown = shown;
                 cx.notify();
             });

@@ -134,6 +134,8 @@ impl Preview {
                 sharp: false,
             });
         } else {
+            // Not after the last one's view: that was kept through the loading, clamped to it.
+            self.fresh_view();
             self.free_picture(cx);
             self.shown = shown;
             self.read_ahead(cx);
