@@ -425,6 +425,8 @@ pub struct Pane {
     menu: Option<(Point<Pixels>, bool)>,
     /// What the menu's Paste says, worked out when it opens.
     paste_label: SharedString,
+    /// Whether there's anything to paste, as the menu opened.
+    can_paste: bool,
     /// The header's menu, for choosing the columns, where it was opened.
     col_menu: Option<Point<Pixels>>,
     /// The filter's kind, size or time menu (0 to 2), where it was opened.
@@ -594,6 +596,7 @@ impl Pane {
             edit: None,
             menu: None,
             paste_label: "Paste".into(),
+            can_paste: false,
             col_menu: None,
             narrow_menu: None,
             resizing: None,

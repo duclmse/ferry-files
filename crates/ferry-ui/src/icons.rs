@@ -45,6 +45,8 @@ icons! {
     Trash => "trash", r#"<path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9"/>"#;
     Rename => "rename", r#"<path d="M1.5 5.5h8v5h-8zM12.5 3v10M11 3h3M11 13h3"/>"#;
     Copy => "copy", r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>"#;
+    Cut => "cut", r#"<circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.9 10.1 12 2.5M10.1 10.1 4 2.5"/>"#;
+    Paste => "paste", r#"<rect x="3" y="2.5" width="10" height="12" rx="1.5"/><rect x="5.75" y="1.5" width="4.5" height="2.5" rx=".75"/><path d="M5.5 7.5h5M5.5 10h3.5"/>"#;
     Move => "move", r#"<path d="M2.5 8h10M9 4.5 12.5 8 9 11.5"/>"#;
     Eye => "eye", r#"<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>"#;
     Split => "split", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/>"#;

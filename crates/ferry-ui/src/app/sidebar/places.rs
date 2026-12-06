@@ -256,7 +256,7 @@ impl Ferry {
         let in_it: [(&str, Icon, &str, Box<dyn gpui::Action>); 3] = [
             (
                 "place-paste",
-                Icon::Copy,
+                Icon::Paste,
                 "Paste",
                 Box::new(crate::pane::Paste),
             ),

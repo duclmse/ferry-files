@@ -82,8 +82,10 @@ impl Pane {
         } else {
             self.selected.clear();
             self.show_preview(cx);
-            self.paste_label = paste_label(cx).into();
         }
+        let (label, can) = paste_label(cx);
+        self.paste_label = label.into();
+        self.can_paste = can;
         self.menu = Some((ev.position, i.is_some()));
         self.sub = None;
         // Found again for this menu's Run script, in case the scripts folder changed.
@@ -377,11 +379,22 @@ impl Pane {
                 ))
                 .child(item_s(
                     "m-cut",
-                    Icon::Move,
+                    Icon::Cut,
                     counted("Cut"),
                     keys("⌘X", "Ctrl+X"),
                     true,
                     Box::new(Cut),
+                    cx,
+                ))
+                // Into the folder shown, as from its empty space: a list full of files may
+                // have none left to right-click.
+                .child(item_s(
+                    "m-paste-here",
+                    Icon::Paste,
+                    self.paste_label.clone(),
+                    keys("⌘V", "Ctrl+V"),
+                    self.can_paste,
+                    Box::new(Paste),
                     cx,
                 ))
                 .child(item(
@@ -594,7 +607,7 @@ impl Pane {
                 })
                 .child(item_s(
                     "m-paste",
-                    Icon::Copy,
+                    Icon::Paste,
                     self.paste_label.clone(),
                     keys("⌘V", "Ctrl+V"),
                     true,
@@ -770,19 +783,19 @@ fn act_item(
 }
 
 /// What Paste pastes, for its label: files copied in Finder since the app's last Copy, else the
-/// app's own copied or cut files.
-fn paste_label(cx: &App) -> String {
+/// app's own copied or cut files; and whether there's anything.
+fn paste_label(cx: &App) -> (String, bool) {
     let facts = cx.try_global::<crate::app::MenuFacts>();
     let finder = crate::app::system_files();
     if !finder.is_empty() && facts.is_none_or(|f| f.wrote != finder) {
         let first = finder
             .first()
             .map(|p| ferry_core::device::basename(p).to_string());
-        return paste_words(first.as_deref(), finder.len(), false);
+        return (paste_words(first.as_deref(), finder.len(), false), true);
     }
     match facts.and_then(|f| f.clip.as_ref()) {
-        Some((first, n, moving)) => paste_words(Some(first), *n, *moving),
-        None => paste_words(None, 0, false),
+        Some((first, n, moving)) => (paste_words(Some(first), *n, *moving), true),
+        None => (paste_words(None, 0, false), false),
     }
 }
 
