@@ -115,10 +115,13 @@ pub enum Reopen {
 }
 
 /// What a pane tells the window.
-/// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// What a sidebar folder's menu does to the folder, in the pane (`Pane::act_on`), or what's
+/// done to an item right-clicked in a column to the left, once its folder is shown.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FolderAct {
     Delete,
+    /// The item's menu, at this point of the window.
+    Menu(Point<Pixels>),
 }
 
 pub enum PaneEvent {
@@ -870,6 +873,7 @@ impl Render for Pane {
             if self.selected.len() == 1 {
                 match act {
                     FolderAct::Delete => self.delete(&Delete, window, cx),
+                    FolderAct::Menu(at) => self.open_menu(at, true, cx),
                 }
             }
         }

@@ -228,6 +228,7 @@ impl Pane {
                                 .map(|(i, e)| {
                                     let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
                                     let dir = dir.clone();
+                                    let (menu_dir, menu_path) = (dir.clone(), path.clone());
                                     col_row(
                                         ("col-item", c * 100_000 + i),
                                         &e.name,
@@ -235,16 +236,26 @@ impl Pane {
                                         e.path == next,
                                         t,
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if to_dir {
-                                                this.go(&src, path.clone(), cx)
-                                            } else {
-                                                this.pending_select = Some(path.clone());
-                                                this.go(&src, dir.clone(), cx)
-                                            }
-                                        },
-                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if to_dir {
+                                            this.go(&src, path.clone(), cx)
+                                        } else {
+                                            this.pending_select = Some(path.clone());
+                                            this.go(&src, dir.clone(), cx)
+                                        }
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.column_menu(
+                                                menu_dir.clone(),
+                                                menu_path.clone(),
+                                                ev.position,
+                                                cx,
+                                            )
+                                        }),
+                                    )
                                 })
                                 .collect::<Vec<_>>()
                         }),
@@ -298,12 +309,24 @@ impl Pane {
                         .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
                         .map(|(i, e)| {
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
-                            col_row(("next-item", i), &e.name, e.dir, false, t).on_click(
-                                cx.listener(move |this, _, _, cx| {
+                            let (menu_dir, menu_path) = (dir.clone(), path.clone());
+                            col_row(("next-item", i), &e.name, e.dir, false, t)
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pending_select = Some(path.clone());
                                     this.go(&src, dir.clone(), cx)
-                                }),
-                            )
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.column_menu(
+                                            menu_dir.clone(),
+                                            menu_path.clone(),
+                                            ev.position,
+                                            cx,
+                                        )
+                                    }),
+                                )
                         })
                         .collect::<Vec<_>>()
                 }),

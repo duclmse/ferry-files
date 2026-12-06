@@ -83,10 +83,32 @@ impl Pane {
             self.selected.clear();
             self.show_preview(cx);
         }
+        self.open_menu(ev.position, i.is_some(), cx);
+    }
+
+    /// Right-clicked on the item `path` of the column of the folder `dir`, not the one shown:
+    /// that folder is shown with the item picked, then its menu opens (the menu acts on what's
+    /// picked in the folder shown).
+    pub(super) fn column_menu(
+        &mut self,
+        dir: String,
+        path: String,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(PaneEvent::Activated);
+        self.pending_act = Some(FolderAct::Menu(at));
+        let src = self.src.clone();
+        self.pending_select = Some(path);
+        self.go(&src, dir, cx);
+    }
+
+    /// Opens the menu at `at`: an item's (on what's picked) or the folder's.
+    pub(super) fn open_menu(&mut self, at: Point<Pixels>, on_item: bool, cx: &mut Context<Self>) {
         let (label, can) = paste_label(cx);
         self.paste_label = label.into();
         self.can_paste = can;
-        self.menu = Some((ev.position, i.is_some()));
+        self.menu = Some((at, on_item));
         self.sub = None;
         // Found again for this menu's Run script, in case the scripts folder changed.
         crate::scripts::find_again(cx);
@@ -412,24 +434,27 @@ impl Pane {
                         cx,
                     ))
                 })
-                .child(item(
-                    "m-to-other",
-                    Icon::Copy,
-                    "Copy to the other pane",
-                    "F5",
-                    true,
-                    Box::new(CopyToOther),
-                    cx,
-                ))
-                .child(item(
-                    "m-move-other",
-                    Icon::Move,
-                    "Move to the other pane",
-                    "F6",
-                    true,
-                    Box::new(MoveToOther),
-                    cx,
-                ))
+                // Only with a second pane to copy into.
+                .when(split, |m| {
+                    m.child(item(
+                        "m-to-other",
+                        Icon::Copy,
+                        "Copy to the other pane",
+                        "F5",
+                        true,
+                        Box::new(CopyToOther),
+                        cx,
+                    ))
+                    .child(item(
+                        "m-move-other",
+                        Icon::Move,
+                        "Move to the other pane",
+                        "F6",
+                        true,
+                        Box::new(MoveToOther),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "m-edit",
                     Icon::Edit,
