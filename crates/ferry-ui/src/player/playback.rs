@@ -130,13 +130,14 @@ impl PlayerView {
         }
     }
 
-    /// Waiting paused: shows the first picture when ffmpeg has it (for a moment only).
+    /// Waiting paused: shows the first picture when ffmpeg has it (looked for every 8 ms, for
+    /// up to 3 s: it comes in about 90 ms from a file on the computer).
     fn peek(&mut self, cx: &mut Context<Self>) {
         let n = self.runs;
         cx.spawn(async move |this, cx| {
-            for _ in 0..100 {
+            for _ in 0..375 {
                 cx.background_executor()
-                    .timer(Duration::from_millis(30))
+                    .timer(Duration::from_millis(8))
                     .await;
                 let more = this
                     .update(cx, |this, cx| {

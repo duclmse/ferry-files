@@ -172,6 +172,31 @@ impl Media {
     }
 }
 
+/// What ffprobe found in the files opened last (by source and `Media::key`), so stepping back
+/// to one starts its first picture without running ffprobe again.
+fn probes() -> &'static std::sync::Mutex<Vec<(String, Info)>> {
+    static PROBES: std::sync::OnceLock<std::sync::Mutex<Vec<(String, Info)>>> =
+        std::sync::OnceLock::new();
+    PROBES.get_or_init(Default::default)
+}
+
+/// How many files' probes are kept.
+const PROBES_KEPT: usize = 64;
+
+fn probed(key: &str) -> Option<Info> {
+    let kept = probes().lock().unwrap_or_else(|e| e.into_inner());
+    kept.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone())
+}
+
+fn keep_probed(key: String, info: &Info) {
+    let mut kept = probes().lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(k, _)| *k != key);
+    kept.push((key, info.clone()));
+    if kept.len() > PROBES_KEPT {
+        kept.remove(0);
+    }
+}
+
 /// What the sound's thread is told.
 enum SoundCtl {
     Pause,
@@ -340,6 +365,7 @@ impl PlayerView {
         let (dev, path, size, on_computer) = (m.dev.clone(), m.path.clone(), m.size, m.on_computer);
         let part = m.part;
         let key = m.key();
+        let probe_key = format!("{}\n{key}", m.src);
         if part.is_none() {
             let (dev, path) = (dev.clone(), path.clone());
             cx.spawn(async move |this, cx| {
@@ -385,7 +411,14 @@ impl PlayerView {
                         Some((at, len)) => decode::input_part(dev, &path, at, len)?,
                         None => decode::input(dev, &path, size, on_computer)?,
                     };
-                    let info = decode::info(&input)?;
+                    let info = match probed(&probe_key) {
+                        Some(info) => info,
+                        None => {
+                            let info = decode::info(&input)?;
+                            keep_probed(probe_key, &info);
+                            info
+                        }
+                    };
                     Ok::<_, String>((input, info))
                 })
                 .await;

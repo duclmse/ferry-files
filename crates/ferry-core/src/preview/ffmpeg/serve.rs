@@ -3,6 +3,11 @@
 //! and sends the player ffmpeg's MP4 as ffmpeg makes it (`/out/…?t=`). The app's own `ferry://`
 //! can't do either: it answers with whole responses, and ffmpeg can't read it.
 //!
+//! A phone's file is read a piece at a time, each from a multiple of `PIECE`, and the last
+//! `PIECES` read are kept: ffprobe, then ffmpeg for the first picture, then each seek-bar
+//! picture open the file again and read its start and (an MP4's index at its end) its end
+//! again, which would otherwise be read from the phone each time.
+//!
 //! Each file gets a token of 128 random bits, and only the last `KEEP` are known, so another
 //! program on the computer can't ask for anything it wasn't given. Starting a new `/out/` for a
 //! file stops the one before (the player seeks by starting again), and ffmpeg is stopped when the
@@ -22,6 +27,45 @@ use crate::device::Device;
 const KEEP: usize = 8;
 /// Bytes read from a device at a time for ffmpeg.
 const PIECE: u64 = 1 << 20;
+/// How many pieces read are kept, for all files.
+const PIECES: usize = 12;
+
+/// A piece of a file: its device, path and size (so a changed file isn't taken for it), and
+/// the piece's number.
+type PieceKey = (usize, String, u64, u64);
+
+/// The pieces last read, the last used at the end.
+fn pieces() -> &'static Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>> {
+    static PIECES_READ: OnceLock<Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>>> = OnceLock::new();
+    PIECES_READ.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// The piece `n` of the file `path` (`size` bytes) on `dev`: kept from before, else read.
+fn piece(dev: &Arc<Device>, path: &str, size: u64, n: u64) -> std::io::Result<Arc<Vec<u8>>> {
+    let key = (Arc::as_ptr(dev) as usize, path.to_string(), size, n);
+    {
+        let mut kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = kept.iter().position(|(k, _)| *k == key) {
+            let hit = kept.remove(i);
+            let data = hit.1.clone();
+            kept.push(hit);
+            return Ok(data);
+        }
+    }
+    // Read without the lock held: another file's reads go on meanwhile.
+    let data = Arc::new(
+        dev.read_range(path, n * PIECE, PIECE)
+            .map_err(|e| std::io::Error::other(e.to_string()))?,
+    );
+    let mut kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
+    if !kept.iter().any(|(k, _)| *k == key) {
+        kept.push((key, data.clone()));
+        if kept.len() > PIECES {
+            kept.remove(0);
+        }
+    }
+    Ok(data)
+}
 
 /// Where ffmpeg reads the file from.
 pub enum Input {
@@ -197,45 +241,42 @@ fn range(h: &str, size: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
-/// A file on a device, read a piece at a time as it's sent.
+/// A file on a device (`size` bytes), sent from `at` to `end`, a piece at a time.
 struct DeviceReader {
     dev: Arc<Device>,
     path: String,
+    size: u64,
     at: u64,
     end: u64,
-    buf: Vec<u8>,
-    used: usize,
 }
 
 impl Read for DeviceReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.used == self.buf.len() {
-            if self.at >= self.end {
-                return Ok(0);
-            }
-            let n = PIECE.min(self.end - self.at);
-            self.buf = self
-                .dev
-                .read_range(&self.path, self.at, n)
-                .map_err(|e| std::io::Error::other(e.to_string()))?;
-            self.used = 0;
-            if self.buf.is_empty() {
-                return Ok(0);
-            }
-            self.at += self.buf.len() as u64;
+        if self.at >= self.end || out.is_empty() {
+            return Ok(0);
         }
-        let n = out.len().min(self.buf.len() - self.used);
-        out[..n].copy_from_slice(&self.buf[self.used..self.used + n]);
-        self.used += n;
-        Ok(n)
+        let n = self.at / PIECE;
+        let data = piece(&self.dev, &self.path, self.size, n)?;
+        let from = (self.at - n * PIECE) as usize;
+        if from >= data.len() {
+            return Ok(0);
+        }
+        let len = out
+            .len()
+            .min(data.len() - from)
+            .min((self.end - self.at) as usize);
+        out[..len].copy_from_slice(&data[from..from + len]);
+        self.at += len as u64;
+        Ok(len)
     }
 }
 
 fn send_input(req: Request, input: &Input) {
     // Where the bytes served start in the file, and how many there are.
-    let (dev, path, base, size) = match input {
-        Input::Device(dev, path, size) => (dev, path, 0, *size),
-        Input::Part(dev, path, at, len) => (dev, path, *at, *len),
+    // The file's own size too, for the pieces kept: a part's is only known to be past its end.
+    let (dev, path, base, size, whole) = match input {
+        Input::Device(dev, path, size) => (dev, path, 0, *size, *size),
+        Input::Part(dev, path, at, len) => (dev, path, *at, *len, at + len),
         Input::File(_) => return plain(req, 404, "Not here."),
     };
     let asked = req
@@ -257,10 +298,9 @@ fn send_input(req: Request, input: &Input) {
     let body = DeviceReader {
         dev: dev.clone(),
         path: path.clone(),
+        size: whole,
         at: base + start,
         end: base + start + len,
-        buf: vec![],
-        used: 0,
     };
     let mut r = Response::new(
         StatusCode(code),
@@ -419,6 +459,56 @@ mod tests {
         assert_eq!(get(None), (200, d[1000..6000].to_vec()));
         assert_eq!(get(Some("bytes=10-19")), (206, d[1010..1020].to_vec()));
         assert_eq!(get(Some("bytes=4990-")), (206, d[5990..6000].to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file of several pieces is sent whole and in ranges across pieces, the second time from
+    /// the pieces kept.
+    #[test]
+    fn pieces_are_sent_and_kept() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("ferry-serve-pieces-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("b.bin");
+        let n = (super::PIECE * 2 + 1234) as usize;
+        let d: Vec<u8> = (0..n).map(|i| (i % 253) as u8).collect();
+        std::fs::write(&f, &d).unwrap();
+        let dev = std::sync::Arc::new(crate::Device::new(Box::new(crate::local::Local)));
+        let p = crate::platform::app_path(&f);
+        let (_, url) = super::server()
+            .unwrap()
+            .add_input(super::Input::Device(dev, p, n as u64));
+        let get = |range: &str| {
+            let res = ureq::get(&url).header("Range", range).call().unwrap();
+            let mut body = vec![];
+            res.into_body()
+                .into_reader()
+                .read_to_end(&mut body)
+                .unwrap();
+            body
+        };
+        let p1 = super::PIECE as usize;
+        for _ in 0..2 {
+            assert!(get("bytes=0-") == d);
+            assert!(get(&format!("bytes={}-{}", p1 - 10, p1 + 9)) == d[p1 - 10..p1 + 10]);
+            assert!(get(&format!("bytes={}-", n - 5)) == d[n - 5..]);
+        }
+        // The file changed (its size with it): read again, not taken from what's kept.
+        let d2: Vec<u8> = (0..n + 1).map(|i| (i % 7) as u8).collect();
+        std::fs::write(&f, &d2).unwrap();
+        let dev = std::sync::Arc::new(crate::Device::new(Box::new(crate::local::Local)));
+        let p = crate::platform::app_path(&f);
+        let (_, url) =
+            super::server()
+                .unwrap()
+                .add_input(super::Input::Device(dev, p, (n + 1) as u64));
+        let res = ureq::get(&url).call().unwrap();
+        let mut body = vec![];
+        res.into_body()
+            .into_reader()
+            .read_to_end(&mut body)
+            .unwrap();
+        assert!(body == d2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
