@@ -432,9 +432,9 @@ impl Preview {
         cx.notify();
     }
 
-    /// Shows the file shown now as text, or as its bytes (the files' menu, as Open as does).
-    pub fn show_as_text(&mut self, bytes: bool, cx: &mut Context<Self>) {
-        let how = Some(if bytes { As::Bytes } else { As::Text });
+    /// Shows the file shown now as `how` (`None`: as usual), when it isn't already: the files'
+    /// menu's Preview as, as Open as does.
+    pub fn show_forced(&mut self, how: Option<As>, cx: &mut Context<Self>) {
         if self.last.is_some() && self.forced != how {
             self.show_as(how, cx);
         }

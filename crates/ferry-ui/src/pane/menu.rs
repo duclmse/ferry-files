@@ -182,6 +182,64 @@ impl Pane {
         self.beside(trigger, sub)
     }
 
+    /// Preview as ▸, for one file: the ways the preview can show it, and its insides as more
+    /// columns in the column view.
+    fn preview_as_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::preview::As;
+        let trigger = self.sub_trigger("m-preview-as", "preview", Icon::Eye, "Preview as", cx);
+        if self.sub != Some("preview") {
+            return trigger.into_any_element();
+        }
+        let t = theme(cx);
+        let name = self
+            .chosen()
+            .first()
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        let mut ways: Vec<(Option<As>, Icon, &'static str)> = vec![
+            (None, Icon::File, "As usual"),
+            (Some(As::Text), Icon::FileText, "Text"),
+            (Some(As::Bytes), Icon::Code, "Bytes"),
+        ];
+        if !crate::preview::is_picture(&name) {
+            ways.push((Some(As::Picture), Icon::Eye, "A picture"));
+        }
+        if !crate::preview::is_zip(&name) {
+            ways.push((Some(As::Zip), Icon::Columns, "A ZIP"));
+        }
+        let mut sub = menu_box(t)
+            .id("preview-sub")
+            .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {
+                menu_item(
+                    ("m-preview-way", n),
+                    i,
+                    label,
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        this.preview_as(how, cx)
+                    }),
+                )
+            }));
+        // The column view opens a ZIP's folders as more columns; any file can be tried as one
+        // (an EPUB, an Office file), as in the Tauri app.
+        if self.view == View::Columns && !crate::preview::is_zip(&name) {
+            sub = sub.child(separator(t)).child(act_item(
+                "m-as-zip",
+                Icon::Columns,
+                "A ZIP, in columns",
+                "",
+                true,
+                Box::new(OpenAsZip),
+                t,
+                cx,
+            ));
+        }
+        self.beside(trigger, sub)
+    }
+
     /// Group by ▸: the ways to group, the one used ticked.
     fn group_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let trigger = self.sub_trigger("m-group-by", "group", Icon::Group, "Group by", cx);
@@ -455,6 +513,8 @@ impl Pane {
                         cx,
                     ))
                 })
+                .child(separator(t))
+                .child(self.script_menu("m-script-item", cx))
                 .child(item(
                     "m-edit",
                     Icon::Edit,
@@ -484,45 +544,7 @@ impl Pane {
                         cx,
                     ))
                 })
-                .child(item(
-                    "m-as-text",
-                    Icon::FileText,
-                    "Show as text",
-                    "",
-                    one_file,
-                    Box::new(ShowAsText),
-                    cx,
-                ))
-                .child(item(
-                    "m-as-bytes",
-                    Icon::Code,
-                    "Show as bytes",
-                    "",
-                    one_file,
-                    Box::new(ShowAsBytes),
-                    cx,
-                ))
-                // The column view opens a ZIP's folders as more columns; any file can be tried
-                // as one (an EPUB, an Office file), as in the Tauri app.
-                .when(
-                    self.view == View::Columns
-                        && one_file
-                        && self
-                            .chosen()
-                            .first()
-                            .is_some_and(|e| !crate::preview::is_zip(&e.name)),
-                    |m| {
-                        m.child(item(
-                            "m-as-zip",
-                            Icon::Columns,
-                            "Open as ZIP in columns",
-                            "",
-                            true,
-                            Box::new(OpenAsZip),
-                            cx,
-                        ))
-                    },
-                )
+                .when(one_file, |m| m.child(self.preview_as_menu(cx)))
                 .child(item(
                     "m-look",
                     Icon::Eye,
@@ -603,16 +625,6 @@ impl Pane {
                     true,
                     Box::new(Delete),
                     cx,
-                ))
-                .child(self.script_menu("m-script-item", cx))
-                .child(item(
-                    "m-forever",
-                    Icon::Trash,
-                    "Delete permanently…",
-                    keys("⇧⌫", "Shift+Delete"),
-                    self.src == "mac",
-                    Box::new(DeleteForever),
-                    cx,
                 ));
         } else {
             m = m
@@ -672,6 +684,7 @@ impl Pane {
                     Box::new(ReplaceNames),
                     cx,
                 ))
+                .child(self.script_menu("m-script", cx))
                 .child(item(
                     "m-copy-here",
                     Icon::Path,
@@ -765,7 +778,6 @@ impl Pane {
                     Box::new(crate::app::OpenLibrary),
                     cx,
                 ))
-                .child(self.script_menu("m-script", cx))
                 .child(item(
                     "m-import",
                     Icon::Down,

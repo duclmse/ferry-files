@@ -127,6 +127,17 @@ impl Pane {
     /// Show as text / as bytes: the preview shows the file picked that way, shown if it was
     /// hidden.
     fn show_picked_as(&mut self, bytes: bool, cx: &mut Context<Self>) {
+        let how = if bytes {
+            crate::preview::As::Bytes
+        } else {
+            crate::preview::As::Text
+        };
+        self.preview_as(Some(how), cx);
+    }
+
+    /// The one file picked, shown in the preview as `how` (`None`: as usual); the preview is
+    /// turned on for it.
+    pub(super) fn preview_as(&mut self, how: Option<crate::preview::As>, cx: &mut Context<Self>) {
         if !matches!(self.chosen().as_slice(), [e] if !e.dir) {
             return;
         }
@@ -135,7 +146,7 @@ impl Pane {
             cx.emit(PaneEvent::Moved);
             self.show_preview(cx);
         }
-        self.preview.update(cx, |p, cx| p.show_as_text(bytes, cx));
+        self.preview.update(cx, |p, cx| p.show_forced(how, cx));
         cx.notify();
     }
 
