@@ -473,27 +473,27 @@ impl Pane {
                     Box::new(Cut),
                     cx,
                 ))
-                // Into the folder shown, as from its empty space: a list full of files may
-                // have none left to right-click.
-                .child(item_s(
-                    "m-paste-here",
-                    Icon::Paste,
-                    self.paste_label.clone(),
-                    keys("⌘V", "Ctrl+V"),
-                    self.can_paste,
-                    Box::new(Paste),
-                    cx,
-                ))
-                .when_some(one_dir.filter(|_| self.can_paste), |m, name| {
-                    m.child(item_s(
+                // One Paste: into the one folder picked, else into the folder shown, as from
+                // its empty space (a list full of files may have none left to right-click).
+                .child(match one_dir.filter(|_| self.can_paste) {
+                    Some(name) => item_s(
                         "m-paste-into",
                         Icon::Paste,
-                        format!("Paste into “{name}”").into(),
+                        into_words(&self.paste_label, &name).into(),
                         "",
                         true,
                         Box::new(PasteInto),
                         cx,
-                    ))
+                    ),
+                    None => item_s(
+                        "m-paste-here",
+                        Icon::Paste,
+                        self.paste_label.clone(),
+                        keys("⌘V", "Ctrl+V"),
+                        self.can_paste,
+                        Box::new(Paste),
+                        cx,
+                    ),
                 })
                 // Only with a second pane to copy into.
                 .when(split, |m| {
@@ -854,6 +854,13 @@ fn paste_label(cx: &App) -> (String, bool) {
     }
 }
 
+/// Paste's words for pasting into the folder `name`: "Paste into “name”", or "Move into …"
+/// after Cut (`label` is Paste's own, from `paste_words`).
+fn into_words(label: &str, name: &str) -> String {
+    let verb = label.split_whitespace().next().unwrap_or("Paste");
+    format!("{verb} into “{name}”")
+}
+
 /// "Paste “name”", "Paste 3 items", or "Move …" after Cut.
 fn paste_words(first: Option<&str>, n: usize, moving: bool) -> String {
     let verb = if moving { "Move" } else { "Paste" };
@@ -874,5 +881,7 @@ mod tests {
         assert_eq!(paste_words(Some("a.txt"), 1, false), "Paste “a.txt”");
         assert_eq!(paste_words(Some("a.txt"), 3, false), "Paste 3 items");
         assert_eq!(paste_words(Some("a.txt"), 1, true), "Move “a.txt”");
+        assert_eq!(into_words("Move “a.txt”", "Docs"), "Move into “Docs”");
+        assert_eq!(into_words("Paste 3 items", "Docs"), "Paste into “Docs”");
     }
 }

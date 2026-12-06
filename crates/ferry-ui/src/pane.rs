@@ -728,7 +728,29 @@ impl Pane {
     /// Whether the folder `dir` is listed here: the folder shown, or one open in its tree or
     /// in the Editor view's.
     pub fn shows(&self, dir: &str) -> bool {
-        self.path == dir || self.kids.contains_key(dir) || self.code_open.contains_key(dir)
+        self.path == dir
+            || self.kids.contains_key(dir)
+            || self.code_open.contains_key(dir)
+            || self.in_column(dir)
+    }
+
+    /// Whether `dir` has a column of its own in the column view, other than the shown folder's.
+    fn in_column(&self, dir: &str) -> bool {
+        self.view == View::Columns
+            && (self.columns.iter().any(|(d, _)| d == dir)
+                || self.next_col.as_ref().is_some_and(|n| n.0 == dir))
+    }
+
+    /// Lists again when one of `dirs`, changed, is shown here (`shows`), the columns too when
+    /// it's one of theirs.
+    pub fn relist_if_shown(&mut self, dirs: &[&str], cx: &mut Context<Self>) {
+        if !dirs.iter().any(|d| self.shows(d)) {
+            return;
+        }
+        if dirs.iter().any(|d| self.in_column(d)) {
+            self.columns_stale = true;
+        }
+        self.load(cx);
     }
 
     /// Whether hidden files are shown.

@@ -229,33 +229,34 @@ impl Pane {
                                     let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
                                     let dir = dir.clone();
                                     let (menu_dir, menu_path) = (dir.clone(), path.clone());
-                                    col_row(
+                                    let row = col_row(
                                         ("col-item", c * 100_000 + i),
                                         &e.name,
                                         e.dir,
                                         e.path == next,
                                         t,
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if to_dir {
-                                            this.go(&src, path.clone(), cx)
-                                        } else {
-                                            this.pending_select = Some(path.clone());
-                                            this.go(&src, dir.clone(), cx)
-                                        }
-                                    }))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            this.column_menu(
-                                                menu_dir.clone(),
-                                                menu_path.clone(),
-                                                ev.position,
-                                                cx,
-                                            )
-                                        }),
-                                    )
+                                    );
+                                    col_drag(row, &src, &e.path, e.dir, cx)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if to_dir {
+                                                this.go(&src, path.clone(), cx)
+                                            } else {
+                                                this.pending_select = Some(path.clone());
+                                                this.go(&src, dir.clone(), cx)
+                                            }
+                                        }))
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.column_menu(
+                                                    menu_dir.clone(),
+                                                    menu_path.clone(),
+                                                    ev.position,
+                                                    cx,
+                                                )
+                                            }),
+                                        )
                                 })
                                 .collect::<Vec<_>>()
                         }),
@@ -272,7 +273,8 @@ impl Pane {
                     Some(&scroll),
                 );
                 let key = self.columns[c].0.clone();
-                self.col_frame(key, COLUMN_W, list, cx)
+                let body = drop_into(key.clone(), list, cx);
+                self.col_frame(key, COLUMN_W, body, cx)
             })
             .collect()
     }
@@ -310,7 +312,8 @@ impl Pane {
                         .map(|(i, e)| {
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
                             let (menu_dir, menu_path) = (dir.clone(), path.clone());
-                            col_row(("next-item", i), &e.name, e.dir, false, t)
+                            let row = col_row(("next-item", i), &e.name, e.dir, false, t);
+                            col_drag(row, &src, &e.path, e.dir, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pending_select = Some(path.clone());
                                     this.go(&src, dir.clone(), cx)
@@ -341,6 +344,7 @@ impl Pane {
             .scrollbars()
             .into_any_element(),
         };
+        let body = drop_into(dir.clone(), body, cx);
         Some(self.col_frame(dir.clone(), COLUMN_W, body, cx))
     }
 
@@ -706,6 +710,51 @@ pub(super) fn step_media(names: &[&str], dirs: &[bool], here: usize, by: isize) 
 
 /// A row of a column, as the shown folder's rows are drawn in the column view: across the
 /// column, its icon, name (`col_name`) and › for a folder; marked when on the way.
+/// A row of a column other than the shown folder's: it can be dragged (alone), and a folder
+/// takes what's dropped on it.
+fn col_drag(
+    row: gpui::Stateful<gpui::Div>,
+    src: &str,
+    path: &str,
+    dir: bool,
+    cx: &mut Context<Pane>,
+) -> gpui::Stateful<gpui::Div> {
+    let d = Dragged {
+        src: src.to_string(),
+        paths: vec![path.to_string()],
+    };
+    let target = path.to_string();
+    row.on_drag(d, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+        .when(dir, |r| {
+            r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                    cx.stop_propagation();
+                    this.dropped(d, target.clone(), window, cx)
+                }))
+        })
+}
+
+/// A column's body that takes what's dropped on its empty space into its folder `dir`.
+fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpui::AnyElement {
+    let outside = dir.clone();
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(body)
+        .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
+        .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+            this.dropped(d, dir.clone(), window, cx)
+        }))
+        .on_drop(
+            cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                this.dropped_outside_into(paths, outside.clone(), cx)
+            }),
+        )
+        .into_any_element()
+}
+
 fn col_row(
     id: impl Into<gpui::ElementId>,
     name: &str,

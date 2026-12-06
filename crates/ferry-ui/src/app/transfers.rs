@@ -156,11 +156,14 @@ impl Ferry {
                 // Both ends changed: the panes that show them list them again.
                 for p in &this.every() {
                     p.update(cx, |p, cx| {
-                        if (p.src == to_src && p.shows(&to_dir))
-                            || (moving && p.src == src && from_dirs.iter().any(|d| p.shows(d)))
-                        {
-                            p.load(cx);
+                        let mut dirs: Vec<&str> = vec![];
+                        if p.src == to_src {
+                            dirs.push(&to_dir);
                         }
+                        if moving && p.src == src {
+                            dirs.extend(from_dirs.iter().map(String::as_str));
+                        }
+                        p.relist_if_shown(&dirs, cx);
                     });
                 }
                 // And the sidebar's folders open there, listed again.

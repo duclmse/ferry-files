@@ -54,6 +54,17 @@ impl Pane {
 
     /// Files dropped from the system's file manager: copied here.
     pub(super) fn dropped_outside(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        let here = self.path.clone();
+        self.dropped_outside_into(paths, here, cx)
+    }
+
+    /// Files dropped from the system's file manager: copied into `dir`.
+    pub(super) fn dropped_outside_into(
+        &mut self,
+        paths: &gpui::ExternalPaths,
+        dir: String,
+        cx: &mut Context<Self>,
+    ) {
         let paths: Vec<String> = paths
             .paths()
             .iter()
@@ -65,7 +76,7 @@ impl Pane {
         cx.emit(PaneEvent::Drop {
             src: "mac".into(),
             paths,
-            to_dir: self.path.clone(),
+            to_dir: dir,
             moving: false,
         });
     }
