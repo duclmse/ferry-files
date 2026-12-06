@@ -128,8 +128,8 @@ pub enum PaneEvent {
     ToOther { paths: Vec<String>, moving: bool },
     /// Put these paths on the app's clipboard, to paste into a folder.
     Clip { paths: Vec<String>, moving: bool },
-    /// Paste the clipboard into this folder.
-    Paste,
+    /// Paste the clipboard into this folder, or (`into`) a folder in it.
+    Paste { into: Option<String> },
     /// Files in `dir` on `src` changed: panes showing it list it again.
     Changed { src: String, dir: String },
     /// Add this folder of the computer's to the Favourites.
@@ -1003,6 +1003,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::paste_into))
             .on_action(cx.listener(Self::copy_to_other))
             .on_action(cx.listener(Self::move_to_other))
             .on_action(cx.listener(Self::toggle_preview))

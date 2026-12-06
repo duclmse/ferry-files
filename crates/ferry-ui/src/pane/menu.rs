@@ -285,6 +285,10 @@ impl Pane {
         let one = self.selected.len() == 1;
         let one_file = one && self.chosen().first().is_some_and(|e| !e.dir);
         let one_book = one_file && self.chosen().first().is_some_and(|e| is_epub(&e.name));
+        let one_dir = match self.chosen().as_slice() {
+            [e] if e.dir => Some(e.name.clone()),
+            _ => None,
+        };
         let mac = cfg!(target_os = "macos");
         let item = |id: &'static str,
                     i: Icon,
@@ -397,6 +401,17 @@ impl Pane {
                     Box::new(Paste),
                     cx,
                 ))
+                .when_some(one_dir.filter(|_| self.can_paste), |m, name| {
+                    m.child(item_s(
+                        "m-paste-into",
+                        Icon::Paste,
+                        format!("Paste into “{name}”").into(),
+                        "",
+                        true,
+                        Box::new(PasteInto),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "m-to-other",
                     Icon::Copy,

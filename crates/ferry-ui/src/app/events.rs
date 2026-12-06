@@ -180,11 +180,13 @@ impl Ferry {
                 };
                 pane.update(cx, |p, cx| p.tell(words, false, cx));
             }
-            PaneEvent::Paste => {
+            PaneEvent::Paste { into } => {
+                // Into a folder in the pane's: on the pane's device.
+                let into = into.clone().map(|d| (pane.read(cx).src.clone(), d));
                 // Files copied in Finder since the app's last Copy come first.
                 let finder = system_files();
                 if !finder.is_empty() && finder != self.wrote {
-                    self.transfer("mac".into(), finder, pane, false, cx);
+                    self.transfer_with("mac".into(), finder, pane, into, false, false, false, cx);
                     return;
                 }
                 let Some(clip) = self.clip.as_ref() else {
@@ -203,7 +205,7 @@ impl Ferry {
                 let (src, paths, moving) = (clip.src.clone(), clip.paths.clone(), clip.moving);
                 // A cut is used up once its move has started; a refused one stays for another try.
                 let before = self.next_job;
-                self.transfer(src, paths, pane, moving, cx);
+                self.transfer_with(src, paths, pane, into, moving, false, false, cx);
                 if moving && self.next_job != before {
                     self.clip = None;
                     self.share_clip(cx);

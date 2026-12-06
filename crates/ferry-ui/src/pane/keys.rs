@@ -23,6 +23,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        PasteInto,
         CopyToOther,
         MoveToOther,
         TogglePreview,

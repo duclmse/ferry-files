@@ -477,7 +477,18 @@ impl Pane {
     }
 
     pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(PaneEvent::Paste);
+        cx.emit(PaneEvent::Paste { into: None });
+    }
+
+    /// Pastes into the one folder picked (its menu's Paste into).
+    pub(super) fn paste_into(&mut self, _: &PasteInto, _: &mut Window, cx: &mut Context<Self>) {
+        if let [e] = self.chosen().as_slice() {
+            if e.dir {
+                cx.emit(PaneEvent::Paste {
+                    into: Some(e.path.clone()),
+                });
+            }
+        }
     }
 
     pub(super) fn copy_to_other(
