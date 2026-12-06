@@ -225,7 +225,9 @@ impl Pane {
             )
             .children(cols.iter().map(|&(key, w)| {
                 let text = match key {
-                    "kind" if self.found.is_some() => within(&self.path, &dirname(&e.path)),
+                    "kind" if self.found.is_some() => {
+                        self.shown_path(&within(&self.path, &dirname(&e.path)))
+                    }
                     "kind" => folder::kind(e),
                     "date" => folder::date(e.mtime),
                     _ if e.dir => String::new(),
@@ -238,7 +240,7 @@ impl Pane {
             })
             // A found item's column has no room for its folder: it's in the tooltip.
             .when(self.view == View::Columns && self.found.is_some(), |d| {
-                let tip: SharedString = e_path.clone().into();
+                let tip: SharedString = self.shown_path(&e_path).into();
                 d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))

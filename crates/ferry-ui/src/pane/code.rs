@@ -708,11 +708,11 @@ impl Pane {
                 paths: vec![e.path.clone()],
             };
             let tip: SharedString = if text {
-                e.path.clone().into()
+                self.shown_path(&e.path).into()
             } else {
                 format!(
                     "{}\nNot a text file: shown in the preview tab; double-click to open it",
-                    e.path
+                    self.shown_path(&e.path)
                 )
                 .into()
             };
@@ -862,7 +862,7 @@ impl Pane {
                 let where_ = clash.then(|| basename(&dirname(path)).to_string());
                 let dirty = matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty());
                 let on = i == self.doc_at && !self.peek_on;
-                let tip: SharedString = path.clone().into();
+                let tip: SharedString = self.shown_path(path).into();
                 div()
                     .id(("code-tab", i))
                     .flex()
@@ -910,7 +910,8 @@ impl Pane {
             // it's kept open in a tab of its own.
             .children(self.peek.as_ref().map(|(e, _)| {
                 let on = self.peek_on;
-                let tip: SharedString = format!("{}\nDouble-click to keep it open", e.path).into();
+                let tip: SharedString =
+                    format!("{}\nDouble-click to keep it open", self.shown_path(&e.path)).into();
                 div()
                     .id("code-peek")
                     .flex()

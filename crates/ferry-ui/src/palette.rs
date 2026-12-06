@@ -306,7 +306,7 @@ fn find(q: &str, offset: u32) -> Result<(Vec<Choice>, Option<u32>), String> {
         .into_iter()
         .map(|e| Choice {
             group: if e.dir { "Folder" } else { "File" },
-            label: e.path.clone(),
+            label: ferry_core::platform::shown(&e.path),
             keys: "",
             cmd: if e.dir {
                 Cmd::Go("mac".into(), e.path)

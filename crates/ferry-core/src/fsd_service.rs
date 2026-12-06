@@ -261,8 +261,8 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
     )
 }
 
-/// What fsd indexes until the user picks: on Windows every drive inside the PC (the service
-/// runs for the whole PC), elsewhere the home folder.
+/// What fsd indexes until the user picks: on Windows every drive of the PC's own
+/// (`fixed_drives`; the service runs for the whole PC), elsewhere the home folder.
 fn usual_roots() -> Result<Vec<PathBuf>, String> {
     let drives = crate::platform::fixed_drives();
     if !drives.is_empty() {

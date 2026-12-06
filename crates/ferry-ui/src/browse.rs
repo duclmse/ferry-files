@@ -226,7 +226,7 @@ impl Browse {
         self.picked.clear();
         self.anchor = None;
         self.replace = None;
-        let shown = dir.clone();
+        let shown = platform::shown(&dir);
         self.path_field.update(cx, |f, cx| f.set_text(&shown, cx));
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {

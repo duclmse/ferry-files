@@ -262,7 +262,11 @@ impl Render for SearchView {
                                                     .truncate()
                                                     .text_xs()
                                                     .text_color(t.muted)
-                                                    .child(SharedString::from(dirname(&e.path))),
+                                                    .child(SharedString::from(
+                                                        ferry_core::platform::shown(&dirname(
+                                                            &e.path,
+                                                        )),
+                                                    )),
                                             ),
                                     )
                                     .on_click(cx.listener(move |_, _, _, cx| {

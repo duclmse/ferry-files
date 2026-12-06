@@ -379,6 +379,17 @@ pub fn native(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// An app path of the computer's as the computer writes it, for showing: "C:\Users\me" for
+/// "/C:/Users/me" on Windows, the same elsewhere. A path under a folder ("a/b") too.
+pub fn shown(path: &str) -> String {
+    let s = native(path).display().to_string();
+    if s.is_empty() {
+        path.to_string()
+    } else {
+        s
+    }
+}
+
 /// A path typed for the computer with its shorthand filled in, as an app path when it's then a
 /// whole path: `~` (the home folder) on every system, and environment variables as the system
 /// writes them, `%NAME%` on Windows and `$NAME` or `${NAME}` elsewhere. Variables that aren't
@@ -699,21 +710,23 @@ pub fn drive_letters() -> Vec<String> {
     }
 }
 
-/// The drives inside this PC, as native paths ("C:\\"), for fsd to index by default: fixed
-/// drives other than ones on USB, FireWire or an SD card (`external_drive`), which come and go.
-/// Network drives aren't fixed. Only on Windows; empty elsewhere.
+/// Every drive of this PC's own, as native paths ("C:\\"), for fsd to index by default: the
+/// disks, inside it or on USB, and removable drives. Network and optical drives are left out.
+/// One that's away is offline to fsd, not an error, and caught up when it's back. Only on
+/// Windows; empty elsewhere.
 pub fn fixed_drives() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         use windows::Win32::Storage::FileSystem::GetDriveTypeW;
-        // GetDriveTypeW's documented return value for a fixed disk.
+        // GetDriveTypeW's documented return values for a removable drive and a fixed disk.
+        const DRIVE_REMOVABLE: u32 = 2;
         const DRIVE_FIXED: u32 = 3;
         (b'A'..=b'Z')
             .map(|c| format!("{}:", c as char))
             .filter(|d| {
                 let root: Vec<u16> = format!("{d}\\").encode_utf16().chain([0]).collect();
                 let kind = unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) };
-                kind == DRIVE_FIXED && !external_drive(d)
+                kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE
             })
             .map(|d| PathBuf::from(format!("{d}\\")))
             .collect()
