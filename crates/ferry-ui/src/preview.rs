@@ -1052,7 +1052,7 @@ impl Render for Preview {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(div().flex_1().min_h_0().p_3().child(card))
+                        .child(div().flex_1().min_h_0().p_1().child(card))
                         .child(bar)
                         .children(fit_menu)
                         .into_any_element()

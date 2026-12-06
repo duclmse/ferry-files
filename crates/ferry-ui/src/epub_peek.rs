@@ -1429,8 +1429,8 @@ impl Render for EpubPeek {
             .id("epub-peek")
             .flex_1()
             .min_h_0()
-            .px_5()
-            .py_3()
+            .px_3()
+            .py_2()
             .text_size(px(base))
             .line_height(gpui::relative(1.55));
         // The cover, contents and messages scroll as a page; a chapter is a list of its blocks.

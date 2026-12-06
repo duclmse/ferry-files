@@ -800,7 +800,7 @@ fn doc_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEleme
                 };
                 div()
                     .w_full()
-                    .px_4()
+                    .px_3()
                     .pb_2()
                     .flex()
                     .flex_col()

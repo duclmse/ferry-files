@@ -5,7 +5,7 @@ use super::*;
 /// The most a picture is zoomed to, as a share of its own size.
 pub const MAX_ZOOM: f32 = 8.0;
 /// The space between a picture's stage and the card's edge.
-pub const PAD: f32 = 8.0;
+pub const PAD: f32 = 4.0;
 
 /// A picture to show: decoded already (off the UI thread, as a photo is shrunk or read ahead),
 /// or a file GPUI decodes when it's first drawn (an animated GIF, an SVG).
