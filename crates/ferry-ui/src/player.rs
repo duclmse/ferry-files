@@ -272,6 +272,10 @@ pub struct PlayerView {
     unmuted: Option<f32>,
     /// Where the seek bar was drawn, for clicks on it.
     bar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the volume bar was drawn, for clicks on it.
+    vol_bar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A touchpad's scrolling over the volume not yet a step of it, in pixels.
+    vol_wheel: f32,
     ticking: bool,
     /// The decoder has no more frames: where a video of unknown length ends.
     ended: bool,
@@ -475,6 +479,8 @@ impl PlayerView {
             volume: 1.0,
             unmuted: None,
             bar: Rc::new(Cell::new(None)),
+            vol_bar: Rc::new(Cell::new(None)),
+            vol_wheel: 0.0,
             ticking: false,
             ended: false,
             runs: 0,

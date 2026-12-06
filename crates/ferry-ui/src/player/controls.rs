@@ -172,7 +172,8 @@ impl PlayerView {
     }
 
     /// The volume: its button (sound off, or back on) shows how loud it is, with a bar of it
-    /// beside; the wheel over either makes it louder or quieter.
+    /// beside, clicked or dragged to set it; the wheel over either makes it louder or quieter,
+    /// 5% a notch.
     fn volume_control(
         &mut self,
         vertical: bool,
@@ -182,11 +183,12 @@ impl PlayerView {
         let v = self.volume;
         let i = volume_icon(v);
         let tip = format!(
-            "Volume {}% (M: sound off or on; the wheel: louder or quieter)",
+            "Volume {}% (M: sound off or on; the wheel or the bar: louder or quieter)",
             (v * 100.0).round()
         );
-        let (long, thin) = (px(56.), px(4.));
-        let bar = div()
+        let (long, thin, reach) = (px(64.), px(4.), px(16.));
+        let vol_bar = self.vol_bar.clone();
+        let line = div()
             .flex_none()
             .rounded(px(2.))
             .bg(t.hover_strong)
@@ -195,12 +197,40 @@ impl PlayerView {
             })
             .when(!vertical, |d| d.h(thin).w(long))
             .child(
+                canvas(move |b, _, _| vol_bar.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .relative()
+            .child(
                 div()
                     .rounded(px(2.))
                     .bg(t.accent)
                     .when(vertical, |d| d.w_full().h(gpui::relative(v)))
                     .when(!vertical, |d| d.h_full().w(gpui::relative(v))),
             );
+        // The thin line with room round it, so it's easy to hit.
+        let bar = div()
+            .id("player-volume-bar")
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(vertical, |d| d.w(reach))
+            .when(!vertical, |d| d.h(reach))
+            .child(line)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.volume_at(ev.position, vertical, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    this.volume_at(ev.position, vertical, cx)
+                }
+            }));
         div()
             .id("player-volume")
             .flex()
@@ -218,12 +248,33 @@ impl PlayerView {
             .child(bar)
             .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
                 cx.stop_propagation();
-                let by = wheel_volume(ev.delta.pixel_delta(px(20.)).y.into());
-                if by != 0.0 {
-                    let v = this.volume + by;
+                let steps = match ev.delta {
+                    // A mouse's notch is one event, however many lines the system scrolls.
+                    gpui::ScrollDelta::Lines(l) => wheel_steps(l.y),
+                    gpui::ScrollDelta::Pixels(p) => {
+                        this.vol_wheel += f32::from(p.y);
+                        let n = (this.vol_wheel / TOUCH_STEP).trunc();
+                        this.vol_wheel -= n * TOUCH_STEP;
+                        n
+                    }
+                };
+                if steps != 0.0 {
+                    let v = stepped(this.volume, steps);
                     this.set_volume(v, cx);
                 }
             }))
+    }
+
+    /// The volume bar pressed or dragged at `p`: the volume there.
+    fn volume_at(&mut self, p: gpui::Point<Pixels>, vertical: bool, cx: &mut Context<Self>) {
+        let Some(b) = self.vol_bar.get() else { return };
+        let v = if vertical {
+            f32::from(b.bottom() - p.y) / f32::from(b.size.height).max(1.0)
+        } else {
+            f32::from(p.x - b.left()) / f32::from(b.size.width).max(1.0)
+        };
+        // To whole percents, so the tip says what it is.
+        self.set_volume((v.clamp(0.0, 1.0) * 100.0).round() / 100.0, cx);
     }
 
     /// The seek bar: the time played as a fill, a time (and picture) over the pointer, and
@@ -373,9 +424,27 @@ fn volume_icon(v: f32) -> Icon {
     }
 }
 
-/// How much the wheel moved `dy` pixels (up is more) changes the volume: 5% a notch (20 px).
-fn wheel_volume(dy: f32) -> f32 {
-    (dy / 20.0 * 0.05).clamp(-0.25, 0.25)
+/// The volume's step for a notch of the wheel.
+const VOLUME_STEP: f32 = 0.05;
+/// A touchpad's scrolling, in pixels, that makes a step.
+const TOUCH_STEP: f32 = 24.0;
+
+/// The steps a mouse wheel's event of `lines` makes (up is louder): one a notch, whatever
+/// number of lines the system scrolls by.
+fn wheel_steps(lines: f32) -> f32 {
+    if lines > 0.0 {
+        1.0
+    } else if lines < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// The volume `v` moved `steps` steps, on a 5% mark.
+fn stepped(v: f32, steps: f32) -> f32 {
+    let marks = (v / VOLUME_STEP).round() + steps;
+    (marks * VOLUME_STEP).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -387,8 +456,15 @@ mod volume_tests {
         assert!(matches!(volume_icon(0.0), Icon::Muted));
         assert!(matches!(volume_icon(0.3), Icon::Quieter));
         assert!(matches!(volume_icon(0.8), Icon::Louder));
-        assert!((wheel_volume(20.0) - 0.05).abs() < 1e-6);
-        assert!((wheel_volume(-20.0) + 0.05).abs() < 1e-6);
-        assert_eq!(wheel_volume(1000.0), 0.25);
+        // Windows scrolls 3 lines a notch: still one step.
+        assert_eq!(wheel_steps(3.0), 1.0);
+        assert_eq!(wheel_steps(-3.0), -1.0);
+        assert_eq!(wheel_steps(0.0), 0.0);
+        assert!((stepped(0.5, 1.0) - 0.55).abs() < 1e-6);
+        assert!((stepped(0.5, -1.0) - 0.45).abs() < 1e-6);
+        // A volume set on the bar between marks goes to the next mark.
+        assert!((stepped(0.53, 1.0) - 0.6).abs() < 1e-6);
+        assert_eq!(stepped(1.0, 1.0), 1.0);
+        assert_eq!(stepped(0.02, -1.0), 0.0);
     }
 }
