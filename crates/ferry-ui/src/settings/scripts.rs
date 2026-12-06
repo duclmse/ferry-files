@@ -107,12 +107,15 @@ impl SettingsView {
     /// Asks for files (or a folder, with `folder`): added to the places, or, with `as_folder`,
     /// used as the scripts folder.
     fn pick_scripts(&mut self, folder: bool, as_folder: bool, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: !as_folder,
-            prompt: Some(if as_folder { "Use" } else { "Add" }.into()),
-        });
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: !folder,
+                directories: folder,
+                multiple: !as_folder,
+                prompt: Some(if as_folder { "Use" } else { "Add" }.into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(got))) = picked.await else {
                 return;

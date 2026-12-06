@@ -75,12 +75,15 @@ impl BookView {
 
     /// Replace cover…: an image picked on the computer becomes the cover.
     pub(super) fn pick_cover(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use as the cover".into()),
-        });
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Use as the cover".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(files))) = picked.await else {
                 return;

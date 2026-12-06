@@ -8,12 +8,15 @@ impl Pane {
         if self.src == "mac" {
             return;
         }
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Upload".into()),
-        });
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Upload".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(files))) = picked.await else {
                 return;
@@ -46,7 +49,7 @@ impl Pane {
         let home = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
-        let to = cx.prompt_for_new_path(&home, Some(&e.name));
+        let to = crate::browse::new_path(cx, &home, Some(&e.name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(dest))) = to.await else {
                 return;

@@ -146,7 +146,7 @@ impl Pane {
         let home = dirs::document_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
-        let to = cx.prompt_for_new_path(&home, Some("Found.efu"));
+        let to = crate::browse::new_path(cx, &home, Some("Found.efu"));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(file))) = to.await else {
                 return;

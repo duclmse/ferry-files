@@ -47,7 +47,7 @@ impl BookView {
         let home = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
-        let to = cx.prompt_for_new_path(&home, Some(&self.name));
+        let to = crate::browse::new_path(cx, &home, Some(&self.name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(dest))) = to.await else {
                 return;

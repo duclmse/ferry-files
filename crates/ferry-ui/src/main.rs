@@ -11,6 +11,7 @@ mod app_icon;
 mod backups;
 mod batch;
 mod books;
+mod browse;
 mod db;
 mod dupes;
 mod editor;

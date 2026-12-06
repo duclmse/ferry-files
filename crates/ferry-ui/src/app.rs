@@ -1199,6 +1199,21 @@ impl Render for Ferry {
                         ),
                 )
             })
+            .when_some(crate::browse::showing(cx), |d, b| {
+                // The browse dialog over everything, as the form is.
+                d.child(
+                    div()
+                        .id("browse-layer")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(t.veil)
+                        .child(b),
+                )
+            })
             .when_some(self.form.as_ref().map(|f| f.0.clone()), |d, form| {
                 // The form over a dimmed window; nothing behind it takes clicks meanwhile.
                 d.child(

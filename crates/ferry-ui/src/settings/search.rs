@@ -197,12 +197,15 @@ impl SettingsView {
 
     /// Everything file lists (.efu) picked on the computer, for fsd to find their files too.
     fn add_lists(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Add".into()),
-        });
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Add".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(got))) = picked.await else {
                 return;
