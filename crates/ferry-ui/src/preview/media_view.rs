@@ -1,6 +1,7 @@
-//! A video or sound file in the preview: the player (`player.rs`) inline, paused at first, with
-//! ‹ › beside its Play to go to the folder's media before and after. Without ffmpeg there's a plain
-//! note and a button to open the file in its app. The decoding stops when something else is shown.
+//! A video or sound file in the preview: the player (`player.rs`) inline, paused at first (or
+//! playing, as Settings > Video says), with ‹ › beside its Play to go to the folder's media
+//! before and after. Without ffmpeg there's a plain note and a button to open the file in its
+//! app. The decoding stops when something else is shown.
 
 use super::*;
 use crate::player::{Media, PlayerEvent, PlayerView};

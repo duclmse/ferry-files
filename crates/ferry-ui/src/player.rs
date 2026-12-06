@@ -9,10 +9,11 @@
 //! to play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the
 //! left side to go back and the right side to go forward. A video can be turned by quarters.
 //!
-//! It also plays in the preview beside a pane's list (`inline`, paused at first), with a preview
-//! of the picture at the pointer over the seek bar (`still`), a bar that is dragged, words over
-//! the picture for a moment (`badge`), and, in full screen, controls laid over the picture that
-//! hide when the pointer is still (`controls`). The plain arithmetic is in `shape`.
+//! It also plays in the preview beside a pane's list (`inline`, paused at first unless Settings >
+//! Video says to play), with a preview of the picture at the pointer over the seek bar (`still`),
+//! a bar that is dragged, words over the picture for a moment (`badge`), and, in full screen,
+//! controls laid over the picture that hide when the pointer is still (`controls`). The plain
+//! arithmetic is in `shape`.
 
 mod audio;
 mod badge;
@@ -348,7 +349,8 @@ impl PlayerView {
         Self::open(m, start, popped, None, false, cx)
     }
 
-    /// A player for the preview: it waits, paused on its first picture, to be played.
+    /// A player for the preview: it waits, paused on its first picture, to be played, or
+    /// plays at once (Settings > Video).
     pub fn inline(m: Media, cx: &mut Context<Self>) -> Self {
         Self::open(m, None, false, None, true, cx)
     }
@@ -361,7 +363,8 @@ impl PlayerView {
         inline: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let play = carry.as_ref().map_or(!inline, |c| c.play);
+        let plays_inline = crate::settings::prefs_ref(cx).preview_plays;
+        let play = carry.as_ref().map_or(!inline || plays_inline, |c| c.play);
         let (dev, path, size, on_computer) = (m.dev.clone(), m.path.clone(), m.size, m.on_computer);
         let part = m.part;
         let key = m.key();

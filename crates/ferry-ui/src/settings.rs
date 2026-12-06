@@ -129,6 +129,9 @@ pub struct Prefs {
     /// The player's controls turn with a video turned on its side (along its bottom edge).
     #[serde(default)]
     pub turn_controls: bool,
+    /// A video or sound selected plays in the preview at once, rather than waiting for Play.
+    #[serde(default)]
+    pub preview_plays: bool,
     /// The scripts folder picked in Settings > Scripts (an app path); empty: the app's own.
     #[serde(default)]
     pub script_folder: String,
@@ -226,6 +229,7 @@ impl Default for Prefs {
             sub_box: seventy(),
             hold_speed: two(),
             turn_controls: false,
+            preview_plays: false,
             script_folder: String::new(),
             script_keys: Default::default(),
             sizes: Default::default(),

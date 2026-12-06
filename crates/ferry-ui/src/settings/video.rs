@@ -1,6 +1,7 @@
-//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): the speed held to
-//! play at, whether the controls turn with a video turned on its side, the languages of the
-//! subtitles the player shows first, and how subtitles look.
+//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): whether the preview
+//! plays a video when it's selected, the speed held to play at, whether the controls turn with a
+//! video turned on its side, the languages of the subtitles the player shows first, and how
+//! subtitles look.
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
@@ -33,11 +34,33 @@ impl SettingsView {
         let langs = ferry_core::preview::subs::pref_langs(&prefs(cx).sub_langs);
         let speed = prefs(cx).hold_speed;
         let turn = prefs(cx).turn_controls;
+        let plays = prefs(cx).preview_plays;
         div()
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
+            .child(
+                div()
+                    .id("preview-plays")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(crate::widgets::check_box(plays, t))
+                    .child("Play in the preview when selected")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set(move |p| p.preview_plays = !plays, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .mb_2()
+                    .child("Off: a video waits on its first picture until you press Play."),
+            )
             .child(
                 div()
                     .flex()
