@@ -310,6 +310,20 @@ enum Tab {
     Databases,
 }
 
+impl SettingsView {
+    /// Shows one of the app's folders (`settings::app_folder`) in the active pane, made if it
+    /// isn't there yet.
+    pub(crate) fn show_folder(&mut self, which: &str, cx: &mut Context<Self>) {
+        match settings::made_folder(which) {
+            Ok(path) => cx.emit(SettingsEvent::ShowFolder(path)),
+            Err(e) => {
+                self.note = Some((e, true));
+                cx.notify();
+            }
+        }
+    }
+}
+
 pub enum SettingsEvent {
     /// A choice changed: it's applied and kept.
     Changed(Box<Prefs>),
@@ -320,6 +334,8 @@ pub enum SettingsEvent {
     /// typed (`Conn::from_address`).
     EditServer(Option<String>, Option<String>),
     RemoveServer(String),
+    /// Show this folder of the computer's (an app path) in the active pane.
+    ShowFolder(String),
 }
 
 /// A connection as Settings > Connections lists it: the app's server list and how each is.
@@ -596,15 +612,10 @@ impl SettingsView {
                     .child(icon_button(
                         SharedString::from(format!("open-{which}")),
                         Icon::Folder,
-                        "Open in the file manager",
+                        "Show in Ferry",
                         true,
                         t,
-                        cx.listener(move |this, _, _, cx| {
-                            if let Err(e) = settings::open_folder(&open_w) {
-                                this.note = Some((e, true));
-                                cx.notify();
-                            }
-                        }),
+                        cx.listener(move |this, _, _, cx| this.show_folder(&open_w, cx)),
                     ))
                     .when(matches!(which, "thumbs" | "opened"), |d| {
                         d.child(icon_button(

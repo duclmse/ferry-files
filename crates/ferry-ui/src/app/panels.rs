@@ -397,6 +397,10 @@ impl Ferry {
                     let pane = this.active_pane();
                     pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
                 }
+                SettingsEvent::ShowFolder(path) => {
+                    this.close_settings(window, cx);
+                    this.go("mac".into(), path.clone(), window, cx);
+                }
             },
         );
         window.focus(&gpui::Focusable::focus_handle(v.read(cx), cx));

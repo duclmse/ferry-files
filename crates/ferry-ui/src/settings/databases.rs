@@ -89,15 +89,10 @@ impl SettingsView {
             .child(icon_button(
                 "drivers-open",
                 Icon::Folder,
-                "Open in the file manager",
+                "Show in Ferry",
                 true,
                 t,
-                cx.listener(|this, _, _, cx| {
-                    if let Err(e) = settings::open_folder("db-drivers") {
-                        this.note = Some((e, true));
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.show_folder("db-drivers", cx)),
             ))
             .child(icon_button(
                 "drivers-again",

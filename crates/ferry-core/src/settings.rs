@@ -88,11 +88,11 @@ pub fn folders() -> Vec<(String, Folder)> {
         .collect()
 }
 
-/// Shows one of the app's folders in the file manager, making it if it isn't there yet.
-pub fn open_folder(which: &str) -> Result<(), String> {
+/// One of the app's folders, as an app path to show it at, made if it isn't there yet.
+pub fn made_folder(which: &str) -> Result<String, String> {
     let dir = app_folder(which)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
-    crate::platform::open(&dir)
+    Ok(crate::platform::app_path(&dir))
 }
 
 /// Empties the thumbnail cache (made again when shown) or the copies of opened phone files.

@@ -137,16 +137,13 @@ impl SettingsView {
         .detach();
     }
 
-    /// Shows the scripts folder in the file manager: the app's through Settings' own command.
+    /// Shows the scripts folder in the active pane: the app's, made if it isn't there yet.
     fn open_script_folder(&mut self, cx: &mut Context<Self>) {
         let f = prefs(cx).script_folder;
         if f.is_empty() {
-            if let Err(e) = settings::open_folder("scripts") {
-                self.note = Some((e, true));
-                cx.notify();
-            }
+            self.show_folder("scripts", cx);
         } else {
-            cx.reveal_path(&native(&f));
+            cx.emit(SettingsEvent::ShowFolder(f));
         }
     }
 
@@ -281,7 +278,7 @@ impl SettingsView {
                 .child(icon_button(
                     "scripts-open",
                     Icon::Folder,
-                    "Open in the file manager",
+                    "Show in Ferry",
                     true,
                     t,
                     cx.listener(|this, _, _, cx| this.open_script_folder(cx)),
