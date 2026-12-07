@@ -625,7 +625,7 @@ impl Render for PlayerView {
             (a > 0.0).then(|| (what.clone(), a))
         });
         let vp = window.viewport_size();
-        let controls = self.controls(edge, t, cx);
+        let controls = self.controls(edge, t, window, cx);
         let pic = div()
             .id("player-picture")
             .flex_1()

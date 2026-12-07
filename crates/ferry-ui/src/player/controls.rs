@@ -13,6 +13,7 @@ impl PlayerView {
         &mut self,
         edge: Edge,
         t: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let vertical = edge.vertical();
@@ -74,7 +75,9 @@ impl PlayerView {
                 .into_any_element()
         } else {
             div()
-                .w(px(110.))
+                .flex_none()
+                .w(time_width(&clock(dur), window))
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(t.muted)
                 .child(format!("{} / {}", clock(shown_at), clock(dur)))
@@ -445,6 +448,32 @@ fn wheel_steps(lines: f32) -> f32 {
 fn stepped(v: f32, steps: f32) -> f32 {
     let marks = (v / VOLUME_STEP).round() + steps;
     (marks * VOLUME_STEP).clamp(0.0, 1.0)
+}
+
+/// How wide "time / length" is at its widest for a length shown as `dur`, as drawn (the window's
+/// font at text_sm): the box holds just that, so the seek bar starts close beside it and doesn't
+/// move as the time counts up.
+fn time_width(dur: &str, window: &Window) -> Pixels {
+    let longest: String = dur
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    let text = format!("{longest} / {longest}");
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let size = window.rem_size() * 0.875;
+    let w = window
+        .text_system()
+        .shape_line(text.into(), size, &[run], None)
+        .width;
+    // Digits other than 0 may be a little wider in a font whose digits differ.
+    w + px(4.)
 }
 
 #[cfg(test)]
