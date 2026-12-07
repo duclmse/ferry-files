@@ -1,15 +1,203 @@
 #Requires -Version 5.1
-# clean.ps1 - interactive disk cleanup for a Windows dev machine.
+# Building, installing and cleaning up, one subcommand each:
+#
+#   scripts\fs\setup.ps1 build [-NoRestart]                 fsd, fs and sftpd, release mode
+#   scripts\fs\setup.ps1 install [-Service] [-Uninstall]    copy them and a config, maybe a service
+#   scripts\fs\setup.ps1 clean [-Report|-Confirm|-Force]    disk cleanup for a dev machine
+#
+# Each subcommand's options are described above its function below.
+
+# --------------------------------------------------------------- build
+# build: fsd, fs and the sftpd extension in release mode.
+#
+# A running fsd.exe from target\release locks it and its extensions, so the
+# build stops that fsd first (scripts\fs\fsd.ps1 stop -Force) and starts it again
+# after with the same config (scripts\fs\fsd.ps1 start). -NoRestart leaves it
+# stopped.
+function Invoke-Build {
+param(
+    [switch]$NoRestart
+)
+
+$ErrorActionPreference = "Stop"
+
+Set-Location (Join-Path $PSScriptRoot "..\..")
+
+$release = [IO.Path]::GetFullPath((Join-Path (Get-Location) "target\release"))
+$running = @(Get-CimInstance Win32_Process -Filter "Name = 'fsd.exe'" |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$release\", "OrdinalIgnoreCase") })
+$config = $null
+if ($running.Count -gt 0) {
+    if ($running[0].CommandLine -match '(?:--config|-c)\s+(?:"([^"]+)"|(\S+))') {
+        $config = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    }
+    Write-Host "==> fsd from target\release is running; stopping it for the build"
+    & (Join-Path $PSScriptRoot "fsd.ps1") stop -Force -ProcessId ($running | ForEach-Object ProcessId)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Could not stop fsd; the build would fail on its locked files"
+        exit 1
+    }
+}
+
+Write-Host "==> Building fsd + fs + sftpd (release)"
+cargo build --release -p fs-server -p fs-cli -p fs-ext-sftpd
+$code = $LASTEXITCODE
+
+if ($running.Count -gt 0 -and -not $NoRestart) {
+    Write-Host "==> Starting fsd again"
+    $env:FS_BIN = Join-Path $release "fsd.exe"
+    if ($config) { $env:FS_CONFIG = $config }
+    & (Join-Path $PSScriptRoot "fsd.ps1") start
+}
+
+if ($code -ne 0) {
+    Write-Error "cargo build failed"
+    exit $code
+}
+
+Write-Host "==> Done: target\release\fsd.exe, target\release\fs.exe, target\release\fs-ext-sftpd.exe"
+}
+
+# ------------------------------------------------------------- install
+# install: fsd and fs built by setup.ps1 build, or from the folder scripts\build-fs.ps1
+# bundles them in (this script is in it, beside fsd.exe).
+#
+# Usage:
+#   scripts\fs\setup.ps1 install                 # copy fsd.exe, fs.exe + config only
+#   scripts\fs\setup.ps1 install -Service        # also register the Windows Service (needs admin)
+#   scripts\fs\setup.ps1 install -Uninstall      # reverse a previous install
+function Invoke-Install {
+param(
+    [string]$Prefix = "$env:ProgramFiles\fs",
+    [switch]$Service,
+    [switch]$Uninstall
+)
+
+$ErrorActionPreference = "Stop"
+
+# Where the programs come from: the bundle this script is in, else the repo's release build.
+$bundled = Test-Path (Join-Path $PSScriptRoot "fsd.exe")
+if ($bundled) {
+    $from = $PSScriptRoot
+    $extToml = { param($name) Join-Path $from "extensions\$name\extension.toml" }
+    $extExe = { param($name) Join-Path $from "extensions\$name\fs-ext-$name.exe" }
+} else {
+    Set-Location (Join-Path $PSScriptRoot "..\..")
+    $from = "target\release"
+    $extToml = { param($name) "crates\fs-ext-$name\extension.toml" }
+    $extExe = { param($name) "target\release\fs-ext-$name.exe" }
+}
+
+function Test-Admin {
+    $principal = New-Object Security.Principal.WindowsPrincipal(
+        [Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+$dataDir   = "$env:ProgramData\fs"
+$configFile = Join-Path $Prefix "config.toml"
+$exePath    = Join-Path $Prefix "fsd.exe"
+
+if ($Uninstall) {
+    if (-not (Test-Admin)) {
+        Write-Error "Uninstalling the service requires an elevated (Administrator) PowerShell session."
+        exit 1
+    }
+    if (Get-Service FsDaemon -ErrorAction SilentlyContinue) {
+        Stop-Service FsDaemon -ErrorAction SilentlyContinue
+        & $exePath uninstall-service
+    }
+    Remove-Item -Recurse -Force $Prefix -ErrorAction SilentlyContinue
+    Write-Host "==> Removed $Prefix and its service registration."
+    Write-Host "==> Data left in place: $dataDir"
+    exit 0
+}
+
+if ($Service -and -not (Test-Admin)) {
+    Write-Error "Registering a Windows Service requires an elevated (Administrator) PowerShell session."
+    exit 1
+}
+
+if (-not (Test-Path "$from\fsd.exe")) {
+    Write-Error "$from\fsd.exe not found. Run scripts\fs\setup.ps1 build first."
+    exit 1
+}
+
+Write-Host "==> Installing to $Prefix"
+New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
+New-Item -ItemType Directory -Force -Path "$dataDir\data" | Out-Null
+New-Item -ItemType Directory -Force -Path "$dataDir\logs" | Out-Null
+Copy-Item "$from\fsd.exe" $exePath -Force
+Copy-Item "$from\fs.exe" (Join-Path $Prefix "fs.exe") -Force
+
+if (Test-Path (& $extExe sftpd)) {
+    $extDir = Join-Path $Prefix "extensions\sftpd"
+    Write-Host "==> Installing sftpd extension to $extDir"
+    New-Item -ItemType Directory -Force -Path $extDir | Out-Null
+    Copy-Item (& $extExe sftpd) $extDir -Force
+    Copy-Item (& $extToml sftpd) $extDir -Force
+    Write-Host "==> To enable it, set extensions_dir = '$Prefix\extensions' and add an [extensions.sftpd] section (see crates\fs-ext-sftpd\config.toml in fs's source)"
+}
+
+# Every drive of the PC's own: the disks, inside it or on USB, and removable drives (not
+# network or optical ones), as Ferry Files' fsd config has them. One that's away is offline
+# to fsd, and caught up when it's back.
+function Get-LocalDrives {
+    Get-CimInstance Win32_LogicalDisk -Filter "DriveType = 2 OR DriveType = 3" |
+        ForEach-Object { "$($_.DeviceID)\" }
+}
+
+if (-not (Test-Path $configFile)) {
+    $drives = @(Get-LocalDrives)
+    if ($drives.Count -eq 0) { $drives = @($env:USERPROFILE) }
+    # TOML literal strings ('...'), which take Windows paths' backslashes as they are.
+    $watch = ($drives | ForEach-Object { "'$_'" }) -join ", "
+    Write-Host "==> Writing default config to $configFile, indexing $($drives -join ', ')"
+    @"
+# fs config - generated by scripts\fs\setup.ps1 install.
+# It indexes every drive of the PC's own. Edit watch_paths to change that, then run:
+#   fsd.exe --config "$configFile" validate-config
+
+watch_paths = [$watch]
+data_dir    = '$dataDir\data'
+log_dir     = '$dataDir\logs'
+
+[api]
+rest_port = 7700
+grpc_port = 7701
+"@ | Set-Content -Path $configFile -Encoding UTF8
+} else {
+    Write-Host "==> Config already exists at $configFile, leaving it untouched"
+}
+
+if ($Service) {
+    Write-Host "==> Registering FsDaemon service"
+    & $exePath --config $configFile install-service
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Start-Service FsDaemon
+    Write-Host "==> Service started. Check with: Get-Service FsDaemon"
+} elseif ($bundled) {
+    Write-Host "==> Skipped service registration. Run: & '$exePath' --config '$configFile' daemon, or re-run with -Service."
+} else {
+    Write-Host "==> Skipped service registration. Run scripts\fs\fsd.ps1 run, or re-run with -Service."
+}
+
+Write-Host "==> Install complete. Edit $configFile, then validate with:"
+Write-Host "      $exePath --config $configFile validate-config"
+}
+
+# --------------------------------------------------------------- clean
+# clean: interactive disk cleanup for a Windows dev machine.
 # Covers Node/pnpm, Docker, Rust/Go/Java/Python toolchains, NuGet/Chocolatey/
 # Scoop, Visual Studio caches, and Windows system junk (Recycle Bin, Temp,
 # Windows Update download cache). Not specific to this repo - it cleans up
 # your whole machine, same as any other dev-machine housekeeping script.
 #
 # Usage:
-#   .\clean.ps1              interactive mode menu
-#   .\clean.ps1 -Report      scan only, never deletes anything
-#   .\clean.ps1 -Confirm     per-category y/n before each delete (default when interactive)
-#   .\clean.ps1 -Force       delete every "safe" item with no prompts
+#   scripts\fs\setup.ps1 clean              interactive mode menu
+#   scripts\fs\setup.ps1 clean -Report      scan only, never deletes anything
+#   scripts\fs\setup.ps1 clean -Confirm     per-category y/n before each delete (default when interactive)
+#   scripts\fs\setup.ps1 clean -Force       delete every "safe" item with no prompts
 #
 # A few categories are ALWAYS confirmed individually regardless of mode
 # (Docker volumes, emptying the Recycle Bin) because they can destroy data
@@ -18,6 +206,7 @@
 # Some items (Windows Update download cache, DISM component cleanup) need an
 # elevated (Run as Administrator) PowerShell session; this script reports
 # their size either way but skips the actual cleanup command if not elevated.
+function Invoke-Clean {
 param(
     [switch]$Report,
     [switch]$Confirm,
@@ -196,7 +385,7 @@ if (Get-Command gem -ErrorAction SilentlyContinue) {
 Show-SectionHeader "Docker"
 # =====================================================================
 
-if ((Get-Command docker -ErrorAction SilentlyContinue) -and (docker info *>$null; $LASTEXITCODE -eq 0)) {
+if ((Get-Command docker -ErrorAction SilentlyContinue) -and $(docker info *>$null; $LASTEXITCODE -eq 0)) {
     Write-Host "  docker system df:"
     (docker system df 2>$null) | ForEach-Object { "    $_" } | Write-Host
 
@@ -316,3 +505,21 @@ $freeAfter = "{0:N2} GB" -f ((Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':')))
 Show-SectionHeader "Done"
 Write-Host "  Free space before: $freeBefore"
 Write-Host "  Free space after:  $freeAfter"
+}
+
+# ------------------------------------------------------------------ dispatch
+$all = $args
+$command = if ($all.Count -gt 0) { "$($all[0])" } else { "" }
+$rest = @(if ($all.Count -gt 1) { $all[1..($all.Count - 1)] })
+switch ($command) {
+    "build" { Invoke-Build @rest }
+    "install" { Invoke-Install @rest }
+    "clean" { Invoke-Clean @rest }
+    default {
+        Get-Content $PSCommandPath -TotalCount 8 | Select-Object -Skip 1 | ForEach-Object { $_ -replace '^# ?', '' }
+        if ($command -notin "", "help", "-h", "--help", "-?") {
+            Write-Error "Unknown subcommand '$command'. Use build, install or clean."
+            exit 1
+        }
+    }
+}

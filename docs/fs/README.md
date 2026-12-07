@@ -34,8 +34,8 @@ From an elevated PowerShell at the repo root (needs Rust and MSVC):
 cargo build --release --workspace
 cargo test --workspace
 # Crawl, query load and restart catch-up; add -UseMft for the file table crawl.
-.\scripts\fs\bench-windows.ps1 -TargetDir C:\Windows\System32
-.\scripts\fs\bench-windows.ps1 -TargetDir C:\Windows\System32 -UseMft
+.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32
+.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32 -UseMft
 # Windows Service (FsDaemon): installs and starts it, then stops and removes it.
 .\target\release\fsd.exe --config C:\path\config.toml install-service
 .\target\release\fsd.exe uninstall-service

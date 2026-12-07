@@ -51,17 +51,18 @@ section.
 
 ```sh
 # Windows (PowerShell)
-scripts\fs\build.ps1                 # fsd, fs and the sftpd extension, release mode
-scripts\fs\install.ps1               # copies fsd.exe and fs.exe, writes a config that
-                                     # indexes every drive inside the PC (not USB ones)
-scripts\fs\install.ps1 -Service      # the same, and registers the Windows service (admin)
-scripts\build-fs.ps1 [-Zip]          # build.ps1, then a folder (and zip) to install on
-                                     # another PC: target\release\bundle\fs, with install.ps1
+scripts\fs\setup.ps1 build                # fsd, fs and the sftpd extension, release mode
+scripts\fs\setup.ps1 install              # copies fsd.exe and fs.exe, writes a config that
+                                          # indexes every drive inside the PC (not USB ones)
+scripts\fs\setup.ps1 install -Service     # the same, and registers the Windows service (admin)
+scripts\build-fs.ps1 [-Zip]               # setup.ps1 build, then a folder (and zip) to install
+                                          # on another PC: target\release\bundle\fs, with
+                                          # setup.ps1 (run setup.ps1 install there)
 
 # Linux / macOS
-scripts/fs/build.sh                  # fsd and fs; add -p fs-ext-sftpd for the extension
-scripts/fs/install.sh                # user install (~/.local/bin), config, user service
-sudo scripts/fs/install.sh --system  # system-wide, with a system service
+scripts/fs/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
+scripts/fs/setup.sh install               # user install (~/.local/bin), config, user service
+sudo scripts/fs/setup.sh install --system # system-wide, with a system service
 ```
 
 **Starting it by hand.** `scripts/fs/fsd.ps1 start` and
@@ -757,18 +758,14 @@ only.
 
 Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 
-| Script                                      | Does                                                                                                                                                                                                                                                                              |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `build`                                     | Release build of fsd and fs. The PowerShell version also builds the sftpd extension; pass `-p <crate>` to the shell version. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `FS_NO_RESTART=1` leaves it stopped)   |
-| `install`                                   | Installs the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it                                                                                                                                                                             |
-| `fsd`                                       | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop |
-| `config.default.toml`                       | Every config field at its default                                                                                                                                                                                                                                                 |
-| `db`                                        | Inspects an fs SQLite database through `sqlite3`                                                                                                                                                                                                                                  |
-| `bench`                                     | Crawl and query-latency benchmarks (`bench.sh query` for queries)                                                                                                                                                                                                                 |
-| `bench-windows.ps1`, `bench-everything.ps1` | The Windows end-to-end benchmark, and the same against voidtools Everything                                                                                                                                                                                                       |
-| `bench-live.py`                             | Live-change latency per watcher backend                                                                                                                                                                                                                                           |
-| `worktree`                                  | Git worktree helpers for development                                                                                                                                                                                                                                              |
-| `clean`                                     | Interactive disk cleanup for a dev machine (not specific to fs)                                                                                                                                                                                                                   |
+| Script                | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup`               | `build`: release build of fsd and fs. The PowerShell version also builds the sftpd extension; pass `-p <crate>` to the shell version. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `FS_NO_RESTART=1` leaves it stopped). `install`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: interactive disk cleanup for a dev machine (not specific to fs) |
+| `fsd`                 | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop                                                                                                                                                                                           |
+| `config.default.toml` | Every config field at its default                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `db`                  | Inspects an fs SQLite database through `sqlite3`                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `bench`               | Benchmarks: `crawl` (the default) and `query`, crawl throughput and query latency; `live`, live-change latency per watcher backend (`bench-live.py`, with Python). The PowerShell version also has `windows`, the Windows end-to-end benchmark; `drives`, indexing whole drives; and `everything`, the same as `windows` against voidtools Everything                                                                                                                       |
+| `worktree`            | Git worktree helpers for development                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## 16. Troubleshooting
 

@@ -48,7 +48,7 @@ function Find-Bin {
         }
     }
     if (-not $bin) {
-        Write-Error "fsd.exe not found. Run scripts\fs\build.ps1 or scripts\fs\install.ps1 first."
+        Write-Error "fsd.exe not found. Run scripts\fs\setup.ps1 build or scripts\fs\setup.ps1 install first."
         exit 1
     }
     return (Resolve-Path $bin).Path
@@ -63,7 +63,7 @@ function Find-Config {
         }
     }
     if (-not $config) {
-        Write-Error "No config found. Run scripts\fs\install.ps1, or set `$env:FS_CONFIG."
+        Write-Error "No config found. Run scripts\fs\setup.ps1 install, or set `$env:FS_CONFIG."
         exit 1
     }
     return (Resolve-Path $config).Path

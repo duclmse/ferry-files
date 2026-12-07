@@ -5,6 +5,7 @@
 # Usage:
 #   scripts/fs/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
 #   scripts/fs/bench.sh query DATA_DIR [ITERATIONS]
+#   scripts/fs/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
 # initial full crawl via GET /stats, and reports throughput. TARGET_DIR
@@ -24,6 +25,11 @@
 # (re)crawl to finish, then times a fixed set of queries chosen to cover each
 # evaluator strategy (glob, size, date, ext, fuzzy, and content when the
 # index has one) via GET /search. ITERATIONS defaults to 20 per query.
+#
+# live runs bench-live.py with Python 3: how fast and how completely each
+# watcher backend gets changes made while fsd runs into the index. Its options
+# are in that file. On Windows, scripts/fs/bench.ps1 also has the windows,
+# drives and everything benchmarks.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -31,7 +37,7 @@ REPO_ROOT="$(pwd)"
 
 if [ ! -x "target/release/fsd" ]; then
     echo "==> Building release binary first"
-    scripts/fs/build.sh
+    scripts/fs/setup.sh build
 fi
 BIN="$REPO_ROOT/target/release/fsd"
 
@@ -338,6 +344,10 @@ case "${1:-}" in
     crawl)
         shift
         bench_crawl "$@"
+        ;;
+    live)
+        shift
+        exec python3 -I scripts/fs/bench-live.py "$BIN" "$@"
         ;;
     *) bench_crawl "$@" ;;
 esac

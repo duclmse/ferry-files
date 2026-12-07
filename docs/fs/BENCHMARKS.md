@@ -14,7 +14,7 @@ warm file cache.
 
 ## Summary
 
-`scripts\fs\bench-windows.ps1 -TargetDir C:\Windows` (defaults: 8 clients, 20 s
+`scripts\fs\bench.ps1 windows -TargetDir C:\Windows` (defaults: 8 clients, 20 s
 load, 15 s idle, 5 iterations); C:\Windows is 348,615 entries.
 
 |                                        |                          Memory store |                      SQLite store |
@@ -197,7 +197,7 @@ about 0.2 ms for 100 serialized hits.
 
 ## End-to-end query latency, `C:\Windows`
 
-`scripts/fs/bench-windows.ps1`, 5 iterations of 100 results each, client-side
+`scripts/fs/bench.ps1 windows`, 5 iterations of 100 results each, client-side
 median in ms (first run; the post-restart run is within noise of it).
 
 | Query                  | Memory |    SQLite |

@@ -44,7 +44,7 @@ the client never depends on the server.
 ```sh
 cargo check --workspace                     # fastest feedback
 cargo build                                 # debug, whole workspace
-cargo build --release -p fs-server -p fs-cli   # or scripts/fs/build.sh / build.ps1
+cargo build --release -p fs-server -p fs-cli   # or scripts/fs/setup.sh build / setup.ps1 build
 cargo build --release --workspace           # also both extensions
 ```
 
@@ -126,7 +126,7 @@ cargo test --workspace
 cargo build --release --workspace
 ```
 
-The Windows job additionally runs `scripts/fs/bench-windows.ps1` against
+The Windows job additionally runs `scripts/fs/bench.ps1 windows` against
 `C:\Windows\System32` with and without `-UseMft`, and installs, queries and
 removes the Windows Service. `unix-service` does the same with a systemd
 system unit (Ubuntu) and a LaunchDaemon (macOS), searching as the runner's
@@ -177,6 +177,7 @@ Reports go to `target/criterion/`. Compare against a baseline with
 ```sh
 scripts/fs/bench.sh [DIR] [--with-content]          # crawl throughput only
 scripts/fs/bench.sh query <kept-data-dir>            # query latency on a kept index
+scripts/fs/bench.sh live [--backends notify,native]  # live-change latency (Python 3)
 ```
 
 On Windows, `scripts\fs\bench.ps1 -KeepDb` and `scripts\fs\bench.ps1 query
@@ -188,9 +189,9 @@ empty.
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
 # restart catch-up, all while sampling CPU, working set and private bytes;
 # ends with the size of every file in the data dir (index.db, index.fsid, tantivy).
-.\scripts\bench-windows.ps1 -TargetDir C:\Windows\System32 -Store sqlite
-.\scripts\bench-windows.ps1 -TargetDir C:\Windows\System32 -Store memory
-.\scripts\bench-windows.ps1 -TargetDir C:\ -UseMft -NoContent   # elevated
+.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32 -Store sqlite
+.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32 -Store memory
+.\scripts\fs\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
 
 Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`) per store, sampling CPU,
@@ -199,8 +200,8 @@ Names only unless `-Content`, as Ferry sets fsd up. Elevated, NTFS drives are re
 file table (`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
 
 ```powershell
-.\scripts\fs\bench-drives.ps1                                # every fixed drive, memory store
-.\scripts\fs\bench-drives.ps1 -Store memory,sqlite -Roots C:\,D:\
+.\scripts\fs\bench.ps1 drives                                # every fixed drive, memory store
+.\scripts\fs\bench.ps1 drives -Store memory,sqlite -Roots C:\,D:\
 ```
 
 Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`, `roots.csv`).
@@ -209,7 +210,7 @@ Live changes, per watcher backend (each gets a fresh daemon on a temp folder;
 `usn` needs an elevated prompt, `--es` also polls a running Everything):
 
 ```powershell
-python -I scripts\fs\bench-live.py target\release\fsd.exe --backends notify,native,usn
+scripts\fs\bench.ps1 live --backends notify,native,usn   # bench-live.py on target\release\fsd.exe
 ```
 
 Results go to `target\bench-windows\<timestamp>\` (`summary.txt`, `samples.csv`,

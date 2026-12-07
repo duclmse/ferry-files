@@ -39,7 +39,7 @@ find_bin() {
         elif command -v fsd >/dev/null 2>&1; then
             BIN="$(command -v fsd)"
         else
-            echo "fsd not found. Run scripts/fs/build.sh or scripts/fs/install.sh first." >&2
+            echo "fsd not found. Run scripts/fs/setup.sh build or scripts/fs/setup.sh install first." >&2
             exit 1
         fi
     fi
@@ -57,7 +57,7 @@ find_config() {
         done
     fi
     if [ -z "$CONFIG" ]; then
-        echo "No config.toml found. Run scripts/fs/install.sh, or set FS_CONFIG=<path>." >&2
+        echo "No config.toml found. Run scripts/fs/setup.sh install, or set FS_CONFIG=<path>." >&2
         exit 1
     fi
 }
@@ -82,7 +82,7 @@ cmd_run() {
 cmd_start() {
     local wait="${FS_WAIT:-30}"
     # `fsd install-service` names the unit fsd and the launchd job fs.fsd;
-    # scripts/fs/install.sh names them fs and com.fs.daemon.
+    # scripts/fs/setup.sh install names them fs and com.fs.daemon.
     if command -v systemctl >/dev/null 2>&1; then
         for unit in fsd fs; do
             for scope in --user --system; do
