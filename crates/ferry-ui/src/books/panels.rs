@@ -248,19 +248,19 @@ impl BookView {
                                         |_, k| *k = !*k,
                                     )),
                             )
-                            .child(word_button(
+                            .child(icon_button(
                                 "book-replace-one",
-                                None,
+                                Icon::Replace,
                                 "Replace",
-                                false,
+                                true,
                                 t,
                                 cx.listener(|this, _, _, cx| this.replace_next(cx)),
                             ))
-                            .child(word_button(
+                            .child(icon_button(
                                 "book-replace",
-                                None,
+                                Icon::ReplaceAll,
                                 "Replace all",
-                                false,
+                                true,
                                 t,
                                 cx.listener(|this, _, _, cx| this.ask_replace_all(cx)),
                             )),

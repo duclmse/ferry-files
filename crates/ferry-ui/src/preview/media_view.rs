@@ -77,11 +77,11 @@ impl Preview {
                     .text_color(t.muted)
                     .child("Playing needs ffmpeg, and it isn't installed."),
             )
-            .child(div().pt_2().child(crate::widgets::word_button(
+            .child(div().pt_2().child(crate::widgets::icon_button(
                 "media-outside",
-                None,
+                Icon::OpenOut,
                 "Open in its app",
-                false,
+                true,
                 t,
                 cx.listener(move |_, _, _, cx| cx.emit(PreviewEvent::OpenOutside(entry.clone()))),
             )))

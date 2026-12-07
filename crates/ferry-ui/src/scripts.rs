@@ -427,11 +427,11 @@ impl ScriptsView {
                         t,
                         cx.listener(move |_, _, _, cx| cx.emit(ScriptsEvent::Edit(s3.clone()))),
                     ))
-                    .child(word_button(
+                    .child(icon_button(
                         ("script-try", i),
-                        None,
-                        "Try",
-                        false,
+                        Icon::Eye,
+                        "Try it: show what it would do, changing nothing",
+                        true,
                         t,
                         cx.listener(move |this, _, _, cx| this.run(s1.clone(), true, cx)),
                     ))

@@ -917,11 +917,11 @@ impl DbView {
             })
             .child(div().flex_1())
             .when(self.editing.is_some(), |d| {
-                d.child(word_button(
+                d.child(icon_button(
                     "db-null",
-                    None,
+                    Icon::Null,
                     "Make it NULL",
-                    false,
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| this.set_null(cx)),
                 ))

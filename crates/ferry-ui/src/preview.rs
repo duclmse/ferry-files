@@ -1033,11 +1033,11 @@ impl Render for Preview {
                 .flex_col()
                 .items_start()
                 .child(note(why.clone(), t.danger))
-                .child(div().px_4().child(crate::widgets::word_button(
+                .child(div().px_4().child(crate::widgets::icon_button(
                     "preview-retry",
-                    None,
+                    Icon::Refresh,
                     "Try again",
-                    false,
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| {
                         this.showing = None;
@@ -1374,11 +1374,11 @@ impl Render for Preview {
                                 .pt_3()
                                 .flex()
                                 .flex_row()
-                                .child(crate::widgets::word_button(
+                                .child(crate::widgets::icon_button(
                                     "preview-open-db",
-                                    None,
+                                    Icon::Database,
                                     "Open in Databases",
-                                    false,
+                                    true,
                                     t,
                                     cx.listener(move |_, _, _, cx| {
                                         cx.emit(PreviewEvent::OpenDb(e2.clone()))

@@ -509,11 +509,11 @@ impl Render for HexView {
                                 .items_center()
                                 .gap_2()
                                 .child(div().text_xs().text_color(t.danger).child(e))
-                                .child(crate::widgets::word_button(
+                                .child(crate::widgets::icon_button(
                                     "hex-retry",
-                                    None,
+                                    crate::icons::Icon::Refresh,
                                     "Try again",
-                                    false,
+                                    true,
                                     t,
                                     cx.listener(|this, _, _, cx| this.retry(cx)),
                                 )),

@@ -467,11 +467,11 @@ impl DupesView {
                         t,
                         cx.listener(|this, _, _, cx| this.keep_one(cx)),
                     ))
-                    .child(word_button(
+                    .child(icon_button(
                         "dupes-clear",
-                        None,
-                        "Clear",
-                        false,
+                        Icon::Close,
+                        "Clear what's chosen",
+                        true,
                         t,
                         cx.listener(|this, _, _, cx| {
                             this.chosen.clear();

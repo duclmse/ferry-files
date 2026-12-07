@@ -27,7 +27,7 @@ mod tracks;
 
 use crate::icons::Icon;
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{icon, icon_button};
 use audio::play_sound;
 use ferry_core::device::Device;
 use ferry_core::preview::ffmpeg::decode::{self, Info, CHANNELS, FPS, RATE};
@@ -812,11 +812,11 @@ impl Render for PlayerView {
                         .text_xs()
                         .text_color(t.muted)
                         .child(format!("Going on from {}, where it was stopped.", clock(r)))
-                        .child(word_button(
+                        .child(icon_button(
                             "player-over",
-                            None,
+                            Icon::Restore,
                             "Start over",
-                            false,
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 this.resumed = None;

@@ -424,11 +424,11 @@ impl Editor {
                     t,
                     cx.listener(|this, _, _, cx| this.write(false, cx)),
                 ))
-                .child(word_button(
+                .child(icon_button(
                     "ed-reload",
-                    None,
-                    "Reload",
-                    false,
+                    Icon::Refresh,
+                    "Load it again as it is now (Undo brings your changes back)",
+                    true,
                     t,
                     cx.listener(|this, _, _, cx| this.reload(cx)),
                 ))
