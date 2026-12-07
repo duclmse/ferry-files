@@ -312,6 +312,10 @@ impl Pane {
     /// (shift); a double click opens it.
     pub(super) fn click_row(&mut self, i: usize, ev: &ClickEvent, cx: &mut Context<Self>) {
         cx.emit(PaneEvent::Activated);
+        // The end of a rectangle drawn from this item's row: what it touched is selected.
+        if self.banding() {
+            return;
+        }
         let m = ev.modifiers();
         if ev.click_count() >= 2 {
             self.open_entry(i, cx);

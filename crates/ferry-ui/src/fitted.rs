@@ -13,6 +13,8 @@ pub struct Fitted {
     text: SharedString,
     /// How many bytes at the end are its tail, kept whole when the rest is cut.
     tail: usize,
+    /// As wide as its text, when there's room, rather than all the room there is.
+    hug: bool,
 }
 
 /// `text` on one line. When it doesn't fit, the text before its last `tail` bytes is cut short
@@ -24,7 +26,19 @@ pub fn fitted(text: impl Into<SharedString>, tail: usize) -> Fitted {
     } else {
         0
     };
-    Fitted { text, tail }
+    Fitted {
+        text,
+        tail,
+        hug: false,
+    }
+}
+
+impl Fitted {
+    /// As wide as the text when it fits, so what's beside it is free for something else.
+    pub fn hug(mut self) -> Self {
+        self.hug = true;
+        self
+    }
 }
 
 /// The lines as shaped for its bounds: the text (or its cut head), and the tail to put at the
@@ -68,10 +82,20 @@ impl Element for Fitted {
         let line_height = style
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
+        let basis = if self.hug {
+            let runs = [style.to_run(self.text.len())];
+            window
+                .text_system()
+                .shape_line(self.text.clone(), font_size, &runs, None)
+                .width
+                .ceil()
+        } else {
+            px(0.)
+        };
         let layout = Style {
-            flex_grow: 1.,
+            flex_grow: if self.hug { 0. } else { 1. },
             flex_shrink: 1.,
-            flex_basis: gpui::Length::Definite(px(0.).into()),
+            flex_basis: gpui::Length::Definite(basis.into()),
             min_size: gpui::Size {
                 width: px(0.).into(),
                 height: gpui::Length::Auto,

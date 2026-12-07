@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod band;
 mod code;
 mod columns;
 mod commands;
@@ -459,6 +460,10 @@ pub struct Pane {
     pub preview_on: bool,
     preview: Entity<Preview>,
     scroll: UniformListScrollHandle,
+    /// Where the mouse went down in the list (its own coordinates), and the keys held.
+    pressed: Option<(Point<Pixels>, gpui::Modifiers)>,
+    /// The rectangle being drawn to select with the mouse.
+    band: Option<band::Band>,
     focus: FocusHandle,
 }
 
@@ -628,6 +633,8 @@ impl Pane {
             preview_on: false,
             preview,
             scroll: UniformListScrollHandle::new(),
+            pressed: None,
+            band: None,
             focus: cx.focus_handle(),
         };
         if list {

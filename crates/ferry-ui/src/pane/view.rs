@@ -105,7 +105,35 @@ impl Pane {
                         .child(f),
                 )
             })
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(body)
+                    .children(self.band_box(t)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev, _, cx| this.press(ev, cx)),
+            )
+            .when(self.bands(), |d| {
+                d.on_drag(super::band::BandDrag(cx.entity_id()), |_, _, _, cx| {
+                    cx.new(|_| gpui::Empty)
+                })
+                .on_drag_move(cx.listener(|this, ev, _, cx| this.band_moved(ev, cx)))
+            })
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev, _, cx| this.band_end(ev, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, ev, _, cx| this.band_end(ev, cx)),
+            )
             .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
             .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
                 let here = this.path.clone();
@@ -134,10 +162,39 @@ impl Pane {
             Some((Edit::Rename(p, f), _)) if *p == e.path => Some(f.clone()),
             _ => None,
         };
+        // In the list, files are dragged by their icon and name, and a drag from beside them
+        // draws a rectangle to select with (`band`); elsewhere by the whole row.
+        let hug = self.view == View::List && renaming.is_none();
         let name: gpui::AnyElement = match renaming {
             Some(f) => div().flex_1().child(f).into_any_element(),
+            None if hug => {
+                let tail = super::strip::name_parts(&e.name, e.dir)
+                    .1
+                    .map_or(0, str::len);
+                crate::fitted::fitted(e.name.clone(), tail)
+                    .hug()
+                    .into_any_element()
+            }
             None => super::strip::col_name(&e.name, e.dir).into_any_element(),
         };
+        let grab = div()
+            .id(("grab", i))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .when(!hug, |d| d.flex_1())
+            .child(icon(
+                if e.dir { Icon::Folder } else { Icon::File },
+                if e.dir { t.accent } else { t.muted },
+            ))
+            .child(name)
+            .when(hug, |d| {
+                d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
+                    cx.new(|_| d.clone())
+                })
+            });
         let mark = self.mark_of(e);
         // In the tree: a folder's arrow (or room for one), indented by its depth.
         let twisty = self.tree_on().then(|| {
@@ -217,11 +274,7 @@ impl Pane {
                     .min_w(px(if cols.is_empty() { 0. } else { NAME_MIN }))
                     .px_2()
                     .children(twisty)
-                    .child(icon(
-                        if e.dir { Icon::Folder } else { Icon::File },
-                        if e.dir { t.accent } else { t.muted },
-                    ))
-                    .child(name),
+                    .child(grab),
             )
             .children(cols.iter().map(|&(key, w)| {
                 let text = match key {
@@ -244,8 +297,10 @@ impl Pane {
                 d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
-            .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                cx.new(|_| d.clone())
+            .when(!hug, |d| {
+                d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
+                    cx.new(|_| d.clone())
+                })
             })
             .when(e_dir, |d| {
                 let target = e_path.clone();
