@@ -145,7 +145,8 @@ pub struct EpubPeek {
     opts: (bool, bool, bool),
     /// More matches asked for ("Show more") by chapter path, in hundreds.
     extra: HashMap<String, usize>,
-    /// The chapters' side list is showing (the Find panel takes its place while it's open).
+    /// The chapters' side list is showing (the Find panel takes its place while it's open). Hidden
+    /// until asked for, as the PDF's outline is.
     chapters_open: bool,
     chapters_scroll: ScrollHandle,
     /// The chapters' menu under the chapter's name, open where it was clicked.
@@ -470,7 +471,7 @@ impl EpubPeek {
             land_end: false,
             opts: (false, false, false),
             extra: HashMap::new(),
-            chapters_open: true,
+            chapters_open: false,
             chapters_scroll: ScrollHandle::new(),
             chapter_menu: None,
             chapter_menu_scroll: ScrollHandle::new(),
