@@ -208,10 +208,6 @@ enum Notice {
     Working(String),
     /// Work on several items, counted as it goes, with Stop.
     Counting(String, Arc<Meter>),
-    /// Delete these, once asked.
-    Delete(Vec<Entry>),
-    /// Delete these with no backup (the computer's only), once asked.
-    DeleteForever(Vec<Entry>),
 }
 
 impl Notice {

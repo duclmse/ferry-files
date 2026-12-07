@@ -272,7 +272,7 @@ impl Ferry {
                 Icon::Trash,
                 "Forget…",
                 cx,
-                |this, i, _, _| this.db_forgetting = Some(i),
+                |this, i, _, cx| this.ask_forget_db(i, cx),
             ));
         Some(
             gpui::deferred(
@@ -472,47 +472,22 @@ impl Ferry {
         cx.notify();
     }
 
-    /// The question under the panes while a connection waits to be forgotten.
-    pub(super) fn confirm_forget_db(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let i = self.db_forgetting?;
-        let title = prefs(cx).db_conns.get(i)?.title();
-        let t = theme(cx);
-        Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(t.line)
-                .child(div().flex_1().truncate().child(format!(
-                    "Forget the connection “{title}”? Its saved password is deleted too, unless another connection uses it."
-                )))
-                .child(word_button(
-                    "forget-db-yes",
-                    Some(Icon::Trash),
-                    "Forget",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        this.db_forgetting = None;
-                        this.forget_db(i, cx)
-                    }),
-                ))
-                .child(word_button(
-                    "forget-db-no",
-                    None,
-                    "Cancel",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| {
-                        this.db_forgetting = None;
-                        cx.notify();
-                    }),
-                )),
+    /// Asks before forgetting database connection `i` and its saved password.
+    fn ask_forget_db(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(title) = prefs(cx).db_conns.get(i).map(|c| c.title()) else {
+            return;
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Forget the connection “{title}”?"),
+            "Its saved password is deleted too, unless another connection uses it.",
+            "Forget",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.forget_db(i, cx));
+            },
         )
+        .icon(Icon::Trash)
+        .show(cx);
     }
 }
 

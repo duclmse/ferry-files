@@ -399,8 +399,6 @@ pub struct Ferry {
     /// The files the last Copy put on the system clipboard: when it holds others, they were
     /// copied in Finder since, and Paste pastes them instead.
     wrote: Vec<String>,
-    /// The server connection Remove was pressed on, waiting for the answer.
-    removing: Option<String>,
     /// The server connections kept (`conns::file()`), and how those not connected are doing.
     servers: Vec<Conn>,
     server_state: HashMap<String, Server>,
@@ -426,8 +424,6 @@ pub struct Ferry {
     dev_on: bool,
     /// The Developer view's menu for a kept database connection: where, and which.
     db_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
-    /// The kept database connection waiting for Forget to be confirmed.
-    db_forgetting: Option<usize>,
     /// The databases open in the panes, as the Developer view lists them, and the kept
     /// connection picked there (as kept, so it stays picked when others come or go).
     dbs: Vec<developer::OpenDb>,
@@ -655,7 +651,6 @@ impl Ferry {
             quitting: false,
             clip: None,
             wrote: vec![],
-            removing: None,
             servers,
             server_state: HashMap::new(),
             mounts: vec![],
@@ -670,7 +665,6 @@ impl Ferry {
             pairs: saved.pairs.clone(),
             dev_on: false,
             db_menu: None,
-            db_forgetting: None,
             dbs: vec![],
             db_pick: None,
             wifi: saved.wifi.clone(),
@@ -822,6 +816,7 @@ const PANES: crate::split::Part = crate::split::Part {
 
 impl Render for Ferry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let asked = crate::ask::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1120,8 +1115,7 @@ impl Render for Ferry {
                     })
                     .children(self.paused_rows(cx))
                     .children(self.progress(cx))
-                    .children(self.confirm_remove(cx))
-                    .children(self.confirm_forget_db(cx)),
+                    ,
             )
             .when_some(
                 self.settings.as_ref().map(|s| s.0.clone()),
@@ -1214,6 +1208,8 @@ impl Render for Ferry {
                         .child(form),
                 )
             })
+            // A question over everything, the form included.
+            .children(asked)
     }
 }
 

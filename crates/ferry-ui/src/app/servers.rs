@@ -200,62 +200,25 @@ impl Ferry {
 
     /// Asks before taking connection `id` out of the list: its saved password goes with it.
     pub(super) fn remove_server(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.servers.iter().any(|x| x.id == id) {
-            self.removing = Some(id);
-            cx.notify();
-        }
-    }
-
-    /// The question under the panes, while one is waiting.
-    pub(super) fn confirm_remove(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let c = self
-            .removing
-            .as_ref()
-            .and_then(|id| self.servers.iter().find(|x| x.id == *id))?;
-        let t = theme(cx);
-        let id = c.id.clone();
-        let words = if c.saved {
-            format!(
-                "Remove {} from the connections? Its saved password is deleted.",
-                c.name()
-            )
-        } else {
-            format!("Remove {} from the connections?", c.name())
+        let Some(c) = self.servers.iter().find(|x| x.id == id) else {
+            return;
         };
-        Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(t.line)
-                .child(div().flex_1().truncate().child(words))
-                .child(word_button(
-                    "remove-server-yes",
-                    Some(Icon::Trash),
-                    "Remove",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        this.removing = None;
-                        this.remove_server_now(id.clone(), cx)
-                    }),
-                ))
-                .child(word_button(
-                    "remove-server-no",
-                    None,
-                    "Cancel",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| {
-                        this.removing = None;
-                        cx.notify();
-                    }),
-                )),
+        let body = if c.saved {
+            "Its saved password is deleted too. A mounted share stays mounted."
+        } else {
+            "A mounted share stays mounted."
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Remove {} from the connections?", c.name()),
+            body,
+            "Remove",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.remove_server_now(id.clone(), cx));
+            },
         )
+        .icon(Icon::Trash)
+        .show(cx);
     }
 
     /// Takes connection `id` out of the list: disconnects it and forgets its password. A mounted

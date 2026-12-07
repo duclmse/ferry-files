@@ -345,11 +345,43 @@ impl Pane {
     }
 
     pub(super) fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.chosen();
-        if !chosen.is_empty() {
-            self.notice = Some(Notice::Delete(chosen));
-            cx.notify();
+        let items = self.chosen();
+        if items.is_empty() {
+            return;
         }
+        let mac = self.src == "mac";
+        let (title, body) = match (items.as_slice(), mac) {
+            ([e], true) => (
+                format!("Move “{}” to the {}?", e.name, trash_name()),
+                format!("You can put it back from the {}.", trash_name()),
+            ),
+            (_, true) => (
+                format!("Move {} items to the {}?", items.len(), trash_name()),
+                format!("You can put them back from the {}.", trash_name()),
+            ),
+            ([e], false) => (
+                format!("Delete “{}” from {}?", e.name, self.label),
+                format!("A backup is kept on {}.", platform::COMPUTER),
+            ),
+            _ => (
+                format!("Delete {} items from {}?", items.len(), self.label),
+                format!(
+                    "Files are backed up on {}; folders are deleted only when empty.",
+                    platform::COMPUTER
+                ),
+            ),
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            title,
+            body,
+            if mac { "Move to the Trash" } else { "Delete" },
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.delete_now(items.clone(), cx));
+            },
+        )
+        .icon(Icon::Trash)
+        .show(cx);
     }
 
     /// Deletes each item in turn, stopping at the first error, as the Tauri app does: on the
@@ -537,11 +569,38 @@ impl Pane {
             );
             return;
         }
-        let chosen = self.chosen();
-        if !chosen.is_empty() {
-            self.notice = Some(Notice::DeleteForever(chosen));
-            cx.notify();
+        let items = self.chosen();
+        if items.is_empty() {
+            return;
         }
+        let mac = self.src == "mac";
+        let title = match items.as_slice() {
+            [e] => format!("Delete “{}” permanently?", e.name),
+            _ => format!("Delete {} items permanently?", items.len()),
+        };
+        let folders = if items.iter().any(|e| e.dir) {
+            "Folders go with everything in them. "
+        } else {
+            ""
+        };
+        let body = if mac {
+            format!(
+                "{folders}Nothing is put in the {} and no backup is kept: this can't be undone.",
+                trash_name()
+            )
+        } else {
+            format!(
+                "{folders}No backup is kept on {}: this can't be undone.",
+                platform::COMPUTER
+            )
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(title, body, "Delete permanently", move |_, cx| {
+            let _ = me.update(cx, |this, cx| this.delete_forever_now(items.clone(), cx));
+        })
+        .icon(Icon::Trash)
+        .danger()
+        .show(cx);
     }
 
     pub(super) fn delete_forever_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {

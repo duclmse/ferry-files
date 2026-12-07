@@ -272,6 +272,7 @@ it back to the workspace.
 | `keys.rs`                        | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                       |
 | `search.rs`                      | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                    |
 | `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
+| `ask.rs`                         | A question in a dialog over the window (`Ask`), before deleting.                                                                                                                              |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
 | `widgets.rs`, `icons.rs`, `theme.rs` | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default). |
@@ -472,8 +473,10 @@ made with the crate's source and examples
   (`pane::keys`, `keys::shown`).
 - **Both light and dark mode** work.
 - **Asked twice before it's done**: deleting, mirroring, installing a service,
-  running SQL that destroys something. The first click turns the button into the
-  question.
+  running SQL that destroys something. Deleting files and removing or forgetting
+  a connection ask in a dialog over the window (`ask::Ask`: Esc cancels, Enter
+  answers yes unless nothing can bring it back, `danger`); elsewhere the first
+  click turns the button into the question.
 
 ## Adding a feature
 

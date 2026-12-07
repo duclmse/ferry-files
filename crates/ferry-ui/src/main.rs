@@ -8,6 +8,7 @@
 
 mod app;
 mod app_icon;
+mod ask;
 mod backups;
 mod batch;
 mod books;
