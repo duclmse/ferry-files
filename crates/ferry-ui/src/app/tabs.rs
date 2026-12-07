@@ -344,8 +344,17 @@ impl Ferry {
                         12.,
                         if shown { t.muted } else { t.subtle },
                     ))
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    // Cut with an ellipsis when long; the whole path shows on hovering.
+                    // Cut with an ellipsis when long; the whole path shows on hovering. One clamped
+                    // line, not `truncate`: GPUI keeps a nowrap text's first size, taken before
+                    // the tab's width is known, so it was cut with no ellipsis.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .line_clamp(1)
+                            .child(name.clone()),
+                    )
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                     // The close button shows only on the tab under the pointer; elsewhere
                     // it keeps its room, so names don't shift.
