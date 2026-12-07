@@ -48,12 +48,12 @@ impl Pane {
         self.thumbs.ask(e.path.clone(), e.size, e.mtime);
     }
 
-    /// Starts thumbnails for the tiles waiting that are still in view, a few at a time: the
-    /// cached one, or one made from the file (ferry-core's `preview::thumbs`, as the Tauri app's
-    /// thumbnails are), decoded away from the UI thread. A phone's are made one at a time
-    /// (`AppState::thumb_lock`), so they don't crowd out its other work.
+    /// Starts thumbnails for the tiles waiting that are still in view, `thumb_workers` at a
+    /// time: the cached one, or one made from the file (ferry-core's `preview::thumbs`, as the
+    /// Tauri app's thumbnails are), decoded away from the UI thread. A phone's are made one at a
+    /// time (`AppState::thumb_lock`), so they don't crowd out its other work.
     pub(in crate::pane) fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
-        while self.thumbs.active < THUMB_WORKERS {
+        while self.thumbs.active < thumb_workers(&self.src) {
             let Some(req) = self.thumbs.next() else {
                 break;
             };

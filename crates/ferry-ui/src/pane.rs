@@ -84,8 +84,20 @@ pub enum View {
     Code,
 }
 
-/// How many thumbnails are made at once.
-const THUMB_WORKERS: usize = 3;
+/// How many thumbnails are made at once: a phone's or a server's are made one at a time anyway
+/// (`AppState::thumb_lock`). The computer's take a core each, all but one (3 to 8): decoding a
+/// 12-megapixel JPEG is about 60 ms of one core.
+fn thumb_workers(src: &str) -> usize {
+    if src != "mac" {
+        return 3;
+    }
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(3, |n| n.get().saturating_sub(1))
+            .clamp(3, 8)
+    })
+}
 /// A list row's height: `size::row`, which Compact makes less.
 fn row_h() -> f32 {
     crate::theme::size::row()
