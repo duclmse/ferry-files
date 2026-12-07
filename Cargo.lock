@@ -2436,7 +2436,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "ignore",
  "libc",
- "libloading 0.9.1",
+ "libloading",
  "memchr",
  "memmap2",
  "nix 0.32.0",
