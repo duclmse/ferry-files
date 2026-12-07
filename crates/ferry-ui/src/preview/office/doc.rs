@@ -1,21 +1,26 @@
 //! A Word document shown as Word lays it out: pages of the document's size on a grey desk, with
-//! its margins, spacing, indents and colours, scaled to fit the preview (never above 100%, and
-//! the text never below 75%, so a narrow preview stays readable). Pages end only where the
-//! document breaks them: a page's lines aren't measured to break it as Word would.
+//! its margins, fonts, spacing, indents, tabs and colours, scaled to fit the preview (never above
+//! 100%, and the text never below 75%, so a narrow preview stays readable).
 //!
-//! Its text can be selected with the mouse and copied (⌘C, ⌘A), across paragraphs and tables,
-//! as in the EPUB preview: every run of text between pictures is a unit, numbered in reading
-//! order, and where each was drawn is kept for the mouse.
+//! The document is laid out here, not by GPUI's flex boxes: every paragraph is shaped once in its
+//! fonts (`Shaped`), and for the width shown its lines are wrapped and placed on pages, a new page
+//! starting where the next line, picture or table row doesn't fit (`Layout`). Each page is then
+//! painted line by line, so a page's height is known before it's drawn and nothing moves as the
+//! document opens.
+//!
+//! Its text can be selected with the mouse and copied (⌘C, ⌘A), across paragraphs, tables and
+//! pages: every run of text between pictures is a unit, numbered in reading order, and where each
+//! line was painted is kept for the mouse.
 
 use super::{Body, OfficeView};
-use crate::books::{prose, ProseLayout};
+use crate::books::{glyph_starts, runs_in, wrap_indented};
 use crate::theme::Theme;
-use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic};
+use ferry_core::preview::office::{Align, Block, Doc, Line, Para, Pic, Run, Table};
 use ferry_core::preview::pdfium::openable;
 use gpui::{
-    canvas, combine_highlights, div, img, list, prelude::*, px, relative, rgb, rgba, AnyElement,
-    Bounds, Context, FontStyle, FontWeight, HighlightStyle, Hsla, Image, ImageFormat,
-    ListAlignment, ListState, Pixels, Point, SharedString, StrikethroughStyle, UnderlineStyle,
+    canvas, div, fill, img, list, point, prelude::*, px, rgb, rgba, size, AnyElement, App, Bounds,
+    Context, Font, FontStyle, FontWeight, Image, ImageFormat, ListAlignment, ListOffset, ListState,
+    Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -31,20 +36,27 @@ const TEXT_MIN: f32 = 0.75;
 const GAP: f32 = 16.0;
 /// Word's single spacing, against the font's size.
 const SINGLE: f32 = 1.2;
+/// Word's tab stops, every half inch, and the space either side of a table cell's text.
+const TAB_PT: f32 = 36.0;
+const CELL_PAD_PT: f32 = 5.4;
 
 /// The page and what's on it: they stay as Word draws them in either mode.
 const PAPER: u32 = 0xffffff;
 const INK: u32 = 0x1a1a1a;
 const LINK: u32 = 0x0563c1;
 const EDGE: u32 = 0x00000026;
-const RULE: u32 = 0x00000059;
+const RULE: u32 = 0xa6a6a6;
 const CHOSEN: u32 = 0x3390ff4d;
+
+thread_local! {
+    /// The last width a document was shown at, so the next one opens laid out for it.
+    static LAST_WIDTH: Cell<f32> = const { Cell::new(0.) };
+    /// The fonts on this computer, by their name in lower case.
+    static INSTALLED: RefCell<Option<Rc<HashMap<String, String>>>> = const { RefCell::new(None) };
+}
 
 /// A place in the text: a unit and a byte in it.
 type At = (usize, usize);
-
-/// Where each unit drawn is on screen, and its lines.
-type Spots = Rc<RefCell<HashMap<usize, (Bounds<Pixels>, ProseLayout)>>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Sel {
@@ -77,29 +89,70 @@ impl Sel {
     }
 }
 
+/// How a run of text looks.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    font: Option<String>,
+    /// In points.
+    size: f32,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    color: u32,
+}
+
+impl Look {
+    fn of(r: &Run, base: f32) -> Look {
+        let link = r.link.is_some();
+        Look {
+            font: r.font.clone(),
+            size: r.size.unwrap_or(base).clamp(1.0, 400.0),
+            bold: r.bold,
+            italic: r.italic,
+            underline: r.underline || link,
+            strike: r.strike,
+            color: if link { LINK } else { r.color.unwrap_or(INK) },
+        }
+    }
+}
+
 /// A run of text between pictures, as copied: what comes before it (a new line, or a tab between
-/// a row's cells), a list item's marker, and where its links go.
+/// a row's cells), a list item's marker, where its links go, and how each part looks.
 struct Unit {
     text: String,
     join: &'static str,
     marker: Option<String>,
     links: Vec<(Range<usize>, String)>,
+    looks: Vec<(Range<usize>, Look)>,
 }
+
+/// Where a line was painted, for the mouse: its box, its unit, and each piece's left edge (in the
+/// window), first byte and shaped text.
+struct LineSpot {
+    bounds: Bounds<Pixels>,
+    unit: usize,
+    end: usize,
+    pieces: Vec<(Pixels, usize, ShapedLine)>,
+}
+
+type Spots = Rc<RefCell<Vec<LineSpot>>>;
 
 pub(super) struct DocView {
     doc: Rc<Doc>,
     pub(super) images: Vec<Arc<Image>>,
     list: ListState,
     units: Rc<Vec<Unit>>,
-    /// Each block's first unit.
-    first: Vec<usize>,
+    /// Every unit shaped at 100%, once.
+    shapes: Option<Rc<Vec<Shaped>>>,
+    layout: Option<Rc<Layout>>,
     sel: Option<Sel>,
     /// While the mouse is down: the link it went down on, if any.
     dragging: Option<Option<String>>,
     pressed: Option<Point<Pixels>>,
     over_link: bool,
     spots: Spots,
-    /// The width the pages were last laid out in.
+    /// The width the pages are laid out in.
     width: Rc<Cell<f32>>,
 }
 
@@ -125,24 +178,24 @@ impl DocView {
             out: vec![],
             next: "",
             gap: "\n",
+            base: doc.base.max(1.0),
         };
-        let mut first = vec![];
         for b in &doc.blocks {
-            first.push(w.out.len());
             w.block(b);
         }
         DocView {
-            list: ListState::new(doc.blocks.len(), ListAlignment::Top, px(800.)),
+            list: ListState::new(0, ListAlignment::Top, px(800.)),
             doc: Rc::new(doc),
             images,
             units: Rc::new(w.out),
-            first,
+            shapes: None,
+            layout: None,
             sel: None,
             dragging: None,
             pressed: None,
             over_link: false,
             spots: Rc::default(),
-            width: Rc::new(Cell::new(0.)),
+            width: Rc::new(Cell::new(LAST_WIDTH.with(Cell::get))),
         }
     }
 
@@ -184,33 +237,81 @@ impl DocView {
         });
     }
 
-    /// The place in the text at `pos`: exactly under it, or (`near`) in the closest unit.
+    /// Lays the pages out for the width they're shown at, when it has changed, keeping the place
+    /// being read.
+    fn lay_out(&mut self, window: &mut Window) {
+        let width = self.width.get();
+        if width < 1. || self.layout.as_ref().is_some_and(|l| l.width == width) {
+            return;
+        }
+        let mut fonts = Fonts::new(window);
+        let units = self.units.clone();
+        let shapes = self
+            .shapes
+            .get_or_insert_with(|| {
+                Rc::new(units.iter().map(|u| shape(u, &mut fonts, window)).collect())
+            })
+            .clone();
+        let s = Scale::of(width, self.doc.page.width);
+        let lay = Layout::new(&self.doc, &units, &shapes, s, width);
+        let n = lay.pages.len();
+        let at = self.list.logical_scroll_top();
+        let was = self.layout.as_ref().map(|l| l.page_h + GAP);
+        self.list.reset(n);
+        if let Some(was) = was.filter(|w| *w > 0.) {
+            self.list.scroll_to(ListOffset {
+                item_ix: at.item_ix.min(n.saturating_sub(1)),
+                offset_in_item: at.offset_in_item * ((lay.page_h + GAP) / was),
+            });
+        }
+        self.layout = Some(Rc::new(lay));
+    }
+
+    /// The place in the text at `pos`: on a line, or (`near`) on the closest one. True when it's
+    /// on a character.
     fn at_point(&self, pos: Point<Pixels>, near: bool) -> Option<(At, bool)> {
         let spots = self.spots.borrow();
         let mut best: Option<(f32, usize)> = None;
-        for (&u, (b, _)) in spots.iter() {
-            if b.contains(&pos) {
-                best = Some((0., u));
+        for (k, s) in spots.iter().enumerate() {
+            let b = s.bounds;
+            let off = |v: Pixels, lo: Pixels, hi: Pixels| {
+                f32::from(if v < lo {
+                    lo - v
+                } else if v > hi {
+                    v - hi
+                } else {
+                    px(0.)
+                })
+            };
+            let d = off(pos.y, b.top(), b.bottom()) * 4. + off(pos.x, b.left(), b.right());
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, k));
+            }
+            if d == 0. {
                 break;
             }
-            let d = if pos.y < b.top() {
-                f32::from(b.top() - pos.y)
-            } else {
-                f32::from((pos.y - b.bottom()).max(px(0.)))
-            };
-            if best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, u));
-            }
         }
-        let (d, u) = best?;
+        let (d, k) = best?;
         if d > 0. && !near {
             return None;
         }
-        let (_, layout) = spots.get(&u)?;
-        Some(match layout.index_for_position(pos) {
-            Ok(i) => ((u, i), true),
-            Err(i) => ((u, i), false),
-        })
+        let s = &spots[k];
+        let mut at = (s.end, false);
+        for (x, start, line) in &s.pieces {
+            if pos.x < *x {
+                at = (*start, false);
+                break;
+            }
+            let rel = pos.x - *x;
+            if rel <= line.width {
+                at = match line.index_for_x(rel) {
+                    Some(j) => (start + j, true),
+                    None => (start + line.closest_index_for_x(rel), false),
+                };
+                break;
+            }
+        }
+        Some(((s.unit, at.0), at.1 && d == 0.))
     }
 
     fn link_at(&self, (u, i): At) -> Option<String> {
@@ -271,12 +372,13 @@ impl DocView {
     }
 }
 
-/// Numbers the units in reading order, as they're drawn.
+/// Numbers the units in reading order, as they're laid out.
 struct Walk {
     out: Vec<Unit>,
     /// What comes before the next unit, and between paragraphs here.
     next: &'static str,
     gap: &'static str,
+    base: f32,
 }
 
 impl Walk {
@@ -288,13 +390,14 @@ impl Walk {
                     .as_ref()
                     .map(|l| l.marker.clone())
                     .filter(|m| !m.is_empty());
-                for piece in pieces(p) {
-                    if let Piece::Text { text, links, .. } = piece {
+                for piece in pieces(p, self.base) {
+                    if let Piece::Text { text, looks, links } = piece {
                         self.out.push(Unit {
                             text,
                             join: self.next,
                             marker: marker.take(),
                             links,
+                            looks,
                         });
                         self.next = self.gap;
                     }
@@ -321,70 +424,283 @@ impl Walk {
     }
 }
 
-/// A paragraph's text runs between its pictures, styled, and the pictures.
+/// A paragraph's text runs between its pictures, and the pictures.
 enum Piece<'a> {
     Text {
         text: String,
-        marks: Vec<(Range<usize>, HighlightStyle)>,
+        looks: Vec<(Range<usize>, Look)>,
         links: Vec<(Range<usize>, String)>,
     },
     Pic(&'a Pic),
 }
 
-fn pieces(p: &Para) -> Vec<Piece<'_>> {
+fn pieces(p: &Para, base: f32) -> Vec<Piece<'_>> {
     let mut out = vec![];
     let mut text = String::new();
-    let mut marks = vec![];
+    let mut looks = vec![];
     let mut links = vec![];
-    let flush = |text: &mut String, marks: &mut Vec<_>, links: &mut Vec<_>, out: &mut Vec<_>| {
+    let flush = |text: &mut String, looks: &mut Vec<_>, links: &mut Vec<_>, out: &mut Vec<_>| {
         if !text.is_empty() {
             out.push(Piece::Text {
                 text: std::mem::take(text),
-                marks: std::mem::take(marks),
+                looks: std::mem::take(looks),
                 links: std::mem::take(links),
             });
         }
     };
     for r in &p.runs {
         if let Some(pic) = &r.pic {
-            flush(&mut text, &mut marks, &mut links, &mut out);
+            flush(&mut text, &mut looks, &mut links, &mut out);
             out.push(Piece::Pic(pic));
+            continue;
+        }
+        if r.text.is_empty() {
             continue;
         }
         let start = text.len();
         text.push_str(&r.text);
         let range = start..text.len();
-        let link = r.link.is_some();
-        let colour: Option<Hsla> = if link {
-            Some(rgb(LINK).into())
-        } else {
-            r.color.map(|c| rgb(c).into())
-        };
-        marks.push((
-            range.clone(),
-            HighlightStyle {
-                color: colour,
-                font_weight: r.bold.then_some(FontWeight::BOLD),
-                font_style: r.italic.then_some(FontStyle::Italic),
-                underline: (r.underline || link).then_some(UnderlineStyle {
-                    thickness: px(1.),
-                    color: colour,
-                    wavy: false,
-                }),
-                strikethrough: r.strike.then_some(StrikethroughStyle {
-                    thickness: px(1.),
-                    color: None,
-                }),
-                ..Default::default()
-            },
-        ));
+        looks.push((range.clone(), Look::of(r, base)));
         if let Some(url) = &r.link {
             links.push((range, url.clone()));
         }
     }
-    flush(&mut text, &mut marks, &mut links, &mut out);
+    flush(&mut text, &mut looks, &mut links, &mut out);
     out
 }
+
+// ---- Fonts. ----
+
+/// The installed font to draw `name` with: itself, else one made to replace it or one of its
+/// kind (serif, sans serif, monospaced). Word's own default where a document names none is Times
+/// New Roman. `has` gives an installed font's name as it's spelled there.
+fn pick(name: Option<&str>, has: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let name = name.unwrap_or("Times New Roman");
+    if let Some(f) = has(name) {
+        return Some(f);
+    }
+    let l = name.to_lowercase();
+    // Fonts with the same widths, so lines break where Word's do.
+    let same: &[&str] = match l.as_str() {
+        "calibri" | "calibri light" => &["Carlito"],
+        "cambria" => &["Caladea"],
+        "arial" => &["Arimo", "Liberation Sans", "Helvetica"],
+        "times new roman" => &["Tinos", "Liberation Serif", "Times"],
+        "courier new" => &["Cousine", "Liberation Mono", "Courier"],
+        _ => &[],
+    };
+    let has_any = |keys: &[&str]| keys.iter().any(|k| l.contains(k));
+    let kind: &[&str] = if has_any(&["mono", "courier", "consolas", "code", "menlo"]) {
+        &[
+            "Courier New",
+            "Menlo",
+            "Consolas",
+            "Liberation Mono",
+            "DejaVu Sans Mono",
+        ]
+    } else if !l.contains("sans")
+        && has_any(&[
+            "times",
+            "roman",
+            "serif",
+            "georgia",
+            "garamond",
+            "cambria",
+            "book",
+            "palatino",
+            "century",
+            "minion",
+            "baskerville",
+            "bodoni",
+            "caslon",
+            "didot",
+            "constantia",
+        ])
+    {
+        &[
+            "Times New Roman",
+            "Times",
+            "Georgia",
+            "Liberation Serif",
+            "DejaVu Serif",
+            "Noto Serif",
+        ]
+    } else {
+        &[
+            "Helvetica Neue",
+            "Helvetica",
+            "Arial",
+            "Segoe UI",
+            "Liberation Sans",
+            "DejaVu Sans",
+            "Noto Sans",
+        ]
+    };
+    same.iter().chain(kind).find_map(|f| has(f))
+}
+
+/// The fonts a document's runs are drawn in, each looked up once.
+struct Fonts {
+    installed: Rc<HashMap<String, String>>,
+    ui: SharedString,
+    chosen: HashMap<Option<String>, SharedString>,
+}
+
+impl Fonts {
+    fn new(window: &Window) -> Fonts {
+        let installed = INSTALLED.with(|i| {
+            i.borrow_mut()
+                .get_or_insert_with(|| {
+                    Rc::new(
+                        window
+                            .text_system()
+                            .all_font_names()
+                            .into_iter()
+                            .map(|n| (n.to_lowercase(), n))
+                            .collect(),
+                    )
+                })
+                .clone()
+        });
+        Fonts {
+            installed,
+            ui: window.text_style().font_family,
+            chosen: HashMap::new(),
+        }
+    }
+
+    fn font(&mut self, l: &Look) -> Font {
+        let family = match self.chosen.get(&l.font) {
+            Some(f) => f.clone(),
+            None => {
+                let installed = &self.installed;
+                let has = |n: &str| installed.get(&n.to_lowercase()).cloned();
+                let f: SharedString = pick(l.font.as_deref(), &has)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| self.ui.clone());
+                self.chosen.insert(l.font.clone(), f.clone());
+                f
+            }
+        };
+        Font {
+            weight: if l.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+            style: if l.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            ..gpui::font(family)
+        }
+    }
+}
+
+// ---- Shaping, once. ----
+
+/// Part of a unit in one size: its runs, and its font's height above and below the line, in
+/// pixels at 100%.
+struct Span {
+    range: Range<usize>,
+    /// In points.
+    size: f32,
+    runs: Vec<TextRun>,
+    ascent: f32,
+    descent: f32,
+}
+
+/// A unit shaped as one line at 100%: its spans and where each byte starts along it.
+struct Shaped {
+    spans: Vec<Span>,
+    xs: Vec<f32>,
+}
+
+fn shape(unit: &Unit, fonts: &mut Fonts, window: &Window) -> Shaped {
+    let text = &unit.text;
+    let mut spans = vec![];
+    let mut xs = vec![0f32; text.len() + 1];
+    let looks = &unit.looks;
+    let mut i = 0;
+    while i < looks.len() {
+        let size = looks[i].1.size;
+        let mut j = i;
+        while j + 1 < looks.len() && looks[j + 1].1.size == size {
+            j += 1;
+        }
+        let range = looks[i].0.start..looks[j].0.end;
+        let runs: Vec<TextRun> = looks[i..=j]
+            .iter()
+            .map(|(r, l)| {
+                let color = rgb(l.color).into();
+                TextRun {
+                    len: r.len(),
+                    font: fonts.font(l),
+                    color,
+                    background_color: None,
+                    underline: l.underline.then_some(UnderlineStyle {
+                        thickness: px(1.),
+                        color: None,
+                        wavy: false,
+                    }),
+                    strikethrough: l.strike.then_some(StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    }),
+                }
+            })
+            .collect();
+        // Shaped as one line: line breaks and tabs are spaces there (same length).
+        let flat: String = text[range.clone()]
+            .chars()
+            .map(|c| {
+                if matches!(c, '\n' | '\t' | '\r') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let line = window
+            .text_system()
+            .shape_line(flat.into(), px(size * PX_PT), &runs, None);
+        let glyphs = glyph_starts(&line);
+        let full = f32::from(line.width);
+        let off = xs[range.start];
+        for b in range.clone() {
+            let k = glyphs.partition_point(|g| g.0 < b - range.start);
+            xs[b] = off + glyphs.get(k).map_or(full, |g| g.1);
+        }
+        xs[range.end] = off + full;
+        spans.push(Span {
+            range,
+            size,
+            runs,
+            ascent: f32::from(line.ascent),
+            descent: f32::from(line.descent),
+        });
+        i = j + 1;
+    }
+    Shaped { spans, xs }
+}
+
+/// Moves what follows each tab to the next tab stop: `xs` are where bytes start along the line,
+/// which starts `origin` from the stops' left edge, every `tab`.
+fn expand_tabs(text: &str, xs: &mut [f32], origin: f32, tab: f32) {
+    let mut delta = 0.;
+    let bytes = text.as_bytes();
+    for b in 0..xs.len() {
+        xs[b] += delta;
+        if bytes.get(b) == Some(&b'\t') && b + 1 < xs.len() {
+            let at = origin + xs[b];
+            let stop = ((at / tab).floor() + 1.) * tab;
+            delta += stop - origin - (xs[b + 1] + delta);
+        }
+    }
+}
+
+// ---- Layout, for a width. ----
 
 /// How big things are drawn: `page` for the page's size, margins and indents, `text` for the
 /// text and the space around it.
@@ -404,28 +720,542 @@ impl Scale {
     }
 }
 
-struct Draw<'a> {
-    doc: &'a Doc,
-    images: &'a [Arc<Image>],
-    sel: Option<Sel>,
-    spots: Spots,
-    /// The next unit's number.
-    n: &'a Cell<usize>,
-    s: Scale,
+/// A line of a unit, in pixels from its page's corner: its box (`x0`, `top`, `w`, `height`),
+/// its baseline below the top, and its pieces, each `x` from `x0`.
+struct LineLay {
+    top: f32,
+    x0: f32,
+    w: f32,
+    height: f32,
+    baseline: f32,
+    unit: usize,
+    range: Range<usize>,
+    pieces: Vec<PieceLay>,
 }
 
-pub(super) fn view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyElement {
-    let Body::Doc(v) = &me.body else {
+/// Part of a line drawn as one: in one span, between tabs (and spaces, where it's justified).
+#[derive(Debug, PartialEq)]
+struct PieceLay {
+    x: f32,
+    range: Range<usize>,
+    span: usize,
+}
+
+/// A list item's marker, on its first line's baseline.
+struct MarkLay {
+    x: f32,
+    baseline: f32,
+    text: SharedString,
+    size: f32,
+    run: TextRun,
+}
+
+#[derive(Default)]
+struct PageLay {
+    lines: Vec<LineLay>,
+    marks: Vec<MarkLay>,
+    /// A picture's box, and which.
+    pics: Vec<([f32; 4], usize)>,
+    /// Table borders: boxes to fill.
+    rules: Vec<[f32; 4]>,
+}
+
+impl PageLay {
+    /// Everything here, `dy` lower, onto `into`.
+    fn shift_into(self, dy: f32, into: &mut PageLay) {
+        into.lines.extend(self.lines.into_iter().map(|mut l| {
+            l.top += dy;
+            l
+        }));
+        into.marks.extend(self.marks.into_iter().map(|mut m| {
+            m.baseline += dy;
+            m
+        }));
+        into.pics.extend(
+            self.pics
+                .into_iter()
+                .map(|(b, i)| ([b[0], b[1] + dy, b[2], b[3]], i)),
+        );
+        into.rules.extend(
+            self.rules
+                .into_iter()
+                .map(|b| [b[0], b[1] + dy, b[2], b[3]]),
+        );
+    }
+}
+
+/// Pages being filled: what's on them, how far down the last one is filled (`y`, below its top
+/// margin `top`) and how far it can be (`limit`; a table cell's never ends).
+struct Flow {
+    pages: Vec<PageLay>,
+    y: f32,
+    limit: f32,
+    top: f32,
+}
+
+impl Flow {
+    fn new(limit: f32, top: f32) -> Flow {
+        Flow {
+            pages: vec![PageLay::default()],
+            y: 0.,
+            limit,
+            top,
+        }
+    }
+
+    /// Where something `h` high goes, on a new page if it doesn't fit on this one (unless it's
+    /// first on it: too tall for any page, it's cut off at the bottom).
+    fn room(&mut self, h: f32) -> f32 {
+        if self.y > 0. && self.y + h > self.limit + 0.5 {
+            self.break_page();
+        }
+        self.top + self.y
+    }
+
+    fn break_page(&mut self) {
+        if self.limit.is_finite() {
+            self.pages.push(PageLay::default());
+            self.y = 0.;
+        }
+    }
+
+    fn at_top(&self) -> bool {
+        self.y == 0. && self.pages.len() > 1
+    }
+
+    fn here(&mut self) -> &mut PageLay {
+        let n = self.pages.len() - 1;
+        &mut self.pages[n]
+    }
+}
+
+/// The pages laid out for a width.
+struct Layout {
+    width: f32,
+    text: f32,
+    page_w: f32,
+    page_h: f32,
+    pages: Vec<PageLay>,
+}
+
+impl Layout {
+    fn new(doc: &Doc, units: &[Unit], shapes: &[Shaped], s: Scale, width: f32) -> Layout {
+        let p = doc.page;
+        let at = |pt: f32| pt * PX_PT * s.page;
+        let (page_w, page_h) = (at(p.width), at(p.height));
+        let x0 = at(p.left);
+        let w = (page_w - x0 - at(p.right)).max(20.);
+        let mut flow = Flow::new((page_h - at(p.top) - at(p.bottom)).max(20.), at(p.top));
+        let mut lay = Lay {
+            base: doc.base.max(1.0),
+            pictures: &doc.pictures,
+            units,
+            shapes,
+            s,
+            n: 0,
+        };
+        lay.blocks(&doc.blocks, x0, w, &mut flow);
+        Layout {
+            width,
+            text: s.text,
+            page_w,
+            page_h,
+            pages: flow.pages,
+        }
+    }
+}
+
+struct Lay<'a> {
+    base: f32,
+    pictures: &'a [ferry_core::preview::office::Picture],
+    units: &'a [Unit],
+    shapes: &'a [Shaped],
+    s: Scale,
+    /// The next unit, in the order `Walk` numbered them.
+    n: usize,
+}
+
+impl Lay<'_> {
+    fn page_px(&self, pt: f32) -> f32 {
+        pt * PX_PT * self.s.page
+    }
+
+    fn text_px(&self, pt: f32) -> f32 {
+        pt * PX_PT * self.s.text
+    }
+
+    fn blocks(&mut self, blocks: &[Block], x0: f32, w: f32, flow: &mut Flow) {
+        for (i, b) in blocks.iter().enumerate() {
+            match b {
+                Block::PageBreak => flow.break_page(),
+                Block::Para(p) => {
+                    let before = i.checked_sub(1).and_then(|i| blocks.get(i));
+                    self.para(p, before, blocks.get(i + 1), x0, w, flow);
+                }
+                Block::Table(t) => self.table(t, x0, w, flow),
+            }
+        }
+    }
+
+    /// A line's height, and its baseline below its top, from the spans on it.
+    fn line_box(&self, sh: &Shaped, r: &Range<usize>, line: Line) -> (f32, f32) {
+        let ts = self.s.text;
+        let (mut a, mut d, mut natural) = (0f32, 0f32, 0f32);
+        let on: Vec<&Span> = sh
+            .spans
+            .iter()
+            .filter(|sp| sp.range.start < r.end.max(r.start + 1) && sp.range.end > r.start)
+            .collect();
+        let on = if on.is_empty() {
+            sh.spans.last().into_iter().collect()
+        } else {
+            on
+        };
+        for sp in on {
+            let (sa, sd) = (sp.ascent * ts, sp.descent * ts);
+            a = a.max(sa);
+            d = d.max(sd);
+            natural = natural.max((sp.size * PX_PT * ts * SINGLE).max(sa + sd));
+        }
+        self.spaced(natural, a, d, line)
+    }
+
+    /// A line `natural` high at single spacing, its font `a` above and `d` below the baseline,
+    /// spaced as the paragraph says.
+    fn spaced(&self, natural: f32, a: f32, d: f32, line: Line) -> (f32, f32) {
+        let h = match line {
+            Line::Multiple(m) => natural * m,
+            Line::Exact(l) => self.text_px(l),
+            Line::AtLeast(l) => self.text_px(l).max(natural),
+        };
+        let used = match line {
+            // Word adds the spacing below the text.
+            Line::Multiple(_) => natural.min(h),
+            _ => h,
+        };
+        (h, (used - (a + d)) / 2. + a)
+    }
+
+    fn para(
+        &mut self,
+        p: &Para,
+        before: Option<&Block>,
+        after: Option<&Block>,
+        x0: f32,
+        w: f32,
+        flow: &mut Flow,
+    ) {
+        // Space between paragraphs of one style that leave it out, as list items do.
+        let same = |b: Option<&Block>| {
+            p.contextual && matches!(b, Some(Block::Para(o)) if o.style == p.style)
+        };
+        if !same(before) && !flow.at_top() {
+            flow.y += self.text_px(p.space_before);
+        }
+        let hang = if p.first_line < 0. {
+            -p.first_line
+        } else {
+            18.
+        };
+        let (left, first) = match &p.list {
+            Some(l) if p.indent <= 0. => (36. * (l.level as f32 + 1.), 0.),
+            Some(_) => (p.indent, 0.),
+            None => (p.indent, p.first_line),
+        };
+        let left_px = self.page_px(left).min(w * 0.8);
+        let first_px = (left_px + self.page_px(first)).clamp(0., w * 0.8);
+        let mut marker = p
+            .list
+            .as_ref()
+            .map(|l| SharedString::from(l.marker.clone()))
+            .filter(|m| !m.is_empty())
+            .map(|m| (m, x0 + self.page_px((left - hang).max(0.))));
+        // A heading keeps a couple of lines of what follows it on its page.
+        let mut keep = if p.heading > 0 {
+            self.text_px(self.base) * SINGLE * 2.
+        } else {
+            0.
+        };
+        let mut first_line = true;
+        for piece in pieces(p, self.base) {
+            match piece {
+                Piece::Pic(pic) => {
+                    let (pw, ph) = self.pic_size(pic, w - left_px);
+                    let top = flow.room(ph + keep);
+                    let free = (w - left_px - pw).max(0.);
+                    let x = x0
+                        + left_px
+                        + match p.align {
+                            Align::Center => free / 2.,
+                            Align::Right => free,
+                            _ => 0.,
+                        };
+                    flow.here().pics.push(([x, top, pw, ph], pic.index));
+                    flow.y += ph;
+                    keep = 0.;
+                    first_line = false;
+                }
+                Piece::Text { .. } => {
+                    let u = self.n;
+                    self.n += 1;
+                    let indent = if first_line { first_px } else { left_px };
+                    self.lines(u, p, x0, w, indent, left_px, keep, &mut marker, flow);
+                    keep = 0.;
+                    first_line = false;
+                }
+            }
+        }
+        if first_line {
+            // An empty paragraph is a line of its size.
+            let size = p
+                .runs
+                .iter()
+                .find_map(|r| r.size)
+                .unwrap_or(self.base)
+                .max(1.0);
+            let px_size = self.text_px(size);
+            let (h, _) = self.spaced(px_size * SINGLE, px_size * 0.8, px_size * 0.2, p.line);
+            flow.room(h);
+            flow.y += h;
+        }
+        if !same(after) {
+            flow.y += self.text_px(p.space_after);
+        }
+    }
+
+    /// Unit `u`'s lines, the first starting `indent` into the column and the rest `left`.
+    #[allow(clippy::too_many_arguments)]
+    fn lines(
+        &mut self,
+        u: usize,
+        p: &Para,
+        x0: f32,
+        w: f32,
+        indent: f32,
+        left: f32,
+        keep: f32,
+        marker: &mut Option<(SharedString, f32)>,
+        flow: &mut Flow,
+    ) {
+        let (Some(unit), Some(sh)) = (self.units.get(u), self.shapes.get(u)) else {
+            return;
+        };
+        let text = &unit.text;
+        let mut xs: Vec<f32> = sh.xs.iter().map(|x| x * self.s.text).collect();
+        expand_tabs(text, &mut xs, indent, self.text_px(TAB_PT));
+        let (first_w, rest_w) = ((w - indent).max(10.), (w - left).max(10.));
+        let ranges = wrap_indented(text, first_w, rest_w, |i| xs[i]);
+        let spans: Vec<Range<usize>> = sh.spans.iter().map(|s| s.range.clone()).collect();
+        for (k, r) in ranges.iter().enumerate() {
+            let (lx, avail) = if k == 0 {
+                (indent, first_w)
+            } else {
+                (left, rest_w)
+            };
+            let (h, base) = self.line_box(sh, r, p.line);
+            let top = flow.room(h + if k == 0 { keep } else { 0. });
+            let last = k + 1 == ranges.len() || text.as_bytes().get(r.end) == Some(&b'\n');
+            let pieces = line_pieces(text, &spans, &xs, r.clone(), avail, p.align, last);
+            if let Some((m, mx)) = marker.take() {
+                if let Some(sp) = sh.spans.first() {
+                    flow.here().marks.push(MarkLay {
+                        x: mx,
+                        baseline: top + base,
+                        text: m,
+                        size: self.text_px(sp.size),
+                        run: TextRun {
+                            underline: None,
+                            strikethrough: None,
+                            ..sp.runs[0].clone()
+                        },
+                    });
+                }
+            }
+            flow.here().lines.push(LineLay {
+                top,
+                x0: x0 + lx,
+                w: avail,
+                height: h,
+                baseline: base,
+                unit: u,
+                range: r.clone(),
+                pieces,
+            });
+            flow.y += h;
+        }
+    }
+
+    /// A picture's size on the page, made to fit `avail`: as Word gave it, else its own.
+    fn pic_size(&self, pic: &Pic, avail: f32) -> (f32, f32) {
+        let own = self
+            .pictures
+            .get(pic.index)
+            .and_then(|p| p.size)
+            .map(|(w, h)| (w.max(1) as f32, h.max(1) as f32));
+        let (w, h) = match (pic.width, pic.height, own) {
+            (Some(w), Some(h), _) => (w, h),
+            (Some(w), None, Some((ow, oh))) => (w, w * oh / ow),
+            (None, _, Some(own)) => own,
+            (Some(w), None, None) => (w, w * 0.75),
+            (None, _, None) => (200., 150.),
+        };
+        let (w, h) = (w * self.s.page, h * self.s.page);
+        let fit = (avail.max(8.) / w).min(1.);
+        (w * fit, h * fit)
+    }
+
+    fn table(&mut self, t: &Table, x0: f32, w: f32, flow: &mut Flow) {
+        let cols = t
+            .rows
+            .iter()
+            .map(|r| r.iter().map(|c| c.span).sum::<usize>())
+            .max()
+            .unwrap_or(1)
+            .max(t.widths.len())
+            .max(1);
+        let given = t.widths.len() == cols && t.widths.iter().all(|w| *w > 0.);
+        let grid: Vec<f32> = if given {
+            t.widths.clone()
+        } else {
+            vec![1.; cols]
+        };
+        let total: f32 = grid.iter().sum::<f32>().max(1.);
+        let table_w = if given { self.page_px(total).min(w) } else { w };
+        let mut edges = vec![0.];
+        for g in &grid {
+            let last = edges[edges.len() - 1];
+            edges.push(last + g / total * table_w);
+        }
+        let pad = self.page_px(CELL_PAD_PT);
+        for row in &t.rows {
+            let mut cells = vec![];
+            let mut at = 0;
+            for c in row {
+                let (a, b) = (at.min(cols), (at + c.span).min(cols));
+                at += c.span;
+                let (cx, cw) = (x0 + edges[a], (edges[b] - edges[a]).max(1.));
+                let mut sub = Flow::new(f32::INFINITY, 0.);
+                self.blocks(&c.blocks, cx + pad, (cw - 2. * pad).max(4.), &mut sub);
+                cells.push((cx, cw, sub));
+            }
+            let h = cells.iter().map(|c| c.2.y).fold(4f32, f32::max);
+            let top = flow.room(h);
+            for (cx, cw, sub) in cells {
+                let here = flow.here();
+                for page in sub.pages {
+                    page.shift_into(top, here);
+                }
+                here.rules.extend([
+                    [cx, top, cw, 1.],
+                    [cx, top + h - 1., cw, 1.],
+                    [cx, top, 1., h],
+                    [cx + cw - 1., top, 1., h],
+                ]);
+            }
+            flow.y += h;
+        }
+    }
+}
+
+/// The pieces line `r` is drawn in, each `x` from the line's start: where the span changes, after
+/// each tab, and where justified after each space, the spaces stretched to fill `avail`. Centred
+/// and right-aligned lines move over.
+fn line_pieces(
+    text: &str,
+    spans: &[Range<usize>],
+    xs: &[f32],
+    r: Range<usize>,
+    avail: f32,
+    align: Align,
+    last: bool,
+) -> Vec<PieceLay> {
+    let width = xs[r.end] - xs[r.start];
+    let line = &text[r.clone()];
+    let justify = align == Align::Justify && !last && !line.contains('\t');
+    let gaps = if justify {
+        line.matches(' ').count()
+    } else {
+        0
+    };
+    let extra = if gaps > 0 {
+        ((avail - width) / gaps as f32).max(0.)
+    } else {
+        0.
+    };
+    let shift = match align {
+        Align::Center => ((avail - width) / 2.).max(0.),
+        Align::Right => (avail - width).max(0.),
+        _ => 0.,
+    };
+    let span_of = |b: usize| spans.iter().position(|s| s.contains(&b)).unwrap_or(0);
+    let mut out = vec![];
+    let mut start = r.start;
+    let mut spaces = 0;
+    let push = |from: usize, to: usize, spaces: usize, out: &mut Vec<PieceLay>| {
+        if from < to {
+            out.push(PieceLay {
+                x: xs[from] - xs[r.start] + shift + extra * spaces as f32,
+                range: from..to,
+                span: span_of(from),
+            });
+        }
+    };
+    for (i, c) in line.char_indices() {
+        let b = r.start + i;
+        if b > start && spans.iter().any(|s| s.start == b) {
+            push(start, b, spaces, &mut out);
+            start = b;
+        }
+        if c == '\t' {
+            push(start, b, spaces, &mut out);
+            start = b + 1;
+        } else if c == ' ' && extra > 0. {
+            push(start, b + 1, spaces, &mut out);
+            spaces += 1;
+            start = b + 1;
+        }
+    }
+    push(start, r.end, spaces, &mut out);
+    out
+}
+
+// ---- Drawing. ----
+
+/// What a page is painted from.
+#[derive(Clone)]
+struct PageCx {
+    lay: Rc<Layout>,
+    units: Rc<Vec<Unit>>,
+    shapes: Rc<Vec<Shaped>>,
+    images: Rc<Vec<Arc<Image>>>,
+    sel: Option<Sel>,
+    spots: Spots,
+}
+
+pub(super) fn view(
+    me: &mut OfficeView,
+    window: &mut Window,
+    t: Theme,
+    cx: &mut Context<OfficeView>,
+) -> AnyElement {
+    let entity = cx.entity().entity_id();
+    let Body::Doc(v) = &mut me.body else {
         return div().into_any_element();
     };
-    let doc = v.doc.clone();
-    let images = Rc::new(v.images.clone());
-    let first = Rc::new(v.first.clone());
-    let s = Scale::of(v.width.get(), doc.page.width);
-    let sel = v.sel;
-    let spots = v.spots.clone();
-    spots.borrow_mut().clear();
-    let (width, entity) = (v.width.clone(), cx.entity().entity_id());
+    v.lay_out(window);
+    v.spots.borrow_mut().clear();
+    let page = match (&v.layout, &v.shapes) {
+        (Some(lay), Some(shapes)) => Some(PageCx {
+            lay: lay.clone(),
+            units: v.units.clone(),
+            shapes: shapes.clone(),
+            images: Rc::new(v.images.clone()),
+            sel: v.sel,
+            spots: v.spots.clone(),
+        }),
+        _ => None,
+    };
+    let width = v.width.clone();
     let desk = if t.dark { t.side } else { rgb(0xe8e8e8) };
     div()
         .relative()
@@ -471,13 +1301,14 @@ pub(super) fn view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> A
                 }
             }),
         )
-        // The width to fit the pages to, drawn again when it changes.
+        // The width to fit the pages to, laid out again when it changes.
         .child(
             canvas(
                 move |b, _, cx| {
-                    let w = f32::from(b.size.width);
-                    if (w - width.get()).abs() > 0.5 {
+                    let w = f32::from(b.size.width).round();
+                    if w != width.get() {
                         width.set(w);
+                        LAST_WIDTH.with(|l| l.set(w));
                         cx.notify(entity);
                     }
                 },
@@ -486,291 +1317,175 @@ pub(super) fn view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> A
             .absolute()
             .size_full(),
         )
-        .child(crate::scrollbar::list(
-            "doc-blocks",
-            list(v.list.clone(), move |ix, _, _| {
-                let n = Cell::new(first.get(ix).copied().unwrap_or(0));
-                let draw = Draw {
-                    doc: &doc,
-                    images: &images,
-                    sel,
-                    spots: spots.clone(),
-                    n: &n,
-                    s,
-                };
-                draw.page_part(ix)
-            })
-            .flex_1()
-            .size_full(),
-            &v.list,
-        ))
+        .when_some(page, |d, page| {
+            d.child(crate::scrollbar::list(
+                "doc-pages",
+                list(v.list.clone(), move |ix, _, _| page_view(ix, &page))
+                    .flex_1()
+                    .size_full(),
+                &v.list,
+            ))
+        })
         .into_any_element()
 }
 
-impl Draw<'_> {
-    fn px(&self, pt: f32) -> Pixels {
-        px(pt * PX_PT * self.s.page)
-    }
-
-    fn text_px(&self, pt: f32) -> f32 {
-        pt * PX_PT * self.s.text
-    }
-
-    /// Block `ix` on its part of a page: the page's top margin above the first block after a
-    /// break, its bottom margin below the last.
-    fn page_part(&self, ix: usize) -> AnyElement {
-        let blocks = &self.doc.blocks;
-        let page = self.doc.page;
-        let broken = |i: Option<usize>| {
-            i.and_then(|i| blocks.get(i))
-                .is_none_or(|b| *b == Block::PageBreak)
-        };
-        let top = broken(ix.checked_sub(1));
-        let bottom = broken(Some(ix + 1));
-        let paper = div()
-            .w(self.px(page.width))
-            .flex_none()
-            .bg(rgb(PAPER))
-            .text_color(rgb(INK))
-            .border_color(rgba(EDGE))
-            .border_l_1()
-            .border_r_1();
-        let part = match blocks.get(ix) {
-            // Two breaks running, or one at either end, make a page with nothing on it.
-            Some(Block::PageBreak) if top => paper
-                .h(self.px(page.height))
-                .border_t_1()
-                .border_b_1()
-                .into_any_element(),
-            Some(Block::PageBreak) | None => return div().into_any_element(),
-            Some(b) => paper
-                .pl(self.px(page.left))
-                .pr(self.px(page.right))
-                .when(top, |d| d.border_t_1().pt(self.px(page.top)))
-                .when(bottom, |d| d.border_b_1().pb(self.px(page.bottom)))
-                .child(self.block(
-                    b,
-                    ix.checked_sub(1).and_then(|i| blocks.get(i)),
-                    blocks.get(ix + 1),
-                ))
-                .into_any_element(),
-        };
-        div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .justify_center()
-            .px(px(GAP))
-            .when(top, |d| d.pt(px(GAP)))
-            .when(
-                bottom || matches!(blocks.get(ix), Some(Block::PageBreak)),
-                |d| d.pb(px(GAP)),
+/// Page `ix`: the paper, its pictures, and its text and rules painted over them.
+fn page_view(ix: usize, p: &PageCx) -> AnyElement {
+    let Some(page) = p.lay.pages.get(ix) else {
+        return div().into_any_element();
+    };
+    let paint = p.clone();
+    let paper = div()
+        .relative()
+        .flex_none()
+        .w(px(p.lay.page_w))
+        .h(px(p.lay.page_h))
+        .bg(rgb(PAPER))
+        .overflow_hidden()
+        .children(page.pics.iter().filter_map(|(b, i)| {
+            let image = p.images.get(*i)?.clone();
+            Some(
+                img(image)
+                    .absolute()
+                    .left(px(b[0]))
+                    .top(px(b[1]))
+                    .w(px(b[2]))
+                    .h(px(b[3])),
             )
-            .child(part)
-            .into_any_element()
-    }
+        }))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| paint_page(ix, &paint, bounds.origin, window, cx),
+            )
+            .absolute()
+            .size_full(),
+        );
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .justify_center()
+        .px(px(GAP))
+        .when(ix == 0, |d| d.pt(px(GAP)))
+        .pb(px(GAP))
+        .child(
+            div()
+                .flex_none()
+                .border_1()
+                .border_color(rgba(EDGE))
+                .child(paper),
+        )
+        .into_any_element()
+}
 
-    fn block(&self, b: &Block, before: Option<&Block>, after: Option<&Block>) -> AnyElement {
-        match b {
-            Block::PageBreak => div().into_any_element(),
-            Block::Para(p) => self.paragraph(p, before, after),
-            Block::Table(t) => {
-                let widths: Vec<f32> = t.widths.iter().map(|w| w.max(1.0)).collect();
-                let cols = t
-                    .rows
-                    .iter()
-                    .map(|r| r.iter().map(|c| c.span).sum::<usize>())
-                    .max();
-                let cols = cols.unwrap_or(1).max(widths.len()).max(1);
-                // A column's share of the width: from the grid, else equal.
-                let grid_total: f32 = if widths.len() == cols {
-                    widths.iter().sum()
-                } else {
-                    cols as f32
-                };
-                let share = |from: usize, span: usize| -> f32 {
-                    (from..from + span)
-                        .map(|i| {
-                            if widths.len() == cols {
-                                widths[i.min(cols - 1)]
-                            } else {
-                                1.0
-                            }
-                        })
-                        .sum::<f32>()
-                        / grid_total
-                };
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .border_t_1()
-                    .border_l_1()
-                    .border_color(rgba(RULE))
-                    .children(t.rows.iter().map(|row| {
-                        let mut at = 0;
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_row()
-                            .children(row.iter().map(|c| {
-                                let w = share(at, c.span);
-                                at += c.span;
-                                div()
-                                    .flex_none()
-                                    .w(relative(w.min(1.0)))
-                                    .min_w_0()
-                                    .px(self.px(5.4))
-                                    .flex()
-                                    .flex_col()
-                                    .border_r_1()
-                                    .border_b_1()
-                                    .border_color(rgba(RULE))
-                                    .children(c.blocks.iter().enumerate().map(|(i, b)| {
-                                        let before = i.checked_sub(1).and_then(|i| c.blocks.get(i));
-                                        self.block(b, before, c.blocks.get(i + 1))
-                                    }))
-                            }))
-                    }))
-                    .into_any_element()
-            }
-        }
+fn paint_page(ix: usize, p: &PageCx, o: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let Some(page) = p.lay.pages.get(ix) else {
+        return;
+    };
+    let at = |x: f32, y: f32| point(o.x + px(x), o.y + px(y));
+    for r in &page.rules {
+        window.paint_quad(fill(
+            Bounds::new(at(r[0], r[1]), size(px(r[2]), px(r[3]))),
+            rgb(RULE),
+        ));
     }
-
-    fn paragraph(&self, p: &Para, before: Option<&Block>, after: Option<&Block>) -> AnyElement {
-        let heading_scale = match p.heading {
-            0 => 1.0,
-            1 => 1.8,
-            2 => 1.5,
-            3 => 1.3,
-            4 => 1.15,
-            _ => 1.05,
+    let ts = window.text_system().clone();
+    let mut spots = p.spots.borrow_mut();
+    for l in &page.lines {
+        let (Some(unit), Some(sh)) = (p.units.get(l.unit), p.shapes.get(l.unit)) else {
+            continue;
         };
-        // One size for the paragraph, from its runs (or the heading's).
-        let pt = p
-            .runs
+        let top = o.y + px(l.top);
+        let drawn: Vec<(Pixels, usize, ShapedLine)> = l
+            .pieces
             .iter()
-            .find_map(|r| r.size)
-            .unwrap_or(self.doc.base.max(1.0) * heading_scale);
-        let size = self.text_px(pt).clamp(6.0, 96.0);
-        let line = match p.line {
-            Line::Multiple(m) => size * SINGLE * m,
-            Line::Exact(l) => self.text_px(l),
-            Line::AtLeast(l) => self.text_px(l).max(size * SINGLE),
-        };
-        // Space between paragraphs of one style that leave it out, as list items do.
-        let same = |b: Option<&Block>| {
-            p.contextual && matches!(b, Some(Block::Para(o)) if o.style == p.style)
-        };
-        let above = if same(before) { 0. } else { p.space_before };
-        let below = if same(after) { 0. } else { p.space_after };
-        let align = match p.align {
-            Align::Left => 0.,
-            Align::Center => 0.5,
-            Align::Right => 1.,
-        };
-        let chosen = HighlightStyle {
-            background_color: Some(rgba(CHOSEN).into()),
-            ..Default::default()
-        };
-        let mut parts: Vec<AnyElement> = vec![];
-        for piece in pieces(p) {
-            match piece {
-                Piece::Pic(pic) => {
-                    if let Some(image) = self.images.get(pic.index) {
-                        let mut i = img(image.clone()).max_w_full();
-                        if let Some(w) = pic.width {
-                            i = i.w(px(w.max(16.0) * self.s.page));
+            .filter_map(|pc| {
+                let sp = sh.spans.get(pc.span)?;
+                let local = pc.range.start - sp.range.start..pc.range.end - sp.range.start;
+                let text: String = unit.text[pc.range.clone()]
+                    .chars()
+                    .map(|c| {
+                        if matches!(c, '\n' | '\t' | '\r') {
+                            ' '
+                        } else {
+                            c
                         }
-                        parts.push(
-                            div()
-                                .w_full()
-                                .flex()
-                                .when(align == 0.5, |d| d.justify_center())
-                                .when(align == 1., |d| d.justify_end())
-                                .child(i)
-                                .into_any_element(),
-                        );
-                    }
+                    })
+                    .collect();
+                let line = ts.shape_line(
+                    text.into(),
+                    px(sp.size * PX_PT * p.lay.text),
+                    &runs_in(&sp.runs, &local),
+                    None,
+                );
+                Some((o.x + px(l.x0 + pc.x), pc.range.start, line))
+            })
+            .collect();
+        if let Some(c) = p.sel.and_then(|s| s.range(l.unit, unit.text.len())) {
+            let mut mark = |x0: Pixels, x1: Pixels| {
+                if x1 > x0 {
+                    window.paint_quad(fill(
+                        Bounds::new(point(x0, top), size(x1 - x0, px(l.height))),
+                        rgba(CHOSEN),
+                    ));
                 }
-                Piece::Text { text, marks, .. } => {
-                    let u = self.n.get();
-                    self.n.set(u + 1);
-                    let sel = self
-                        .sel
-                        .and_then(|s| s.range(u, text.len()))
-                        .map(|r| (r, chosen));
-                    let runs: Vec<_> = combine_highlights(marks, sel).collect();
-                    let words = prose(SharedString::from(text))
-                        .with_highlights(runs)
-                        .align(align);
-                    let layout = words.layout();
-                    let spots = self.spots.clone();
-                    parts.push(
-                        div()
-                            .relative()
-                            .w_full()
-                            .child(words)
-                            // Where the words ended up on screen, for the mouse.
-                            .child(
-                                canvas(
-                                    move |b, _, _| {
-                                        spots.borrow_mut().insert(u, (b, layout));
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .into_any_element(),
+            };
+            for (k, (x, start, line)) in drawn.iter().enumerate() {
+                let end = start + line.len;
+                let (a, b) = (c.start.max(*start), c.end.min(end));
+                if a < b {
+                    mark(
+                        *x + line.x_for_index(a - start),
+                        *x + line.x_for_index(b - start),
                     );
                 }
+                // The space a tab or a justified line leaves between pieces.
+                if let Some((nx, nstart, _)) = drawn.get(k + 1) {
+                    if c.start <= end && c.end >= *nstart {
+                        mark(*x + line.width, *nx);
+                    }
+                }
             }
         }
-        // A list item's marker hangs in the space before its text.
-        let hang = if p.first_line < 0. {
-            -p.first_line
-        } else {
-            18.
+        for (x, _, line) in &drawn {
+            let _ = line.paint(
+                point(*x, top + px(l.baseline) - line.ascent),
+                line.ascent + line.descent,
+                window,
+                cx,
+            );
+        }
+        spots.push(LineSpot {
+            bounds: Bounds::new(point(o.x + px(l.x0), top), size(px(l.w), px(l.height))),
+            unit: l.unit,
+            end: if drawn.is_empty() {
+                l.range.start
+            } else {
+                l.range.end
+            },
+            pieces: drawn,
+        });
+    }
+    for m in &page.marks {
+        let run = TextRun {
+            len: m.text.len(),
+            ..m.run.clone()
         };
-        let indent = match &p.list {
-            Some(l) if p.indent <= 0. => 36. * (l.level as f32 + 1.),
-            _ => p.indent,
-        };
-        let content = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .when(parts.is_empty(), |d| d.h(px(line)))
-            .children(parts);
-        div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .text_size(px(size))
-            .line_height(px(line))
-            .pt(px(self.text_px(above)))
-            .pb(px(self.text_px(below)))
-            .map(|d| match &p.list {
-                Some(l) => d.pl(self.px((indent - hang).max(0.))).child(
-                    div()
-                        .flex_none()
-                        .w(self.px(hang))
-                        .whitespace_nowrap()
-                        .child(l.marker.clone()),
-                ),
-                None => d.pl(self.px(indent)),
-            })
-            .child(content)
-            .into_any_element()
+        let line = ts.shape_line(m.text.clone(), px(m.size), &[run], None);
+        let _ = line.paint(
+            at(m.x, m.baseline) - point(px(0.), line.ascent),
+            line.ascent + line.descent,
+            window,
+            cx,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferry_core::preview::office::{ListMark, Run, Table, TableCell};
+    use ferry_core::preview::office::{ListMark, TableCell};
 
     fn para(t: &str) -> Block {
         Block::Para(Para {
@@ -807,7 +1522,6 @@ mod tests {
             ],
             ..Default::default()
         });
-        assert_eq!(v.first, vec![0, 1, 5, 5]);
         assert_eq!(v.selected_text(), "");
         v.select_all();
         assert_eq!(v.selected_text(), "Title\na\tb\nc\td\n1. item");
@@ -827,5 +1541,71 @@ mod tests {
         assert_eq!(s.page, 1.0);
         let s = Scale::of(408. + 2. * GAP, 612.);
         assert_eq!((s.page, s.text), (0.5, TEXT_MIN));
+    }
+
+    /// Every byte 10 px wide.
+    fn xs(text: &str) -> Vec<f32> {
+        (0..=text.len()).map(|i| i as f32 * 10.).collect()
+    }
+
+    #[test]
+    fn tabs_move_text_to_the_next_stop() {
+        let text = "ab\tc\td";
+        let mut x = xs(text);
+        expand_tabs(text, &mut x, 0., 50.);
+        // "ab" ends at 20, so "c" starts at 50; "c" ends at 60, so "d" starts at 100.
+        assert_eq!((x[3], x[5], x[6]), (50., 100., 110.));
+        // Stops are counted from the column's edge, not the line's start.
+        let mut x = xs(text);
+        expand_tabs(text, &mut x, 40., 50.);
+        assert_eq!(x[3], 60.);
+    }
+
+    #[test]
+    fn lines_are_cut_into_pieces_to_place() {
+        let text = "ab cd\tef";
+        let x = xs(text);
+        let all = std::slice::from_ref(&(0..text.len())).to_vec();
+        let at = |p: &[PieceLay]| p.iter().map(|p| (p.x, p.range.clone())).collect::<Vec<_>>();
+        // Left: one piece, and the tab ends it.
+        let left = line_pieces(text, &all, &x, 0..8, 200., Align::Left, true);
+        assert_eq!(at(&left), [(0., 0..5), (60., 6..8)]);
+        // Centred in 100: 50 wide, so 25 over.
+        let mid = line_pieces(text, &all, &x, 0..5, 100., Align::Center, true);
+        assert_eq!(at(&mid), [(25., 0..5)]);
+        // Justified in 70: the one space takes the 20 left.
+        let just = line_pieces(text, &all, &x, 0..5, 70., Align::Justify, false);
+        assert_eq!(at(&just), [(0., 0..3), (50., 3..5)]);
+        // A paragraph's last line isn't stretched.
+        let end = line_pieces(text, &all, &x, 0..5, 70., Align::Justify, true);
+        assert_eq!(at(&end), [(0., 0..5)]);
+        // A change of size starts a piece.
+        let two = [0..3, 3..8];
+        let split = line_pieces(text, &two, &x, 0..5, 200., Align::Left, true);
+        assert_eq!(split.iter().map(|p| p.span).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_missing_font_is_drawn_in_one_like_it() {
+        let installed = ["Helvetica Neue", "Times", "Menlo", "Georgia"];
+        let has = |n: &str| {
+            installed
+                .iter()
+                .find(|f| f.eq_ignore_ascii_case(n))
+                .map(|f| f.to_string())
+        };
+        assert_eq!(pick(Some("georgia"), &has).as_deref(), Some("Georgia"));
+        assert_eq!(
+            pick(Some("Calibri"), &has).as_deref(),
+            Some("Helvetica Neue")
+        );
+        assert_eq!(
+            pick(Some("Times New Roman"), &has).as_deref(),
+            Some("Times")
+        );
+        assert_eq!(pick(Some("Book Antiqua"), &has).as_deref(), Some("Times"));
+        assert_eq!(pick(Some("Courier New"), &has).as_deref(), Some("Menlo"));
+        assert_eq!(pick(None, &has).as_deref(), Some("Times"));
+        assert_eq!(pick(Some("x"), &|_| None), None);
     }
 }

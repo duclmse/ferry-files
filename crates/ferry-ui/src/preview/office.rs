@@ -107,11 +107,11 @@ impl Focusable for OfficeView {
 }
 
 impl Render for OfficeView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let inner = match &self.body {
             Body::Sheets(_) => sheets_view(self, t, cx),
-            Body::Doc(_) => doc::view(self, t, cx),
+            Body::Doc(_) => doc::view(self, window, t, cx),
         };
         div()
             .id("office")

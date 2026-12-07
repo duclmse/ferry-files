@@ -16,8 +16,6 @@ use std::rc::Rc;
 pub struct Prose {
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
-    /// Where a line shorter than the width sits: 0 at the left, 0.5 centred, 1 at the right.
-    align: f32,
     laid: Rc<RefCell<Option<Laid>>>,
 }
 
@@ -32,17 +30,6 @@ struct Laid {
     size: Size<Pixels>,
     /// Where the text was placed, once it is.
     bounds: Option<Bounds<Pixels>>,
-    align: f32,
-}
-
-impl Laid {
-    /// How far line `i` is moved right in `width`, for its alignment.
-    fn shift(&self, i: usize, width: Pixels) -> Pixels {
-        match self.lines.get(i) {
-            Some(l) if self.align > 0. => ((width - l.width) * self.align).max(px(0.)),
-            _ => px(0.),
-        }
-    }
 }
 
 /// A handle to a `Prose`'s lines once laid out, for finding the text under the mouse.
@@ -64,7 +51,7 @@ impl ProseLayout {
             if pos.y > b.top() + l.line_height * (i + 1) as f32 {
                 continue;
             }
-            let x = pos.x - b.left() - l.shift(i, b.size.width);
+            let x = pos.x - b.left();
             let start = l.starts[i];
             return match line.index_for_x(x).filter(|_| x >= px(0.)) {
                 Some(j) => Ok(start + j),
@@ -87,7 +74,6 @@ pub fn prose(text: impl Into<SharedString>) -> Prose {
     Prose {
         text,
         highlights: vec![],
-        align: 0.,
         laid: Rc::default(),
     }
 }
@@ -96,12 +82,6 @@ impl Prose {
     /// Its lines, to ask where things are once it's drawn.
     pub fn layout(&self) -> ProseLayout {
         ProseLayout(self.laid.clone())
-    }
-
-    /// Lines centred (0.5) or put at the right (1) where they're shorter than the width.
-    pub fn align(mut self, align: f32) -> Self {
-        self.align = align.clamp(0., 1.);
-        self
     }
 
     /// Highlights by byte range, in order and not overlapping, as `StyledText::with_highlights`.
@@ -119,7 +99,18 @@ impl Prose {
 /// line breaks and, to fit, at spaces; a word wider than the line is broken where it reaches the
 /// edge.
 pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize>> {
-    let mut lines = vec![];
+    wrap_indented(text, width, width, x)
+}
+
+/// As `wrap`, the first line `first` wide and the others `width`, as a paragraph whose first line
+/// is indented.
+pub fn wrap_indented(
+    text: &str,
+    first: f32,
+    width: f32,
+    x: impl Fn(usize) -> f32,
+) -> Vec<Range<usize>> {
+    let mut lines: Vec<Range<usize>> = vec![];
     let mut start = 0;
     let mut space: Option<usize> = None;
     for (i, c) in text.char_indices() {
@@ -134,7 +125,7 @@ pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize
             continue;
         }
         let end = i + c.len_utf8();
-        while x(end) - x(start) > width && i > start {
+        while x(end) - x(start) > if lines.is_empty() { first } else { width } && i > start {
             match space.take().filter(|s| *s >= start) {
                 Some(s) => {
                     lines.push(start..s);
@@ -154,7 +145,7 @@ pub fn wrap(text: &str, width: f32, x: impl Fn(usize) -> f32) -> Vec<Range<usize
 }
 
 /// The runs of `runs` (covering the whole text) that fall in `r`, cut to it.
-fn runs_in(runs: &[TextRun], r: &Range<usize>) -> Vec<TextRun> {
+pub fn runs_in(runs: &[TextRun], r: &Range<usize>) -> Vec<TextRun> {
     let mut out = vec![];
     let mut at = 0;
     for run in runs {
@@ -171,7 +162,7 @@ fn runs_in(runs: &[TextRun], r: &Range<usize>) -> Vec<TextRun> {
 }
 
 /// Where each byte of a shaped line starts: (glyph's byte, its x), in order.
-fn starts(line: &ShapedLine) -> Vec<(usize, f32)> {
+pub fn starts(line: &ShapedLine) -> Vec<(usize, f32)> {
     let mut out: Vec<(usize, f32)> = line
         .runs
         .iter()
@@ -227,7 +218,7 @@ impl Element for Prose {
         if at < self.text.len() {
             runs.push(style.to_run(self.text.len() - at));
         }
-        let (text, laid, align) = (self.text.clone(), self.laid.clone(), self.align);
+        let (text, laid) = (self.text.clone(), self.laid.clone());
         let id =
             window.request_measured_layout(Default::default(), move |known, space, window, _| {
                 let width = known.width.or(match space.width {
@@ -269,17 +260,12 @@ impl Element for Prose {
                         })
                         .collect()
                 };
-                let widest = lines
-                    .iter()
-                    .map(|l| l.width)
-                    .fold(px(0.), Pixels::max)
-                    .ceil();
                 let size = Size {
-                    // Aligned lines are placed in the whole width.
-                    width: match width {
-                        Some(w) if align > 0. => w.max(widest),
-                        _ => widest,
-                    },
+                    width: lines
+                        .iter()
+                        .map(|l| l.width)
+                        .fold(px(0.), Pixels::max)
+                        .ceil(),
                     height: line_height * lines.len() as f32,
                 };
                 *laid.borrow_mut() = Some(Laid {
@@ -290,7 +276,6 @@ impl Element for Prose {
                     line_height,
                     size,
                     bounds: None,
-                    align,
                 });
                 size
             });
@@ -326,10 +311,9 @@ impl Element for Prose {
             return;
         };
         let mut origin = bounds.origin;
-        for (i, line) in laid.lines.iter().enumerate() {
-            let at = gpui::point(origin.x + laid.shift(i, bounds.size.width), origin.y);
-            let _ = line.paint_background(at, laid.line_height, window, cx);
-            let _ = line.paint(at, laid.line_height, window, cx);
+        for line in &laid.lines {
+            let _ = line.paint_background(origin, laid.line_height, window, cx);
+            let _ = line.paint(origin, laid.line_height, window, cx);
             origin.y += laid.line_height;
         }
     }
@@ -358,6 +342,17 @@ mod tests {
         assert_eq!(by_chars("a b\u{a0}c", 3.), ["a", "b\u{a0}c"]);
         // A line break always starts a new line, as in preformatted text.
         assert_eq!(by_chars("a  b\nc\n\nd", 20.), ["a  b", "c", "", "d"]);
+    }
+
+    #[test]
+    fn a_first_line_has_its_own_width() {
+        let text = "aa bb cc dd";
+        let x = |i: usize| i as f32;
+        let lines: Vec<&str> = wrap_indented(text, 2., 5., x)
+            .into_iter()
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(lines, ["aa", "bb cc", "dd"]);
     }
 
     #[test]

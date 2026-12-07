@@ -36,7 +36,7 @@ mod reading;
 mod save;
 mod text;
 pub use library::{LibraryEvent, LibraryView};
-pub use prose::{prose, ProseLayout};
+pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
 pub use reading::bind_keys;
 pub use text::{
     blocks, free_all, picture_block, picture_of, picture_of_type, picture_paths, resplice, Picture,
