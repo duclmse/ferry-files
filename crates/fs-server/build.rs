@@ -1,4 +1,7 @@
 fn main() {
+    // The crates fsd is built from, as scripts/build-ferry.sh's `fsd_stale` lists them.
+    build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
+
     #[cfg(feature = "grpc")]
     {
         // Use the bundled protoc binary - eliminates the need for protoc on PATH
@@ -18,3 +21,5 @@ fn main() {
             .unwrap_or_else(|e| panic!("tonic_prost_build failed: {e}"));
     }
 }
+
+include!("../../build/version.rs");

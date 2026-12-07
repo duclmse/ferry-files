@@ -1,3 +1,6 @@
+/// fsd's version and the commit it was built from, as `fsd --version` shows it (build.rs).
+pub const VERSION: &str = env!("BUILD_VERSION");
+
 pub mod api;
 pub mod archive;
 pub mod config;

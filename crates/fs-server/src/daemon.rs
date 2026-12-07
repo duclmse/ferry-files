@@ -180,7 +180,7 @@ pub async fn run_with_options(
         .with(fmt::layer().with_writer(non_blocking).with_ansi(false))
         .try_init();
 
-    tracing::info!("fs daemon starting");
+    tracing::info!("fs daemon {} starting", crate::VERSION);
 
     let loaded_extensions = crate::extensions::load(&config_path)?;
     for problem in &loaded_extensions.problems {

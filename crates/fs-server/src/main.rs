@@ -7,7 +7,7 @@ use fs_server::zidx::{ZidxBuilder, ZidxIndex};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "fsd", version, about = "Cross-platform file-search daemon")]
+#[command(name = "fsd", version = fs_server::VERSION, about = "Cross-platform file-search daemon")]
 struct Cli {
     #[arg(short, long, default_value = "config.toml")]
     config: std::path::PathBuf,

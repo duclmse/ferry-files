@@ -39,7 +39,9 @@ ways building without warnings.
 
 `scripts/build-ferry.sh` bundles fsd as `ferry-fsd`: it builds it from
 `crates/fs-server` into `libs/fsd` only when missing or older than its crates
-(`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build), then puts it
+(`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build; `fsd --version` names the commit it was built
+from, "-dirty" when fsd's crates had changes: `build/version.rs`, which `fs` and
+`fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then puts it
 in `Ferry.app/Contents/MacOS` on macOS or beside the program in the `Ferry/`
 folder elsewhere. `scripts/build-ferry.ps1` does the same for Windows from
 PowerShell (with its own copies of the PDFium and ffmpeg fetches): change the

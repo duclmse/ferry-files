@@ -10,7 +10,7 @@ use fs_ext_sftpd::extension::SftpdExtension;
 #[derive(Parser)]
 #[command(
     name = "fs-ext-sftpd",
-    version,
+    version = env!("BUILD_VERSION"),
     about = "SFTP server extension for fsd"
 )]
 struct Cli {

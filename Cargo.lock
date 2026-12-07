@@ -2433,7 +2433,6 @@ dependencies = [
  "futures",
  "globset",
  "hashbrown 0.17.2",
- "hyper",
  "ignore",
  "memchr",
  "memmap2",
@@ -7649,12 +7648,10 @@ dependencies = [
  "bitflags 2.13.2",
  "bytes",
  "http",
- "http-body",
  "percent-encoding",
  "pin-project-lite",
  "tower-layer",
  "tower-service",
- "tracing",
 ]
 
 [[package]]

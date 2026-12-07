@@ -8,7 +8,7 @@ use fs_protocol::{attrib, efu};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "fs", version, about = "Client for the fs search daemon")]
+#[command(name = "fs", version = env!("BUILD_VERSION"), about = "Client for the fs search daemon")]
 struct Cli {
     #[arg(short, long, default_value = "config.toml")]
     config: std::path::PathBuf,
