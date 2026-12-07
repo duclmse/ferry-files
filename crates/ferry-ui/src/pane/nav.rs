@@ -183,6 +183,22 @@ impl Pane {
         }
     }
 
+    /// Shows the folder's picture at `place` (from 1), as the full screen strip and the
+    /// slideshow ask.
+    pub(super) fn go_to_picture(&mut self, place: usize, cx: &mut Context<Self>) {
+        let at = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.dir && crate::preview::is_picture(&e.name))
+            .nth(place.saturating_sub(1))
+            .map(|(i, _)| i);
+        if let Some(i) = at {
+            self.select_only(i, cx);
+            self.scroll_to(i, ScrollStrategy::Center);
+        }
+    }
+
     /// ← and →: in the list, with a picture in the preview, the picture before or after it; in
     /// thumbnails, the tile before or after; in columns, up a folder or into the one picked.
     pub(super) fn arrow(&mut self, by: isize, cx: &mut Context<Self>) {

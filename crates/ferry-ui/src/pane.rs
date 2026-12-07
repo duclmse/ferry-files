@@ -503,6 +503,8 @@ impl Pane {
             &preview,
             |this, _, ev: &crate::preview::PreviewEvent, cx| match ev {
                 crate::preview::PreviewEvent::Step(by) => this.step_picture(*by, cx),
+                crate::preview::PreviewEvent::GoTo(place) => this.go_to_picture(*place, cx),
+                crate::preview::PreviewEvent::Changed => this.load(cx),
                 crate::preview::PreviewEvent::Prefs => cx.emit(PaneEvent::Moved),
                 crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
                 crate::preview::PreviewEvent::OpenOutside(e) => this.open_outside(e.clone(), cx),

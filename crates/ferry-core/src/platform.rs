@@ -662,6 +662,71 @@ pub fn show_properties(
     }
 }
 
+/// Makes the picture at `path` (on the computer) the desktop picture: on every screen through
+/// System Events on macOS (which asks once to let the app control it), with
+/// `SystemParametersInfoW` on Windows, and GNOME's settings elsewhere (also read by Cinnamon and
+/// Budgie, but not KDE's or others').
+pub fn set_wallpaper(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "tell application \"System Events\" to tell every desktop to set picture to \
+             (POSIX file \"{}\")",
+            applescript_text(&path.to_string_lossy())
+        );
+        let mut c = command("osascript");
+        c.arg("-");
+        let out = run_with_input(c, &script).map_err(|e| format!("Can't ask macOS: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("-1743") {
+            return Err(
+                "macOS didn't allow it. Turn on System Events for Ferry in System Settings > Privacy & Security > Automation."
+                    .into(),
+            );
+        }
+        Err(format!("Can't set the desktop picture: {}", err.trim()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+        };
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: `wide` is a NUL-terminated path that lives until the call returns.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETDESKWALLPAPER,
+                0,
+                Some(wide.as_mut_ptr().cast()),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            )
+        }
+        .map_err(|e| format!("Windows can't set the desktop picture: {}", e.message()))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let uri = file_uri(path);
+        for key in ["picture-uri", "picture-uri-dark"] {
+            let out = command("gsettings")
+                .args(["set", "org.gnome.desktop.background", key, &uri])
+                .output()
+                .map_err(|e| format!("Can't set the desktop picture (gsettings): {e}"))?;
+            // Before GNOME 42 there's no dark one.
+            if !out.status.success() && key == "picture-uri" {
+                return Err(format!(
+                    "Can't set the desktop picture: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `path` as a file:// URI, with everything but letters, digits and `/-._~` escaped (commas
 /// too, which dbus-send would take as a list).
 #[cfg(any(all(unix, not(target_os = "macos")), test))]

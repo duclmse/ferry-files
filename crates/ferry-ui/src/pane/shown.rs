@@ -309,7 +309,14 @@ impl Pane {
             let picked = self.chosen();
             let bytes = picked.iter().filter(|e| !e.dir).map(|e| e.size).sum();
             let n = picked.len();
-            self.preview.update(cx, |p, cx| p.several(n, bytes, cx));
+            // Two to four pictures can be compared side by side.
+            let compare = ((2..=4).contains(&n)
+                && picked
+                    .iter()
+                    .all(|e| !e.dir && crate::preview::is_picture(&e.name)))
+            .then(|| (self.cache_key(), self.dev.clone(), picked.clone()));
+            self.preview
+                .update(cx, |p, cx| p.several(n, bytes, compare, cx));
             return;
         }
         let one = (self.selected.len() == 1)
@@ -328,7 +335,26 @@ impl Pane {
             .filter_map(|by| super::helpers::next_picture(&pics, self.cursor, by))
             .filter_map(|i| self.entries.get(i).cloned())
             .collect();
-        self.preview.update(cx, |p, cx| p.set_near(near, cx));
+        let place = self
+            .cursor
+            .filter(|c| pics.get(*c) == Some(&true))
+            .map(|c| {
+                let before = pics[..c].iter().filter(|p| **p).count();
+                (before + 1, pics.iter().filter(|p| **p).count())
+            });
+        // Full screen, a strip of the pictures around it.
+        let strip = place.map_or((0, vec![]), |(i, _)| {
+            let all: Vec<usize> = (0..pics.len()).filter(|k| pics[*k]).collect();
+            let from = (i - 1).saturating_sub(STRIP_EACH_SIDE);
+            let to = (i + STRIP_EACH_SIDE).min(all.len());
+            let entries = all[from..to]
+                .iter()
+                .filter_map(|k| self.entries.get(*k).cloned())
+                .collect();
+            (from + 1, entries)
+        });
+        self.preview
+            .update(cx, |p, cx| p.set_near(near, place, strip, cx));
     }
 
     pub(super) fn toggle_preview(
@@ -343,3 +369,6 @@ impl Pane {
         cx.notify();
     }
 }
+
+/// How many pictures the full screen strip shows on each side of the one shown.
+const STRIP_EACH_SIDE: usize = 12;

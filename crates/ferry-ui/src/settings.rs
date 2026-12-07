@@ -144,6 +144,17 @@ pub struct Prefs {
     /// How the preview fits a picture: "whole", "width" or "actual" (`preview::pictures::PicFit`).
     #[serde(default)]
     pub pic_fit: String,
+    /// Full screen, what's behind a picture: "black" (or empty), "grey", "white" or "checker".
+    #[serde(default)]
+    pub pic_bg: String,
+    /// The zoom and place in a picture stay when going to the next one.
+    #[serde(default)]
+    pub pic_keep_view: bool,
+    /// The slideshow's seconds a picture (0: the default, 4), and whether it goes in any order.
+    #[serde(default)]
+    pub slide_secs: u32,
+    #[serde(default)]
+    pub slide_shuffle: bool,
 }
 
 fn sidebar_w() -> f32 {
@@ -234,6 +245,10 @@ impl Default for Prefs {
             script_keys: Default::default(),
             sizes: Default::default(),
             pic_fit: String::new(),
+            pic_bg: String::new(),
+            pic_keep_view: false,
+            slide_secs: 0,
+            slide_shuffle: false,
         }
     }
 }

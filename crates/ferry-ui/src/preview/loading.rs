@@ -137,7 +137,7 @@ impl Preview {
             });
         } else {
             // Not after the last one's view: that was kept through the loading, clamped to it.
-            self.fresh_view();
+            self.fresh_view(cx);
             self.free_picture(cx);
             self.shown = shown;
             self.read_ahead(cx);
@@ -253,9 +253,9 @@ impl Preview {
                     return;
                 }
                 match got {
-                    Ok((bytes, format)) => {
+                    Ok(pic) => {
                         this.next_pic = Some(Pending {
-                            shown: Shown::Picture(name, Pic::file(format, bytes), dims),
+                            shown: Shown::Picture(name, pic, dims),
                             keep_view: true,
                             sharp: true,
                         });
@@ -288,22 +288,7 @@ impl Preview {
             let made = cx
                 .background_executor()
                 .spawn(async move {
-                    let t = match thumbs::cached(&key, &e.path, e.size, e.mtime) {
-                        Some(t) => t,
-                        None => thumbs::make(&key, &dev, &e.path, e.size, e.mtime)
-                            .unwrap_or(thumbs::Thumb::None),
-                    };
-                    match t {
-                        thumbs::Thumb::Image(bytes, mime) => {
-                            let format = if mime == "image/png" {
-                                ImageFormat::Png
-                            } else {
-                                ImageFormat::Jpeg
-                            };
-                            Image::from_bytes(format, bytes).to_image_data(svg).ok()
-                        }
-                        thumbs::Thumb::None => None,
-                    }
+                    thumb_image(&key, &dev, &e).and_then(|i| i.to_image_data(svg).ok())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -319,8 +304,28 @@ impl Preview {
     }
 }
 
+/// A file's thumbnail, from the cache or made (as the pane's tiles are), for GPUI to decode
+/// (`to_image_data`).
+pub(super) fn thumb_image(key: &str, dev: &Device, e: &Entry) -> Option<Image> {
+    let t = match thumbs::cached(key, &e.path, e.size, e.mtime) {
+        Some(t) => t,
+        None => thumbs::make(key, dev, &e.path, e.size, e.mtime).unwrap_or(thumbs::Thumb::None),
+    };
+    match t {
+        thumbs::Thumb::Image(bytes, mime) => {
+            let format = if mime == "image/png" {
+                ImageFormat::Png
+            } else {
+                ImageFormat::Jpeg
+            };
+            Some(Image::from_bytes(format, bytes))
+        }
+        thumbs::Thumb::None => None,
+    }
+}
+
 /// The most pixels a picture is loaded at its own size with (about 400 MB decoded).
-const MAX_PIXELS: u64 = 100_000_000;
+pub(super) const MAX_PIXELS: u64 = 100_000_000;
 
 pub(super) fn picture_format(name: &str) -> Option<ImageFormat> {
     Some(match ext(name).as_str() {
@@ -523,7 +528,7 @@ pub(super) fn heif(key: &str, dev: &Device, e: Entry) -> Shown {
 }
 
 /// The picture at its own size, upright, and its type.
-fn read_original(dev: &Device, e: &Entry) -> Result<(Vec<u8>, ImageFormat), String> {
+fn read_original(dev: &Device, e: &Entry) -> Result<Pic, String> {
     if is_heif(&e.name) {
         let data;
         let native = ferry_core::platform::native(&e.path);
@@ -535,20 +540,20 @@ fn read_original(dev: &Device, e: &Entry) -> Result<(Vec<u8>, ImageFormat), Stri
                 .map_err(|e| e.to_string())?;
             thumbs::Photo::Bytes(&data)
         };
-        let bmp = thumbs::heif_still(photo, None).ok_or("Couldn't decode it.")?;
-        return Ok((bmp, ImageFormat::Bmp));
+        let bmp = thumbs::heif_still(photo, Some(thumbs::SIDE_MAX)).ok_or("Couldn't decode it.")?;
+        return Ok(Pic::file(ImageFormat::Bmp, bmp));
     }
     let kind = |b: &[u8]| {
         content_format(&b[..b.len().min(media::HEAD as usize)])
             .or_else(|| picture_format(&e.name))
             .ok_or_else(|| "Not a picture.".to_string())
     };
-    match thumbs::original(dev, &e.path, e.size)? {
-        thumbs::Fitted::Smaller(b, "image/png") => Ok((b, ImageFormat::Png)),
-        thumbs::Fitted::Smaller(b, _) => Ok((b, ImageFormat::Jpeg)),
-        thumbs::Fitted::Original(b) => {
+    // No bigger than a GPU draws: a panorama 40000 pixels wide would vanish.
+    match thumbs::original(dev, &e.path, e.size, thumbs::SIDE_MAX)? {
+        thumbs::Fit::Pixels(px) => Ok(Pic::pixels(px)),
+        thumbs::Fit::File(b) => {
             let f = kind(&b)?;
-            Ok((b, f))
+            Ok(Pic::file(f, b))
         }
     }
 }

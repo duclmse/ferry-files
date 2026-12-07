@@ -26,13 +26,8 @@ impl Pic {
     }
 
     /// Decoded pixels (RGBA) as GPUI draws them (BGRA).
-    pub fn pixels(mut rgba: image::RgbaImage) -> Pic {
-        for px in rgba.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-        }
-        Pic::Pixels(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
-            rgba,
-        )])))
+    pub fn pixels(rgba: image::RgbaImage) -> Pic {
+        Pic::Pixels(bgra_render(rgba))
     }
 
     /// A file decoded here (by `image`), so it's ready when it's shown; one it can't decode, or
@@ -80,6 +75,14 @@ impl Pic {
     }
 }
 
+/// Decoded pixels (RGBA) made into what GPUI draws (BGRA).
+pub(super) fn bgra_render(mut rgba: image::RgbaImage) -> Arc<gpui::RenderImage> {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)]))
+}
+
 /// How a picture is fitted to the preview until it's zoomed by hand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum PicFit {
@@ -88,16 +91,19 @@ pub enum PicFit {
     Whole,
     /// As wide as the room.
     Width,
+    /// As tall as the room: a panorama, from its left.
+    Height,
     /// Its own size.
     Actual,
 }
 
-pub const FITS: [PicFit; 3] = [PicFit::Whole, PicFit::Width, PicFit::Actual];
+pub const FITS: [PicFit; 4] = [PicFit::Whole, PicFit::Width, PicFit::Height, PicFit::Actual];
 
 impl PicFit {
     pub fn from_pref(s: &str) -> Self {
         match s {
             "width" => PicFit::Width,
+            "height" => PicFit::Height,
             "actual" => PicFit::Actual,
             _ => PicFit::Whole,
         }
@@ -107,6 +113,7 @@ impl PicFit {
         match self {
             PicFit::Whole => "whole",
             PicFit::Width => "width",
+            PicFit::Height => "height",
             PicFit::Actual => "actual",
         }
     }
@@ -115,6 +122,7 @@ impl PicFit {
         match self {
             PicFit::Whole => "Fit whole",
             PicFit::Width => "Fit width",
+            PicFit::Height => "Fit height",
             PicFit::Actual => "Actual size",
         }
     }
@@ -138,6 +146,19 @@ pub fn fit_zoom(fit: PicFit, nat: (f32, f32), room: (f32, f32)) -> f32 {
             (room.0 / nat.0).clamp(whole.min(1.0), MAX_ZOOM)
         }
         PicFit::Width => 1.0,
+        PicFit::Height if nat.1 > 0. && room.1 > 0. => {
+            (room.1 / nat.1).clamp(whole.min(1.0), MAX_ZOOM)
+        }
+        PicFit::Height => 1.0,
+    }
+}
+
+/// Where a picture fitted `fit` starts: a panorama fitted to the height from its left, any other
+/// from its top.
+pub fn start_pan(fit: PicFit) -> (f32, f32) {
+    match fit {
+        PicFit::Height => FROM_LEFT,
+        _ => FROM_TOP,
     }
 }
 
@@ -165,6 +186,8 @@ pub fn toggle_zoom(zoom: Option<f32>, now: f32) -> Option<f32> {
 /// The offset that shows a picture taller than the room from its top (and in the middle
 /// across): `clamp_pan` brings it down to as far as the picture reaches.
 pub const FROM_TOP: (f32, f32) = (0., f32::INFINITY);
+/// The same from its left (and in the middle down).
+pub const FROM_LEFT: (f32, f32) = (f32::INFINITY, 0.);
 
 /// The picture's offset from the middle of the room, kept so no space opens between its edge and
 /// the room's when it's bigger than the room (and 0 on an axis where it isn't).
@@ -211,6 +234,41 @@ pub fn natural_size(dims: Option<(u32, u32)>, decoded: Option<(f32, f32)>) -> Op
 pub fn too_soft(nat: (f32, f32), decoded: (f32, f32), z: f32) -> bool {
     let (n, d) = (nat.0.max(nat.1), decoded.0.max(decoded.1));
     n > 0. && d < n * 0.999 && z > d / n * 1.02
+}
+
+/// What a picture's details say after its name: its size in pixels and megapixels, its type, the
+/// file's size and date, its place among the folder's pictures, and the zoom.
+pub fn picture_facts(
+    name: &str,
+    size: Option<(u32, u32)>,
+    file: Option<(u64, i64)>,
+    place: Option<(usize, usize)>,
+    zoom: f32,
+) -> Vec<String> {
+    let mut out = vec![];
+    if let Some((w, h)) = size {
+        out.push(format!("{w} × {h}"));
+        let mp = w as f64 * h as f64 / 1e6;
+        if mp >= 0.1 {
+            out.push(format!("{mp:.1} MP"));
+        }
+    }
+    let kind = ext(name).to_uppercase();
+    if !kind.is_empty() {
+        out.push(kind);
+    }
+    if let Some((bytes, mtime)) = file {
+        out.push(crate::folder::human_size(bytes));
+        let date = crate::folder::date(mtime);
+        if !date.is_empty() {
+            out.push(date);
+        }
+    }
+    if let Some((i, n)) = place {
+        out.push(format!("{i} of {n}"));
+    }
+    out.push(format!("{:.0}%", zoom * 100.));
+    out
 }
 
 /// A picture's width and height after `turns` quarter turns.
@@ -321,22 +379,37 @@ impl Preview {
         if m.control || m.alt || m.platform {
             return;
         }
+        let (back, on) = self.can_step();
         match k.key.as_str() {
+            "escape" if self.tools.crop.is_some() => {
+                self.tools.crop = None;
+                cx.notify();
+            }
+            // Esc ends the slideshow and its full screen together.
+            "escape" if self.tools.slide.is_some() => {
+                self.tools.slide = None;
+                self.set_full(false, window, cx);
+            }
             "escape" if self.full => self.set_full(false, window, cx),
             "f" => {
                 let on = !self.full;
                 self.set_full(on, window, cx);
             }
-            "left" => cx.emit(PreviewEvent::Step(-1)),
-            "right" => cx.emit(PreviewEvent::Step(1)),
+            "left" if back => cx.emit(PreviewEvent::Step(-1)),
+            "right" if on => cx.emit(PreviewEvent::Step(1)),
+            "left" | "right" => {}
             "+" | "=" => self.zoom_button(ZOOM_STEP, cx),
             "-" => self.zoom_button(1. / ZOOM_STEP, cx),
             "0" => {
                 self.zoom = None;
-                self.pan = FROM_TOP;
+                self.pan = start_pan(self.fit_pref(cx));
                 cx.notify();
             }
-            _ => return,
+            key => {
+                if !self.tool_keys(key, window, cx) {
+                    return;
+                }
+            }
         }
         cx.stop_propagation();
     }
@@ -389,7 +462,7 @@ impl Preview {
             Some(z) => self.zoom_at(z, at, cx),
             None => {
                 self.zoom = None;
-                self.pan = FROM_TOP;
+                self.pan = start_pan(self.fit_pref(cx));
                 cx.notify();
             }
         }
@@ -443,6 +516,9 @@ impl Preview {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus);
+        if self.crop_press(ev.position, cx) {
+            return;
+        }
         if ev.click_count >= 2 {
             self.drag = None;
             // In a side's step area, a double click is two steps' clicks, not a zoom.
@@ -465,6 +541,10 @@ impl Preview {
 
     /// The pointer moved with the button down: the picture goes with it.
     pub(super) fn drag_to(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        self.pointer_moved(ev, cx);
+        if ev.pressed_button == Some(gpui::MouseButton::Left) && self.crop_drag(ev.position, cx) {
+            return;
+        }
         let Some(d) = self.drag.as_mut() else {
             return;
         };
@@ -494,6 +574,52 @@ impl Preview {
         self.drag.as_ref().is_some_and(|d| d.moved)
     }
 
+    /// Full screen, the picture's name and details, for the top.
+    pub(super) fn picture_info(&self, t: Theme, cx: &gpui::App) -> Option<gpui::Div> {
+        let Shown::Picture(name, _, dims) = &self.shown else {
+            return None;
+        };
+        // The file's size and date, when it's the file shown (not a picture inside a ZIP).
+        let file = self
+            .last
+            .as_ref()
+            .filter(|l| l.2.name == *name)
+            .map(|l| (l.2.size, l.2.mtime));
+        let size = self
+            .nat
+            .map(|(w, h)| (w.round() as u32, h.round() as u32))
+            .or(*dims);
+        let place = self.place.filter(|_| file.is_some());
+        let facts = picture_facts(name, size, file, place, self.current_zoom(cx));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .max_w_full()
+                .px_3()
+                .py_1p5()
+                .rounded(crate::theme::size::r12())
+                .bg(t.overlay)
+                .shadow(t.floating())
+                .text_sm()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(t.muted)
+                        .child(facts.join("  ·  ")),
+                ),
+        )
+    }
+
     /// Under a picture, in groups: ‹ ›; zoom out, the zoom (click for 100% or to fit;
     /// right-click for the fit modes) and zoom in; the turns; and full screen.
     pub(super) fn picture_bar(&self, t: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -509,21 +635,81 @@ impl Preview {
             this.fit_menu = Some(ev.position);
             cx.notify();
         });
+        // At the first or last picture the way past it is greyed; full screen, it's left out.
+        let (back, on) = self.can_step();
+        let mut steps = vec![];
+        if back || !self.full {
+            steps.push(group_button(
+                Icon::Back,
+                "Previous picture (←)",
+                back,
+                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
+            ));
+        }
+        if on || !self.full {
+            steps.push(group_button(
+                Icon::Forward,
+                "Next picture (→)",
+                on,
+                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
+            ));
+        }
+        let gif = self.animated().map(|n| {
+            let paused = self.tools.frame.as_ref().map(|f| f.0);
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .child(button_group(
+                    "pic-frames",
+                    vec![
+                        group_button(
+                            Icon::Prev,
+                            "Previous frame (,)",
+                            paused.is_some(),
+                            cx.listener(|this, _, _, cx| this.step_frame(-1, cx)),
+                        ),
+                        group_button(
+                            if paused.is_some() {
+                                Icon::Play
+                            } else {
+                                Icon::Pause
+                            },
+                            if paused.is_some() {
+                                "Play (Space)"
+                            } else {
+                                "Pause (Space)"
+                            },
+                            true,
+                            cx.listener(|this, _, _, cx| this.toggle_gif(cx)),
+                        ),
+                        group_button(
+                            Icon::Next,
+                            "Next frame (.)",
+                            paused.is_some(),
+                            cx.listener(|this, _, _, cx| this.step_frame(1, cx)),
+                        ),
+                    ],
+                    t,
+                ))
+                .children(paused.map(|i| {
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(format!("{} / {n}", i + 1))
+                }))
+        });
+        let sliding = self.tools.slide.is_some();
         div()
             .flex()
             .flex_row()
             .items_center()
             .justify_center()
             .gap_2()
-            .child(crate::widgets::prev_next(
-                "pic-steps",
-                (Icon::Back, Icon::Forward),
-                ("Previous picture (←)", "Next picture (→)"),
-                (true, true),
-                t,
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
-                cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
-            ))
+            .when(!steps.is_empty(), |d| {
+                d.child(button_group("pic-steps", steps, t))
+            })
             .child(zoom_control(
                 "pic-zoom",
                 label,
@@ -563,6 +749,42 @@ impl Preview {
                         true,
                         cx.listener(|this, _, _, cx| {
                             this.turns = (this.turns + 1) % 4;
+                            cx.notify();
+                        }),
+                    ),
+                ],
+                t,
+            ))
+            .children(gif)
+            .child(button_group(
+                "pic-tools",
+                vec![
+                    group_button(
+                        Icon::Info,
+                        if self.tools.details {
+                            "Hide details (I)"
+                        } else {
+                            "Details (I)"
+                        },
+                        true,
+                        cx.listener(|this, _, _, cx| this.toggle_details(cx)),
+                    ),
+                    group_button(
+                        if sliding { Icon::Stop } else { Icon::Play },
+                        if sliding {
+                            "Stop the slideshow (S)"
+                        } else {
+                            "Slideshow (S)"
+                        },
+                        true,
+                        cx.listener(|this, _, window, cx| this.toggle_slideshow(window, cx)),
+                    ),
+                    group_button(
+                        Icon::Menu,
+                        "More",
+                        true,
+                        cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                            this.tools.menu = Some(ev.position());
                             cx.notify();
                         }),
                     ),
@@ -613,7 +835,7 @@ impl Preview {
                     let mut p = crate::settings::prefs(cx);
                     p.pic_fit = FITS[i].pref().into();
                     this.zoom = None;
-                    this.pan = (0., 0.);
+                    this.pan = start_pan(FITS[i]);
                     this.set_prefs(p, cx);
                 });
             },
@@ -668,6 +890,11 @@ mod tests {
         assert_eq!(fit_zoom(PicFit::Width, (200., 100.), room), 2.0);
         assert_eq!(fit_zoom(PicFit::Width, (800., 100.), room), 0.5);
         assert_eq!(fit_zoom(PicFit::Actual, (800., 100.), room), 1.0);
+        // A panorama fitted to the height, from its left; a tall one isn't shrunk past whole.
+        assert_eq!(fit_zoom(PicFit::Height, (4000., 150.), room), 2.0);
+        assert_eq!(fit_zoom(PicFit::Height, (100., 600.), room), 0.5);
+        assert_eq!(start_pan(PicFit::Height), FROM_LEFT);
+        assert_eq!(clamp_pan(FROM_LEFT, (8000., 300.), room), (3800., 0.));
         // Room not known yet.
         assert_eq!(fit_zoom(PicFit::Whole, (800., 100.), (0., 0.)), 1.0);
         assert_eq!(PicFit::from_pref(PicFit::Width.pref()), PicFit::Width);
@@ -745,6 +972,28 @@ mod tests {
         assert!(too_soft(nat, dec, 1.0));
         // Not shrunk: nothing better to load.
         assert!(!too_soft(nat, nat, 8.0));
+    }
+
+    #[test]
+    fn a_pictures_details_say_what_is_known() {
+        assert_eq!(
+            picture_facts(
+                "pano.JPG",
+                Some((39974, 1600)),
+                Some((14 << 20, 0)),
+                Some((3, 120)),
+                0.0625,
+            ),
+            [
+                "39974 × 1600",
+                "64.0 MP",
+                "JPG",
+                "14.0 MB",
+                "3 of 120",
+                "6%"
+            ]
+        );
+        assert_eq!(picture_facts("x", None, None, None, 1.), ["100%"]);
     }
 
     #[test]

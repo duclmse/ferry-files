@@ -132,6 +132,9 @@ icons! {
     Format => "format", r#"<path d="M2 3h12M5 6.5h9M5 10h9M2 13.5h8"/>"#;
     Sort => "sort", r#"<path d="M2.5 4h7M2.5 8h5M2.5 12h3M12 3v10M9.5 10.5 12 13l2.5-2.5"/>"#;
     Group => "group", r#"<path d="M2.5 3h11M5 5.5h8.5M5 8h8.5M2.5 10.5h11M5 13h8.5"/>"#;
+    Crop => "crop", r#"<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>"#;
+    Desktop => "desktop", r#"<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M8 11v2.5M5 13.5h6"/>"#;
+    Compare => "compare", r#"<rect x="1.5" y="3" width="5.5" height="10" rx="1"/><rect x="9" y="3" width="5.5" height="10" rx="1"/>"#;
 }
 
 pub struct Icons;

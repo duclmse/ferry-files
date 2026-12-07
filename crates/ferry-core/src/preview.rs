@@ -11,6 +11,7 @@ pub mod packed;
 pub mod pdf;
 pub mod pdfium;
 pub mod peek;
+pub mod photo;
 pub mod stream;
 pub mod subs;
 pub mod text;

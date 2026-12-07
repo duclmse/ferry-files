@@ -176,11 +176,16 @@ fn picture(path: &str, data: &[u8]) -> Option<DynamicImage> {
 
 /// Turned (or flipped) the way EXIF orientation `o` says the camera was held, as the web view
 /// shows the file itself.
-fn upright(mut img: DynamicImage, o: u8) -> DynamicImage {
+pub(crate) fn upright(mut img: DynamicImage, o: u8) -> DynamicImage {
     if let Some(o) = Orientation::from_exif(o) {
         img.apply_orientation(o);
     }
     img
+}
+
+/// The EXIF orientation of the JPEG starting `data` (1, upright, when it has none).
+pub(crate) fn orientation(data: &[u8]) -> u8 {
+    exif(data).map_or(1, |x| x.orientation)
 }
 
 /// What a JPEG's EXIF block says: where its embedded picture is in the file (start, length), the
@@ -314,13 +319,6 @@ fn from_head(head: &[u8]) -> Option<DynamicImage> {
     Some(upright(img, x.orientation))
 }
 
-/// A photo for the preview: shrunk to fit FIT×FIT and upright, as a JPEG (PNG with transparency),
-/// or the file itself when it's no bigger than that and upright already.
-pub enum Fitted {
-    Smaller(Vec<u8>, &'static str),
-    Original(Vec<u8>),
-}
-
 /// `img` shrunk to fit `side`×`side`, never enlarged, with the triangle filter (each pixel a
 /// weighted average of the ones it covers). fast_image_resize does it with SIMD on every core:
 /// a 4032×3024 photo took 0.31 s to shrink to 2560 with `image`'s filter, now 12 ms.
@@ -446,30 +444,34 @@ fn store(dir: &Path, at: &Path, data: &[u8]) {
     }
 }
 
-/// The photo `path` at its full size and upright, for zooming past what `fitted` gives. The
-/// file itself when it's upright already; else decoded, turned and written again. Not cached:
-/// it's wanted only while zoomed in.
-pub fn original(dev: &Device, path: &str, size: u64) -> Result<Fitted, String> {
+/// The longest side a picture is shown at: a GPU's textures go no bigger (Metal's and most
+/// others' limit), and one that's bigger isn't drawn at all.
+pub const SIDE_MAX: u32 = 16384;
+
+/// The photo `path` at its full size and upright, for zooming past what `fitted` gives, but no
+/// more than `side` on its longest side. The file itself when it's upright and fits; else
+/// decoded, turned and shrunk. Not cached: it's wanted only while zoomed in.
+pub fn original(dev: &Device, path: &str, size: u64, side: u32) -> Result<Fit, String> {
     if size > MAX_SOURCE {
         return Err("Too big to show at full size".into());
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
-    Ok(match upright_bytes(&data)? {
-        Some((out, mime)) => Fitted::Smaller(out, mime),
-        None => Fitted::Original(data),
-    })
+    full(data, side)
 }
 
-/// `data` turned upright and written again (a PNG with transparency, else a JPEG), with its type,
-/// when its EXIF orientation says it's on its side or flipped; `None` when it's upright (or has
-/// no orientation), to be used as it is.
-pub fn upright_bytes(data: &[u8]) -> Result<Option<(Vec<u8>, &'static str)>, String> {
-    let o = exif(data).map_or(1, |x| x.orientation);
-    if o <= 1 {
-        return Ok(None);
+/// A photo's bytes as `original` gives them.
+fn full(data: Vec<u8>, side: u32) -> Result<Fit, String> {
+    let o = exif(&data).map_or(1, |x| x.orientation);
+    let dims = ImageReader::new(Cursor::new(&data))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok());
+    // One whose size can't be read is left to whatever shows it.
+    if dims.is_none_or(|(w, h)| w.max(h) <= side) && o <= 1 {
+        return Ok(Fit::File(data));
     }
-    let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
-    to_bytes(upright(img, o), 92).map(Some)
+    let img = image::load_from_memory(&data).map_err(|e| e.to_string())?;
+    Ok(Fit::Pixels(upright(shrunk(&img, side), o).into_rgba8()))
 }
 
 /// Where a HEIC, HEIF or AVIF photo is read from by ffmpeg.
@@ -754,19 +756,27 @@ mod tests {
         // A real JPEG, 40 wide and 20 high, with an EXIF block (turn a quarter) put after its
         // start.
         let plain = jpeg(40, 20);
-        assert!(upright_bytes(&plain).unwrap().is_none());
+        assert!(matches!(full(plain.clone(), SIDE_MAX), Ok(Fit::File(_))));
         let mut f = exif_jpeg(6, (40, 20), &jpeg(200, 100));
         f.truncate(f.len() - 4);
         f.extend(&plain[2..]);
-        let (out, mime) = upright_bytes(&f).unwrap().unwrap();
-        assert_eq!(mime, "image/jpeg");
-        let img = image::load_from_memory(&out).unwrap();
+        let Ok(Fit::Pixels(img)) = full(f, SIDE_MAX) else {
+            panic!("not turned");
+        };
         assert_eq!((img.width(), img.height()), (20, 40));
         // Upright already (orientation 1): used as it is.
         let mut g = exif_jpeg(1, (40, 20), &jpeg(200, 100));
         g.truncate(g.len() - 4);
         g.extend(&plain[2..]);
-        assert!(upright_bytes(&g).unwrap().is_none());
+        assert!(matches!(full(g, SIDE_MAX), Ok(Fit::File(_))));
+    }
+
+    #[test]
+    fn a_photo_too_wide_to_draw_is_shrunk_to_fit() {
+        let Ok(Fit::Pixels(img)) = full(jpeg(40, 20), 10) else {
+            panic!("not shrunk");
+        };
+        assert_eq!((img.width(), img.height()), (10, 5));
     }
 
     #[test]
