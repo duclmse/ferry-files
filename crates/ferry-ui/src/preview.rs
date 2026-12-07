@@ -896,6 +896,7 @@ impl Render for Preview {
                     .into_any_element()
             }
             Shown::Message(_, words) => note(words.clone(), t.muted),
+            // What went wrong, then what's known of the file, as for one it doesn't show.
             Shown::Failed(why) => div()
                 .flex()
                 .flex_col()
@@ -912,6 +913,12 @@ impl Render for Preview {
                         this.load(cx);
                     }),
                 )))
+                .children(
+                    self.last
+                        .as_ref()
+                        .filter(|_| self.context.is_none())
+                        .map(|(_, _, e)| about(e, None, t).w_full().pt_4()),
+                )
                 .into_any_element(),
             Shown::ToPlayer(_) => note(String::new(), t.muted),
             Shown::Popped(name) => note(
@@ -1256,6 +1263,9 @@ impl Render for Preview {
             | Shown::Message(name, _)
             | Shown::Loading(name) => Some(name.clone()),
             Shown::About(e) | Shown::NoFfmpeg(e) => Some(e.name.clone()),
+            Shown::Failed(_) if self.context.is_none() => {
+                self.last.as_ref().map(|l| l.2.name.clone())
+            }
             _ => None,
         };
         // Beside the name: the size, and a picture's width × height.

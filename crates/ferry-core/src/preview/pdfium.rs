@@ -210,11 +210,17 @@ pub fn doc(key: Key, read: impl FnOnce() -> Result<Input, String>) -> Result<Arc
 }
 
 pub const NO_PDFIUM: &str = "PDFium isn't there to read the PDF.";
+pub const NOT_PDF: &str =
+    "This isn't a PDF that can be read: it's damaged, or another kind of file.";
 
 fn unread(e: PdfiumError) -> String {
     match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             "This PDF is locked with a password.".to_string()
+        }
+        // What PDFium found isn't a PDF's structure: a damaged file, or another kind named .pdf.
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
+            NOT_PDF.to_string()
         }
         e => format!("Couldn't read the PDF: {e}"),
     }
@@ -686,6 +692,17 @@ mod tests {
 mod reader_tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn a_file_that_isnt_a_pdf_says_so_plainly() {
+        let Some(p) = pdfium() else {
+            return; // No PDFium here (scripts/fetch-pdfium.sh).
+        };
+        let e = open(p, b"[Mock S3 content] 2379Nik-rest.pdf")
+            .err()
+            .unwrap();
+        assert_eq!(e, NOT_PDF);
+    }
 
     #[test]
     fn a_local_pdf_is_read_from_its_file_and_a_spool_is_deleted_when_dropped() {
