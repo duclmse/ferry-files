@@ -354,6 +354,7 @@ pub(super) fn read(
         Some(As::Zip) => return zip(&dev, e),
         Some(As::Text) => return text(&dev, e, colour, true),
         Some(As::Picture) => return by_content(key, &dev, e),
+        Some(As::Table) => return office::table(&dev, &e),
         None => {}
     }
     if is_zip(&e.name) {

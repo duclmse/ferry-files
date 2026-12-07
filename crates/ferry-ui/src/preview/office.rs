@@ -53,6 +53,21 @@ pub(super) fn read(dev: &Device, e: &Entry) -> Option<Shown> {
     })
 }
 
+/// Reads `e`, CSV or other delimited text, as a table. Slow: on a background thread.
+pub(super) fn table(dev: &Device, e: &Entry) -> Shown {
+    if e.size > office::DELIMITED_MAX {
+        return Shown::Failed(office::too_big("table", e.size));
+    }
+    match dev.read_range(&e.path, 0, e.size) {
+        Ok(bytes) => {
+            let ext = super::loading::ext(&e.name);
+            let wb = office::read_delimited(&bytes, &ext, &e.name);
+            Shown::ToOffice(e.name.clone(), Box::new(Parsed::Sheet(wb)))
+        }
+        Err(why) => Shown::Failed(why.to_string()),
+    }
+}
+
 /// The view for what was read, made on the UI thread.
 pub(super) fn built(name: String, parsed: Parsed, cx: &mut Context<super::Preview>) -> Shown {
     Shown::Office(name, cx.new(|cx| OfficeView::new(parsed, cx)))

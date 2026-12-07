@@ -231,6 +231,9 @@ impl Pane {
         if !crate::preview::is_zip(&name) {
             ways.push((Some(As::Zip), Icon::Columns, "A ZIP"));
         }
+        if crate::preview::is_delimited(&name) {
+            ways.push((Some(As::Table), Icon::Table, "A table"));
+        }
         let mut sub = menu_box(t)
             .id("preview-sub")
             .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {

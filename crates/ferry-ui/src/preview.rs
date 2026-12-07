@@ -58,11 +58,18 @@ pub enum As {
     /// A picture, whatever its name, by what's in it.
     Picture,
     Zip,
+    /// CSV and other delimited text, as a table.
+    Table,
 }
 
 /// Whether a file of this name is an EPUB book.
 pub(crate) fn is_epub(name: &str) -> bool {
     ext(name) == "epub"
+}
+
+/// Whether a file of this name is CSV or other delimited text, which can be shown as a table.
+pub(crate) fn is_delimited(name: &str) -> bool {
+    ferry_core::preview::office::is_delimited(&ext(name))
 }
 
 /// Whether a file of this name is a PDF.
@@ -572,6 +579,9 @@ impl Preview {
         }
         if !is_zip(&name) {
             v.push((Some(As::Zip), "As a ZIP".into()));
+        }
+        if is_delimited(&name) {
+            v.push((Some(As::Table), "As a table".into()));
         }
         // "As video" goes here when the preview can play one (the player is its own view now).
         v

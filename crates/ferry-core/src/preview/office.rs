@@ -5,13 +5,17 @@
 //!
 //! Not read: the old binary .xls and .doc, and OpenDocument's .ods and .odt. They keep showing as
 //! any other file.
+//!
+//! CSV and other delimited text can be read as a sheet too (`delimited`), to be shown as a table.
 
 use std::io::{Cursor, Read};
 
+mod delimited;
 mod docx;
 mod scan;
 mod xlsx;
 
+pub use delimited::{is_delimited, read_delimited, DELIMITED_MAX};
 pub use docx::{
     Align, Block, Doc, Line, ListMark, Page, Para, Pic, Picture, Run, Table, TableCell,
 };
