@@ -30,6 +30,40 @@ pub struct FsdStatus {
     pub problem: Option<String>,
     /// On macOS, Ferry's service runs fsd from somewhere other than its own copy (`outdated`).
     pub outdated: bool,
+    /// The fsd answering, when it says.
+    pub daemon: Option<FsdDaemon>,
+    /// What looks wrong with Ferry's service, in plain words: another fsd answering in its
+    /// place, or the service manager running another registration under its name.
+    pub warnings: Vec<String>,
+    /// fsd's log folder, an app path: the running fsd's, else the one its settings name.
+    pub logs: Option<String>,
+}
+
+/// The fsd answering, as it says (`fs info`).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct FsdDaemon {
+    pub pid: u32,
+    pub version: String,
+    /// The settings file it started with, an app path.
+    pub config: String,
+    /// When it started, Unix seconds.
+    pub started_secs: u64,
+    /// Started for every user of the computer, not only this one.
+    pub system_service: bool,
+    pub extensions: Vec<String>,
+    /// Extensions it found and didn't load, and why.
+    pub extension_problems: Vec<String>,
+}
+
+/// How long fsd has run, as "3h 2m".
+pub fn running_for(started_secs: u64, now_secs: u64) -> String {
+    let s = now_secs.saturating_sub(started_secs);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d {}h", s / 86400, s % 86400 / 3600),
+    }
 }
 
 /// What fsd is called on this system.
@@ -605,6 +639,39 @@ fn apply() -> String {
     "Saved. Install fsd again to restart it with them.".into()
 }
 
+/// What `fsd service-status` warns about, without its "WARNING: ". An fsd without the command
+/// (older than it) says nothing.
+fn service_warnings(exe: &Path) -> Vec<String> {
+    let Ok(out) = crate::platform::command(exe).arg("service-status").output() else {
+        return vec![];
+    };
+    warnings_in(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn warnings_in(said: &str) -> Vec<String> {
+    said.lines()
+        .filter_map(|l| l.strip_prefix("WARNING: "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The log folder Ferry's settings name, when it's there.
+fn config_logs() -> Option<String> {
+    let text = std::fs::read_to_string(config_path()).ok()?;
+    let doc = parse(&text).ok()?;
+    let dir = PathBuf::from(doc.get("log_dir")?.as_str()?);
+    dir.is_dir().then(|| app_path(&dir))
+}
+
+/// Whether `config` (a path fsd gives) is Ferry's settings file.
+#[cfg(feature = "fsd")]
+fn is_ferrys_config(config: &str) -> bool {
+    let mine = config_path();
+    let mine = mine.canonicalize().unwrap_or(mine);
+    let theirs = PathBuf::from(config);
+    theirs.canonicalize().unwrap_or(theirs) == mine
+}
+
 /// fsd's settings from Ferry's file for it, or the ones Install would write.
 pub fn settings() -> Result<FsdShown, String> {
     Ok(FsdShown {
@@ -652,7 +719,38 @@ pub fn status() -> FsdStatus {
         sees_protected: None,
         problem: None,
         outdated,
+        daemon: None,
+        warnings: vec![],
+        logs: None,
     };
+    if s.ours {
+        if let Some(exe) = fsd_exe() {
+            s.warnings = service_warnings(&exe);
+        }
+    }
+    #[cfg(feature = "fsd")]
+    if let Ok(Some(i)) = crate::fsd::about() {
+        if s.ours && !is_ferrys_config(&i.config_path) {
+            s.warnings.push(format!(
+                "The fsd answering was started with {}, not Ferry Files' settings. Restart the \
+                 service to run Ferry Files' fsd.",
+                i.config_path
+            ));
+        }
+        s.logs = Some(app_path(Path::new(&i.log_dir)));
+        s.daemon = Some(FsdDaemon {
+            pid: i.pid,
+            version: i.version,
+            config: app_path(Path::new(&i.config_path)),
+            started_secs: i.started_secs,
+            system_service: i.system_service,
+            extensions: i.extensions,
+            extension_problems: i.extension_problems,
+        });
+    }
+    if s.logs.is_none() {
+        s.logs = config_logs();
+    }
     #[cfg(feature = "fsd")]
     match crate::fsd::index() {
         Ok(None) => s.state = "off",
@@ -730,6 +828,34 @@ pub fn uninstall() -> Result<FsdStatus, String> {
     }
 }
 
+/// Stops Ferry's fsd service and starts it again from its registration, which also puts it back
+/// when another fsd took its place.
+pub fn restart() -> Result<FsdStatus, String> {
+    let Some(r) = registered() else {
+        return Err("fsd isn't installed as a service. Install it first.".into());
+    };
+    if !ours(&r) {
+        return Err(format!(
+            "This fsd service ({}) wasn't installed by Ferry Files, so it's left as it is. Restart it with: fsd restart-service",
+            r.place
+        ));
+    }
+    let exe = fsd_exe().ok_or_else(|| {
+        format!(
+            "Can't find {}, which restarts its service. Install fsd again instead.",
+            exe_name()
+        )
+    })?;
+    crate::platform::run_for_service(&exe, &["restart-service".to_string()]).map_err(|e| {
+        if e.contains("unrecognized subcommand") {
+            "This fsd can't restart its service. Install it again instead.".to_string()
+        } else {
+            format!("Couldn't restart fsd: {}", plain(e))
+        }
+    })?;
+    Ok(status())
+}
+
 /// Where to let Ferry's fsd into Desktop, Documents and Downloads, on macOS: opens System
 /// Settings at Full Disk Access, and gives the program the service runs, for the UI to show in
 /// Finder to drag into its list. fsd stays out of those folders until then instead of having
@@ -778,6 +904,25 @@ mod tests {
             ))
         );
         assert_eq!(service_program("<dict></dict>"), None);
+    }
+
+    #[test]
+    fn how_long_fsd_has_run() {
+        assert_eq!(running_for(100, 100), "0s");
+        assert_eq!(running_for(100, 50), "0s");
+        assert_eq!(running_for(0, 59), "59s");
+        assert_eq!(running_for(0, 125), "2m");
+        assert_eq!(running_for(0, 3 * 3600 + 120), "3h 2m");
+        assert_eq!(running_for(0, 2 * 86400 + 5 * 3600), "2d 5h");
+    }
+
+    #[test]
+    fn service_status_warnings_lose_their_label() {
+        assert_eq!(
+            warnings_in("WARNING: launchd runs another fs.fsd\nnoise\nWARNING: b\n"),
+            ["launchd runs another fs.fsd", "b"]
+        );
+        assert!(warnings_in("").is_empty());
     }
 
     #[test]

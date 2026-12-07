@@ -230,6 +230,7 @@ fn bench_ipc(
             Arc::new(Default::default()),
             fs_server::watch_list::WatchList::new(Arc::clone(cfg)),
             false,
+            Arc::new(Default::default()),
             tokio_util::sync::CancellationToken::new(),
         ));
         for _ in 0..200 {

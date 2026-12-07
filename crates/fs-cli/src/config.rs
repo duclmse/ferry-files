@@ -25,6 +25,26 @@ impl Default for ClientApi {
     }
 }
 
+/// The socket (a named pipe on Windows) to ask: the one `config` names, else the one
+/// `config.toml` in this folder names, else the daemon's default.
+pub fn ipc_path(config: Option<&Path>) -> anyhow::Result<PathBuf> {
+    match config {
+        Some(p) => load_ipc_path(p),
+        None if Path::new(DEFAULT_FILE).is_file() => load_ipc_path(Path::new(DEFAULT_FILE)),
+        None => Ok(fs_protocol::default_ipc_path()),
+    }
+}
+
+/// The config file `ipc_path` reads, if any.
+pub fn file_used(config: Option<&Path>) -> Option<PathBuf> {
+    match config {
+        Some(p) => Some(p.to_path_buf()),
+        None => Some(PathBuf::from(DEFAULT_FILE)).filter(|p| p.is_file()),
+    }
+}
+
+const DEFAULT_FILE: &str = "config.toml";
+
 pub fn load_ipc_path(path: &Path) -> anyhow::Result<PathBuf> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("config load error: {}", path.display()))?;

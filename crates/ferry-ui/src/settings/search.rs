@@ -58,9 +58,9 @@ impl SettingsView {
         .detach();
     }
 
-    /// Install or Remove, once asked again.
+    /// Install or Remove, once asked again, or Restart, which changes nothing kept.
     fn service(&mut self, what: &'static str, cx: &mut Context<Self>) {
-        if self.search.confirming != Some(what) {
+        if what != "restart" && self.search.confirming != Some(what) {
             self.search.confirming = Some(what);
             cx.notify();
             return;
@@ -72,10 +72,10 @@ impl SettingsView {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    if what == "install" {
-                        svc::install()
-                    } else {
-                        svc::uninstall()
+                    match what {
+                        "install" => svc::install(),
+                        "restart" => svc::restart(),
+                        _ => svc::uninstall(),
                     }
                 })
                 .await;
@@ -85,10 +85,12 @@ impl SettingsView {
                     Ok(s) => {
                         this.search.status = Some(s);
                         this.note = Some((
-                            if what == "install" {
-                                "fsd is installed and starting. It indexes the folders below."
-                            } else {
-                                "fsd's service is removed. Its settings and index stay."
+                            match what {
+                                "install" => {
+                                    "fsd is installed and starting. It indexes the folders below."
+                                }
+                                "restart" => "fsd is restarting with its settings.",
+                                _ => "fsd's service is removed. Its settings and index stay.",
                             }
                             .into(),
                             false,
@@ -293,9 +295,31 @@ impl SettingsView {
             .gap_2()
             .child(div().child(state))
             .child(div().text_color(t.muted).child(service))
+            .when_some(st.daemon.as_ref(), |d, a| {
+                d.child(div().text_xs().text_color(t.muted).child(about(a)))
+                    .when(!a.extensions.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(t.muted)
+                                .child(format!("Extensions: {}", a.extensions.join(", "))),
+                        )
+                    })
+                    .children(a.extension_problems.iter().map(|p| {
+                        div()
+                            .text_xs()
+                            .text_color(t.warn)
+                            .child(format!("Extension not loaded: {p}"))
+                    }))
+            })
             .when_some(st.problem.clone(), |d, p| {
                 d.child(div().text_color(t.danger).child(p))
             })
+            .children(
+                st.warnings
+                    .iter()
+                    .map(|w| div().text_color(t.warn).child(w.clone())),
+            )
             .child(div().text_xs().text_color(t.muted).child(match &st.exe {
                 Some(e) => format!("The fsd program: {e}"),
                 None => "The fsd program isn't on this computer.".to_string(),
@@ -325,6 +349,20 @@ impl SettingsView {
                     })
                     .when(st.ours, |d| {
                         d.child(word_button(
+                            "fsd-restart",
+                            Some(Icon::Restore),
+                            "Restart",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.search.busy {
+                                    this.service("restart", cx)
+                                }
+                            }),
+                        ))
+                    })
+                    .when(st.ours, |d| {
+                        d.child(word_button(
                             "fsd-remove",
                             Some(Icon::Trash),
                             if self.search.confirming == Some("remove") {
@@ -338,6 +376,18 @@ impl SettingsView {
                                 if !this.search.busy {
                                     this.service("remove", cx)
                                 }
+                            }),
+                        ))
+                    })
+                    .when_some(st.logs.clone(), |d, logs| {
+                        d.child(icon_button(
+                            "fsd-logs",
+                            Icon::FileText,
+                            "Show fsd's logs",
+                            true,
+                            t,
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(SettingsEvent::ShowFolder(logs.clone()))
                             }),
                         ))
                     })
@@ -512,6 +562,24 @@ impl SettingsView {
     }
 }
 
+/// The fsd answering in a line: its version, process, how long it has run and for whom.
+fn about(a: &svc::FsdDaemon) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut line = format!(
+        "fsd {}, process {}, running for {}",
+        a.version,
+        a.pid,
+        svc::running_for(a.started_secs, now)
+    );
+    if a.system_service {
+        line.push_str(", for every user");
+    }
+    line.push_str(&format!(". Settings: {}", a.config));
+    line
+}
+
 /// On macOS, what Ferry's fsd service needs to search the folders macOS keeps it out of, until it
 /// has shown it can look in them.
 fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
@@ -550,6 +618,9 @@ mod tests {
             sees_protected: Some(false),
             problem: None,
             outdated: false,
+            daemon: None,
+            warnings: vec![],
+            logs: None,
         };
         let on_mac = cfg!(target_os = "macos");
         assert_eq!(

@@ -344,6 +344,29 @@ async fn sees_inside(fsd: &mut Client, roots: &[String]) -> Result<bool, String>
     Ok(covered == 0)
 }
 
+/// Which fsd answers: its process, version and files (`fs info`). None when it isn't running.
+pub fn about() -> Result<Option<fs_protocol::ipc_protocol::DaemonInfo>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            match fsd.request(Request::Info).await? {
+                Response::Info(i) => Ok(Some(i)),
+                _ => Err("fsd answered something else.".to_string()),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(3), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("fsd took too long to answer.".into()),
+        }
+    })
+}
+
 /// Asks a running fsd to follow its settings file as it is now. None when it isn't running;
 /// otherwise the settings it takes only when it restarts.
 pub fn reload() -> Result<Option<Vec<String>>, String> {

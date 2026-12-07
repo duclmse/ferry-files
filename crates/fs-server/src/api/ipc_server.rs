@@ -32,6 +32,16 @@ use fs_protocol::ipc_protocol::{
     MAX_FRAME_BYTES,
 };
 
+/// What `Info` tells a client about the daemon beyond its config: how it
+/// was started and what it loaded.
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub config_path: std::path::PathBuf,
+    /// Unix time the daemon started.
+    pub started_secs: u64,
+    pub extension_problems: Vec<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
@@ -47,6 +57,7 @@ pub async fn run_ipc_server(
     extensions: Arc<Extensions>,
     watch_list: Arc<crate::watch_list::WatchList>,
     shared: bool,
+    about: Arc<About>,
     shutdown: CancellationToken,
 ) {
     let ipc_path = cfg.read().await.api.ipc_path.clone();
@@ -119,6 +130,7 @@ pub async fn run_ipc_server(
                                 extensions: Arc::clone(&extensions),
                                 watch_list: Arc::clone(&watch_list),
                                 shared,
+                                about:      Arc::clone(&about),
                                 peer,
                                 hidden: Default::default(),
                             };
@@ -190,6 +202,7 @@ pub async fn run_ipc_server(
                                 extensions: Arc::clone(&extensions),
                                 watch_list: Arc::clone(&watch_list),
                                 shared,
+                                about:      Arc::clone(&about),
                                 peer,
                                 hidden: Default::default(),
                             };
@@ -219,6 +232,7 @@ struct ConnCtx {
     extensions: Arc<Extensions>,
     watch_list: Arc<crate::watch_list::WatchList>,
     shared: bool,
+    about: Arc<About>,
     /// Who the client is, for `peer_is_admin`. Looked up only for `shared`.
     peer: Peer,
     /// What the client isn't shown; worked out at its first search.
@@ -424,7 +438,36 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
             let applied = ctx.watch_list.config().change(change).await;
             config_response(request_id, applied.map(IpcResponse::ConfigApplied))
         }
+        IpcRequest::Info => info_handler(request_id, ctx).await,
     }
+}
+
+async fn info_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
+    let (data_dir, log_dir, ipc_path, store_mode) = {
+        let cfg = ctx.cfg.read().await;
+        (
+            cfg.data_dir.clone(),
+            cfg.log_dir.clone(),
+            cfg.api.ipc_path.clone(),
+            format!("{:?}", cfg.store.mode).to_lowercase(),
+        )
+    };
+    let shown = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let info = fs_protocol::ipc_protocol::DaemonInfo {
+        pid: std::process::id(),
+        version: crate::VERSION.to_owned(),
+        protocol: fs_protocol::ipc_protocol::PROTOCOL_VERSION,
+        config_path: shown(&ctx.about.config_path),
+        data_dir: shown(&data_dir),
+        log_dir: shown(&log_dir),
+        ipc_path: shown(&ipc_path),
+        store_mode,
+        started_secs: ctx.about.started_secs,
+        system_service: ctx.shared,
+        extensions: ctx.extensions.iter().map(|e| e.name().to_owned()).collect(),
+        extension_problems: ctx.about.extension_problems.clone(),
+    };
+    IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Info(info)))
 }
 
 fn config_response(

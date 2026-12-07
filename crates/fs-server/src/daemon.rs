@@ -156,6 +156,10 @@ pub async fn run_with_options(
     shutdown: CancellationToken,
     opts: RunOptions,
 ) -> Result<(), AppError> {
+    #[cfg_attr(not(feature = "ipc"), allow(unused_variables))]
+    let started_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     // ── 1. Load & validate config ──────────────────────────────────────────
     let cfg = config::load(&config_path)?;
     let errors = config::validate(&cfg);
@@ -186,6 +190,8 @@ pub async fn run_with_options(
     for problem in &loaded_extensions.problems {
         tracing::error!("extensions: {problem}");
     }
+    #[cfg_attr(not(feature = "ipc"), allow(unused_variables))]
+    let extension_problems = loaded_extensions.problems.clone();
     let extensions = Arc::new(loaded_extensions.extensions);
 
     // ── 3. Instance guard: PID file (Unix) / named mutex (Windows) ────────
@@ -385,6 +391,12 @@ pub async fn run_with_options(
             let reindex_ipc = reindex_tx.clone();
             let extensions_c = Arc::clone(&extensions);
             let watch_list_c = Arc::clone(&watch_list);
+            let about = Arc::new(crate::api::ipc_server::About {
+                config_path: std::path::absolute(&config_path)
+                    .unwrap_or_else(|_| config_path.clone()),
+                started_secs,
+                extension_problems: extension_problems.clone(),
+            });
             tokio::spawn(async move {
                 run_ipc_server(
                     cfg_c,
@@ -395,6 +407,7 @@ pub async fn run_with_options(
                     extensions_c,
                     watch_list_c,
                     opts.system_service,
+                    about,
                     shutdown_c,
                 )
                 .await;

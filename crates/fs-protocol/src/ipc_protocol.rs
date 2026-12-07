@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -97,6 +97,9 @@ pub enum IpcRequest {
     ConfigChange {
         change: ConfigChange,
     },
+    /// Which daemon this is and how it runs: its process, version, files
+    /// and extensions. Answered with `Info`.
+    Info,
 }
 
 /// A change to the daemon's config.
@@ -137,6 +140,32 @@ pub enum IpcResponse {
     Notice(Notice),
     Config(ConfigValue),
     ConfigApplied(ConfigApplied),
+    Info(DaemonInfo),
+}
+
+/// Which daemon answers on a socket and how it runs, so a client can tell
+/// one daemon from another that took its place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonInfo {
+    pub pid: u32,
+    /// fsd's version and the commit it was built from.
+    pub version: String,
+    pub protocol: u16,
+    /// The config file it started with, as an absolute path.
+    pub config_path: String,
+    pub data_dir: String,
+    pub log_dir: String,
+    pub ipc_path: String,
+    /// `auto`, `memory` or `sqlite`, as configured.
+    pub store_mode: String,
+    /// Unix time it started.
+    pub started_secs: u64,
+    /// Started as a system service for every user (`daemon --service`).
+    pub system_service: bool,
+    /// The extensions it loaded, by name.
+    pub extensions: Vec<String>,
+    /// Why others under `extensions_dir` did not load.
+    pub extension_problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,7 +434,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x09\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x0a\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -413,7 +442,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x09\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x0a\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -421,7 +450,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x09\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x0a\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -441,6 +470,26 @@ mod tests {
         assert!(!n.wanted(&[NoticeKind::Applied]));
         assert!(Notice::Lagged(2).wanted(&[NoticeKind::Applied]));
         assert_eq!(NoticeKind::parse("applied"), Some(NoticeKind::Applied));
+    }
+
+    #[test]
+    fn round_trip_info() {
+        let info = DaemonInfo {
+            pid: 42,
+            version: "0.1.0 (abc)".into(),
+            protocol: PROTOCOL_VERSION,
+            config_path: "/c/config.toml".into(),
+            extensions: vec!["sftpd".into()],
+            ..Default::default()
+        };
+        match round_trip(IpcMessage::Response(IpcResponse::Info(info.clone()))).message {
+            IpcMessage::Response(IpcResponse::Info(back)) => assert_eq!(back, info),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            round_trip(IpcMessage::Request(IpcRequest::Info)).message,
+            IpcMessage::Request(IpcRequest::Info)
+        ));
     }
 
     #[test]
@@ -573,9 +622,9 @@ mod tests {
 
     #[test]
     fn version_checked_before_message() {
-        // Version 10 with a message variant this version doesn't have.
-        let err = decode_payload(b"ZFS1\x0a\x01\x01\x7f").unwrap_err();
-        assert!(matches!(err, DecodeError::VersionMismatch(10)), "{err}");
+        // Version 11 with a message variant this version doesn't have.
+        let err = decode_payload(b"ZFS1\x0b\x01\x01\x7f").unwrap_err();
+        assert!(matches!(err, DecodeError::VersionMismatch(11)), "{err}");
         let err = decode_payload(b"XXXX\x09").unwrap_err();
         assert!(matches!(err, DecodeError::BadMagic(_)), "{err}");
     }

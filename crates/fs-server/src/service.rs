@@ -11,6 +11,8 @@
 //!
 //!   fsd --config /path/config.toml install-service [--user | --system]
 //!   fsd uninstall-service [--user | --system]
+//!   fsd service-status [--user | --system]
+//!   fsd restart-service [--user | --system]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -118,6 +120,86 @@ pub fn uninstall(scope: Scope) -> Result<()> {
     }
 }
 
+/// What the service manager says about the service.
+#[derive(Debug, Default)]
+pub struct Status {
+    /// Labelled facts, in the order shown.
+    pub facts: Vec<(&'static str, String)>,
+    /// Things that look wrong, with what to do about them.
+    pub warnings: Vec<String>,
+}
+
+impl Status {
+    #[cfg_attr(windows, allow(dead_code))]
+    fn fact(&mut self, label: &'static str, value: impl Into<String>) {
+        let value = value.into();
+        if !value.is_empty() {
+            self.facts.push((label, value));
+        }
+    }
+}
+
+/// Asks the service manager whether the service is installed and running, and
+/// which file and program it runs.
+pub fn status(scope: Scope) -> Result<Status> {
+    #[cfg(windows)]
+    {
+        windows_only(scope)?;
+        windows::status()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        launchd::status(scope)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        systemd::status(scope)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = scope;
+        Err(AppError::Service(
+            "no service manager on this platform".into(),
+        ))
+    }
+}
+
+/// Stops the service and starts it again from its installed file, so a
+/// service manager still holding an older or another registration under the
+/// same name runs the installed one afterwards.
+pub fn restart(scope: Scope) -> Result<()> {
+    #[cfg(windows)]
+    {
+        windows_only(scope)?;
+        windows::restart()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        launchd::restart(scope)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        systemd::restart(scope)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = scope;
+        Err(AppError::Service(
+            "no service manager on this platform".into(),
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn windows_only(scope: Scope) -> Result<()> {
+    if scope == Scope::User {
+        return Err(AppError::Service(
+            "Windows services run for the whole computer; leave out --user".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The arguments the service manager starts fsd with.
 fn daemon_args(config: &Path, scope: Scope) -> Vec<String> {
     let mut args = vec![
@@ -134,12 +216,18 @@ fn daemon_args(config: &Path, scope: Scope) -> Vec<String> {
 /// Runs a service-manager command, turning a failure into its own words.
 #[cfg_attr(windows, allow(dead_code))]
 fn run(program: &str, args: &[&str]) -> Result<()> {
+    capture(program, args).map(drop)
+}
+
+/// Runs a service-manager command and returns what it printed.
+#[cfg_attr(windows, allow(dead_code))]
+fn capture(program: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(program)
         .args(args)
         .output()
         .map_err(|e| AppError::Service(format!("cannot run {program}: {e}")))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     Err(AppError::Service(format!(
@@ -248,12 +336,93 @@ mod systemd {
     }
 
     fn systemctl(scope: Scope, args: &[&str]) -> Result<()> {
+        systemctl_out(scope, args).map(drop)
+    }
+
+    fn systemctl_out(scope: Scope, args: &[&str]) -> Result<String> {
         let mut all = Vec::with_capacity(args.len() + 1);
         if scope == Scope::User {
             all.push("--user");
         }
         all.extend_from_slice(args);
-        run("systemctl", &all)
+        capture("systemctl", &all)
+    }
+
+    /// `systemctl show`'s `Key=value` lines.
+    pub(super) fn show_value<'a>(text: &'a str, key: &str) -> &'a str {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .unwrap_or("")
+    }
+
+    /// The program and arguments in `ExecStart`'s `argv[]=… ;` part.
+    pub(super) fn exec_argv(exec_start: &str) -> &str {
+        exec_start
+            .split_once("argv[]=")
+            .map_or(exec_start, |(_, rest)| {
+                rest.split(" ;").next().unwrap_or(rest)
+            })
+            .trim()
+    }
+
+    pub(super) fn status(scope: Scope) -> Result<Status> {
+        let path = unit_path(scope)?;
+        let text = systemctl_out(
+            scope,
+            &[
+                "show",
+                "fsd.service",
+                "-p",
+                "LoadState,ActiveState,SubState,MainPID,ExecStart,FragmentPath",
+            ],
+        )?;
+        let mut st = Status::default();
+        let load = show_value(&text, "LoadState");
+        if load == "not-found" {
+            st.fact("state", "not installed");
+            if path.exists() {
+                st.warnings.push(format!(
+                    "{} exists but systemd hasn't read it: `fsd restart-service` loads it",
+                    path.display()
+                ));
+            }
+            return Ok(st);
+        }
+        st.fact(
+            "state",
+            format!(
+                "{} ({})",
+                show_value(&text, "ActiveState"),
+                show_value(&text, "SubState")
+            ),
+        );
+        let pid = show_value(&text, "MainPID");
+        if pid != "0" {
+            st.fact("pid", pid);
+        }
+        st.fact("runs", exec_argv(show_value(&text, "ExecStart")));
+        let loaded = show_value(&text, "FragmentPath");
+        st.fact("unit", loaded);
+        if !loaded.is_empty() && Path::new(loaded) != path {
+            st.warnings.push(format!(
+                "systemd runs {loaded}, not {}, which install-service writes",
+                path.display()
+            ));
+        }
+        Ok(st)
+    }
+
+    pub(super) fn restart(scope: Scope) -> Result<()> {
+        let path = unit_path(scope)?;
+        if !path.exists() {
+            return Err(AppError::Service(format!(
+                "no service installed at {}; install it with `fsd install-service`",
+                path.display()
+            )));
+        }
+        // The unit file may have changed since systemd last read it.
+        systemctl(scope, &["daemon-reload"])?;
+        systemctl(scope, &["restart", "fsd.service"])
     }
 
     pub(super) fn install(exe: &Path, config: &Path, scope: Scope) -> Result<Installed> {
@@ -399,6 +568,114 @@ mod launchd {
                     .into(),
             ],
         })
+    }
+
+    /// What `launchctl print` says about a job.
+    #[derive(Debug, Default, PartialEq)]
+    pub(super) struct Job {
+        pub path: String,
+        pub state: String,
+        pub pid: String,
+        pub arguments: Vec<String>,
+    }
+
+    /// Reads `launchctl print`'s top-level `key = value` lines (one tab in)
+    /// and the `arguments = { … }` block. Apple doesn't promise this format,
+    /// so whatever isn't found stays empty.
+    pub(super) fn parse_print(text: &str) -> Job {
+        let mut job = Job::default();
+        let mut in_args = false;
+        for line in text.lines() {
+            if in_args {
+                match line.strip_prefix("\t\t") {
+                    Some(arg) => job.arguments.push(arg.to_owned()),
+                    None => in_args = false,
+                }
+                continue;
+            }
+            let Some(line) = line.strip_prefix('\t').filter(|l| !l.starts_with('\t')) else {
+                continue;
+            };
+            let Some((key, value)) = line.split_once(" = ") else {
+                continue;
+            };
+            match key {
+                "path" => job.path = value.to_owned(),
+                "state" => job.state = value.to_owned(),
+                "pid" => job.pid = value.to_owned(),
+                "arguments" if value == "{" => in_args = true,
+                _ => {}
+            }
+        }
+        job
+    }
+
+    pub(super) fn status(scope: Scope) -> Result<Status> {
+        let path = plist_path(scope)?;
+        let domain = domain(scope)?;
+        let mut st = Status::default();
+        let Ok(text) = capture("launchctl", &["print", &format!("{domain}/{SERVICE_NAME}")]) else {
+            if path.exists() {
+                st.fact("state", "not loaded");
+                st.fact("plist", path.to_string_lossy());
+                st.warnings.push(
+                    "installed but launchd isn't running it: `fsd restart-service` starts it"
+                        .into(),
+                );
+            } else {
+                st.fact("state", "not installed");
+            }
+            return Ok(st);
+        };
+        let job = parse_print(&text);
+        st.fact("state", job.state.clone());
+        st.fact("pid", job.pid.clone());
+        st.fact("runs", job.arguments.join(" "));
+        st.fact("plist", job.path.clone());
+        if !path.exists() {
+            st.warnings.push(format!(
+                "launchd runs {SERVICE_NAME} from {}, but {} isn't there: \
+                 `fsd uninstall-service` can't remove it; `launchctl bootout {domain}/{SERVICE_NAME}` does",
+                job.path,
+                path.display()
+            ));
+        } else if !job.path.is_empty() && Path::new(&job.path) != path {
+            st.warnings.push(format!(
+                "launchd runs another {SERVICE_NAME}, from {}, not the installed {}: \
+                 `fsd restart-service` puts the installed one back",
+                job.path,
+                path.display()
+            ));
+        }
+        Ok(st)
+    }
+
+    pub(super) fn restart(scope: Scope) -> Result<()> {
+        let path = plist_path(scope)?;
+        if !path.exists() {
+            return Err(AppError::Service(format!(
+                "no service installed at {}; install it with `fsd install-service`",
+                path.display()
+            )));
+        }
+        let domain = domain(scope)?;
+        // `kickstart -k` would restart whichever plist is loaded under the
+        // label; bootout and bootstrap load the installed one.
+        let _ = run(
+            "launchctl",
+            &["bootout", &format!("{domain}/{SERVICE_NAME}")],
+        );
+        let path = path.to_string_lossy();
+        // The old job may still be flushing its index (ExitTimeOut is 60 s),
+        // and launchd refuses the label until it is gone.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(65);
+        loop {
+            match run("launchctl", &["bootstrap", &domain, &path]) {
+                Ok(()) => return Ok(()),
+                Err(e) if std::time::Instant::now() >= deadline => return Err(e),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
+            }
+        }
     }
 
     pub(super) fn uninstall(scope: Scope) -> Result<()> {
@@ -600,6 +877,65 @@ pub mod windows {
         }
     }
 
+    fn wait_stopped(svc: &windows_service::service::Service) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < deadline {
+            match svc.query_status() {
+                Ok(s) if s.current_state == ServiceState::Stopped => return Ok(()),
+                Ok(_) => std::thread::sleep(Duration::from_millis(250)),
+                Err(e) => return Err(err("query service", e)),
+            }
+        }
+        Err(AppError::Service(
+            "the service is still stopping after 40 s".into(),
+        ))
+    }
+
+    pub fn status() -> Result<super::Status> {
+        let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+            .map_err(|e| err("open service manager", e))?;
+        let mut st = super::Status::default();
+        let Ok(svc) = manager.open_service(
+            SERVICE_NAME,
+            ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG,
+        ) else {
+            st.facts.push(("state", "not installed".into()));
+            return Ok(st);
+        };
+        let status = svc.query_status().map_err(|e| err("query service", e))?;
+        st.facts.push((
+            "state",
+            format!("{:?}", status.current_state).to_lowercase(),
+        ));
+        if let Some(pid) = status.process_id {
+            st.facts.push(("pid", pid.to_string()));
+        }
+        let config = svc.query_config().map_err(|e| err("query service", e))?;
+        st.facts.push((
+            "runs",
+            config.executable_path.to_string_lossy().into_owned(),
+        ));
+        Ok(st)
+    }
+
+    pub fn restart() -> Result<()> {
+        let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+            .map_err(|e| err("open service manager (run as administrator)", e))?;
+        let svc = manager
+            .open_service(
+                SERVICE_NAME,
+                ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::START,
+            )
+            .map_err(|e| err("open service (is it installed?)", e))?;
+        let status = svc.query_status().map_err(|e| err("query service", e))?;
+        if status.current_state != ServiceState::Stopped {
+            // Already stopping is fine; the wait covers it.
+            let _ = svc.stop();
+            wait_stopped(&svc)?;
+        }
+        svc.start::<&str>(&[]).map_err(|e| err("start service", e))
+    }
+
     /// Stops the service, waits for it to flush its index, and removes it.
     pub fn uninstall() -> Result<()> {
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -614,16 +950,10 @@ pub mod windows {
 
         let status = svc.query_status().map_err(|e| err("query service", e))?;
         if status.current_state != ServiceState::Stopped {
-            // Already stopping is fine; the wait below covers it.
+            // Already stopping is fine; the wait below covers it. A service
+            // still stopping is deleted anyway, as before.
             let _ = svc.stop();
-            let deadline = Instant::now() + Duration::from_secs(40);
-            while Instant::now() < deadline {
-                match svc.query_status() {
-                    Ok(s) if s.current_state == ServiceState::Stopped => break,
-                    Ok(_) => std::thread::sleep(Duration::from_millis(250)),
-                    Err(e) => return Err(err("query service", e)),
-                }
-            }
+            let _ = wait_stopped(&svc);
         }
 
         svc.delete().map_err(|e| err("delete service", e))?;
@@ -723,6 +1053,38 @@ mod tests {
         assert_eq!(
             systemd::unit_path(Scope::System).unwrap(),
             PathBuf::from("/etc/systemd/system/fsd.service")
+        );
+    }
+
+    #[test]
+    fn launchctl_print_gives_the_loaded_plist_and_program() {
+        let text = "gui/501/fs.fsd = {\n\tactive count = 1\n\tpath = /x/fs.fsd.plist\n\
+                    \tstate = running\n\n\tprogram = /x/fsd\n\targuments = {\n\
+                    \t\t/x/fsd\n\t\t--config\n\t\t/x/config.toml\n\t\tdaemon\n\t}\n\n\
+                    \tenvironment = {\n\t\tA => b\n\t}\n\tpid = 33934\n\
+                    \tendpoints = {\n\t\tpath = /nested\n\t}\n}\n";
+        assert_eq!(
+            launchd::parse_print(text),
+            launchd::Job {
+                path: "/x/fs.fsd.plist".into(),
+                state: "running".into(),
+                pid: "33934".into(),
+                arguments: ["/x/fsd", "--config", "/x/config.toml", "daemon"]
+                    .map(String::from)
+                    .into(),
+            }
+        );
+    }
+
+    #[test]
+    fn systemctl_show_values_and_command_line() {
+        let text = "LoadState=loaded\nActiveState=active\nMainPID=812\n\
+                    ExecStart={ path=/usr/bin/fsd ; argv[]=/usr/bin/fsd --config /etc/fs/config.toml daemon ; ignore_errors=no ; pid=812 }\n";
+        assert_eq!(systemd::show_value(text, "MainPID"), "812");
+        assert_eq!(systemd::show_value(text, "State"), "");
+        assert_eq!(
+            systemd::exec_argv(systemd::show_value(text, "ExecStart")),
+            "/usr/bin/fsd --config /etc/fs/config.toml daemon"
         );
     }
 

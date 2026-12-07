@@ -1,7 +1,7 @@
 mod config;
 mod tui;
 
-use fs_protocol::ipc_client::IpcClient;
+use fs_protocol::ipc_client::{IpcClient, IpcClientError};
 use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse, SearchHitDto, SearchResponse};
 use fs_protocol::{attrib, efu};
 
@@ -10,8 +10,10 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "fs", version = env!("BUILD_VERSION"), about = "Client for the fs search daemon")]
 struct Cli {
-    #[arg(short, long, default_value = "config.toml")]
-    config: std::path::PathBuf,
+    /// The daemon's config file, for its socket; without it, config.toml in
+    /// this folder if there is one, else the default socket
+    #[arg(short, long)]
+    config: Option<std::path::PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -72,6 +74,20 @@ enum Command {
         /// instead of printing them; --limit and --offset still apply
         #[arg(long, value_name = "FILE")]
         efu: Option<std::path::PathBuf>,
+    },
+
+    /// Show which daemon answers: its process, version, uptime, files and
+    /// extensions
+    Info,
+
+    /// Print the end of the daemon's newest log file
+    Logs {
+        /// How many lines
+        #[arg(short = 'n', long, default_value = "40")]
+        lines: usize,
+        /// Keep printing what it writes, until interrupted
+        #[arg(short, long)]
+        follow: bool,
     },
 
     /// Show index statistics
@@ -200,6 +216,18 @@ async fn main() {
                 std::process::exit(1);
             }
         }
+        Command::Info => {
+            if let Err(e) = run_info(cli.config).await {
+                eprintln!("info error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Command::Logs { lines, follow } => {
+            if let Err(e) = run_logs(cli.config, lines, follow).await {
+                eprintln!("logs error: {e}");
+                std::process::exit(1);
+            }
+        }
         Command::Stats => {
             if let Err(e) = run_stats(cli.config).await {
                 eprintln!("stats error: {e}");
@@ -256,11 +284,11 @@ async fn main() {
 // IPC client helpers
 // ---------------------------------------------------------------------------
 
-async fn ipc_client_for(config_path: std::path::PathBuf) -> anyhow::Result<IpcClient> {
-    let ipc_path = config::load_ipc_path(&config_path)?;
+async fn ipc_client_for(config_path: Option<std::path::PathBuf>) -> anyhow::Result<IpcClient> {
+    let ipc_path = config::ipc_path(config_path.as_deref())?;
     IpcClient::connect(&ipc_path)
         .await
-        .map_err(|e| anyhow::anyhow!("ipc connect: {e}"))
+        .map_err(|e| anyhow::anyhow!("ipc connect to {}: {e}", ipc_path.display()))
 }
 
 enum Output {
@@ -285,7 +313,7 @@ struct SearchOpts {
 }
 
 async fn run_search(
-    config_path: std::path::PathBuf,
+    config_path: Option<std::path::PathBuf>,
     query: String,
     limit: u32,
     offset: u32,
@@ -370,7 +398,7 @@ async fn search_page(
             offset,
         })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .map_err(said)?;
     match resp {
         IpcResponse::Search(sr) => Ok(sr),
         IpcResponse::Error { message, .. } => anyhow::bail!("{message}"),
@@ -428,12 +456,9 @@ fn efu_entry(hit: &SearchHitDto) -> efu::Entry {
     }
 }
 
-async fn run_stats(config_path: std::path::PathBuf) -> anyhow::Result<()> {
+async fn run_stats(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let mut client = ipc_client_for(config_path).await?;
-    let resp = client
-        .request(IpcRequest::Stats)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let resp = client.request(IpcRequest::Stats).await.map_err(said)?;
 
     if let IpcResponse::Stats(s) = resp {
         println!("files:           {}", s.total_files);
@@ -448,6 +473,169 @@ async fn run_stats(config_path: std::path::PathBuf) -> anyhow::Result<()> {
         println!("last crawl:      {}", crawl_age(s.last_crawl_secs, now));
     }
     Ok(())
+}
+
+/// An IPC error in plain words: a version mismatch says which side is older.
+fn said(e: IpcClientError) -> anyhow::Error {
+    use fs_protocol::ipc_protocol::{DecodeError, PROTOCOL_VERSION};
+    match e {
+        IpcClientError::Decode(DecodeError::VersionMismatch(v)) => anyhow::anyhow!(
+            "the daemon speaks protocol version {v} and this fs {PROTOCOL_VERSION}; {}",
+            if v < PROTOCOL_VERSION {
+                "update or restart the daemon"
+            } else {
+                "update fs"
+            }
+        ),
+        e => anyhow::anyhow!("{e}"),
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+async fn daemon_info(
+    config_path: Option<std::path::PathBuf>,
+) -> anyhow::Result<fs_protocol::ipc_protocol::DaemonInfo> {
+    let mut client = ipc_client_for(config_path).await?;
+    match client.request(IpcRequest::Info).await.map_err(said)? {
+        IpcResponse::Info(i) => Ok(i),
+        other => Err(anyhow::anyhow!("unexpected answer: {other:?}")),
+    }
+}
+
+async fn run_info(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let file = config::file_used(config_path.as_deref());
+    let info = daemon_info(config_path).await?;
+    print!("{}", info_lines(&info, unix_now()));
+    // The socket is shared by name: another daemon may have taken it.
+    if let Some(file) = file {
+        let mine = std::fs::canonicalize(&file).unwrap_or(file);
+        let theirs = std::fs::canonicalize(&info.config_path)
+            .unwrap_or_else(|_| info.config_path.clone().into());
+        if mine != theirs {
+            eprintln!(
+                "note: this daemon was started with {}, not {}",
+                theirs.display(),
+                mine.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn info_lines(i: &fs_protocol::ipc_protocol::DaemonInfo, now: u64) -> String {
+    let started = match crawl_age(i.started_secs, now).as_str() {
+        "never" => "unknown".to_owned(),
+        ago => ago.replace(" ago", ""),
+    };
+    let mut out = format!(
+        "pid:         {}\n\
+         version:     {}, protocol {}\n\
+         running for: {started}\n\
+         runs as:     {}\n\
+         config:      {}\n\
+         data:        {}\n\
+         logs:        {}\n\
+         socket:      {}\n\
+         store:       {}\n\
+         extensions:  {}\n",
+        i.pid,
+        i.version,
+        i.protocol,
+        if i.system_service {
+            "a system service, for every user"
+        } else {
+            "its user"
+        },
+        i.config_path,
+        i.data_dir,
+        i.log_dir,
+        i.ipc_path,
+        i.store_mode,
+        if i.extensions.is_empty() {
+            "none".to_owned()
+        } else {
+            i.extensions.join(", ")
+        },
+    );
+    for p in &i.extension_problems {
+        out.push_str(&format!("not loaded:  {p}\n"));
+    }
+    out
+}
+
+/// The newest file in `dir`: the daemon's log rolls over daily.
+fn newest_log(dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((m.modified().ok()?, e.path()))
+        })
+        .max()
+        .map(|(_, p)| p)
+        .ok_or_else(|| anyhow::anyhow!("no log files in {}", dir.display()))
+}
+
+/// The last `n` lines of `text`.
+fn last_lines(text: &str, n: usize) -> &str {
+    if n == 0 {
+        return "";
+    }
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    match body.rmatch_indices('\n').nth(n - 1) {
+        Some((at, _)) => &text[at + 1..],
+        None => text,
+    }
+}
+
+async fn run_logs(
+    config_path: Option<std::path::PathBuf>,
+    lines: usize,
+    follow: bool,
+) -> anyhow::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = std::path::PathBuf::from(daemon_info(config_path).await?.log_dir);
+    let mut path = newest_log(&dir)?;
+    let text = std::fs::read(&path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&text);
+    print!("{}", last_lines(&text, lines));
+    if !follow {
+        return Ok(());
+    }
+    let mut at = text.len() as u64;
+    let mut out = std::io::stdout();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // A new day's file: printed from its start.
+        if let Ok(newer) = newest_log(&dir) {
+            if newer != path {
+                path = newer;
+                at = 0;
+            }
+        }
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let len = f.metadata().map_or(0, |m| m.len());
+        if len < at {
+            at = 0;
+        }
+        if len == at {
+            continue;
+        }
+        f.seek(SeekFrom::Start(at))?;
+        let mut more = Vec::new();
+        f.take(len - at).read_to_end(&mut more)?;
+        at = len;
+        out.write_all(&more)?;
+        out.flush()?;
+    }
 }
 
 /// `last_crawl` is the Unix time the daemon's last full crawl finished.
@@ -465,12 +653,12 @@ fn crawl_age(last_crawl: u64, now: u64) -> String {
     }
 }
 
-async fn run_reindex(config_path: std::path::PathBuf, full: bool) -> anyhow::Result<()> {
+async fn run_reindex(config_path: Option<std::path::PathBuf>, full: bool) -> anyhow::Result<()> {
     let mut client = ipc_client_for(config_path).await?;
     let resp = client
         .request(IpcRequest::Reindex { full })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .map_err(said)?;
 
     if let IpcResponse::Reindex { accepted } = resp {
         if accepted {
@@ -483,12 +671,12 @@ async fn run_reindex(config_path: std::path::PathBuf, full: bool) -> anyhow::Res
     Ok(())
 }
 
-async fn run_open(config_path: std::path::PathBuf, path: String) -> anyhow::Result<()> {
+async fn run_open(config_path: Option<std::path::PathBuf>, path: String) -> anyhow::Result<()> {
     let mut client = ipc_client_for(config_path).await?;
     let resp = client
         .request(IpcRequest::Open { path })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .map_err(said)?;
 
     if let IpcResponse::Open { opened, temp_path } = resp {
         if opened {
@@ -505,13 +693,13 @@ async fn run_open(config_path: std::path::PathBuf, path: String) -> anyhow::Resu
     Ok(())
 }
 
-async fn run_tui(config_path: std::path::PathBuf) -> anyhow::Result<()> {
-    let ipc_path = config::load_ipc_path(&config_path)?;
+async fn run_tui(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let ipc_path = config::ipc_path(config_path.as_deref())?;
     tui::run(&ipc_path).await
 }
 
 async fn run_extension(
-    config_path: std::path::PathBuf,
+    config_path: Option<std::path::PathBuf>,
     name: &str,
     command: &str,
 ) -> anyhow::Result<()> {
@@ -522,7 +710,7 @@ async fn run_extension(
             command: command.to_owned(),
         })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .map_err(said)?;
 
     if let IpcResponse::Extension { output } = resp {
         println!("{output}");
@@ -530,7 +718,10 @@ async fn run_extension(
     Ok(())
 }
 
-async fn run_events(config_path: std::path::PathBuf, kinds: &[String]) -> anyhow::Result<()> {
+async fn run_events(
+    config_path: Option<std::path::PathBuf>,
+    kinds: &[String],
+) -> anyhow::Result<()> {
     use fs_protocol::ipc_protocol::NoticeKind;
     let kinds = kinds
         .iter()
@@ -540,12 +731,9 @@ async fn run_events(config_path: std::path::PathBuf, kinds: &[String]) -> anyhow
     client
         .request(IpcRequest::Subscribe { kinds })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .map_err(said)?;
     loop {
-        let n = client
-            .next_notice()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let n = client.next_notice().await.map_err(said)?;
         println!("{}", notice_line(&n));
     }
 }
@@ -578,7 +766,7 @@ fn watch_table(r: &fs_protocol::ipc_protocol::RootsResponse) -> String {
     for (i, root) in r.roots.iter().enumerate() {
         match r.status.get(i) {
             Some(s) => out.push_str(&format!(
-                "{root:<width$}  {:<8}  {} entries\n",
+                "{root:<width$}  {:<8}  {} entries crawled\n",
                 s.state.label(),
                 group_thousands(s.entries)
             )),
@@ -600,7 +788,10 @@ fn group_thousands(n: u64) -> String {
     out
 }
 
-async fn run_watch(config_path: std::path::PathBuf, action: WatchAction) -> anyhow::Result<()> {
+async fn run_watch(
+    config_path: Option<std::path::PathBuf>,
+    action: WatchAction,
+) -> anyhow::Result<()> {
     // The daemon resolves paths from its own working folder, not this one.
     let absolute = |p: std::path::PathBuf| -> anyhow::Result<String> {
         let p = std::path::absolute(&p)?;
@@ -617,10 +808,7 @@ async fn run_watch(config_path: std::path::PathBuf, action: WatchAction) -> anyh
         },
     };
     let mut client = ipc_client_for(config_path).await?;
-    let resp = client
-        .request(request)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let resp = client.request(request).await.map_err(said)?;
     if let IpcResponse::Roots(r) = resp {
         if r.roots.is_empty() {
             eprintln!("no watch paths");
@@ -630,7 +818,10 @@ async fn run_watch(config_path: std::path::PathBuf, action: WatchAction) -> anyh
     Ok(())
 }
 
-async fn run_config(config_path: std::path::PathBuf, action: ConfigAction) -> anyhow::Result<()> {
+async fn run_config(
+    config_path: Option<std::path::PathBuf>,
+    action: ConfigAction,
+) -> anyhow::Result<()> {
     use fs_protocol::ipc_protocol::ConfigChange;
     let request = match action {
         ConfigAction::Get { key } => IpcRequest::ConfigGet { key },
@@ -651,10 +842,7 @@ async fn run_config(config_path: std::path::PathBuf, action: ConfigAction) -> an
         },
     };
     let mut client = ipc_client_for(config_path).await?;
-    let resp = client
-        .request(request)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let resp = client.request(request).await.map_err(said)?;
     match resp {
         IpcResponse::Config(v) if v.from_file => println!("{}", v.text.trim_end()),
         IpcResponse::Config(v) => println!("{}  (default)", v.text),
@@ -681,6 +869,37 @@ fn applied_lines(a: &fs_protocol::ipc_protocol::ConfigApplied) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn info_names_the_daemon_and_its_files() {
+        let i = fs_protocol::ipc_protocol::DaemonInfo {
+            pid: 7,
+            version: "0.1.0 (abc)".into(),
+            protocol: 10,
+            config_path: "/c/config.toml".into(),
+            data_dir: "/c/index".into(),
+            log_dir: "/c/logs".into(),
+            ipc_path: "/tmp/fs.sock".into(),
+            store_mode: "auto".into(),
+            started_secs: 1_000,
+            system_service: false,
+            extensions: vec![],
+            extension_problems: vec!["x: no manifest".into()],
+        };
+        let text = info_lines(&i, 1_000 + 3_660);
+        assert!(text.starts_with("pid:         7\nversion:     0.1.0 (abc), protocol 10\n"));
+        assert!(text.contains("running for: 1h 1m\n"));
+        assert!(text.contains("config:      /c/config.toml\n"));
+        assert!(text.contains("extensions:  none\nnot loaded:  x: no manifest\n"));
+    }
+
+    #[test]
+    fn the_last_lines_of_a_log() {
+        assert_eq!(last_lines("a\nb\nc\n", 2), "b\nc\n");
+        assert_eq!(last_lines("a\nb\nc", 2), "b\nc");
+        assert_eq!(last_lines("a\nb\n", 5), "a\nb\n");
+        assert_eq!(last_lines("a\n", 0), "");
+    }
 
     #[test]
     fn a_config_change_says_what_needs_a_restart() {
@@ -735,7 +954,7 @@ mod tests {
         };
         assert_eq!(
             watch_table(&r),
-            "C:/Users  ready     1,204,331 entries\nD:/A      crawling  12 entries\n"
+            "C:/Users  ready     1,204,331 entries crawled\nD:/A      crawling  12 entries crawled\n"
         );
     }
 

@@ -53,6 +53,19 @@ enum Command {
         scope: ScopeArgs,
     },
 
+    /// Show whether the service is running, and which file and program the
+    /// service manager runs for it
+    ServiceStatus {
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+
+    /// Stop the service and start it again from its installed file
+    RestartService {
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+
     /// Create or inspect .zidx index files
     Zidx {
         #[command(subcommand)]
@@ -224,6 +237,28 @@ async fn main() {
             Ok(()) => println!("Service '{}' stopped and removed.", service::SERVICE_NAME),
             Err(e) => {
                 eprintln!("uninstall-service: {e}");
+                std::process::exit(1);
+            }
+        },
+        Command::ServiceStatus { scope } => match service::status(scope.scope()) {
+            Ok(st) => {
+                println!("Service '{}':", service::SERVICE_NAME);
+                for (label, value) in &st.facts {
+                    println!("  {:<6} {value}", format!("{label}:"));
+                }
+                for w in &st.warnings {
+                    eprintln!("WARNING: {w}");
+                }
+            }
+            Err(e) => {
+                eprintln!("service-status: {e}");
+                std::process::exit(1);
+            }
+        },
+        Command::RestartService { scope } => match service::restart(scope.scope()) {
+            Ok(()) => println!("Service '{}' restarted.", service::SERVICE_NAME),
+            Err(e) => {
+                eprintln!("restart-service: {e}");
                 std::process::exit(1);
             }
         },
