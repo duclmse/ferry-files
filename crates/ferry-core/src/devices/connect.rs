@@ -93,10 +93,40 @@ fn still_there(
     None
 }
 
+/// What the last look at USB found: libmtp's devices (or why it couldn't look) and the USB
+/// devices with their serial numbers.
+type UsbSeen = (
+    Result<Vec<mtp::Detected>, String>,
+    Option<Vec<crate::devices::usb::UsbDev>>,
+);
+
+/// The last look at USB, kept for the looks while nothing is plugged in or taken out: libmtp
+/// prints a line for each phone every time it looks.
+static USB_SEEN: Mutex<Option<UsbSeen>> = Mutex::new(None);
+
+/// The devices on USB: looked at again when `scan` (or never yet), else as last seen.
+fn usb_seen(scan: bool) -> UsbSeen {
+    let mut seen = USB_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    match &*seen {
+        Some(s) if !scan => s.clone(),
+        _ => {
+            let now = (
+                mtp::detect().map_err(|e| e.to_string()),
+                crate::devices::usb::try_list(),
+            );
+            *seen = Some(now.clone());
+            now
+        }
+    }
+}
+
 /// Disconnects the connected devices that have gone from USB: missing at two looks in a row,
 /// since adb loses a phone for a moment now and then. Returns them as (id, name).
-fn drop_gone(st: &AppState) -> Vec<(String, String)> {
-    let (adb, usb) = (adb::listed(), crate::devices::usb::try_list());
+fn drop_gone(
+    st: &AppState,
+    usb: &Option<Vec<crate::devices::usb::UsbDev>>,
+) -> Vec<(String, String)> {
+    let adb = adb::listed();
     let any_iphone = st
         .devs()
         .values()
@@ -113,7 +143,7 @@ fn drop_gone(st: &AppState) -> Vec<(String, String)> {
         .map(|(id, c)| {
             (
                 id.clone(),
-                still_there(c, &adb, &usb, &iphones),
+                still_there(c, &adb, usb, &iphones),
                 c.dev.clone(),
             )
         })
@@ -143,11 +173,23 @@ fn drop_gone(st: &AppState) -> Vec<(String, String)> {
 /// Devices on USB that aren't connected yet, and the computer's mounted disks. Connected devices
 /// no longer on USB are disconnected (`gone`).
 pub fn look(st: &AppState) -> Devices {
+    look_with(st, true)
+}
+
+/// As `look`, but with the USB devices as last seen: for looking again while `usb::watch` says
+/// nothing was plugged in or taken out. adb, iPhones and the disks are asked again all the same
+/// (a phone allowing this computer, adb over Wi-Fi and a disk mounted aren't USB changes).
+pub fn look_unplugged(st: &AppState) -> Devices {
+    look_with(st, false)
+}
+
+fn look_with(st: &AppState, scan_usb: bool) -> Devices {
     // A connected phone can still show here the other way (same serial), so the app can offer to
     // switch; `connect` refuses to connect it twice.
     let taken: Vec<Option<String>> = st.devs().values().map(|c| c.usb.clone()).collect();
     {
-        let gone = drop_gone(st);
+        let (mtp_seen, usb) = usb_seen(scan_usb);
+        let gone = drop_gone(st, &usb);
         let mut found: Vec<Found> = adb::ready_devices()
             .into_iter()
             .map(|(serial, name)| Found {
@@ -158,7 +200,7 @@ pub fn look(st: &AppState) -> Devices {
                 serial: Some(serial),
             })
             .collect();
-        let mtp_error = match mtp::detect() {
+        let mtp_error = match mtp_seen {
             Ok(v) => {
                 found.extend(v.into_iter().map(|d| Found {
                     usb: format!("mtp:{}", d.location),
@@ -169,7 +211,7 @@ pub fn look(st: &AppState) -> Devices {
                 }));
                 None
             }
-            Err(e) => Some(e.to_string()),
+            Err(e) => Some(e),
         };
         let iphone_error = match crate::devices::iphone::detect() {
             Ok(v) => {

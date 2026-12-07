@@ -263,6 +263,7 @@ pub fn location(r: *mut RawDevice) -> String {
 }
 
 /// An MTP device on USB, not opened.
+#[derive(Clone)]
 pub struct Detected {
     /// "bus-devnum": what `open` takes.
     pub location: String,

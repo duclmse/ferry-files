@@ -11,7 +11,9 @@ feature. The root `AGENTS.md` applies here too.
 ## What it has
 
 - **Sidebar**: the computer's usual folders and its disks; phones on USB (adb,
-  MTP, iPhone), looked for every 3 seconds, with Connect, their quick folders
+  MTP, iPhone), looked for when USB, adb's list or the mounts change
+  (`usb::watch`, `adb::watch`, `platform::watch_mounts`; every minute in case),
+  with Connect, their quick folders
   once connected, and Disconnect; phones over Wi-Fi (pairing, connecting by
   address); favourites; sync pairs; workspaces. Its width is dragged at its
   right edge and remembered.

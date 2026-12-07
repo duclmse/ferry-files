@@ -64,6 +64,7 @@ fn create<T: windows::core::Interface>(class: &GUID) -> Result<T> {
 }
 
 /// An MTP device on USB, not opened.
+#[derive(Clone)]
 pub struct Detected {
     /// The device's Plug and Play ID: what `open` takes.
     pub location: String,

@@ -114,6 +114,11 @@ fs-protocol = { path = "../fs-protocol", optional = true }
 # RAR, 7z and tar archives (feature `archive`).
 ferry-ext-archive = { path = "../ferry-ext-archive", optional = true }
 plist = "1.8"
+# Phones and disks plugged in or taken out of USB (IOKit, udev's netlink, CM_Register_Notification),
+# so the USB devices are listed again only then, not every few seconds. 0.1: 0.2 needs a newer
+# core-foundation than GPUI pins.
+nusb = "0.1.14"
+futures-core = "0.3"
 # Saved passwords go in the system's keychain: Keychain on macOS, Credential Manager on Windows, and
 # the Secret Service over zbus elsewhere, so no C library. keyring 4 names them as 3 did.
 keyring = "4"

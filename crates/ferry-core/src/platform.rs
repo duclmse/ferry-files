@@ -744,6 +744,104 @@ fn file_uri(path: &Path) -> String {
     )
 }
 
+/// Follows disks and shares being mounted and unmounted: `changed` runs, on a thread of its own,
+/// after each. macOS tells when /Volumes changes (kqueue), Linux when the mount table does (poll
+/// on /proc/self/mountinfo); on Windows the drive letters in use are compared every 2 s, a call
+/// that asks no drive anything. False where that can't be followed.
+pub fn watch_mounts(changed: impl Fn() + Send + 'static) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(dir) = std::ffi::CString::new("/Volumes") else {
+            return false;
+        };
+        // SAFETY: plain system calls on descriptors opened here; the event is filled in before use.
+        unsafe {
+            let fd = libc::open(dir.as_ptr(), libc::O_EVTONLY);
+            if fd < 0 {
+                return false;
+            }
+            let kq = libc::kqueue();
+            if kq < 0 {
+                libc::close(fd);
+                return false;
+            }
+            let mut ev: libc::kevent = std::mem::zeroed();
+            ev.ident = fd as usize;
+            ev.filter = libc::EVFILT_VNODE;
+            ev.flags = libc::EV_ADD | libc::EV_CLEAR;
+            ev.fflags = libc::NOTE_WRITE;
+            if libc::kevent(kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) < 0 {
+                libc::close(kq);
+                libc::close(fd);
+                return false;
+            }
+            std::thread::Builder::new()
+                .name("mount-watch".into())
+                .spawn(move || loop {
+                    let mut got: libc::kevent = std::mem::zeroed();
+                    let n = libc::kevent(kq, std::ptr::null(), 0, &mut got, 1, std::ptr::null());
+                    if n > 0 {
+                        changed();
+                    } else if n < 0
+                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                    {
+                        break;
+                    }
+                })
+                .is_ok()
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let Ok(table) = std::fs::File::open("/proc/self/mountinfo") else {
+            return false;
+        };
+        std::thread::Builder::new()
+            .name("mount-watch".into())
+            .spawn(move || loop {
+                let mut p = libc::pollfd {
+                    fd: table.as_raw_fd(),
+                    events: libc::POLLPRI,
+                    revents: 0,
+                };
+                // SAFETY: one pollfd for a file this thread keeps open.
+                let n = unsafe { libc::poll(&mut p, 1, -1) };
+                if n > 0 && p.revents & (libc::POLLPRI | libc::POLLERR) != 0 {
+                    changed();
+                } else if n < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            })
+            .is_ok()
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+        std::thread::Builder::new()
+            .name("mount-watch".into())
+            .spawn(move || {
+                let mut last = unsafe { GetLogicalDrives() };
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let now = unsafe { GetLogicalDrives() };
+                    if now != last {
+                        last = now;
+                        changed();
+                    }
+                }
+            })
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        let _ = changed;
+        false
+    }
+}
+
 /// The disks, as (name, app path), in the order of their paths (drive letters on Windows). On
 /// Windows every drive, C: too; elsewhere those other than the one the system is on (USB drives,
 /// SD cards, disk images). Network shares aren't disks: they're under Servers, with Unmount.

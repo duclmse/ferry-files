@@ -13,7 +13,7 @@ mod held;
 mod link;
 
 use ffi::*;
-pub use ffi::{detect, stop_copies};
+pub use ffi::{detect, stop_copies, Detected};
 use held::*;
 use link::*;
 

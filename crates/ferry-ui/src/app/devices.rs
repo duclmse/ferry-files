@@ -69,17 +69,43 @@ impl Ferry {
         .detach();
     }
 
-    /// Looks for devices now and every few seconds while the window is open.
+    /// Looks for devices now, then again when something changes: a device plugged into USB or
+    /// taken out (`usb::watch`), one adb sees come, go or allow this computer (`adb::watch`), a
+    /// disk or share mounted (`platform::watch_mounts`). A look follows each change, once a burst
+    /// of them is over, and another `FOLLOW_UP` later (a phone can take a moment to show as MTP,
+    /// and one is gone only when missing at two looks). Only a USB change lists the USB devices
+    /// again. The rest (an iPhone's name once it trusts this computer) is caught every
+    /// `SAFETY_NET`. A watcher that stops is started again, up to `RESTARTS` times in all, with
+    /// a look at once for what it may have missed; while USB, adb (when installed) or the mounts
+    /// aren't followed, devices are looked for every few seconds instead, each look listing USB.
     pub(super) fn keep_looking(&mut self, cx: &mut Context<Self>) {
+        use futures::{FutureExt, StreamExt};
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Heard>();
+        let mut on = Watcher::ALL.map(|w| start(w, &tx));
+        // Without adb there's nothing of it to follow; installed later, the looks find it.
+        let adb_wanted = on[Watcher::Adb as usize];
+        let mut restarts = 0u8;
         let mut last = String::new();
+        // Looks left that list the USB devices, and that come `FOLLOW_UP` after the one before.
+        let mut scans = 1u8;
+        let mut follow_ups = 0u8;
         cx.spawn(async move |this, cx| loop {
             let Ok(st) = this.update(cx, |this, _| this.st.clone()) else {
                 break;
             };
+            let followed = on[Watcher::Usb as usize]
+                && on[Watcher::Mounts as usize]
+                && (on[Watcher::Adb as usize] || !adb_wanted);
+            let scan = scans > 0 || !followed;
+            scans = scans.saturating_sub(1);
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    let d = connect::look(&st);
+                    let d = if scan {
+                        connect::look(&st)
+                    } else {
+                        connect::look_unplugged(&st)
+                    };
                     (d, connect::connections(&st))
                 })
                 .await;
@@ -112,7 +138,51 @@ impl Ferry {
             }) else {
                 break;
             };
-            cx.background_executor().timer(look_every(active)).await;
+            let wait = if !followed {
+                look_every(active)
+            } else if follow_ups > 0 {
+                follow_ups -= 1;
+                FOLLOW_UP
+            } else {
+                SAFETY_NET
+            };
+            let wait = cx.background_executor().timer(wait);
+            let mut heard = vec![];
+            futures::select! {
+                ev = rx.next().fuse() => if let Some(ev) = ev {
+                    heard.push(ev);
+                    // A burst of changes (a phone switching modes) is looked at once it's over.
+                    loop {
+                        futures::select! {
+                            more = rx.next().fuse() => match more {
+                                Some(ev) => heard.push(ev),
+                                None => break,
+                            },
+                            _ = cx.background_executor().timer(SETTLE).fuse() => break,
+                        }
+                    }
+                },
+                _ = wait.fuse() => {}
+            }
+            for ev in heard {
+                match ev {
+                    Heard::Changed(w) => {
+                        if w == Watcher::Usb {
+                            scans = 2;
+                        }
+                        follow_ups = 1;
+                    }
+                    Heard::Stopped(w) if on[w as usize] => {
+                        eprintln!("Stopped following {}.", w.what());
+                        scans = scans.max(1);
+                        on[w as usize] = restarts < RESTARTS && {
+                            restarts += 1;
+                            start(w, &tx)
+                        };
+                    }
+                    Heard::Stopped(_) => {}
+                }
+            }
         })
         .detach();
     }
@@ -347,5 +417,82 @@ impl Ferry {
             });
         })
         .detach();
+    }
+}
+
+/// What tells `keep_looking` that devices may have changed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Watcher {
+    Usb,
+    Adb,
+    Mounts,
+}
+
+impl Watcher {
+    const ALL: [Watcher; 3] = [Watcher::Usb, Watcher::Adb, Watcher::Mounts];
+
+    fn what(self) -> &'static str {
+        match self {
+            Watcher::Usb => "USB",
+            Watcher::Adb => "adb's devices",
+            Watcher::Mounts => "the mounted disks",
+        }
+    }
+}
+
+/// How many times in all a watcher that stopped is started again.
+const RESTARTS: u8 = 5;
+
+enum Heard {
+    Changed(Watcher),
+    /// The watcher's thread ended (or it never started), as what it called was dropped.
+    Stopped(Watcher),
+}
+
+/// Sends `Stopped` when dropped: with the closure a watcher's thread holds, when that ends.
+struct Stops(futures::channel::mpsc::UnboundedSender<Heard>, Watcher);
+
+impl Drop for Stops {
+    fn drop(&mut self) {
+        let _ = self.0.unbounded_send(Heard::Stopped(self.1));
+    }
+}
+
+/// Starts following `w`, its news sent on `tx`; false when it can't be followed here.
+fn start(w: Watcher, tx: &futures::channel::mpsc::UnboundedSender<Heard>) -> bool {
+    let stops = Stops(tx.clone(), w);
+    let changed = move || {
+        let _ = stops.0.unbounded_send(Heard::Changed(stops.1));
+    };
+    match w {
+        Watcher::Usb => ferry_core::devices::usb::watch(changed),
+        Watcher::Adb => ferry_core::devices::adb::watch(changed),
+        Watcher::Mounts => ferry_core::platform::watch_mounts(changed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_watcher_thread_that_ends_says_so() {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Heard>();
+        let stops = Stops(tx.clone(), Watcher::Mounts);
+        let changed = move || {
+            let _ = stops.0.unbounded_send(Heard::Changed(stops.1));
+        };
+        std::thread::spawn(changed).join().unwrap();
+        let mut got = vec![];
+        while let Ok(ev) = rx.try_recv() {
+            got.push(match ev {
+                Heard::Changed(w) => ("changed", w),
+                Heard::Stopped(w) => ("stopped", w),
+            });
+        }
+        assert_eq!(
+            got,
+            [("changed", Watcher::Mounts), ("stopped", Watcher::Mounts)]
+        );
     }
 }

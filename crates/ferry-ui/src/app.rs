@@ -1,6 +1,6 @@
 //! The window: the sidebar (the computer's places and disks, phones found and connected), one or
-//! two panes, and the transfers running between them. Devices are looked for again every few
-//! seconds (`devices::connect::look`, as the Tauri app does when it can't watch USB).
+//! two panes, and the transfers running between them. Devices are looked for again when USB,
+//! adb's list or the mounted disks change, and every minute in case (`devices::connect::look`).
 
 use crate::backups::{BackupsEvent, BackupsView};
 use crate::batch::{BatchEvent, BatchView};
@@ -130,15 +130,25 @@ type ToolClick = Box<dyn Fn(&mut Ferry, &mut Window, &mut Context<Ferry>)>;
 /// The computer's folders kept for the palette.
 const RECENT_MAX: usize = 20;
 
-/// How often devices are looked for.
-const LOOK_EVERY: Duration = Duration::from_secs(3);
+/// How often devices are looked for where changes to them can't be followed (`keep_looking`).
+const LOOK_EVERY: Duration = Duration::from_secs(5);
 
-/// The wait before looking again: longer while the window isn't the one in use.
+/// How often devices are looked for where changes are followed, in case one went unnoticed.
+const SAFETY_NET: Duration = Duration::from_secs(60);
+
+/// How long things stay quiet after a change before devices are looked for.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// The second look after a change.
+const FOLLOW_UP: Duration = Duration::from_secs(3);
+
+/// The wait before looking again, where changes can't be followed: longer while the window isn't
+/// the one in use.
 fn look_every(window_active: bool) -> Duration {
     if window_active {
         LOOK_EVERY
     } else {
-        LOOK_EVERY * 4
+        LOOK_EVERY * 6
     }
 }
 

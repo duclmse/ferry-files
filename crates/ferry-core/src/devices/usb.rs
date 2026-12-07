@@ -246,6 +246,31 @@ pub fn serial_of(
     }
 }
 
+/// Calls `changed` each time a device is plugged into USB or taken out, from a thread of its
+/// own, for as long as the app runs. False when the system can't tell; the caller then keeps
+/// looking every few seconds.
+pub fn watch(changed: impl Fn() + Send + 'static) -> bool {
+    use futures_core::Stream;
+    let Ok(mut events) = nusb::watch_devices() else {
+        return false;
+    };
+    std::thread::Builder::new()
+        .name("usb-watch".into())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else {
+                return;
+            };
+            rt.block_on(async {
+                let mut next =
+                    |cx: &mut std::task::Context<'_>| std::pin::Pin::new(&mut events).poll_next(cx);
+                while std::future::poll_fn(&mut next).await.is_some() {
+                    changed();
+                }
+            });
+        })
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

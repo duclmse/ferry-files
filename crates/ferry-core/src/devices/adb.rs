@@ -128,6 +128,66 @@ pub fn ready_serials() -> Vec<String> {
         .collect()
 }
 
+/// How long to wait before asking the adb server again when it isn't running (it starts with the
+/// first adb command, which looking for devices runs) or stopped.
+const TRACK_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Follows the adb server's list of devices (its `host:track-devices` service): `changed` runs,
+/// on a thread of its own, whenever a device comes, goes or changes state (allowed this
+/// computer, went offline), over USB or Wi-Fi. False when adb isn't installed.
+pub fn watch(changed: impl Fn() + Send + 'static) -> bool {
+    if adb_path().is_none() {
+        return false;
+    }
+    std::thread::Builder::new()
+        .name("adb-watch".into())
+        .spawn(move || {
+            let mut last: Option<Vec<u8>> = None;
+            loop {
+                let _ = track(&mut |list| {
+                    // The list as it is comes first, and again on each change: a reconnection
+                    // that finds it as it was isn't a change.
+                    if last.as_deref() != Some(list) {
+                        if last.is_some() {
+                            changed();
+                        }
+                        last = Some(list.to_vec());
+                    }
+                });
+                std::thread::sleep(TRACK_RETRY);
+            }
+        })
+        .is_ok()
+}
+
+/// One connection to the adb server's device list, until it closes: `list` with each message.
+fn track(list: &mut dyn FnMut(&[u8])) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let port = std::env::var("ANDROID_ADB_SERVER_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(5037);
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    let ask = "host:track-devices";
+    s.write_all(format!("{:04x}{ask}", ask.len()).as_bytes())?;
+    let mut status = [0u8; 4];
+    s.read_exact(&mut status)?;
+    if &status != b"OKAY" {
+        return Err(std::io::Error::other("adb server said no"));
+    }
+    loop {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len)?;
+        let len = std::str::from_utf8(&len)
+            .ok()
+            .and_then(|l| usize::from_str_radix(l, 16).ok())
+            .ok_or_else(|| std::io::Error::other("not adb's answer"))?;
+        let mut body = vec![0u8; len];
+        s.read_exact(&mut body)?;
+        list(&body);
+    }
+}
+
 /// Quotes a path for the device shell.
 fn q(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
