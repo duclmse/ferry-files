@@ -660,36 +660,6 @@ impl Render for PdfView {
                 t,
                 cx.listener(|this, _, _, cx| this.zoom_by(1.25, cx)),
             ))
-            .child(icon_button(
-                "pdf-width",
-                Icon::FitWidth,
-                mac(
-                    "As wide as the preview (⌘1)",
-                    "As wide as the preview (Ctrl+1)",
-                ),
-                self.zoom != Zoom::Width,
-                t,
-                cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Width, cx)),
-            ))
-            .child(icon_button(
-                "pdf-page",
-                Icon::FitPage,
-                mac(
-                    "A whole page at a time (⌘2)",
-                    "A whole page at a time (Ctrl+2)",
-                ),
-                self.zoom != Zoom::Page,
-                t,
-                cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Page, cx)),
-            ))
-            .child(icon_button(
-                "pdf-actual",
-                Icon::ActualSize,
-                mac("Actual size (⌘0)", "Actual size (Ctrl+0)"),
-                self.zoom != Zoom::Scale(ACTUAL),
-                t,
-                cx.listener(|this, _, _, cx| this.set_zoom(Zoom::Scale(ACTUAL), cx)),
-            ))
             .child(div().w(px(8.)))
             .child(
                 div()
