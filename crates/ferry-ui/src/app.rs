@@ -80,8 +80,7 @@ actions!(
         LookAgain,
         SaveWorkspace,
         OpenLibrary,
-        OpenDatabases,
-        OpenSearch
+        OpenDatabases
     ]
 );
 
@@ -114,7 +113,6 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
         KeyBinding::new("secondary-z", UndoLast, c),
         KeyBinding::new("secondary-k", OpenPalette, c),
-        KeyBinding::new("secondary-shift-f", OpenSearch, c),
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
@@ -424,10 +422,6 @@ pub struct Ferry {
     history_on: bool,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
-    /// Search, shown in the sidebar's place while `search_on`; kept, with its results, when
-    /// the folders are shown again.
-    search: Option<(Entity<crate::search::SearchView>, Subscription)>,
-    search_on: bool,
     /// The Developer view (databases, scripts, the terminal) in the sidebar's place.
     dev_on: bool,
     /// The Developer view's menu for a kept database connection: where, and which.
@@ -674,8 +668,6 @@ impl Ferry {
             history_on: false,
             cmp_content: false,
             pairs: saved.pairs.clone(),
-            search: None,
-            search_on: false,
             dev_on: false,
             db_menu: None,
             db_forgetting: None,
@@ -906,7 +898,6 @@ impl Render for Ferry {
                     this.open_databases(Some((a.0, true)), cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &SaveWorkspace, window, cx| {
                 this.ask_workspace_name(window, cx)
             }))
@@ -966,26 +957,20 @@ impl Render for Ferry {
                         .flex_col()
                         .w(px(crate::settings::prefs_ref(cx).sidebar_w))
                         .h_full()
-                        .child(match self.search.as_ref().filter(|_| self.search_on) {
-                            _ if self.dev_on => div()
+                        .child(if self.dev_on {
+                            div()
                                 .flex_1()
                                 .min_h_0()
                                 .border_r_1()
                                 .border_color(t.line)
                                 .child(self.developer(cx))
-                                .into_any_element(),
-                            Some((v, _)) => div()
-                                .flex_1()
-                                .min_h_0()
-                                .border_r_1()
-                                .border_color(t.line)
-                                .child(v.clone())
-                                .into_any_element(),
-                            None => div()
+                                .into_any_element()
+                        } else {
+                            div()
                                 .flex_1()
                                 .min_h_0()
                                 .child(self.sidebar(cx))
-                                .into_any_element(),
+                                .into_any_element()
                         })
                         // Its right edge, dragged to make it wider or narrower.
                         .child(

@@ -9,7 +9,6 @@ impl Ferry {
             self.dev_on = false;
         } else {
             self.dev_on = true;
-            self.search_on = false;
             self.sidebar_on = true;
             self.history_on = false;
             self.panel = None;
@@ -336,7 +335,6 @@ impl Ferry {
         });
         self.dev_on = true;
         self.sidebar_on = true;
-        self.search_on = false;
         cx.notify();
     }
 

@@ -43,7 +43,7 @@ impl Pane {
                     let ask = q.clone();
                     let got = cx
                         .background_executor()
-                        .spawn(async move { crate::search::find(&ask, 0) })
+                        .spawn(async move { fsd_find(&ask, 0) })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if this.asked != asked {
@@ -740,4 +740,17 @@ impl Pane {
         self.cursor = None;
         cx.notify();
     }
+}
+
+/// A page of what fsd finds for `q` anywhere on the computer, from its `offset`th, and where the
+/// next page starts.
+#[cfg(feature = "fsd")]
+fn fsd_find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+    let f = ferry_core::fsd::find(q, offset, 200)?;
+    Ok((f.entries, f.next))
+}
+
+#[cfg(not(feature = "fsd"))]
+fn fsd_find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
+    Err("This build can't search with fsd: build it with --features fsd.".into())
 }

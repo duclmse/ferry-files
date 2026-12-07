@@ -30,7 +30,6 @@ mod player;
 mod preview;
 mod scripts;
 mod scrollbar;
-mod search;
 mod servers;
 mod settings;
 mod split;

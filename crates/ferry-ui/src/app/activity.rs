@@ -1,4 +1,4 @@
-//! The activity bar down the left edge, and Search in the sidebar's place.
+//! The activity bar down the left edge.
 
 use super::*;
 
@@ -17,72 +17,12 @@ impl Ferry {
             (Some(p), _) if !p.tool.is_empty() => p.tool,
             (_, true) => "history",
             _ if self.dev_on && self.sidebar_on => "developer",
-            _ if self.search_on && self.sidebar_on => "search",
             _ => "files",
         }
     }
 
-    /// Search: anywhere on the computer, with fsd, in the sidebar's place. Again: the folders.
-    pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search_on && self.sidebar_on {
-            self.search_on = false;
-            cx.notify();
-            return;
-        }
-        if self.search.is_none() {
-            let v = cx.new(crate::search::SearchView::new);
-            let sub = cx.subscribe_in(
-                &v,
-                window,
-                |this, _, ev: &crate::search::SearchEvent, window, cx| {
-                    use crate::search::SearchEvent as E;
-                    match ev {
-                        E::Close => {
-                            this.search_on = false;
-                            this.active_pane().read(cx).focus(window);
-                        }
-                        E::Show { path, dir } => {
-                            this.panel = None;
-                            this.history_on = false;
-                            let pane = this.active_pane();
-                            let (path, dir) = (path.clone(), *dir);
-                            pane.update(cx, |p, cx| {
-                                if dir {
-                                    p.go("mac", path, cx)
-                                } else {
-                                    p.show_file("mac", path, cx)
-                                }
-                            });
-                        }
-                        E::OpenTab {
-                            query,
-                            found,
-                            complete,
-                        } => {
-                            this.panel = None;
-                            this.history_on = false;
-                            this.open_tab(Some(("mac".into(), places::home())), window, cx);
-                            let pane = this.active_pane();
-                            let (q, f, c) = (query.clone(), found.clone(), *complete);
-                            pane.update(cx, |p, cx| p.show_found(q, f, c, cx));
-                        }
-                    }
-                    cx.notify();
-                },
-            );
-            self.search = Some((v, sub));
-        }
-        if let Some((v, _)) = &self.search {
-            v.update(cx, |v, cx| v.focus_field(cx));
-        }
-        self.search_on = true;
-        self.dev_on = false;
-        self.sidebar_on = true;
-        cx.notify();
-    }
-
     /// The bar down the window's left edge, as in the Tauri app (and VS Code): the files (again
-    /// to show or hide the sidebar), Search, Developer and the commands at the top; backups,
+    /// to show or hide the sidebar), Developer and the commands at the top; backups,
     /// history and settings at the bottom.
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
@@ -144,23 +84,11 @@ impl Ferry {
                     } else {
                         this.sidebar_on = true;
                     }
-                    this.search_on = false;
                     this.dev_on = false;
                     this.panel = None;
                     this.history_on = false;
                     cx.notify();
                 }),
-                cx,
-            ))
-            .child(button(
-                "act-search",
-                Icon::Search,
-                format!(
-                    "Search this computer with fsd ({})",
-                    k("⇧⌘F", "Ctrl+Shift+F")
-                ),
-                on == "search",
-                Box::new(|this, window, cx| this.open_search(window, cx)),
                 cx,
             ))
             .child(button(
@@ -173,7 +101,7 @@ impl Ferry {
             ))
             .child(button(
                 "act-palette",
-                Icon::Terminal,
+                Icon::Search,
                 format!("Commands and places ({})", k("⌘K", "Ctrl+K")),
                 false,
                 Box::new(|this, window, cx| this.open_palette(window, cx)),

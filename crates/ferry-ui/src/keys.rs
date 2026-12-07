@@ -180,13 +180,6 @@ pub const COMMANDS: &[Command] = &[
         "secondary-k",
     ),
     c(
-        "search",
-        "Search the computer (fsd)",
-        "ferry::OpenSearch",
-        "Ferry",
-        "secondary-shift-f",
-    ),
-    c(
         "help",
         "Keyboard shortcuts",
         "ferry::ShowShortcuts",

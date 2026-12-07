@@ -155,12 +155,6 @@ impl Ferry {
             act("App", "Connect over Wi-Fi…", "", Box::new(OpenWifi)),
             act("App", "Look for devices again", "", Box::new(LookAgain)),
             act("App", "Connect to a database…", "", Box::new(OpenDatabases)),
-            act(
-                "App",
-                "Search this computer (fsd)",
-                k("⇧⌘F", "Ctrl+Shift+F"),
-                Box::new(OpenSearch),
-            ),
             act("App", "New tab", k("⌘T", "Ctrl+T"), Box::new(NewTab)),
             act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
             act(
@@ -280,19 +274,8 @@ impl Ferry {
 
     /// ⌘K: the command palette, over the window.
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("", window, cx);
-    }
-
-    /// The palette with `text` typed in it already: ":" (⇧⌘F) to find files with fsd.
-    fn open_palette_with(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.choices(cx);
-        let v = cx.new(|cx| {
-            let mut p = PaletteView::new(all, window, cx);
-            if !text.is_empty() {
-                p.start_with(text, cx);
-            }
-            p
-        });
+        let v = cx.new(|cx| PaletteView::new(all, window, cx));
         let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
             let pane = this.active_pane();
@@ -309,6 +292,18 @@ impl Ferry {
                 }
                 PaletteEvent::Run(Cmd::Show(path)) => {
                     pane.update(cx, |p, cx| p.show_file("mac", path.clone(), cx))
+                }
+                PaletteEvent::OpenTab {
+                    query,
+                    found,
+                    complete,
+                } => {
+                    this.panel = None;
+                    this.history_on = false;
+                    this.open_tab(Some(("mac".into(), places::home())), window, cx);
+                    let (q, f, c) = (query.clone(), found.clone(), *complete);
+                    this.active_pane()
+                        .update(cx, |p, cx| p.show_found(q, f, c, cx));
                 }
             }
             cx.notify();
