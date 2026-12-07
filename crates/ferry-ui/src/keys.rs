@@ -244,6 +244,7 @@ pub fn bind_all(
     crate::text_field::bind_keys(cx);
     crate::editor::bind_keys(cx);
     crate::pdf::bind_keys(cx);
+    crate::preview::bind_keys(cx);
     crate::epub_peek::bind_keys(cx);
     crate::books::bind_keys(cx);
     crate::terminal::bind_keys(cx);

@@ -365,6 +365,7 @@ impl Pane {
         let field = cx.new(|cx| {
             let mut f = TextField::new(&text, 0..text.len(), cx);
             f.set_hint("Filter by name; Enter searches the subfolders too");
+            f.set_bare();
             f
         });
         let sub = cx.subscribe_in(
@@ -541,7 +542,11 @@ impl Pane {
         cx.notify();
     }
 
-    pub(super) fn filter_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn filter_line(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let (field, _) = self.filter.as_ref()?;
         let t = theme(cx);
         let words = if self.searching {
@@ -559,8 +564,123 @@ impl Pane {
                 )
             })
         };
+        let edge = if field.read(cx).focused(window) {
+            t.accent
+        } else {
+            t.line_strong
+        };
+        // The field, with its find options inside its box.
+        let field_box = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .min_w(px(160.))
+            .h(px(crate::theme::size::CTL_MD))
+            .pl_2()
+            .pr_1()
+            .gap_0p5()
+            .bg(t.bg)
+            .border_1()
+            .border_color(edge)
+            .rounded(crate::theme::size::r8())
+            .child(icon(Icon::Search, t.muted))
+            .child(div().flex_1().min_w_0().child(field.clone()))
+            .children(
+                [
+                    (
+                        "filter-case",
+                        "Aa",
+                        "Match case",
+                        self.filter_opts.case,
+                        (|o| o.case = !o.case) as fn(&mut ferry_core::find::FindOpts),
+                    ),
+                    (
+                        "filter-word",
+                        "ab",
+                        "Match whole word",
+                        self.filter_opts.word,
+                        |o| o.word = !o.word,
+                    ),
+                    (
+                        "filter-regex",
+                        ".*",
+                        "Use regular expression",
+                        self.filter_opts.regex,
+                        |o| o.regex = !o.regex,
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, glyph, label, on, flip)| {
+                    crate::widgets::toggle_button(
+                        id,
+                        glyph,
+                        label,
+                        on,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.flip_filter_opt(flip, cx)),
+                    )
+                }),
+            );
+        let chosen = [self.narrow.0, self.narrow.1, self.narrow.2];
+        // Narrow, the kind, size and date choices are one button, whose menu has all three.
+        let room = self.filter_room.get();
+        let together = room > 0. && room < NARROW_ROOM;
+        let chip = |id: gpui::ElementId, label: SharedString, on: bool, tip: &'static str| {
+            div()
+                .id(id)
+                .px_2()
+                .h(px(22.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .rounded(crate::theme::size::r6())
+                .border_1()
+                .border_color(if on { t.accent } else { t.line_strong })
+                .when(on, |d| d.bg(t.selected))
+                .text_xs()
+                .child(label)
+                .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+        };
+        let chips: Vec<gpui::AnyElement> = if together {
+            let n = chosen.iter().filter(|&&at| at > 0).count();
+            let label = if n == 0 {
+                "Filters".to_string()
+            } else {
+                format!("Filters ({n})")
+            };
+            vec![chip(
+                "narrow-all".into(),
+                label.into(),
+                n > 0,
+                "Kind of item, size and date modified",
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.flip_narrow_menu(3, window, cx)))
+            .into_any_element()]
+        } else {
+            (0..3usize)
+                .map(|which| {
+                    let at = chosen[which];
+                    chip(
+                        ("narrow", which).into(),
+                        Self::narrow_names(which)[at].into(),
+                        at > 0,
+                        NARROW_TITLES[which],
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.flip_narrow_menu(which, window, cx)
+                    }))
+                    .into_any_element()
+                })
+                .collect()
+        };
+        let measured = self.filter_room.clone();
+        let me = cx.entity().downgrade();
         Some(
             div()
+                .relative()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -569,47 +689,33 @@ impl Pane {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .child(icon(Icon::Search, t.muted))
-                .child(div().flex_1().min_w(px(80.)).child(field.clone()))
-                .children(
-                    [
-                        (
-                            "filter-case",
-                            "Aa",
-                            "Match case",
-                            self.filter_opts.case,
-                            (|o| o.case = !o.case) as fn(&mut ferry_core::find::FindOpts),
-                        ),
-                        (
-                            "filter-word",
-                            "ab",
-                            "Match whole word",
-                            self.filter_opts.word,
-                            |o| o.word = !o.word,
-                        ),
-                        (
-                            "filter-regex",
-                            ".*",
-                            "Use regular expression",
-                            self.filter_opts.regex,
-                            |o| o.regex = !o.regex,
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(id, glyph, label, on, flip)| {
-                        crate::widgets::toggle_button(
-                            id,
-                            glyph,
-                            label,
-                            on,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.flip_filter_opt(flip, cx)),
-                        )
-                    }),
+                // Drawn again when its width crosses `NARROW_ROOM`, with the choices apart or
+                // together.
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, cx| {
+                            let w = f32::from(bounds.size.width);
+                            let old = measured.get();
+                            if (w - old).abs() > 1. {
+                                measured.set(w);
+                                if old == 0. || (w < NARROW_ROOM) != (old < NARROW_ROOM) {
+                                    let me = me.clone();
+                                    cx.defer(move |cx| {
+                                        let _ = me.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
                 )
+                .child(field_box)
                 .when_some(self.bad_filter.clone(), |d, e| {
                     d.child(
                         div()
+                            .flex_none()
                             .text_xs()
                             .text_color(t.danger)
                             .child(format!("Not a pattern: {e}")),
@@ -618,39 +724,7 @@ impl Pane {
                 .when_some(words, |d, w| {
                     d.child(div().text_xs().text_color(t.muted).child(w))
                 })
-                .children((0..3usize).map(|which| {
-                    let names = Self::narrow_names(which);
-                    let at = [self.narrow.0, self.narrow.1, self.narrow.2][which];
-                    let on = at > 0;
-                    div()
-                        .id(("narrow", which))
-                        .px_2()
-                        .h(px(22.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .rounded(crate::theme::size::r6())
-                        .border_1()
-                        .border_color(if on { t.accent } else { t.line_strong })
-                        .when(on, |d| d.bg(t.selected))
-                        .text_xs()
-                        .child(names[at])
-                        .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
-                        .tooltip(move |_, cx| {
-                            crate::widgets::Tip::view(
-                                ["Kind of item", "Size", "Date modified"][which].into(),
-                                cx,
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.narrow_menu = match this.narrow_menu {
-                                Some((w, _)) if w == which => None,
-                                _ => Some((which, window.mouse_position())),
-                            };
-                            cx.notify();
-                        }))
-                }))
+                .children(chips)
                 .child(icon_button(
                     "replace-shown",
                     Icon::ReplaceAll,
@@ -686,6 +760,16 @@ impl Pane {
         )
     }
 
+    /// Opens the menu of the kind (0), size (1) or time (2) choices, or of all three (3), at the
+    /// pointer; closes it if it's open.
+    fn flip_narrow_menu(&mut self, which: usize, window: &Window, cx: &mut Context<Self>) {
+        self.narrow_menu = match self.narrow_menu {
+            Some((w, _)) if w == which => None,
+            _ => Some((which, window.mouse_position())),
+        };
+        cx.notify();
+    }
+
     /// The words for the kind (0), size (1) or time (2) choices.
     fn narrow_names(which: usize) -> Vec<&'static str> {
         use ferry_core::files::find::{KINDS, SIZES, TIMES};
@@ -696,11 +780,12 @@ impl Pane {
         }
     }
 
-    /// The menu of the kind, size or time choices, once its chip is clicked.
+    /// The menu of the kind, size or time choices, once its chip is clicked; or of all three side
+    /// by side, from the one button a narrow filter line has, which stays open for more picks.
     pub(super) fn narrow_dropdown(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (which, at) = self.narrow_menu?;
         let t = theme(cx);
-        let current = [self.narrow.0, self.narrow.1, self.narrow.2][which];
+        let chosen = [self.narrow.0, self.narrow.1, self.narrow.2];
         let me = cx.entity();
         let close = {
             let me = me.clone();
@@ -711,19 +796,75 @@ impl Pane {
                 })
             }
         };
-        Some(crate::widgets::dropdown(
-            "narrow-menu",
-            at,
-            Self::narrow_names(which)
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            current,
-            t,
-            1,
-            move |i, _, cx| me.update(cx, |this, cx| this.set_narrow(which, i, cx)),
-            close,
-        ))
+        if which < 3 {
+            return Some(
+                crate::widgets::dropdown(
+                    "narrow-menu",
+                    at,
+                    Self::narrow_names(which)
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
+                    chosen[which],
+                    t,
+                    1,
+                    move |i, _, cx| me.update(cx, |this, cx| this.set_narrow(which, i, cx)),
+                    close,
+                )
+                .into_any_element(),
+            );
+        }
+        let column = |w: usize| {
+            div()
+                .flex()
+                .flex_col()
+                .min_w(px(150.))
+                .child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .pb_0p5()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(NARROW_TITLES[w]),
+                )
+                .children(
+                    Self::narrow_names(w)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            let me = me.clone();
+                            crate::widgets::menu_item(
+                                ("narrow-item", w * 100 + i),
+                                if i == chosen[w] {
+                                    Icon::Check
+                                } else {
+                                    Icon::Blank
+                                },
+                                label,
+                                "",
+                                true,
+                                t,
+                                move |_, _, cx| me.update(cx, |this, cx| this.set_narrow(w, i, cx)),
+                            )
+                        }),
+                )
+        };
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    crate::widgets::menu_box(t)
+                        .flex_row()
+                        .gap_1()
+                        .children((0..3).map(column))
+                        .id("narrow-menu")
+                        .occlude()
+                        .on_mouse_down_out(move |_, window, cx| close(window, cx)),
+                ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     /// Picks the kind, size or time (`which`) at index `to`.
@@ -742,6 +883,12 @@ impl Pane {
     }
 }
 
+/// Under this width the filter line's kind, size and date choices are one button.
+const NARROW_ROOM: f32 = 640.;
+
+/// What the kind (0), size (1) and time (2) choices are.
+const NARROW_TITLES: [&str; 3] = ["Kind of item", "Size", "Date modified"];
+
 /// A page of what fsd finds for `q` anywhere on the computer, from its `offset`th, and where the
 /// next page starts.
 #[cfg(feature = "fsd")]
@@ -752,5 +899,5 @@ fn fsd_find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
 
 #[cfg(not(feature = "fsd"))]
 fn fsd_find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
-    Err("This build can't search with fsd: build it with --features fsd.".into())
+    Err("This build can't search with Ferry Service: build it with --features fsd.".into())
 }

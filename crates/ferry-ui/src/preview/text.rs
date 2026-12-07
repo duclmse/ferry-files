@@ -163,6 +163,18 @@ pub(crate) fn style_of(kind: u8, t: &Theme) -> HighlightStyle {
             s.color = Some(t.muted.into());
             s.font_style = Some(FontStyle::Italic);
         }
+        // A log's levels, and its times.
+        17 => {
+            s.color = Some(t.danger.into());
+            s.font_weight = Some(FontWeight::SEMIBOLD);
+        }
+        18 => {
+            s.color = Some(t.warn.into());
+            s.font_weight = Some(FontWeight::SEMIBOLD);
+        }
+        19 => s.color = colour(6),
+        20 => s.color = Some(t.muted.into()),
+        21 => s.color = colour(0),
         _ => {}
     }
     s
@@ -188,7 +200,7 @@ impl Preview {
         let Some((_, dev, e)) = self.last.clone() else {
             return;
         };
-        let colour = crate::settings::prefs(cx).colour;
+        let colour = crate::settings::prefs(cx).colour || self.forced == Some(As::Log);
         let asked = self.asked;
         cx.spawn(async move |this, cx| {
             let got = cx
@@ -245,6 +257,7 @@ impl Preview {
                     }
                     Err(e) => *error = Some(e),
                 }
+                this.find_again(cx);
                 cx.notify();
             });
         })
@@ -283,6 +296,11 @@ impl Preview {
         let Some((key, _, e)) = self.last.clone() else {
             return;
         };
+        let log = match self.forced {
+            Some(As::Log) => true,
+            None => is_log(&e.name),
+            _ => false,
+        };
         let asked = self.asked;
         self.colouring = Some(asked);
         cx.spawn(async move |this, cx| {
@@ -290,7 +308,11 @@ impl Preview {
                 .background_executor()
                 .spawn(async move {
                     let file = format!("{key}\n{}", e.path);
-                    let c = highlight::colour(&file, &e.name, job.start, &job.text, job.next);
+                    let c = if log {
+                        highlight::colour_log(job.start, &job.text)
+                    } else {
+                        highlight::colour(&file, &e.name, job.start, &job.text, job.next)
+                    };
                     let coloured = c.runs.as_deref().map(|runs| lines(&job.text, Some(runs)));
                     (job.line, job.offset, coloured, c.stopped)
                 })
@@ -506,22 +528,38 @@ impl Preview {
         // style, so a font set there is lost.
         let row = row.font_family(MONO);
         let marked = self.sel.and_then(|s| select::line_range(&s, i, text.len()));
-        let styled = match marked {
-            None => StyledText::new(text.clone())
-                .with_highlights(spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t)))),
-            Some(m) => StyledText::new(text.clone()).with_highlights(
-                select::split_marked(spans, m)
-                    .into_iter()
-                    .map(|(r, k, on)| {
-                        let mut s = style_of(k, &t);
-                        if on {
-                            s.background_color = Some(t.text_sel.into());
-                        }
-                        (r, s)
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-        };
+        // The colours, then the matches found over them (the one gone to stronger), then the
+        // selection over all.
+        let (first, hits) = self.find.on_line(i);
+        let cur = self.find.current();
+        let found = hits.iter().enumerate().map(|(j, (_, r))| {
+            let s = if cur == Some(first + j) {
+                HighlightStyle {
+                    background_color: Some(t.accent.into()),
+                    color: Some(t.on_accent.into()),
+                    ..Default::default()
+                }
+            } else {
+                HighlightStyle {
+                    background_color: Some(t.selected.into()),
+                    ..Default::default()
+                }
+            };
+            (r.clone(), s)
+        });
+        let chosen = marked.map(|m| {
+            (
+                m,
+                HighlightStyle {
+                    background_color: Some(t.text_sel.into()),
+                    ..Default::default()
+                },
+            )
+        });
+        let colours = spans.iter().map(|(r, k)| (r.clone(), style_of(*k, &t)));
+        let runs: Vec<_> =
+            gpui::combine_highlights(gpui::combine_highlights(colours, found), chosen).collect();
+        let styled = StyledText::new(text.clone()).with_highlights(runs);
         // Picking text: a press starts a selection, and the pointer going over a row with the
         // button down takes it to there. Each row knows where its own letters are.
         let (pressed, dragged) = (styled.layout().clone(), styled.layout().clone());

@@ -234,6 +234,9 @@ impl Pane {
         if crate::preview::is_delimited(&name) {
             ways.push((Some(As::Table), Icon::Table, "A table"));
         }
+        if !crate::preview::is_log(&name) {
+            ways.push((Some(As::Log), Icon::FileText, "A log"));
+        }
         let mut sub = menu_box(t)
             .id("preview-sub")
             .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {

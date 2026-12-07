@@ -443,7 +443,7 @@ impl DupesView {
             words += " The search stopped early, so there may be more.";
         }
         if d.from_index {
-            words += " The files came from fsd's index.";
+            words += " The files came from Ferry Service's index.";
         }
         let n = self.chosen.len();
         Some(

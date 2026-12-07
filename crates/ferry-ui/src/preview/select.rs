@@ -104,33 +104,6 @@ pub(super) fn word_at(text: &str, ix: usize) -> Range<usize> {
     start..end
 }
 
-/// A line's coloured `spans` cut at the ends of `mark` (the selected bytes), each piece with its
-/// kind (0: plain) and whether it's selected. Pieces that are plain and not selected are left
-/// out.
-pub(super) fn split_marked(
-    spans: &[(Range<usize>, u8)],
-    mark: Range<usize>,
-) -> Vec<(Range<usize>, u8, bool)> {
-    let mut cuts: Vec<usize> = spans
-        .iter()
-        .flat_map(|(r, _)| [r.start, r.end])
-        .chain([mark.start, mark.end])
-        .collect();
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .filter_map(|w| {
-            let r = w[0]..w[1];
-            let kind = spans
-                .iter()
-                .find(|(s, _)| s.start <= r.start && r.end <= s.end)
-                .map_or(0, |s| s.1);
-            let marked = mark.start <= r.start && r.end <= mark.end;
-            (kind != 0 || marked).then_some((r, kind, marked))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,22 +171,5 @@ mod tests {
         assert_eq!(word_at("a == b", 3), 3..4);
         assert_eq!(word_at("", 0), 0..0);
         assert_eq!(word_at("ab", 2), 0..2);
-    }
-
-    #[test]
-    fn colours_are_split_where_the_selection_starts() {
-        let spans = vec![(0..4, 5u8), (6..9, 2)];
-        let got = split_marked(&spans, 2..7);
-        assert_eq!(
-            got,
-            vec![
-                (0..2, 5, false),
-                (2..4, 5, true),
-                (4..6, 0, true),
-                (6..7, 2, true),
-                (7..9, 2, false),
-            ]
-        );
-        assert_eq!(split_marked(&[], 1..3), vec![(1..3, 0, true)]);
     }
 }

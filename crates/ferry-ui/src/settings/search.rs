@@ -87,10 +87,10 @@ impl SettingsView {
                         this.note = Some((
                             match what {
                                 "install" => {
-                                    "fsd is installed and starting. It indexes the folders below."
+                                    "Ferry Service is installed and starting. It indexes the folders below."
                                 }
-                                "restart" => "fsd is restarting with its settings.",
-                                _ => "fsd's service is removed. Its settings and index stay.",
+                                "restart" => "Ferry Service is restarting with its settings.",
+                                _ => "Ferry Service is removed. Its settings and index stay.",
                             }
                             .into(),
                             false,
@@ -251,21 +251,21 @@ impl SettingsView {
             return div()
                 .p_4()
                 .text_color(t.muted)
-                .child("Asking fsd…")
+                .child("Asking Ferry Service…")
                 .into_any_element();
         };
         let state = match st.state {
             "ready" => format!(
-                "fsd is running: {} files and folders in its index.",
+                "Ferry Service is running: {} files and folders in its index.",
                 st.entries
             ),
-            "indexing" => format!("fsd is indexing: {} so far.", st.entries),
-            "off" => "fsd isn't running.".to_string(),
-            _ => "This build can't ask fsd.".to_string(),
+            "indexing" => format!("Ferry Service is indexing: {} so far.", st.entries),
+            "off" => "Ferry Service isn't running.".to_string(),
+            _ => "This build can't ask Ferry Service.".to_string(),
         };
         let service = match (&st.service, st.ours) {
             (None, _) => "It isn't installed as a service.".to_string(),
-            (Some(p), true) => format!("Installed by Ferry Files as a service ({p})."),
+            (Some(p), true) => format!("Installed ({p})."),
             (Some(p), false) => format!(
                 "Installed as a service with its own settings ({p}): Ferry Files searches with \
                  it and leaves it as it is."
@@ -321,8 +321,8 @@ impl SettingsView {
                     .map(|w| div().text_color(t.warn).child(w.clone())),
             )
             .child(div().text_xs().text_color(t.muted).child(match &st.exe {
-                Some(e) => format!("The fsd program: {e}"),
-                None => "The fsd program isn't on this computer.".to_string(),
+                Some(e) => format!("The Ferry Service program: {e}"),
+                None => "The Ferry Service program isn't on this computer.".to_string(),
             }))
             .child(
                 div()
@@ -334,7 +334,7 @@ impl SettingsView {
                             "fsd-install",
                             Some(Icon::Plug),
                             match (self.search.confirming, st.ours) {
-                                (Some("install"), _) => "Install fsd as a service now?",
+                                (Some("install"), _) => "Install Ferry Service now?",
                                 (_, true) => "Install again (restarts it)",
                                 _ => "Install…",
                             },
@@ -383,7 +383,7 @@ impl SettingsView {
                         d.child(icon_button(
                             "fsd-logs",
                             Icon::FileText,
-                            "Show fsd's logs",
+                            "Show Ferry Service's logs",
                             true,
                             t,
                             cx.listener(move |_, _, _, cx| {
@@ -394,7 +394,7 @@ impl SettingsView {
                     .child(icon_button(
                         "fsd-again",
                         Icon::Refresh,
-                        "Ask fsd again",
+                        "Ask Ferry Service again",
                         true,
                         t,
                         cx.listener(|this, _, _, cx| this.load_search(cx)),
@@ -469,7 +469,7 @@ impl SettingsView {
                                 .child(icon_button(
                                     "fsd-add-list",
                                     Icon::FilePlus,
-                                    "Add an Everything file list (.efu), so fsd finds its files too…",
+                                    "Add an Everything file list (.efu), so Ferry Service finds its files too…",
                                     true,
                                     t,
                                     cx.listener(|this, _, _, cx| this.add_lists(cx)),
@@ -568,7 +568,7 @@ fn about(a: &svc::FsdDaemon) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let mut line = format!(
-        "fsd {}, process {}, running for {}",
+        "Ferry Service {}, process {}, running for {}",
         a.version,
         a.pid,
         svc::running_for(a.started_secs, now)
@@ -589,15 +589,15 @@ fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
     if st.outdated {
         return Some(
             "This service was installed by an older Ferry Files: it runs fsd where it was built, \
-             an older fsd that may read Desktop, Downloads and the Music library, so macOS asks \
-             about them, and again after each build. Install fsd again to update it.",
+             an older one that may read Desktop, Downloads and the Music library, so macOS asks \
+             about them, and again after each build. Install Ferry Service again to update it.",
         );
     }
     (st.sees_protected != Some(true)).then_some(
-        "fsd stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
+        "Ferry Service stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
          Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To \
-         search them: open Full Disk Access, turn on fsd or drag it in from Finder, then install \
-         fsd again to restart it.",
+         search them: open Full Disk Access, turn on ferry-fsd or drag it in from Finder, then \
+         restart Ferry Service.",
     )
 }
 
@@ -629,7 +629,7 @@ mod tests {
         );
         s.outdated = true;
         assert_eq!(
-            mac_hint(&s).is_some_and(|h| h.contains("Install fsd again")),
+            mac_hint(&s).is_some_and(|h| h.contains("Install Ferry Service again")),
             on_mac
         );
         s.outdated = false;

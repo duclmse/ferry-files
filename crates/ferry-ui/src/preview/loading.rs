@@ -18,6 +18,7 @@ impl Preview {
         self.turning = None;
         self.sel = None;
         self.selecting = false;
+        self.find.forget_hits();
         self.drop_pending(cx);
         self.sharp = Sharp::No;
         let asked = self.asked;
@@ -108,6 +109,7 @@ impl Preview {
                 if let Shown::Text { lines, .. } = &this.shown {
                     this.wrapped.reset(lines.len() + 1);
                     this.text_shown(cx);
+                    this.find_again(cx);
                     let me = cx.entity().downgrade();
                     this.wrapped.set_scroll_handler(move |ev, _, cx| {
                         if ev.visible_range.end + 40 >= ev.count {
@@ -360,6 +362,8 @@ pub(super) fn read(
         Some(As::Text) => return text(&dev, e, colour, true),
         Some(As::Picture) => return by_content(key, &dev, e),
         Some(As::Table) => return office::table(&dev, &e),
+        // Coloured even with colours off: that's what was asked for.
+        Some(As::Log) => return text(&dev, e, true, true),
         None => {}
     }
     if is_zip(&e.name) {

@@ -142,7 +142,7 @@ pub fn lasting_exe(exe: &Path) -> Result<PathBuf, String> {
     if cfg!(target_os = "macos") {
         let s = exe.to_string_lossy();
         if s.starts_with("/Volumes/") || s.contains("/AppTranslocation/") {
-            return Err("Ferry Files is running from a disk image or a temporary folder, where a service can't find fsd later. Move it to Applications, open it from there and install again.".into());
+            return Err("Ferry Files is running from a disk image or a temporary folder, where Ferry Service can't be found later. Move it to Applications, open it from there and install again.".into());
         }
         return copy_for_service(exe);
     }
@@ -175,7 +175,7 @@ fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
     let new = to.with_extension("new");
     std::fs::copy(exe, &new)
         .and_then(|_| std::fs::rename(&new, &to))
-        .map_err(|e| format!("Can't copy fsd to {}: {e}", dir.display()))?;
+        .map_err(|e| format!("Can't copy Ferry Service to {}: {e}", dir.display()))?;
     Ok(to)
 }
 

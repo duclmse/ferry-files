@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 mod ahead;
 mod compare;
+mod find;
 mod fonts;
 mod loading;
 mod media_view;
@@ -43,6 +44,7 @@ use self::photo_tools::{checkerboard, Backdrop, Tools};
 use self::pictures::is_heif;
 use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
+pub use find::bind_keys;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
 pub use zipped::{zipped_picture, ZipFile};
@@ -63,6 +65,8 @@ pub enum As {
     Zip,
     /// CSV and other delimited text, as a table.
     Table,
+    /// Text with a log's times and levels coloured.
+    Log,
 }
 
 /// Whether a file of this name is an EPUB book.
@@ -73,6 +77,11 @@ pub(crate) fn is_epub(name: &str) -> bool {
 /// Whether a file of this name is CSV or other delimited text, which can be shown as a table.
 pub(crate) fn is_delimited(name: &str) -> bool {
     ferry_core::preview::office::is_delimited(&ext(name))
+}
+
+/// Whether a file of this name is a log, coloured as one when shown as usual.
+pub(crate) fn is_log(name: &str) -> bool {
+    highlight::is_log(name)
 }
 
 /// Whether a file of this name is a PDF.
@@ -362,6 +371,11 @@ pub struct Preview {
     /// The pictures picked, when they can be compared, and the comparing (`compare.rs`).
     compare_set: Option<(String, Arc<Device>, Vec<Entry>)>,
     cmp: compare::CompareView,
+    /// Finding in the text (`find.rs`), the lines' scroll (to go to a match), and whether the
+    /// keys go back to the text at the next render (the find bar closed).
+    find: find::TextFind,
+    lines_scroll: gpui::UniformListScrollHandle,
+    refocus_text: bool,
 }
 
 impl Preview {
@@ -417,6 +431,9 @@ impl Preview {
             doomed: Vec::new(),
             pic_render: None,
             stage: Default::default(),
+            find: find::TextFind::new(cx),
+            lines_scroll: Default::default(),
+            refocus_text: false,
         }
     }
 
@@ -629,6 +646,9 @@ impl Preview {
         if is_delimited(&name) {
             v.push((Some(As::Table), "As a table".into()));
         }
+        if !is_log(&name) {
+            v.push((Some(As::Log), "As a log".into()));
+        }
         // "As video" goes here when the preview can play one (the player is its own view now).
         v
     }
@@ -677,6 +697,9 @@ impl Render for Preview {
         let t = theme(cx);
         for old in std::mem::take(&mut self.doomed) {
             cx.drop_image(old, Some(window));
+        }
+        if std::mem::take(&mut self.refocus_text) {
+            window.focus(&self.focus);
         }
         if std::mem::take(&mut self.leave_os_full) && window.is_fullscreen() {
             window.toggle_fullscreen();
@@ -1395,7 +1418,7 @@ impl Render for Preview {
                     )
                     .into_any_element()
                 } else {
-                    uniform_list(
+                    let lines = uniform_list(
                         "preview-lines",
                         n + 1,
                         cx.processor(move |this, range: Range<usize>, _, cx| {
@@ -1410,11 +1433,12 @@ impl Render for Preview {
                     .with_horizontal_sizing_behavior(
                         gpui::ListHorizontalSizingBehavior::Unconstrained,
                     )
+                    .track_scroll(self.lines_scroll.clone())
                     .flex_1()
-                    .py_1()
-                    .scrollbars()
-                    .into_any_element()
+                    .py_1();
+                    crate::scrollbar::uniform(lines, Some(&self.lines_scroll)).into_any_element()
                 };
+                let find_bar = self.find_bar(t, cx);
                 // Selecting: the pane's copy and select-all keys act on this while it has focus.
                 div()
                     .id("preview-text")
@@ -1426,6 +1450,22 @@ impl Render for Preview {
                     .key_context("PreviewText")
                     .on_action(cx.listener(Self::copy_text))
                     .on_action(cx.listener(Self::select_all_text))
+                    .on_action(cx.listener(|this, _: &find::FindInText, window, cx| {
+                        this.open_find(window, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|this, _: &find::FindNextInText, _, cx| this.step_find(1, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &find::FindPreviousInText, _, cx| {
+                        this.step_find(-1, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &find::CloseTextFind, _, cx| {
+                        if this.find.is_on() {
+                            this.close_find(cx);
+                        } else {
+                            cx.propagate();
+                        }
+                    }))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, _| this.selecting = false),
@@ -1434,6 +1474,7 @@ impl Render for Preview {
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, _| this.selecting = false),
                     )
+                    .children(find_bar)
                     .child(list_el)
                     .into_any_element()
             }
@@ -1585,6 +1626,24 @@ impl Render for Preview {
                     .when(is_text, |d| {
                         let p = crate::settings::prefs(cx);
                         d.child(crate::widgets::icon_button(
+                            "preview-find",
+                            Icon::Search,
+                            if cfg!(target_os = "macos") {
+                                "Find in the text (⌘F)"
+                            } else {
+                                "Find in the text (Ctrl+F)"
+                            },
+                            true,
+                            t,
+                            cx.listener(|this, _, window, cx| {
+                                if this.find.is_on() {
+                                    this.close_find(cx);
+                                } else {
+                                    this.open_find(window, cx);
+                                }
+                            }),
+                        ))
+                        .child(crate::widgets::icon_button(
                             "preview-wrap",
                             Icon::Wrap,
                             if p.wrap_text {

@@ -449,6 +449,9 @@ pub struct Pane {
     col_menu: Option<Point<Pixels>>,
     /// The filter's kind, size or time menu (0 to 2), where it was opened.
     narrow_menu: Option<(usize, Point<Pixels>)>,
+    /// The filter line's width when last drawn (0 before it is): narrow, its kind, size and date
+    /// choices are one button.
+    filter_room: Rc<Cell<f32>>,
     /// A column being made wider or narrower: its key, and where the pointer and its width were
     /// when it was picked up.
     resizing: Option<(&'static str, f32, f32)>,
@@ -619,6 +622,7 @@ impl Pane {
             can_paste: false,
             col_menu: None,
             narrow_menu: None,
+            filter_room: Rc::new(Cell::new(0.0)),
             resizing: None,
             active: false,
             preview_on: false,
@@ -1118,7 +1122,7 @@ impl Render for Pane {
             .flex_col()
             .text_color(t.text)
             .child(self.toolbar(window, cx))
-            .children(self.filter_line(cx))
+            .children(self.filter_line(window, cx))
             .children(self.compare_bar(cx))
             .child(
                 div()

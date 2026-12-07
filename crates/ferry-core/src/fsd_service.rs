@@ -416,7 +416,7 @@ fn config_now() -> Result<String, String> {
 
 fn parse(text: &str) -> Result<toml_edit::DocumentMut, String> {
     text.parse()
-        .map_err(|e| format!("fsd's settings file has a mistake: {e}"))
+        .map_err(|e| format!("Ferry Service's settings file has a mistake: {e}"))
 }
 
 fn settings_in(text: &str) -> Result<FsdSettings, String> {
@@ -500,7 +500,7 @@ fn tidy(s: &FsdSettings) -> Result<(Vec<String>, Vec<String>), String> {
         }
     }
     if folders.is_empty() {
-        return Err("Add a folder for fsd to index.".into());
+        return Err("Add a folder for Ferry Service to index.".into());
     }
     let mut skip: Vec<String> = Vec::new();
     for p in s.skip.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
@@ -522,7 +522,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
         *ex = toml_edit::Item::Table(toml_edit::Table::new());
     }
     if !ex.is_table_like() {
-        return Err("fsd's settings file has exclusions as something other than a table. Fix it in the file.".into());
+        return Err("Ferry Service's settings file has exclusions as something other than a table. Fix it in the file.".into());
     }
     ex["path_patterns"] = value(listed(&skip));
     ex["exclude_hidden"] = value(s.hidden);
@@ -534,7 +534,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             *fl = toml_edit::Item::Table(toml_edit::Table::new());
         }
         if !fl.is_table_like() {
-            return Err("fsd's settings file has file_lists as something other than a table. Fix it in the file.".into());
+            return Err("Ferry Service's settings file has file_lists as something other than a table. Fix it in the file.".into());
         }
         fl["paths"] = value(listed(&lists));
     }
@@ -547,7 +547,7 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             *content = toml_edit::Item::Table(toml_edit::Table::new());
         }
         if !content.is_table_like() {
-            return Err("fsd's settings file has content as something other than a table. Fix it in the file.".into());
+            return Err("Ferry Service's settings file has content as something other than a table. Fix it in the file.".into());
         }
         let mut limits = toml_edit::Table::new();
         if s.text {
@@ -567,12 +567,12 @@ fn fsd_check(exe: &Path, file: &Path) -> Result<(), String> {
         .arg(file)
         .arg("validate-config")
         .output()
-        .map_err(|e| format!("Can't run fsd to check the settings: {e}"))?;
+        .map_err(|e| format!("Can't run Ferry Service to check the settings: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     Err(format!(
-        "fsd won't take these settings: {}",
+        "Ferry Service won't take these settings: {}",
         objection(&String::from_utf8_lossy(&out.stderr))
     ))
 }
@@ -626,17 +626,20 @@ fn store(text: &str) -> Result<(), String> {
 fn apply() -> String {
     let ours = registered().is_some_and(|r| ours(&r));
     if !ours {
-        return "Saved. fsd starts with them when you install it.".into();
+        return "Saved. Ferry Service starts with them when you install it.".into();
     }
     #[cfg(feature = "fsd")]
     return match crate::fsd::reload() {
-        Ok(None) => "Saved. fsd starts with them next time it runs.".into(),
-        Ok(Some(later)) if later.is_empty() => "Saved. fsd follows them now.".into(),
-        Ok(Some(later)) => format!("Saved. Install fsd again to apply {}.", later.join(", ")),
-        Err(e) => format!("Saved, but fsd couldn't apply them ({e}). Install it again."),
+        Ok(None) => "Saved. Ferry Service starts with them next time it runs.".into(),
+        Ok(Some(later)) if later.is_empty() => "Saved. Ferry Service follows them now.".into(),
+        Ok(Some(later)) => format!(
+            "Saved. Install Ferry Service again to apply {}.",
+            later.join(", ")
+        ),
+        Err(e) => format!("Saved, but Ferry Service couldn't apply them ({e}). Install it again."),
     };
     #[cfg(not(feature = "fsd"))]
-    "Saved. Install fsd again to restart it with them.".into()
+    "Saved. Install Ferry Service again to restart it with them.".into()
 }
 
 /// What `fsd service-status` warns about, without its "WARNING: ". An fsd without the command
@@ -732,8 +735,8 @@ pub fn status() -> FsdStatus {
     if let Ok(Some(i)) = crate::fsd::about() {
         if s.ours && !is_ferrys_config(&i.config_path) {
             s.warnings.push(format!(
-                "The fsd answering was started with {}, not Ferry Files' settings. Restart the \
-                 service to run Ferry Files' fsd.",
+                "The fsd answering was started with {}, not Ferry Service's settings. Restart Ferry \
+                 Service to put it back.",
                 i.config_path
             ));
         }
@@ -799,7 +802,7 @@ pub fn install() -> Result<FsdStatus, String> {
             "install-service".to_string(),
         ];
         crate::platform::run_for_service(&exe, &args)
-            .map_err(|e| format!("Couldn't install fsd: {}", plain(e)))?;
+            .map_err(|e| format!("Couldn't install Ferry Service: {}", plain(e)))?;
         Ok(status())
     }
 }
@@ -818,12 +821,12 @@ pub fn uninstall() -> Result<FsdStatus, String> {
         }
         let exe = fsd_exe().ok_or_else(|| {
             format!(
-                "Can't find {}, which removes its service. Put it back, then try again.",
+                "Can't find {}, which removes Ferry Service. Put it back, then try again.",
                 exe_name()
             )
         })?;
         crate::platform::run_for_service(&exe, &["uninstall-service".to_string()])
-            .map_err(|e| format!("Couldn't remove the fsd service: {}", plain(e)))?;
+            .map_err(|e| format!("Couldn't remove Ferry Service: {}", plain(e)))?;
         Ok(status())
     }
 }
@@ -832,7 +835,7 @@ pub fn uninstall() -> Result<FsdStatus, String> {
 /// when another fsd took its place.
 pub fn restart() -> Result<FsdStatus, String> {
     let Some(r) = registered() else {
-        return Err("fsd isn't installed as a service. Install it first.".into());
+        return Err("Ferry Service isn't installed. Install it first.".into());
     };
     if !ours(&r) {
         return Err(format!(
@@ -842,15 +845,15 @@ pub fn restart() -> Result<FsdStatus, String> {
     }
     let exe = fsd_exe().ok_or_else(|| {
         format!(
-            "Can't find {}, which restarts its service. Install fsd again instead.",
+            "Can't find {}, which restarts Ferry Service. Install it again instead.",
             exe_name()
         )
     })?;
     crate::platform::run_for_service(&exe, &["restart-service".to_string()]).map_err(|e| {
         if e.contains("unrecognized subcommand") {
-            "This fsd can't restart its service. Install it again instead.".to_string()
+            "This Ferry Service can't restart itself. Install it again instead.".to_string()
         } else {
-            format!("Couldn't restart fsd: {}", plain(e))
+            format!("Couldn't restart Ferry Service: {}", plain(e))
         }
     })?;
     Ok(status())

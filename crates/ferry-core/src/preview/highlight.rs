@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
+mod log;
 mod tree;
+pub use log::{colour_log, is_log};
 pub use tree::{colour_tree, grammar, Grammar, Parsed, TreeColoured};
 
 /// Lines longer than this stay plain.
@@ -54,6 +56,14 @@ pub enum Kind {
     ListMark = 15,
     /// Code in prose: `inline`, fenced or indented.
     Code = 16,
+    /// A log's level: ERROR, FATAL and the like.
+    LogError = 17,
+    LogWarn = 18,
+    LogInfo = 19,
+    /// DEBUG, TRACE.
+    LogDebug = 20,
+    /// A date and time, in a log.
+    Time = 21,
 }
 
 /// Scope prefixes and their kinds, checked from the innermost scope out. `None` passes the scope

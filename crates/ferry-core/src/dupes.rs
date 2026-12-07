@@ -160,7 +160,7 @@ fn from_index(
     if hidden || dev.kind() != "mac" {
         return None;
     }
-    emit("Asking fsd for files of the same size…".into());
+    emit("Asking Ferry Service for files of the same size…".into());
     let found = crate::fsd::same_size(dir, min_size.max(1), MAX_FILES)?;
     let top = dir.trim_end_matches('/');
     // Whether each folder between `dir` and a file is hidden, looked up once.
@@ -171,7 +171,10 @@ fn from_index(
             return Some(out);
         }
         if i % 500 == 499 {
-            emit(format!("Checking the files fsd found: {}…", i + 1));
+            emit(format!(
+                "Checking the files Ferry Service found: {}…",
+                i + 1
+            ));
         }
         let Ok(Some(e)) = dev.stat(&f.path) else {
             continue;

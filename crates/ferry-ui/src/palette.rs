@@ -377,7 +377,7 @@ fn find(q: &str, offset: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
 #[cfg(not(feature = "fsd"))]
 fn find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
     let _ = FIND_PAGE;
-    Err("This build can't search with fsd: build it with --features fsd.".into())
+    Err("This build can't search with Ferry Service: build it with --features fsd.".into())
 }
 
 impl Render for PaletteView {

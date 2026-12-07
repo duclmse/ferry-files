@@ -119,20 +119,20 @@ fn gather(dirs: &mut Option<Vec<String>>, n: Notice) {
     }
 }
 
-/// `e` in plain words. fsd's own errors read "fsd: {message} ({code})", which
+/// `e` in plain words. fsd's own errors read "Ferry Service: {message} ({code})", which
 /// `plain_query_error` looks for.
 fn said(e: IpcClientError) -> String {
     match e {
-        IpcClientError::DaemonError { code, message } => format!("fsd: {message} ({code})"),
+        IpcClientError::DaemonError { code, message } => format!("Ferry Service: {message} ({code})"),
         IpcClientError::Decode(DecodeError::VersionMismatch(v)) => format!(
-            "fsd speaks protocol version {v} and Ferry Files version {PROTOCOL_VERSION}; update the older one"
+            "Ferry Service speaks protocol version {v} and Ferry Files version {PROTOCOL_VERSION}; update the older one"
         ),
         IpcClientError::Decode(DecodeError::BadMagic(_)) => {
-            "Something other than fsd answered on fsd's socket.".into()
+            "Something else answered on Ferry Service's socket.".into()
         }
-        IpcClientError::Decode(e) => format!("couldn't read fsd's answer: {e}"),
-        IpcClientError::FrameTooLarge(n) => format!("fsd's answer is too big ({n} bytes)"),
-        e => format!("talking to fsd: {e}"),
+        IpcClientError::Decode(e) => format!("couldn't read Ferry Service's answer: {e}"),
+        IpcClientError::FrameTooLarge(n) => format!("Ferry Service's answer is too big ({n} bytes)"),
+        e => format!("talking to Ferry Service: {e}"),
     }
 }
 
@@ -149,7 +149,7 @@ pub fn find(text: &str, offset: u32, max: u32) -> Result<Found, String> {
     rt.block_on(async {
         match tokio::time::timeout(TIME, find_in(text, offset, max)).await {
             Ok(r) => r,
-            Err(_) => Err("fsd took too long to answer.".into()),
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
         }
     })
 }
@@ -163,14 +163,14 @@ pub struct Found {
 
 async fn find_in(text: &str, offset: u32, max: u32) -> Result<Found, String> {
     let mut fsd = Client::connect().await.map_err(|_| {
-        "fsd isn't running. Install in Settings > Search starts it again.".to_string()
+        "Ferry Service isn't running. Install in Settings > Search starts it again.".to_string()
     })?;
     match fsd.request(Request::Roots).await? {
         Response::Roots(r) if !r.crawled => {
-            return Err("fsd is still indexing. Try again in a while.".into())
+            return Err("Ferry Service is still indexing. Try again in a while.".into())
         }
         Response::Roots(_) => {}
-        _ => return Err("fsd answered something else.".into()),
+        _ => return Err("Ferry Service answered something else.".into()),
     }
     let query = text.trim();
     if query.is_empty() {
@@ -303,7 +303,7 @@ pub fn index() -> Result<Option<Index>, String> {
             };
             let r = match fsd.request(Request::Roots).await? {
                 Response::Roots(r) => r,
-                _ => return Err("fsd answered something else.".to_string()),
+                _ => return Err("Ferry Service answered something else.".to_string()),
             };
             let seen = sees_inside(&mut fsd, &r.roots).await?;
             Ok(Some(Index {
@@ -315,7 +315,7 @@ pub fn index() -> Result<Option<Index>, String> {
         };
         match tokio::time::timeout(Duration::from_secs(3), ask).await {
             Ok(r) => r,
-            Err(_) => Err("fsd took too long to answer.".into()),
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
         }
     })
 }
@@ -357,12 +357,12 @@ pub fn about() -> Result<Option<fs_protocol::ipc_protocol::DaemonInfo>, String> 
             };
             match fsd.request(Request::Info).await? {
                 Response::Info(i) => Ok(Some(i)),
-                _ => Err("fsd answered something else.".to_string()),
+                _ => Err("Ferry Service answered something else.".to_string()),
             }
         };
         match tokio::time::timeout(Duration::from_secs(3), ask).await {
             Ok(r) => r,
-            Err(_) => Err("fsd took too long to answer.".into()),
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
         }
     })
 }
@@ -382,12 +382,12 @@ pub fn reload() -> Result<Option<Vec<String>>, String> {
             let change = ConfigChange::Reload;
             match fsd.request(Request::ConfigChange { change }).await? {
                 Response::ConfigApplied(a) => Ok(Some(a.restart)),
-                _ => Err("fsd answered something else.".to_string()),
+                _ => Err("Ferry Service answered something else.".to_string()),
             }
         };
         match tokio::time::timeout(Duration::from_secs(5), ask).await {
             Ok(r) => r,
-            Err(_) => Err("fsd took too long to answer.".into()),
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
         }
     })
 }
@@ -404,9 +404,9 @@ pub fn save_efu(text: &str, file: &Path) -> Result<u64, String> {
         .map_err(|e| e.to_string())?;
     let new = file.with_extension("efu.part");
     let wrote = rt.block_on(async {
-        let mut fsd = Client::connect()
-            .await
-            .map_err(|_| "fsd isn't running. Start it in Settings > Search.".to_string())?;
+        let mut fsd = Client::connect().await.map_err(|_| {
+            "Ferry Service isn't running. Start it in Settings > Search.".to_string()
+        })?;
         let out = std::fs::File::create(&new)
             .map_err(|e| format!("Can't write {}: {e}", new.display()))?;
         let mut out = std::io::BufWriter::new(out);
@@ -418,7 +418,7 @@ pub fn save_efu(text: &str, file: &Path) -> Result<u64, String> {
             // first page that comes back short.
             let (hits, _) = tokio::time::timeout(TIME, page(&mut fsd, text, offset, PAGE))
                 .await
-                .map_err(|_| "fsd took too long to answer.".to_string())??;
+                .map_err(|_| "Ferry Service took too long to answer.".to_string())??;
             for h in &hits {
                 line.clear();
                 let folder = if h.is_dir {
@@ -476,7 +476,7 @@ async fn page(
         .await?
     {
         Response::Search(r) => Ok((r.hits, r.total_hits)),
-        _ => Err("fsd answered something else".into()),
+        _ => Err("Ferry Service answered something else".into()),
     }
 }
 
@@ -531,7 +531,7 @@ fn scope_term(dir: &str) -> Option<String> {
 /// fsd's answer to a search it can't read (a bad regex, a modifier without a value) as the
 /// palette shows it; other errors as they are.
 fn plain_query_error(e: String) -> String {
-    e.strip_prefix("fsd: ")
+    e.strip_prefix("Ferry Service: ")
         .and_then(|m| {
             m.strip_suffix(" (PARSE_ERROR)")
                 .or_else(|| m.strip_suffix(" (PLAN_ERROR)"))
@@ -576,12 +576,14 @@ mod tests {
     #[test]
     fn bad_searches_say_so() {
         assert_eq!(
-            plain_query_error("fsd: invalid regex '(': unclosed group (PARSE_ERROR)".into()),
+            plain_query_error(
+                "Ferry Service: invalid regex '(': unclosed group (PARSE_ERROR)".into()
+            ),
             "That search doesn't work: invalid regex '(': unclosed group"
         );
         assert_eq!(
-            plain_query_error("talking to fsd: gone".into()),
-            "talking to fsd: gone"
+            plain_query_error("talking to Ferry Service: gone".into()),
+            "talking to Ferry Service: gone"
         );
     }
 
