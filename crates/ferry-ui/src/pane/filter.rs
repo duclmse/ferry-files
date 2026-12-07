@@ -204,11 +204,49 @@ impl Pane {
             self.rows = (0..es.len()).map(Row::Item).collect();
             self.entries = es;
             self.depth = depth;
+            self.folded_out = 0;
         } else {
-            self.rows = folder::group_rows(&mut v, self.group, chrono::Local::now());
-            self.entries = v;
+            let rows = folder::group_rows(&mut v, self.group, chrono::Local::now());
+            if self.folded.1 != self.path {
+                self.folded = (Default::default(), self.path.clone());
+            }
+            // Only the list has headings to open a group again with.
+            let n = v.len();
+            (self.rows, self.entries) = if self.view == View::List && !self.folded.0.is_empty() {
+                folder::fold(rows, v, &self.folded.0)
+            } else {
+                (rows, v)
+            };
+            self.folded_out = n - self.entries.len();
             self.depth.clear();
         }
+    }
+
+    /// Opens or closes the group headed `name`; with `all`, every group, as `name`'s goes.
+    pub(super) fn toggle_group(&mut self, name: String, all: bool, cx: &mut Context<Self>) {
+        let close = !self.folded.0.contains(&name);
+        if all {
+            let heads = self.rows.iter().filter_map(|r| match r {
+                Row::Head(h, _) => Some(h.clone()),
+                Row::Item(_) => None,
+            });
+            self.folded.0 = if close {
+                heads.collect()
+            } else {
+                Default::default()
+            };
+        } else if close {
+            self.folded.0.insert(name);
+        } else {
+            self.folded.0.remove(&name);
+        }
+        self.rearrange();
+        cx.notify();
+    }
+
+    /// Whether the group headed `name` is open.
+    pub(super) fn group_open(&self, name: &str) -> bool {
+        !self.folded.0.contains(name)
     }
 
     /// Lays the items out again (a folder opened or closed, grouped, sorted), keeping the same
@@ -254,6 +292,7 @@ impl Pane {
     /// Groups the list by `g`.
     pub(super) fn set_group(&mut self, g: Group, cx: &mut Context<Self>) {
         self.group = g;
+        self.folded.0.clear();
         self.rearrange();
         cx.emit(PaneEvent::Moved);
         cx.notify();

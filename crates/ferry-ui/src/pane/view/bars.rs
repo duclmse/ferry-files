@@ -316,7 +316,8 @@ impl Pane {
 
     pub(in crate::pane) fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let n = self.entries.len();
+        // Closed groups' items count too.
+        let n = self.entries.len() + self.folded_out;
         let mut words = match n {
             1 => "1 item".to_string(),
             n => format!("{n} items"),

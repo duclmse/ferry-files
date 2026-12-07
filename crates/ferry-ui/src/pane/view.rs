@@ -63,7 +63,10 @@ impl Pane {
                                 }
                                 match this.rows.get(i).cloned() {
                                     Some(Row::Item(j)) => this.row(j, &cols, cx),
-                                    Some(Row::Head(name, count)) => head_row(name, count, cx),
+                                    Some(Row::Head(name, count)) => {
+                                        let open = this.group_open(&name);
+                                        head_row(i, name, count, open, cx)
+                                    }
                                     None => div().into_any_element(),
                                 }
                             })

@@ -141,11 +141,21 @@ impl Pane {
         let Some((at, mods)) = pressed else {
             return;
         };
-        if !mods.shift && !mods.secondary() && self.bands() && self.hit(at, at).is_empty() {
+        if !mods.shift && !mods.secondary() && self.bands() && self.on_nothing(at) {
             self.selected.clear();
             self.show_preview(cx);
             cx.notify();
         }
+    }
+
+    /// Whether `at` (the list's coordinates) is past every item: below the last row, or beside
+    /// or below the tiles. A group's heading is something.
+    fn on_nothing(&self, at: Point<Pixels>) -> bool {
+        if self.view == View::Thumbs {
+            return self.hit(at, at).is_empty();
+        }
+        let y = f32::from(at.y);
+        y < 0. || rows_hit(y, y, row_h(), self.rows.len()).is_empty()
     }
 
     /// Whether a click on an item is the end of a rectangle, and so not a click.

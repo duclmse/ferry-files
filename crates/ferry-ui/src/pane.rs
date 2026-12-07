@@ -311,6 +311,11 @@ pub struct Pane {
     pub tree: bool,
     /// What the list's headings go by; the other views keep the groups together.
     pub group: Group,
+    /// The groups closed in the list, by heading, and the folder they were closed in: another
+    /// folder opens them all again.
+    folded: (std::collections::HashSet<String>, String),
+    /// How many items the closed groups leave out.
+    folded_out: usize,
     /// The folders open in the tree, by path, with their items (`None` while being read), and
     /// the folder they're open in.
     kids: HashMap<String, Option<Vec<Entry>>>,
@@ -556,6 +561,8 @@ impl Pane {
             view: View::List,
             tree: false,
             group: Group::None,
+            folded: Default::default(),
+            folded_out: 0,
             kids: HashMap::new(),
             kids_of: String::new(),
             depth: vec![],

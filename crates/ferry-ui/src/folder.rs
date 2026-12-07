@@ -407,6 +407,35 @@ pub fn group_rows(es: &mut [Entry], g: Group, now: chrono::DateTime<chrono::Loca
     rows
 }
 
+/// Leaves out the items of the groups whose headings are in `folded`; the headings stay, with
+/// the whole group's count. Gives the rows and the items left, numbered again.
+pub fn fold(
+    rows: Vec<Row>,
+    es: Vec<Entry>,
+    folded: &std::collections::HashSet<String>,
+) -> (Vec<Row>, Vec<Entry>) {
+    let mut kept = (Vec::with_capacity(rows.len()), Vec::with_capacity(es.len()));
+    // `group_rows` lists the items in order, so they're taken as they come.
+    let mut items = es.into_iter();
+    let mut shut = false;
+    for r in rows {
+        match r {
+            Row::Head(name, n) => {
+                shut = folded.contains(&name);
+                kept.0.push(Row::Head(name, n));
+            }
+            Row::Item(_) => {
+                let Some(e) = items.next() else { break };
+                if !shut {
+                    kept.0.push(Row::Item(kept.1.len()));
+                    kept.1.push(e);
+                }
+            }
+        }
+    }
+    kept
+}
+
 /// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
 /// under it, and how deep each is.
 pub fn tree(
@@ -577,6 +606,31 @@ mod tests {
         assert_eq!(names(&es), ["a.jpg", "b.txt", "c.txt"]);
         assert_eq!(rows[2], Row::Head("TXT".into(), 2));
         assert_eq!(group_rows(&mut es, Group::None, now).len(), 3);
+    }
+
+    #[test]
+    fn a_folded_group_keeps_its_heading_and_count() {
+        let now = chrono::Local::now();
+        let mut es = vec![
+            file("b.txt", 0, 1),
+            file("a.jpg", 5 * 1024 * 1024, 1),
+            file("c.txt", 2, 1),
+            file("d.txt", 3, 1),
+        ];
+        let rows = group_rows(&mut es, Group::Size, now);
+        let folded = ["Tiny (under 16 KB)".to_string()].into();
+        let (rows, es) = fold(rows, es, &folded);
+        assert_eq!(names(&es), ["b.txt", "a.jpg"]);
+        assert_eq!(
+            rows,
+            [
+                Row::Head("Empty".into(), 1),
+                Row::Item(0),
+                Row::Head("Tiny (under 16 KB)".into(), 2),
+                Row::Head("Medium (under 128 MB)".into(), 1),
+                Row::Item(1),
+            ]
+        );
     }
 
     #[test]
