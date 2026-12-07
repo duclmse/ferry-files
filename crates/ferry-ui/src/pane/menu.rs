@@ -106,6 +106,27 @@ impl Pane {
         self.go(&src, dir, cx);
     }
 
+    /// Right-clicked on the empty space of the column of the folder `dir`: that folder is
+    /// shown with nothing picked, then its own menu opens, as on the shown folder's space.
+    pub(super) fn column_folder_menu(
+        &mut self,
+        dir: String,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(PaneEvent::Activated);
+        if dir == self.path {
+            self.selected.clear();
+            self.show_preview(cx);
+            self.open_menu(at, false, cx);
+            return;
+        }
+        self.pending_act = Some(FolderAct::FolderMenu(at));
+        self.pending_select = None;
+        let src = self.src.clone();
+        self.go(&src, dir, cx);
+    }
+
     /// Opens the menu at `at`: an item's (on what's picked) or the folder's.
     pub(super) fn open_menu(&mut self, at: Point<Pixels>, on_item: bool, cx: &mut Context<Self>) {
         let (label, can) = paste_label(cx);
@@ -425,17 +446,22 @@ impl Pane {
         let split = facts.is_some_and(|f| f.split);
         let mut m = menu_box(t);
         if on_item {
-            m = m
-                .child(item(
+            // Only what can be done with what's picked: an item that couldn't is left out, not
+            // greyed (a folder has no Edit as text). `None` is a line between groups.
+            let mut parts: Vec<Option<gpui::AnyElement>> = Vec::new();
+            if one {
+                parts.push(Some(item(
                     "m-open",
                     Icon::File,
                     "Open",
                     keys("↩", "Enter"),
-                    one,
+                    true,
                     Box::new(Open),
                     cx,
-                ))
-                .child(item_s(
+                )));
+            }
+            if one || self.found.is_none() {
+                parts.push(Some(item_s(
                     "m-rename",
                     Icon::Rename,
                     if many {
@@ -444,47 +470,49 @@ impl Pane {
                         "Rename…".into()
                     },
                     "F2",
-                    one || self.found.is_none(),
+                    true,
                     Box::new(Rename),
                     cx,
-                ))
-                .when(self.src != "mac", |m| {
-                    m.child(item(
-                        "m-download",
-                        Icon::Save,
-                        DOWNLOAD,
-                        "",
-                        one_file,
-                        Box::new(Download),
-                        cx,
-                    ))
-                })
-                .child(separator(t))
-                .child(item_s(
-                    "m-copy",
-                    Icon::Copy,
-                    counted("Copy"),
-                    keys("⌘C", "Ctrl+C"),
+                )));
+            }
+            if self.src != "mac" && one_file {
+                parts.push(Some(item(
+                    "m-download",
+                    Icon::Save,
+                    DOWNLOAD,
+                    "",
                     true,
-                    Box::new(Copy),
+                    Box::new(Download),
                     cx,
-                ))
-                .child(item_s(
-                    "m-cut",
-                    Icon::Cut,
-                    counted("Cut"),
-                    keys("⌘X", "Ctrl+X"),
-                    true,
-                    Box::new(Cut),
-                    cx,
-                ))
-                // One Paste: into the one folder picked, else into the folder shown, as from
-                // its empty space (a list full of files may have none left to right-click).
-                .child(match one_dir.filter(|_| self.can_paste) {
+                )));
+            }
+            parts.push(None);
+            parts.push(Some(item_s(
+                "m-copy",
+                Icon::Copy,
+                counted("Copy"),
+                keys("⌘C", "Ctrl+C"),
+                true,
+                Box::new(Copy),
+                cx,
+            )));
+            parts.push(Some(item_s(
+                "m-cut",
+                Icon::Cut,
+                counted("Cut"),
+                keys("⌘X", "Ctrl+X"),
+                true,
+                Box::new(Cut),
+                cx,
+            )));
+            // One Paste: into the one folder picked, else into the folder shown, as from its
+            // empty space (a list full of files may have none left to right-click).
+            if self.can_paste {
+                parts.push(Some(match &one_dir {
                     Some(name) => item_s(
                         "m-paste-into",
                         Icon::Paste,
-                        into_words(&self.paste_label, &name).into(),
+                        into_words(&self.paste_label, name).into(),
                         "",
                         true,
                         Box::new(PasteInto),
@@ -495,156 +523,170 @@ impl Pane {
                         Icon::Paste,
                         self.paste_label.clone(),
                         keys("⌘V", "Ctrl+V"),
-                        self.can_paste,
+                        true,
                         Box::new(Paste),
                         cx,
                     ),
-                })
-                // Only with a second pane to copy into.
-                .when(split, |m| {
-                    m.child(item(
-                        "m-to-other",
-                        Icon::Copy,
-                        "Copy to the other pane",
-                        "F5",
-                        true,
-                        Box::new(CopyToOther),
-                        cx,
-                    ))
-                    .child(item(
-                        "m-move-other",
-                        Icon::Move,
-                        "Move to the other pane",
-                        "F6",
-                        true,
-                        Box::new(MoveToOther),
-                        cx,
-                    ))
-                })
-                .child(separator(t))
-                .child(self.script_menu("m-script-item", cx))
-                .child(item(
+                }));
+            }
+            // Only with a second pane to copy into.
+            if split {
+                parts.push(Some(item(
+                    "m-to-other",
+                    Icon::Copy,
+                    "Copy to the other pane",
+                    "F5",
+                    true,
+                    Box::new(CopyToOther),
+                    cx,
+                )));
+                parts.push(Some(item(
+                    "m-move-other",
+                    Icon::Move,
+                    "Move to the other pane",
+                    "F6",
+                    true,
+                    Box::new(MoveToOther),
+                    cx,
+                )));
+            }
+            parts.push(None);
+            parts.push(Some(self.script_menu("m-script-item", cx)));
+            if one_file {
+                parts.push(Some(item(
                     "m-edit",
                     Icon::Edit,
                     "Edit as text",
                     "",
-                    one && self.chosen().first().is_some_and(|e| !e.dir),
+                    true,
                     Box::new(EditText),
                     cx,
-                ))
-                .when(one_book, |m| {
-                    m.child(item(
-                        "m-read-book",
-                        Icon::Book,
-                        "Read and edit the book",
-                        "",
-                        true,
-                        Box::new(ReadBook),
-                        cx,
-                    ))
-                    .child(item(
-                        "m-check-book",
-                        Icon::Check,
-                        "Check the book",
-                        "",
-                        true,
-                        Box::new(CheckBook),
-                        cx,
-                    ))
-                })
-                .when(one_file, |m| m.child(self.preview_as_menu(cx)))
-                .when(one_packed, |m| {
-                    m.child(item(
-                        "m-to-zip",
-                        Icon::FilePlus,
-                        "Convert to ZIP",
-                        "",
-                        true,
-                        Box::new(ConvertToZip),
-                        cx,
-                    ))
-                })
-                .child(item(
+                )));
+            }
+            if one_book {
+                parts.push(Some(item(
+                    "m-read-book",
+                    Icon::Book,
+                    "Read and edit the book",
+                    "",
+                    true,
+                    Box::new(ReadBook),
+                    cx,
+                )));
+                parts.push(Some(item(
+                    "m-check-book",
+                    Icon::Check,
+                    "Check the book",
+                    "",
+                    true,
+                    Box::new(CheckBook),
+                    cx,
+                )));
+            }
+            if one_file {
+                parts.push(Some(self.preview_as_menu(cx)));
+            }
+            if one_packed {
+                parts.push(Some(item(
+                    "m-to-zip",
+                    Icon::FilePlus,
+                    "Convert to ZIP",
+                    "",
+                    true,
+                    Box::new(ConvertToZip),
+                    cx,
+                )));
+            }
+            if one_file {
+                parts.push(Some(item(
                     "m-look",
                     Icon::Eye,
                     QUICK_LOOK,
                     "",
-                    one_file,
+                    true,
                     Box::new(QuickLook),
                     cx,
-                ))
-                // Elsewhere, Quick Look already opens the file in its default app.
-                .when(mac, |m| {
-                    m.child(item(
-                        "m-in-app",
-                        Icon::OpenOut,
-                        "Open in default app",
-                        "",
-                        one_file,
-                        Box::new(OpenInApp),
-                        cx,
-                    ))
-                })
-                .child(item(
+                )));
+            }
+            // Elsewhere, Quick Look already opens the file in its default app.
+            if mac && one_file {
+                parts.push(Some(item(
+                    "m-in-app",
+                    Icon::OpenOut,
+                    "Open in default app",
+                    "",
+                    true,
+                    Box::new(OpenInApp),
+                    cx,
+                )));
+            }
+            if one_dir.is_some() {
+                parts.push(Some(item(
                     "m-tab",
                     Icon::Plus,
                     "Open in a new tab",
                     "",
-                    one && self.chosen().first().is_some_and(|e| e.dir),
+                    true,
                     Box::new(OpenInTab),
                     cx,
-                ))
-                .child(item(
-                    "m-fav-item",
-                    Icon::Star,
-                    "Add to Favourites",
-                    "",
-                    self.src == "mac" && one && self.chosen().first().is_some_and(|e| e.dir),
-                    Box::new(AddFav),
-                    cx,
-                ))
-                .child(separator(t))
-                .child(item(
-                    "m-copy-name",
-                    Icon::Copy,
-                    "Copy name",
-                    "",
-                    true,
-                    Box::new(CopyName),
-                    cx,
-                ))
-                .child(item(
-                    "m-copy-path",
-                    Icon::Path,
-                    "Copy path",
-                    "",
-                    true,
-                    Box::new(CopyPath),
-                    cx,
-                ))
-                .child(item(
+                )));
+                if self.src == "mac" {
+                    parts.push(Some(item(
+                        "m-fav-item",
+                        Icon::Star,
+                        "Add to Favourites",
+                        "",
+                        true,
+                        Box::new(AddFav),
+                        cx,
+                    )));
+                }
+            }
+            parts.push(None);
+            parts.push(Some(item(
+                "m-copy-name",
+                Icon::Copy,
+                "Copy name",
+                "",
+                true,
+                Box::new(CopyName),
+                cx,
+            )));
+            parts.push(Some(item(
+                "m-copy-path",
+                Icon::Path,
+                "Copy path",
+                "",
+                true,
+                Box::new(CopyPath),
+                cx,
+            )));
+            if self.src == "mac" && one {
+                parts.push(Some(item(
                     "m-info",
                     Icon::Info,
                     PROPERTIES,
                     keys("⌘I", "Ctrl+I"),
-                    self.src == "mac" && one,
+                    true,
                     Box::new(GetInfo),
                     cx,
-                ))
-                .child(separator(t))
-                .child(item_s(
-                    "m-delete",
-                    Icon::Trash,
-                    if many {
-                        format!("Delete {n} items…").into()
-                    } else {
-                        "Delete…".into()
-                    },
-                    keys("⌘⌫", "Delete"),
-                    true,
-                    Box::new(Delete),
-                    cx,
-                ));
+                )));
+            }
+            parts.push(None);
+            parts.push(Some(item_s(
+                "m-delete",
+                Icon::Trash,
+                if many {
+                    format!("Delete {n} items…").into()
+                } else {
+                    "Delete…".into()
+                },
+                keys("⌘⌫", "Delete"),
+                true,
+                Box::new(Delete),
+                cx,
+            )));
+            m = m.children(tidy(parts, || separator(t).into_any_element()));
         } else {
             m = m
                 .child(item(
@@ -770,24 +812,27 @@ impl Pane {
                     Box::new(crate::app::FindDupes),
                     cx,
                 ))
-                .child(item(
-                    "m-compare",
-                    Icon::Columns,
-                    "Compare with the other pane",
-                    "",
-                    true,
-                    Box::new(crate::app::CompareMarks),
-                    cx,
-                ))
-                .child(item(
-                    "m-sync",
-                    Icon::Copy,
-                    "Sync to the other pane…",
-                    "",
-                    true,
-                    Box::new(crate::app::SyncOther),
-                    cx,
-                ))
+                // Only with a second pane to compare with.
+                .when(split, |m| {
+                    m.child(item(
+                        "m-compare",
+                        Icon::Columns,
+                        "Compare with the other pane",
+                        "",
+                        true,
+                        Box::new(crate::app::CompareMarks),
+                        cx,
+                    ))
+                    .child(item(
+                        "m-sync",
+                        Icon::Copy,
+                        "Sync to the other pane…",
+                        "",
+                        true,
+                        Box::new(crate::app::SyncOther),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "m-library",
                     Icon::Book,
@@ -823,6 +868,25 @@ impl Pane {
             .with_priority(1),
         )
     }
+}
+
+/// The menu's items with `None` made a line between groups: never two lines together, nor one
+/// at the top or bottom, as a group may have nothing left in it.
+fn tidy<T>(parts: Vec<Option<T>>, line: impl Fn() -> T) -> Vec<T> {
+    let mut out = Vec::new();
+    let mut gap = false;
+    for p in parts {
+        match p {
+            None => gap = !out.is_empty(),
+            Some(item) => {
+                if std::mem::take(&mut gap) {
+                    out.push(line());
+                }
+                out.push(item);
+            }
+        }
+    }
+    out
 }
 
 /// A menu item that closes the menu and does `act` in the pane.
@@ -890,6 +954,13 @@ fn paste_words(first: Option<&str>, n: usize, moving: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_parts_groups_only_between_items() {
+        let parts = vec![None, Some(1), None, None, Some(2), Some(3), None];
+        assert_eq!(tidy(parts, || 0), [1, 0, 2, 3]);
+        assert!(tidy::<u8>(vec![None, None], || 0).is_empty());
+    }
 
     #[test]
     fn paste_says_what_it_pastes() {

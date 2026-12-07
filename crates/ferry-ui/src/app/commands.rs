@@ -177,6 +177,10 @@ impl Ferry {
                 Box::new(ToggleSidebar),
             ),
         ];
+        // What works on the other pane only when there is one.
+        if self.panes.len() < 2 {
+            out.retain(|c| !c.label.contains("the other pane") && c.label != "The other pane");
+        }
         let here = {
             let p = self.active_pane();
             let p = p.read(cx);

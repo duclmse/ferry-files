@@ -43,35 +43,19 @@ impl PlayerView {
         if info.size.is_some() && w > 0 {
             match decode::frames(&input, at, w, h) {
                 Ok(mut child) => {
-                    if let Some(mut out) = child.take_out() {
-                        // A few frames ahead at most: ffmpeg waits while they're unshown.
+                    let n = (w * h * 4) as usize;
+                    if let Some(frames) = child.take_frames(n) {
+                        // A few frames ahead at most: decoding waits while they're unshown.
                         let (tx, rx): (SyncSender<(image::RgbaImage, u8)>, _) =
                             mpsc::sync_channel(6);
-                        let n = (w * h * 4) as usize;
                         let turns = self.turns.clone();
                         std::thread::spawn(move || {
-                            // Buffers a turn leaves unused are read into again: a frame that
-                            // isn't turned is handed on, and its buffer lives as long as the
-                            // picture shown.
-                            let mut spare: Vec<Vec<u8>> = Vec::new();
-                            loop {
-                                let mut buf = spare.pop().unwrap_or_else(|| vec![0u8; n]);
-                                if out.read_exact(&mut buf).is_err() {
-                                    break;
-                                }
+                            for buf in frames {
                                 let Some(f) = image::RgbaImage::from_raw(w, h, buf) else {
                                     break;
                                 };
                                 let q = turns.load(Ordering::Relaxed) % 4;
-                                let sent = if q == 0 {
-                                    f
-                                } else {
-                                    let r = turned(&f, q);
-                                    if spare.len() < 2 {
-                                        spare.push(f.into_raw());
-                                    }
-                                    r
-                                };
+                                let sent = if q == 0 { f } else { turned(&f, q) };
                                 if tx.send((sent, q)).is_err() {
                                     break;
                                 }

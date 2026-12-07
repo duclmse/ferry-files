@@ -14,17 +14,21 @@ use std::sync::Arc;
 /// Pictures or sound being decoded, read from `take_out` as they come; stopped when it's let go
 /// of. An ffmpeg process's output, or (feature `libav`) a thread of this program's.
 pub struct Decoding {
-    out: Option<Box<dyn Read + Send>>,
+    out: Option<Out>,
     child: Option<Child>,
     stop: Option<Arc<AtomicBool>>,
 }
 
+/// Where the decoded bytes come from.
+enum Out {
+    Read(Box<dyn Read + Send>),
+    /// Pieces from a thread of this program's: for the pictures, each a whole frame.
+    Pieces(Receiver<Vec<u8>>),
+}
+
 impl Decoding {
     fn of_child(mut child: Child) -> Decoding {
-        let out = child
-            .stdout
-            .take()
-            .map(|o| Box::new(o) as Box<dyn Read + Send>);
+        let out = child.stdout.take().map(|o| Out::Read(Box::new(o)));
         Decoding {
             out,
             child: Some(child),
@@ -36,11 +40,7 @@ impl Decoding {
     #[cfg_attr(not(feature = "libav"), allow(dead_code))]
     pub(super) fn from_channel(rx: Receiver<Vec<u8>>, stop: Arc<AtomicBool>) -> Decoding {
         Decoding {
-            out: Some(Box::new(Chunks {
-                rx,
-                now: Vec::new(),
-                at: 0,
-            })),
+            out: Some(Out::Pieces(rx)),
             child: None,
             stop: Some(stop),
         }
@@ -48,7 +48,27 @@ impl Decoding {
 
     /// The decoded bytes, to read on another thread; the first time only.
     pub fn take_out(&mut self) -> Option<Box<dyn Read + Send>> {
-        self.out.take()
+        Some(match self.out.take()? {
+            Out::Read(r) => r,
+            Out::Pieces(rx) => Box::new(Chunks {
+                rx,
+                now: Vec::new(),
+                at: 0,
+            }),
+        })
+    }
+
+    /// The pictures, `size` bytes each, to take on another thread; the first time only. Those
+    /// decoded here come as they were made, not copied again.
+    pub fn take_frames(&mut self, size: usize) -> Option<Box<dyn Iterator<Item = Vec<u8>> + Send>> {
+        Some(match self.out.take()? {
+            Out::Pieces(rx) => Box::new(rx.into_iter().filter(move |p| p.len() == size)),
+            Out::Read(mut r) => Box::new(std::iter::from_fn(move || {
+                let mut frame = vec![0u8; size];
+                r.read_exact(&mut frame).ok()?;
+                Some(frame)
+            })),
+        })
     }
 }
 
@@ -100,6 +120,13 @@ pub fn in_process() -> bool {
     {
         false
     }
+}
+
+/// Lets go of the files kept open for decoding (feature `libav`): a player calls it as it closes,
+/// so the file can be moved or deleted straight away.
+pub fn let_go() {
+    #[cfg(feature = "libav")]
+    super::libav::let_go();
 }
 
 /// Frames a second the pictures come at.

@@ -61,6 +61,12 @@ fn main() {
         .filter(|p| p.is_dir())
         .map(|p| ferry_core::platform::app_path(&p));
     let saved = store::load(&store::file());
+    // Looked for once, off the UI thread: the first preview of a video or HEIC asks whether
+    // ffmpeg is there, and finding out runs it twice and loads its libraries.
+    std::thread::spawn(|| {
+        ferry_core::preview::ffmpeg::tools();
+        ferry_core::preview::ffmpeg::decode::in_process();
+    });
     let state = Arc::new(ferry_core::state::AppState::default());
     let for_quit = state.clone();
     Application::new()

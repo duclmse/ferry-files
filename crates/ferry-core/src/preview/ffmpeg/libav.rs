@@ -20,7 +20,8 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type P = *mut c_void;
 
@@ -50,6 +51,7 @@ mod off {
     pub const PAR_CODEC_ID: usize = 4;
     pub const PAR_WIDTH: usize = 72;
     pub const PAR_HEIGHT: usize = 76;
+    pub const PKT_PTS: usize = 8;
     pub const PKT_STREAM_INDEX: usize = 36;
     pub const FRAME_DATA: usize = 0;
     pub const FRAME_LINESIZE: usize = 64;
@@ -80,7 +82,6 @@ const AVERROR_EIO: c_int = -5;
 const AVSEEK_SIZE: c_int = 0x10000;
 const AVSEEK_FORCE: c_int = 0x20000;
 const AV_NOPTS_VALUE: i64 = i64::MIN;
-const SWS_BILINEAR: c_int = 2;
 const AVDISCARD_ALL: c_int = 48;
 const AV_LOG_QUIET: c_int = -8;
 /// The bytes read from a phone's or server's file at a time.
@@ -144,6 +145,7 @@ bindings! {
         av_frame_free: fn(*mut P);
         av_frame_unref: fn(P);
         av_frame_move_ref: fn(P, P);
+        av_frame_clone: fn(P) -> P;
         av_dict_get: fn(P, *const c_char, P, c_int) -> P;
         av_opt_set: fn(P, *const c_char, *const c_char, c_int) -> c_int;
         av_opt_set_int: fn(P, *const c_char, i64, c_int) -> c_int;
@@ -159,9 +161,9 @@ bindings! {
     }
     swscale {
         swscale_version: fn() -> u32;
-        sws_getCachedContext: fn(P, c_int, c_int, c_int, c_int, c_int, c_int, c_int, P, P, *const f64) -> P;
-        sws_scale: fn(P, *const *const u8, *const c_int, c_int, c_int, *const *mut u8, *const c_int) -> c_int;
-        sws_freeContext: fn(P);
+        sws_alloc_context: fn() -> P;
+        sws_scale_frame: fn(P, P, P) -> c_int;
+        sws_free_context: fn(*mut P);
     }
     avcodec {
         avcodec_version: fn() -> u32;
@@ -170,6 +172,7 @@ bindings! {
         avcodec_parameters_to_context: fn(P, P) -> c_int;
         avcodec_open2: fn(P, P, *mut P) -> c_int;
         avcodec_free_context: fn(*mut P);
+        avcodec_flush_buffers: fn(P);
         avcodec_send_packet: fn(P, P) -> c_int;
         avcodec_receive_frame: fn(P, P) -> c_int;
         avcodec_get_name: fn(c_int) -> *const c_char;
@@ -419,22 +422,201 @@ impl Opened {
     /// Only `keep` is read; ffmpeg can skip the others' packets.
     fn only(&self, keep: P) {
         for s in self.streams() {
-            if s != keep {
-                // SAFETY: a field of the open context's stream, for the caller to set.
-                unsafe { put::<c_int>(s, off::ST_DISCARD, AVDISCARD_ALL) };
-            }
+            let discard = if s == keep { 0 } else { AVDISCARD_ALL };
+            // SAFETY: a field of the open context's stream, for the caller to set.
+            unsafe { put::<c_int>(s, off::ST_DISCARD, discard) };
         }
     }
 
-    /// To the key frame at or before `at` seconds.
-    fn seek(&self, at: f64) {
-        if at <= 0.0 {
-            return;
-        }
-        let ts = ((at + self.start()) * 1e6) as i64;
+    /// To the key frame at or before `at` seconds. Whether it got there.
+    fn seek(&self, at: f64) -> bool {
+        let ts = ((at.max(0.0) + self.start()) * 1e6) as i64;
         // SAFETY: the open context; a seek that fails leaves it where it was.
-        unsafe { (self.av.avformat_seek_file)(self.fmt, -1, i64::MIN, ts, ts, 0) };
+        unsafe { (self.av.avformat_seek_file)(self.fmt, -1, i64::MIN, ts, ts, 0) >= 0 }
     }
+}
+
+/// What a file kept open was last used for: a use like it takes its decoder too.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Use {
+    Probe,
+    Video,
+    /// Key frames alone: the seek bar's pictures.
+    Keys,
+    Sound,
+}
+
+/// A file opened, with a decoder of one of its streams once it's used for one. Kept open
+/// between uses (`keep`): a start after a seek, the next seek-bar picture and the frames after
+/// the probe go on with it instead of opening the file and reading its header again.
+struct Session {
+    url: String,
+    used: Use,
+    o: Opened,
+    dec: Option<(P, Decoder)>,
+    /// When it was kept, to let it go after `IDLE`.
+    since: Instant,
+    /// Its number in `IN_USE` while a thread has it.
+    id: u64,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        in_use().retain(|u| u.2 != self.id);
+    }
+}
+
+// SAFETY: ffmpeg's contexts may be used on any thread, one at a time; a session is taken out
+// of `KEPT` by one thread, which alone uses it until it puts it back.
+unsafe impl Send for Session {}
+
+/// How many sessions are kept, all of one file.
+const SESSIONS: usize = 3;
+/// How long one is kept unused: a file kept open can't be deleted on Windows.
+const IDLE: Duration = Duration::from_secs(5);
+
+static KEPT: Mutex<Vec<Session>> = Mutex::new(Vec::new());
+
+/// The sessions threads have now: their file, use and number.
+static IN_USE: Mutex<Vec<(String, Use, u64)>> = Mutex::new(Vec::new());
+
+fn in_use() -> std::sync::MutexGuard<'static, Vec<(String, Use, u64)>> {
+    IN_USE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How long a start waits for the session of the one it follows (a seek stops the frames and
+/// starts them again), which comes back as soon as that thread sees it's stopped.
+const WAIT_FOR_KEPT: Duration = Duration::from_millis(60);
+
+fn kept() -> std::sync::MutexGuard<'static, Vec<Session>> {
+    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The file at `url` ready for `used` from `at` seconds: a kept one, used like this before if
+/// there is one, else opened.
+fn session(av: &'static Av, url: &str, used: Use, at: f64) -> Result<Session, String> {
+    let waited = Instant::now();
+    let found = loop {
+        let mut k = kept();
+        if let Some(i) = k.iter().position(|s| s.url == url && s.used == used) {
+            break Some(k.remove(i));
+        }
+        let busy = in_use().iter().any(|u| u.0 == url && u.1 == used);
+        if !busy || waited.elapsed() > WAIT_FOR_KEPT {
+            break k.iter().position(|s| s.url == url).map(|i| k.remove(i));
+        }
+        drop(k);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    if let Some(mut s) = found {
+        in_use().push((s.url.clone(), used, s.id));
+        // One the seek can't move (it read to the end) is opened again.
+        if s.ready(used, at, false).is_ok() {
+            return Ok(s);
+        }
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    in_use().push((url.to_string(), used, id));
+    let mut s = Session {
+        url: url.to_string(),
+        used: Use::Probe,
+        o: open(av, url).inspect_err(|_| in_use().retain(|u| u.2 != id))?,
+        dec: None,
+        since: Instant::now(),
+        id,
+    };
+    s.ready(used, at, true)?;
+    Ok(s)
+}
+
+impl Session {
+    /// Ready for `used` from `at` seconds: its decoder made or emptied, and moved there.
+    fn ready(&mut self, used: Use, at: f64, fresh: bool) -> Result<(), String> {
+        let av = self.o.av;
+        if used == Use::Probe {
+            return Ok(());
+        }
+        if self.used != used || self.dec.is_none() {
+            let kind = if used == Use::Sound {
+                AVMEDIA_TYPE_AUDIO
+            } else {
+                AVMEDIA_TYPE_VIDEO
+            };
+            let what = if used == Use::Sound {
+                "sound"
+            } else {
+                "picture"
+            };
+            let s = self
+                .o
+                .pick(kind)
+                .ok_or_else(|| format!("There's no {what} there."))?;
+            self.dec = None;
+            self.dec = Some((s, decoder(av, s, used == Use::Keys)?));
+            self.used = used;
+        } else if let Some((_, d)) = &self.dec {
+            // SAFETY: the open decoder; it lets go of what it held from before.
+            unsafe { (av.avcodec_flush_buffers)(d.ctx) };
+        }
+        if let Some((s, _)) = &self.dec {
+            self.o.only(*s);
+        }
+        // A file just opened is at its start already (and some can't seek at all).
+        if (fresh && at <= 0.0) || self.o.seek(at) || fresh {
+            Ok(())
+        } else {
+            Err(CANT_READ.into())
+        }
+    }
+
+    /// Kept for the next use, with the others of its file; those of other files go.
+    fn keep(mut self) {
+        self.since = Instant::now();
+        in_use().retain(|u| u.2 != self.id);
+        let mut k = kept();
+        k.retain(|s| s.url == self.url);
+        k.push(self);
+        while k.len() > SESSIONS {
+            k.remove(0);
+        }
+        drop(k);
+        reaper();
+    }
+}
+
+/// Lets go of the files kept open: once a player is done with them, so they can be moved or
+/// deleted.
+pub(super) fn let_go() {
+    let gone = std::mem::take(&mut *kept());
+    if !gone.is_empty() {
+        // A decoder's threads are joined as it's freed: not on the caller's.
+        let _ = std::thread::Builder::new()
+            .name("libav-close".into())
+            .spawn(move || drop(gone));
+    }
+}
+
+/// A thread that lets go of sessions unused for `IDLE`, started once.
+fn reaper() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("libav-idle".into())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let gone: Vec<Session> = {
+                    let mut k = kept();
+                    let (old, new) = std::mem::take(&mut *k)
+                        .into_iter()
+                        .partition(|s| s.since.elapsed() >= IDLE);
+                    *k = new;
+                    old
+                };
+                // Closed without the lock held.
+                drop(gone);
+            });
+    });
 }
 
 /// A stream's decoder, freed when dropped.
@@ -475,6 +657,9 @@ fn decoder(av: &'static Av, stream: P, keys_only: bool) -> Result<Decoder, Strin
         (av.av_opt_set_int)(d.ctx, c("threads").as_ptr(), 0, 0);
         if keys_only {
             (av.av_opt_set)(d.ctx, c("skip_frame").as_ptr(), c("nokey").as_ptr(), 0);
+            // One frame is wanted: threads on parts of it, not on frames after it, which
+            // would hold it back till they're read.
+            (av.av_opt_set)(d.ctx, c("thread_type").as_ptr(), c("slice").as_ptr(), 0);
         }
         if (av.avcodec_open2)(d.ctx, codec, null_mut()) < 0 {
             return Err(format!("ffmpeg can't decode {}.", codec_name(av, id)));
@@ -529,15 +714,25 @@ impl Drop for Buffers {
     }
 }
 
+/// How far before the time asked for every frame is decoded again, in seconds: before it, only
+/// the frames others are decoded from (`until`). More than the frames a decoder holds back.
+const PREROLL: f64 = 0.5;
+
 /// Each frame `stream` decodes to, given to `each` with its time in seconds (from the file's
-/// 0 s), till it returns false, the file ends or `stop` is set.
+/// 0 s), till it returns false, the file ends or `stop` is set. With `until`, frames no other
+/// is decoded from (most of a video's) are skipped up to `PREROLL` before it: a seek from a key
+/// frame seconds before the time asked for decodes a fraction of the frames to get there.
 fn each_frame(
-    o: &Opened,
-    stream: P,
-    d: &Decoder,
+    s: &Session,
     stop: &AtomicBool,
+    until: Option<f64>,
     each: &mut dyn FnMut(P, Option<f64>) -> bool,
 ) -> Result<(), String> {
+    let o = &s.o;
+    let (stream, d) = match &s.dec {
+        Some((stream, d)) => (*stream, d),
+        None => return Err(CANT_READ.into()),
+    };
     let av = o.av;
     let b = Buffers::new(av)?;
     // SAFETY: ffmpeg's calls on what `o`, `d` and `b` hold; each frame is let go of after use.
@@ -546,6 +741,19 @@ fn each_frame(
         let tb = get::<[c_int; 2]>(stream, off::ST_TIME_BASE);
         let start = o.start();
         // Whether to go on.
+        // Whether frames no other is decoded from are skipped now: set as the decoder may have
+        // been left by a use that stopped early.
+        let mut skipping = true;
+        let mut skip = |on: bool| {
+            if on != skipping {
+                let how = if on { "nonref" } else { "default" };
+                (av.av_opt_set)(d.ctx, c("skip_frame").as_ptr(), c(how).as_ptr(), 0);
+                skipping = on;
+            }
+        };
+        if until.is_some() {
+            skip(false);
+        }
         let mut drain = || -> bool {
             loop {
                 let r = (av.avcodec_receive_frame)(d.ctx, b.frame);
@@ -573,12 +781,22 @@ fn each_frame(
             }
             if (av.av_read_frame)(o.fmt, b.pkt) < 0 {
                 // The end: what the decoder still holds comes out.
+                if until.is_some() {
+                    skip(false);
+                }
                 (av.avcodec_send_packet)(d.ctx, null_mut());
                 drain();
                 return Ok(());
             }
             let ours = get::<c_int>(b.pkt, off::PKT_STREAM_INDEX) == index;
             if ours {
+                if let Some(until) = until {
+                    let pts = get::<i64>(b.pkt, off::PKT_PTS);
+                    let early = pts != AV_NOPTS_VALUE
+                        && tb[1] != 0
+                        && (pts as f64 * tb[0] as f64 / tb[1] as f64 - start) < until - PREROLL;
+                    skip(early);
+                }
                 (av.avcodec_send_packet)(d.ctx, b.pkt);
             }
             (av.av_packet_unref)(b.pkt);
@@ -589,81 +807,84 @@ fn each_frame(
     }
 }
 
-/// Pictures made `w`×`h` BGRA, the scaler kept between them.
+/// Pictures made `w`×`h` BGRA, the scaler kept between them. It's swscale's dynamic kind: it
+/// follows the frames' own size, format and colours, and scales on as many threads as the
+/// computer has (one thread scaling 1080p was the player's slowest part).
 struct Scaler {
     av: &'static Av,
     ctx: P,
+    out: P,
     w: u32,
     h: u32,
 }
 
 impl Scaler {
     fn new(av: &'static Av, w: u32, h: u32) -> Scaler {
-        Scaler {
-            av,
-            ctx: null_mut(),
-            w,
-            h,
+        // SAFETY: ffmpeg's allocations, freed in `drop`; options set by name.
+        unsafe {
+            let ctx = (av.sws_alloc_context)();
+            if !ctx.is_null() {
+                (av.av_opt_set_int)(ctx, c("threads").as_ptr(), 0, 0);
+                (av.av_opt_set)(ctx, c("sws_flags").as_ptr(), c("bilinear").as_ptr(), 0);
+            }
+            Scaler {
+                av,
+                ctx,
+                out: (av.av_frame_alloc)(),
+                w,
+                h,
+            }
         }
     }
 
     /// The frame as `w * h * 4` BGRA bytes.
     fn scale(&mut self, frame: P) -> Option<Vec<u8>> {
-        let (w, h) = (self.w as c_int, self.h as c_int);
-        // SAFETY: the frame's planes and their strides, scaled into a buffer of the size asked.
-        unsafe {
-            let (fw, fh) = (
-                get::<c_int>(frame, off::FRAME_WIDTH),
-                get::<c_int>(frame, off::FRAME_HEIGHT),
-            );
-            let fmt = get::<c_int>(frame, off::FRAME_FORMAT);
-            self.ctx = (self.av.sws_getCachedContext)(
-                self.ctx,
-                fw,
-                fh,
-                fmt,
-                w,
-                h,
-                AV_PIX_FMT_BGRA,
-                SWS_BILINEAR,
-                null_mut(),
-                null_mut(),
-                null(),
-            );
-            if self.ctx.is_null() || fw <= 0 || fh <= 0 {
-                return None;
-            }
-            let n = (w * h * 4) as usize;
-            // Room past the end, for a scaler that writes a row in whole blocks.
-            let mut out = vec![0u8; n + 64];
-            let dst = [out.as_mut_ptr(), null_mut(), null_mut(), null_mut()];
-            let stride = [w * 4, 0, 0, 0];
-            let data = frame.cast::<u8>().add(off::FRAME_DATA).cast::<*const u8>();
-            let lines = frame.cast::<u8>().add(off::FRAME_LINESIZE).cast::<c_int>();
-            let done =
-                (self.av.sws_scale)(self.ctx, data, lines, 0, fh, dst.as_ptr(), stride.as_ptr());
-            if done <= 0 {
-                return None;
-            }
-            out.truncate(n);
-            Some(out)
+        if self.ctx.is_null() || self.out.is_null() {
+            return None;
         }
+        let (w, h) = (self.w as usize, self.h as usize);
+        // The picture is scaled straight into the bytes handed on, rows end to end, with room
+        // past the end for a scaler that writes a row in whole blocks.
+        let mut pic = vec![0u8; w * h * 4 + 64];
+        // SAFETY: the output frame points at `pic`, which outlives the call; it's cleared
+        // (not freed: it holds no buffer of ffmpeg's) before and after.
+        unsafe {
+            let out = self.out;
+            (self.av.av_frame_unref)(out);
+            put::<c_int>(out, off::FRAME_WIDTH, w as c_int);
+            put::<c_int>(out, off::FRAME_HEIGHT, h as c_int);
+            put::<c_int>(out, off::FRAME_FORMAT, AV_PIX_FMT_BGRA);
+            put::<*mut u8>(out, off::FRAME_DATA, pic.as_mut_ptr());
+            put::<c_int>(out, off::FRAME_LINESIZE, (w * 4) as c_int);
+            let done = (self.av.sws_scale_frame)(self.ctx, out, frame);
+            put::<*mut u8>(out, off::FRAME_DATA, null_mut());
+            (self.av.av_frame_unref)(out);
+            if done < 0 {
+                return None;
+            }
+        }
+        pic.truncate(w * h * 4);
+        Some(pic)
     }
 }
 
 impl Drop for Scaler {
     fn drop(&mut self) {
-        // SAFETY: made by `sws_getCachedContext`, freed once; null does nothing.
-        unsafe { (self.av.sws_freeContext)(self.ctx) };
+        // SAFETY: made in `new`, freed once; null does nothing.
+        unsafe {
+            (self.av.sws_free_context)(&mut self.ctx);
+            (self.av.av_frame_free)(&mut self.out);
+        }
     }
 }
 
 /// What's in the file at `url`, as ffprobe gives it.
 pub(super) fn streams(url: &str) -> Option<Result<(f64, Vec<Stream>), String>> {
     let av = av()?;
-    Some(open(av, url).map(|o| {
+    Some(session(av, url, Use::Probe, 0.0).map(|kept| {
+        let o = &kept.o;
         // SAFETY: fields of the open context and its streams.
-        unsafe {
+        let got = unsafe {
             let d = get::<i64>(o.fmt, off::FMT_DURATION);
             let duration = if d == AV_NOPTS_VALUE || d < 0 {
                 0.0
@@ -713,7 +934,10 @@ pub(super) fn streams(url: &str) -> Option<Result<(f64, Vec<Stream>), String>> {
                 })
                 .collect();
             (duration, streams)
-        }
+        };
+        // The frames and sound asked for next go on with it.
+        kept.keep();
+        got
     }))
 }
 
@@ -721,19 +945,14 @@ pub(super) fn streams(url: &str) -> Option<Result<(f64, Vec<Stream>), String>> {
 pub(super) fn still(url: &str, at: f64, w: u32, h: u32) -> Option<Result<Vec<u8>, String>> {
     let av = av()?;
     let got = (|| {
-        let o = open(av, url)?;
-        let s = o
-            .pick(AVMEDIA_TYPE_VIDEO)
-            .ok_or("There's no picture there.")?;
-        o.only(s);
-        o.seek(at);
-        let d = decoder(av, s, true)?;
+        let s = session(av, url, Use::Keys, at)?;
         let mut scaler = Scaler::new(av, w, h);
         let mut out = None;
-        each_frame(&o, s, &d, &AtomicBool::new(false), &mut |f, _| {
+        each_frame(&s, &AtomicBool::new(false), None, &mut |f, _| {
             out = scaler.scale(f);
             false
         })?;
+        s.keep();
         out.ok_or_else(|| "There's no picture there.".to_string())
     })();
     Some(got)
@@ -752,41 +971,80 @@ fn decoding(work: impl FnOnce(&SyncSender<Vec<u8>>, &AtomicBool) + Send + 'stati
     Decoding::from_channel(rx, stop)
 }
 
+/// A frame of ffmpeg's, freed when dropped: handed from the decoding thread to the scaling one.
+struct Owned(P);
+
+// SAFETY: a frame may be used on any thread; only the holder of `Owned` uses it.
+unsafe impl Send for Owned {}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if let Some(av) = av() {
+            // SAFETY: a frame made by `av_frame_clone`, freed once.
+            unsafe { (av.av_frame_free)(&mut self.0) };
+        }
+    }
+}
+
+/// A frame for the scaling thread, and how many times in a row it's shown.
+struct Pic(Owned, u64);
+
 /// The pictures from `at` seconds on, `w`×`h` BGRA frames at `FPS`, as ffmpeg's `fps` filter
 /// gives them: each due frame is the one shown at its time, repeated or skipped to keep the rate.
+/// Decoding and scaling are threads of their own, so one goes on while the other works.
 pub(super) fn frames(url: &str, at: f64, w: u32, h: u32) -> Option<Decoding> {
     let av = av()?;
     let url = url.to_string();
     Some(decoding(move |tx, stop| {
-        let Ok(o) = open(av, &url) else { return };
-        let Some(s) = o.pick(AVMEDIA_TYPE_VIDEO) else {
+        let (pics, scaled) = std::sync::mpsc::sync_channel::<Pic>(2);
+        let tx = tx.clone();
+        let scaling = std::thread::Builder::new()
+            .name("libav-scale".into())
+            .spawn(move || {
+                let mut scaler = Scaler::new(av, w, h);
+                for Pic(f, times) in scaled {
+                    let Some(pic) = scaler.scale(f.0) else {
+                        continue;
+                    };
+                    // Copied only for a frame shown more than once; the picture is handed on.
+                    for _ in 1..times {
+                        if tx.send(pic.clone()).is_err() {
+                            return;
+                        }
+                    }
+                    if tx.send(pic).is_err() {
+                        return;
+                    }
+                }
+            });
+        if scaling.is_err() {
+            return;
+        }
+        let Ok(s) = session(av, &url, Use::Video, at) else {
             return;
         };
-        o.only(s);
-        o.seek(at);
-        let Ok(d) = decoder(av, s, false) else { return };
         let Ok(held) = Buffers::new(av) else { return };
-        let mut scaler = Scaler::new(av, w, h);
         let step = 1.0 / FPS as f64;
-        // The frame held (the last decoded), its picture once made, and how many were sent.
-        let (mut holding, mut made, mut sent) = (false, None::<Vec<u8>>, 0u64);
-        let send = |made: &mut Option<Vec<u8>>, scaler: &mut Scaler| -> bool {
-            if made.is_none() {
-                *made = scaler.scale(held.frame);
-            }
-            match made {
-                Some(p) => tx.send(p.clone()).is_ok(),
-                None => true,
-            }
+        // Whether a frame is held (the last decoded), and how many pictures were sent.
+        let (mut holding, mut sent) = (false, 0u64);
+        // The held frame to the scaler, to be shown `times` times.
+        let send = |times: u64| -> bool {
+            // SAFETY: a new reference to the held frame's pictures, for the other thread.
+            let f = unsafe { (av.av_frame_clone)(held.frame) };
+            !f.is_null() && pics.send(Pic(Owned(f), times)).is_ok()
         };
-        let _ = each_frame(&o, s, &d, stop, &mut |f, t| {
+        let _ = each_frame(&s, stop, Some(at), &mut |f, t| {
             let t = t.unwrap_or(at + sent as f64 * step);
             // Each output time nearer the held frame than this one gets the held frame.
-            while holding && at + sent as f64 * step + step / 2.0 <= t {
-                if !send(&mut made, &mut scaler) {
+            let mut times = 0;
+            while holding && at + (sent + times) as f64 * step + step / 2.0 <= t {
+                times += 1;
+            }
+            if times > 0 {
+                if !send(times) {
                     return false;
                 }
-                sent += 1;
+                sent += times;
             }
             // SAFETY: both frames are ffmpeg's; the held one is let go of first.
             unsafe {
@@ -794,12 +1052,13 @@ pub(super) fn frames(url: &str, at: f64, w: u32, h: u32) -> Option<Decoding> {
                 (av.av_frame_move_ref)(held.frame, f);
             }
             holding = true;
-            made = None;
             true
         });
         if holding && !stop.load(Ordering::Relaxed) {
-            send(&mut made, &mut scaler);
+            send(1);
         }
+        drop(held);
+        s.keep();
     }))
 }
 
@@ -809,13 +1068,9 @@ pub(super) fn sound(url: &str, at: f64) -> Option<Decoding> {
     let av = av()?;
     let url = url.to_string();
     Some(decoding(move |tx, stop| {
-        let Ok(o) = open(av, &url) else { return };
-        let Some(s) = o.pick(AVMEDIA_TYPE_AUDIO) else {
+        let Ok(s) = session(av, &url, Use::Sound, at) else {
             return;
         };
-        o.only(s);
-        o.seek(at);
-        let Ok(d) = decoder(av, s, false) else { return };
         let mut r = Resampler::new(av);
         // The samples before `at` (from the key point the seek found) aren't sent.
         let mut skip: Option<usize> = None;
@@ -825,7 +1080,7 @@ pub(super) fn sound(url: &str, at: f64) -> Option<Decoding> {
             pcm.drain(..cut);
             pcm.is_empty() || tx.send(pcm).is_ok()
         };
-        let _ = each_frame(&o, s, &d, stop, &mut |f, t| {
+        let _ = each_frame(&s, stop, None, &mut |f, t| {
             let skip = skip
                 .get_or_insert_with(|| t.map_or(0, |t| ((at - t).max(0.0) * RATE as f64) as usize));
             match r.convert(f) {
@@ -836,6 +1091,7 @@ pub(super) fn sound(url: &str, at: f64) -> Option<Decoding> {
         if let Some(pcm) = r.flush() {
             put(pcm, &mut skip.unwrap_or(0));
         }
+        s.keep();
     }))
 }
 
@@ -1097,5 +1353,55 @@ mod tests {
         let mut rest = Vec::new();
         out.read_to_end(&mut rest).unwrap();
         assert!(rest.len() < 16 * 12 * 4 * 10, "{}", rest.len());
+    }
+}
+
+/// How fast the player's decoding is, on the video named by `FERRY_BENCH_VIDEO`:
+/// `FERRY_BENCH_VIDEO=clip.mp4 cargo test -p ferry-core --features libav --release bench -- --ignored --nocapture`
+/// (a debug build finds the app's ffmpeg in `libs/ffmpeg`; a release one needs it on the PATH).
+#[cfg(test)]
+mod bench {
+    use std::io::Read;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore]
+    fn bench() {
+        let Ok(input) = std::env::var("FERRY_BENCH_VIDEO") else {
+            return;
+        };
+        assert!(super::available(), "no ffmpeg libraries");
+        let (w, h) = (1280u32, 720u32);
+        let frame = (w * h * 4) as usize;
+        let time = |name: &str, n: u32, f: &mut dyn FnMut()| {
+            let s = Instant::now();
+            for _ in 0..n {
+                f();
+            }
+            eprintln!("{name}: {:?}", s.elapsed() / n);
+        };
+        time("probe", 5, &mut || {
+            super::streams(&input).unwrap().unwrap();
+        });
+        let mut at = 1.0;
+        time("seek-bar picture (320×180)", 10, &mut || {
+            at += 0.7;
+            super::still(&input, at, 320, 180).unwrap().unwrap();
+        });
+        let mut at = 1.0;
+        time("first frame after a seek", 5, &mut || {
+            at += 1.3;
+            let mut d = super::frames(&input, at, w, h).unwrap();
+            let mut b = vec![0u8; frame];
+            d.take_out().unwrap().read_exact(&mut b).unwrap();
+        });
+        let s = Instant::now();
+        let mut d = super::frames(&input, 0.0, w, h).unwrap();
+        let n = d.take_frames(frame).unwrap().take(240).count();
+        let took = s.elapsed();
+        eprintln!(
+            "{n} frames: {took:?}, {:.1}× real time",
+            n as f64 / 30.0 / took.as_secs_f64()
+        );
     }
 }

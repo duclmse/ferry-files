@@ -472,43 +472,60 @@ pub fn upright_bytes(data: &[u8]) -> Result<Option<(Vec<u8>, &'static str)>, Str
     to_bytes(upright(img, o), 92).map(Some)
 }
 
-/// A HEIC, HEIF or AVIF photo's first picture as a PNG, made by ffmpeg when the app has one (or
-/// the computer does); `None` without it, or when it can't read the file.
-pub fn still_from_ffmpeg(data: &[u8]) -> Option<Vec<u8>> {
-    let tools = super::ffmpeg::tools()?;
-    // ffmpeg needs a file it can seek in: HEIF keeps its index at the end of the file.
-    let dir = std::env::temp_dir();
-    let tag = format!(
-        "ferry-still-{}-{:x}",
-        std::process::id(),
-        md5::compute(data.get(..data.len().min(4096))?)
-    );
-    let src = dir.join(format!("{tag}.heif"));
-    let dst = dir.join(format!("{tag}.png"));
-    std::fs::write(&src, data).ok()?;
-    let ok = crate::platform::command(&tools.ffmpeg)
-        .args(["-v", "error", "-y", "-i"])
-        .arg(&src)
-        .args(["-frames:v", "1"])
-        .arg(&dst)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|o| o.status.success());
-    let out = if ok { std::fs::read(&dst).ok() } else { None };
-    let _ = std::fs::remove_file(&src);
-    let _ = std::fs::remove_file(&dst);
-    out.filter(|b| !b.is_empty())
+/// Where a HEIC, HEIF or AVIF photo is read from by ffmpeg.
+pub enum Photo<'a> {
+    /// On the computer: ffmpeg reads it there.
+    File(&'a std::path::Path),
+    /// Its bytes, from another device: written to a scratch file first, as ffmpeg seeks in it
+    /// (HEIF keeps its index at the end).
+    Bytes(&'a [u8]),
 }
 
-/// A decoded photo's PNG for the preview: shrunk to fit FIT×FIT when it's bigger (as a JPEG, or
-/// a PNG with transparency), else as it is.
-pub fn fit_png(png: Vec<u8>) -> Result<Fitted, String> {
-    let img = image::load_from_memory(&png).map_err(|e| e.to_string())?;
-    if img.width().max(img.height()) <= FIT {
-        return Ok(Fitted::Original(png));
+/// A HEIC, HEIF or AVIF photo's first picture as a BMP, shrunk by ffmpeg to fit `fit`×`fit` when
+/// it's bigger (at its own size without `fit`); `None` without an ffmpeg (the app's or the
+/// computer's), or when it can't read the photo. A BMP, not a PNG: ffmpeg writes it as fast as
+/// it can send it (a 12-megapixel PNG took it 950 ms, the fitted BMP 250 ms), and it's read
+/// back without decompressing.
+pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
+    let tools = super::ffmpeg::tools()?;
+    let scratch = match photo {
+        Photo::File(_) => None,
+        Photo::Bytes(data) => {
+            let tag = format!(
+                "ferry-still-{}-{:x}.heif",
+                std::process::id(),
+                md5::compute(data.get(..data.len().min(4096))?)
+            );
+            let src = std::env::temp_dir().join(tag);
+            std::fs::write(&src, data).ok()?;
+            Some(src)
+        }
+    };
+    let src = match (&photo, &scratch) {
+        (Photo::File(p), _) => p.to_path_buf(),
+        (_, Some(s)) => s.clone(),
+        _ => return None,
+    };
+    let mut cmd = crate::platform::command(&tools.ffmpeg);
+    cmd.args(["-v", "error", "-nostdin", "-i"])
+        .arg(&src)
+        .args(["-frames:v", "1"]);
+    if let Some(fit) = fit {
+        cmd.args([
+            "-vf",
+            &format!("scale='min({fit},iw)':'min({fit},ih)':force_original_aspect_ratio=decrease"),
+        ]);
     }
-    let (out, mime) = to_bytes(shrunk(&img, FIT), 85)?;
-    Ok(Fitted::Smaller(out, mime))
+    let out = cmd
+        .args(["-pix_fmt", "bgra", "-c:v", "bmp", "-f", "image2pipe", "-"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    if let Some(s) = scratch {
+        let _ = std::fs::remove_file(s);
+    }
+    let out = out.ok().filter(|o| o.status.success())?;
+    Some(out.stdout).filter(|b| b.starts_with(b"BM"))
 }
 
 /// An EPUB's cover as it is in the book, and its type, for the preview when it's bigger than the
@@ -577,6 +594,43 @@ pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// An AVIF photo made by ffmpeg comes back as a BMP fitted to the size asked, read where
+    /// it is and from its bytes alike. Needs an ffmpeg that writes AVIF; without one, there's
+    /// nothing to check.
+    #[test]
+    fn a_heif_photo_comes_back_fitted_as_a_bmp() {
+        let Some(t) = super::super::ffmpeg::tools() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let avif = dir.path().join("p.avif");
+        let made = crate::platform::command(&t.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=400x300",
+            ])
+            .args(["-frames:v", "1", "-still-picture", "1"])
+            .arg(&avif)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let size = |bmp: &[u8]| {
+            let img = image::load_from_memory_with_format(bmp, image::ImageFormat::Bmp).unwrap();
+            (img.width(), img.height())
+        };
+        let fitted = super::heif_still(super::Photo::File(&avif), Some(100)).unwrap();
+        assert_eq!(size(&fitted), (100, 75));
+        let data = std::fs::read(&avif).unwrap();
+        let whole = super::heif_still(super::Photo::Bytes(&data), None).unwrap();
+        assert_eq!(size(&whole), (400, 300));
+    }
+
     use super::*;
 
     /// A big photo is read once for its picture and its size; seen again, it comes from the

@@ -555,6 +555,7 @@ impl Drop for PlayerView {
             remember(&self.media.key(), self.at(), self.duration());
         }
         self.run = None;
+        decode::let_go();
     }
 }
 

@@ -190,7 +190,7 @@ impl Preview {
                     .spawn(async move {
                         let format = picture_format(&e2.name).unwrap_or(ImageFormat::Jpeg);
                         if is_heif(&e2.name) {
-                            heif(&d, e2)
+                            heif(&k, &d, e2)
                         } else {
                             picture(&k, &d, e2, format)
                         }
@@ -392,7 +392,7 @@ pub(super) fn read(
         }
     }
     if is_heif(&e.name) {
-        return heif(&dev, e);
+        return heif(key, &dev, e);
     }
     if let Some(format) = picture_format(&e.name) {
         return picture(key, &dev, e, format);
@@ -483,41 +483,59 @@ fn by_content(key: &str, dev: &Device, e: Entry) -> Shown {
     };
     match content_format(&head) {
         Some(f) => picture(key, dev, e, f),
-        None if head.get(4..8) == Some(b"ftyp") => heif(dev, e),
+        None if head.get(4..8) == Some(b"ftyp") => heif(key, dev, e),
         None => Shown::Failed("This file isn't a picture Ferry can show.".into()),
     }
 }
 
-/// A HEIC, HEIF or AVIF photo, decoded by ffmpeg when there's one (else the card).
-pub(super) fn heif(dev: &Device, e: Entry) -> Shown {
+/// A HEIC, HEIF or AVIF photo, decoded by ffmpeg when there's one (else the card), shrunk by
+/// it to fit. The computer's is read by ffmpeg where it is; only its head is read here, for its
+/// size.
+pub(super) fn heif(key: &str, dev: &Device, e: Entry) -> Shown {
     if e.size > thumbs::MAX_SOURCE || ferry_core::preview::ffmpeg::tools().is_none() {
         return Shown::About(e);
     }
-    let data = match dev.read_range(&e.path, 0, e.size) {
+    let local = key == "mac";
+    let data = match dev.read_range(
+        &e.path,
+        0,
+        if local {
+            media::HEAD.min(e.size)
+        } else {
+            e.size
+        },
+    ) {
         Ok(d) => d,
         Err(why) => return Shown::Failed(why.to_string()),
     };
     let dims = media::picture(&data[..data.len().min(media::HEAD as usize)]);
-    match thumbs::still_from_ffmpeg(&data).map(thumbs::fit_png) {
-        Some(Ok(f)) => {
-            let (bytes, format) = match f {
-                thumbs::Fitted::Smaller(b, "image/png") | thumbs::Fitted::Original(b) => {
-                    (b, ImageFormat::Png)
-                }
-                thumbs::Fitted::Smaller(b, _) => (b, ImageFormat::Jpeg),
-            };
-            Shown::Picture(e.name, Pic::decoded(format, bytes), dims)
-        }
-        _ => Shown::About(e),
+    let native = ferry_core::platform::native(&e.path);
+    let photo = if local {
+        thumbs::Photo::File(&native)
+    } else {
+        thumbs::Photo::Bytes(&data)
+    };
+    match thumbs::heif_still(photo, Some(thumbs::FIT)) {
+        Some(bmp) => Shown::Picture(e.name, Pic::decoded(ImageFormat::Bmp, bmp), dims),
+        None => Shown::About(e),
     }
 }
 
 /// The picture at its own size, upright, and its type.
 fn read_original(dev: &Device, e: &Entry) -> Result<(Vec<u8>, ImageFormat), String> {
     if is_heif(&e.name) {
-        let (data, _) = dev.read(&e.path).map_err(|e| e.to_string())?;
-        let png = thumbs::still_from_ffmpeg(&data).ok_or("Couldn't decode it.")?;
-        return Ok((png, ImageFormat::Png));
+        let data;
+        let native = ferry_core::platform::native(&e.path);
+        let photo = if dev.kind() == "mac" {
+            thumbs::Photo::File(&native)
+        } else {
+            data = dev
+                .read_range(&e.path, 0, e.size)
+                .map_err(|e| e.to_string())?;
+            thumbs::Photo::Bytes(&data)
+        };
+        let bmp = thumbs::heif_still(photo, None).ok_or("Couldn't decode it.")?;
+        return Ok((bmp, ImageFormat::Bmp));
     }
     let kind = |b: &[u8]| {
         content_format(&b[..b.len().min(media::HEAD as usize)])

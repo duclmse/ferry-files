@@ -126,7 +126,12 @@ impl Pane {
                         this.act_now = this.pending_act.take();
                         [p].into()
                     }
-                    None => this.chosen_set(),
+                    None => {
+                        if matches!(this.pending_act, Some(FolderAct::FolderMenu(_))) {
+                            this.act_now = this.pending_act.take();
+                        }
+                        this.chosen_set()
+                    }
                 };
                 let listed_of = (this.src.clone(), this.path.clone());
                 let same_folder = this.listed_of == listed_of;

@@ -40,31 +40,102 @@ fn pieces() -> &'static Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>> {
     PIECES_READ.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// The piece `n` of the file `path` (`size` bytes) on `dev`: kept from before, else read.
-fn piece(dev: &Arc<Device>, path: &str, size: u64, n: u64) -> std::io::Result<Arc<Vec<u8>>> {
-    let key = (Arc::as_ptr(dev) as usize, path.to_string(), size, n);
-    {
+/// How many pieces past the one read are fetched ahead, when the file is read on from piece to
+/// piece (playing): the next is there when ffmpeg asks, not read while it waits.
+const AHEAD: u64 = 2;
+
+/// The pieces being read now, so a read of one waits for it instead of reading it again.
+static READING: Mutex<Vec<PieceKey>> = Mutex::new(Vec::new());
+
+fn reading() -> std::sync::MutexGuard<'static, Vec<PieceKey>> {
+    READING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The piece kept under `key`, made the last used.
+fn kept_piece(key: &PieceKey) -> Option<Arc<Vec<u8>>> {
+    let mut kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
+    let i = kept.iter().position(|(k, _)| k == key)?;
+    let hit = kept.remove(i);
+    let data = hit.1.clone();
+    kept.push(hit);
+    Some(data)
+}
+
+/// Reads the piece `key` names and keeps it.
+fn fetch(dev: &Arc<Device>, key: &PieceKey) -> std::io::Result<Arc<Vec<u8>>> {
+    let (path, n) = (&key.1, key.3);
+    let got = dev
+        .read_range(path, n * PIECE, PIECE)
+        .map_err(|e| std::io::Error::other(e.to_string()));
+    let data = got.map(Arc::new);
+    if let Ok(data) = &data {
         let mut kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(i) = kept.iter().position(|(k, _)| *k == key) {
-            let hit = kept.remove(i);
-            let data = hit.1.clone();
-            kept.push(hit);
+        if !kept.iter().any(|(k, _)| k == key) {
+            kept.push((key.clone(), data.clone()));
+            if kept.len() > PIECES {
+                kept.remove(0);
+            }
+        }
+    }
+    data
+}
+
+/// The piece `n` of the file `path` (`size` bytes) on `dev`: kept from before, else read. When
+/// the piece before it was read too, the next `AHEAD` are fetched in the background.
+fn piece(dev: &Arc<Device>, path: &str, size: u64, n: u64) -> std::io::Result<Arc<Vec<u8>>> {
+    let key_of = |n: u64| (Arc::as_ptr(dev) as usize, path.to_string(), size, n);
+    let key = key_of(n);
+    let on_from_before = n > 0 && {
+        let kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
+        kept.iter().any(|(k, _)| *k == key_of(n - 1))
+    };
+    if on_from_before {
+        for m in n + 1..=n + AHEAD {
+            let next = key_of(m);
+            if m * PIECE >= size || kept_has(&next) {
+                continue;
+            }
+            {
+                let mut r = reading();
+                if r.contains(&next) {
+                    continue;
+                }
+                r.push(next.clone());
+            }
+            let dev = dev.clone();
+            let spawned = std::thread::Builder::new()
+                .name("ffmpeg-ahead".into())
+                .spawn({
+                    let next = next.clone();
+                    move || {
+                        let _ = fetch(&dev, &next);
+                        reading().retain(|k| *k != next);
+                    }
+                });
+            if spawned.is_err() {
+                reading().retain(|k| *k != next);
+            }
+        }
+    }
+    // Read without the lock held: another file's reads go on meanwhile. One being read ahead is
+    // waited for (a few seconds at most) rather than read twice.
+    let waited = std::time::Instant::now();
+    loop {
+        if let Some(data) = kept_piece(&key) {
             return Ok(data);
         }
-    }
-    // Read without the lock held: another file's reads go on meanwhile.
-    let data = Arc::new(
-        dev.read_range(path, n * PIECE, PIECE)
-            .map_err(|e| std::io::Error::other(e.to_string()))?,
-    );
-    let mut kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
-    if !kept.iter().any(|(k, _)| *k == key) {
-        kept.push((key, data.clone()));
-        if kept.len() > PIECES {
-            kept.remove(0);
+        let busy = reading().contains(&key);
+        if !busy || waited.elapsed() > std::time::Duration::from_secs(5) {
+            break;
         }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    Ok(data)
+    fetch(dev, &key)
+}
+
+fn kept_has(key: &PieceKey) -> bool {
+    let kept = pieces().lock().unwrap_or_else(|e| e.into_inner());
+    kept.iter().any(|(k, _)| k == key)
 }
 
 /// Where ffmpeg reads the file from.
@@ -509,6 +580,35 @@ mod tests {
 
     /// A file of several pieces is sent whole and in ranges across pieces, the second time from
     /// the pieces kept.
+    /// Read on from piece to piece, the next ones are fetched ahead; a piece read alone isn't
+    /// followed by any.
+    #[test]
+    fn pieces_read_in_order_are_fetched_ahead() {
+        use crate::device::Device;
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("v.bin");
+        let size = 5 * super::PIECE;
+        std::fs::write(&f, vec![7u8; size as usize]).unwrap();
+        let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+        let path = crate::platform::app_path(&f);
+        let key = |n| (Arc::as_ptr(&dev) as usize, path.clone(), size, n);
+        super::piece(&dev, &path, size, 3).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!super::kept_has(&key(4)), "a piece alone");
+        super::piece(&dev, &path, size, 0).unwrap();
+        super::piece(&dev, &path, size, 1).unwrap();
+        let waited = std::time::Instant::now();
+        while !super::kept_has(&key(2)) && waited.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(super::kept_has(&key(2)));
+        assert_eq!(
+            super::piece(&dev, &path, size, 2).unwrap().len(),
+            super::PIECE as usize
+        );
+    }
+
     #[test]
     fn pieces_are_sent_and_kept() {
         use std::io::Read;

@@ -734,7 +734,7 @@ fn col_drag(
 
 /// A column's body that takes what's dropped on its empty space into its folder `dir`.
 fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpui::AnyElement {
-    let outside = dir.clone();
+    let (outside, menu_dir) = (dir.clone(), dir.clone());
     div()
         .flex_1()
         .min_h_0()
@@ -748,6 +748,14 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
         .on_drop(
             cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
                 this.dropped_outside_into(paths, outside.clone(), cx)
+            }),
+        )
+        // A row's right-click stops here; one on the space below the rows is the folder's.
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.column_folder_menu(menu_dir.clone(), ev.position, cx)
             }),
         )
         .into_any_element()

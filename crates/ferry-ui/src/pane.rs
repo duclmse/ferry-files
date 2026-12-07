@@ -122,6 +122,9 @@ pub enum FolderAct {
     Delete,
     /// The item's menu, at this point of the window.
     Menu(Point<Pixels>),
+    /// The folder's own menu (what a right-click on its empty space gives), with nothing
+    /// picked: for a column's folder, once it's the one shown.
+    FolderMenu(Point<Pixels>),
 }
 
 pub enum PaneEvent {
@@ -892,11 +895,14 @@ impl Render for Pane {
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
         // What a sidebar folder's menu asked for, once the folder is picked (only that one).
         if let Some(act) = self.act_now.take() {
-            if self.selected.len() == 1 {
-                match act {
-                    FolderAct::Delete => self.delete(&Delete, window, cx),
-                    FolderAct::Menu(at) => self.open_menu(at, true, cx),
+            match act {
+                FolderAct::FolderMenu(at) => {
+                    self.selected.clear();
+                    self.open_menu(at, false, cx)
                 }
+                _ if self.selected.len() != 1 => {}
+                FolderAct::Delete => self.delete(&Delete, window, cx),
+                FolderAct::Menu(at) => self.open_menu(at, true, cx),
             }
         }
         if std::mem::take(&mut self.focus_next) {

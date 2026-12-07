@@ -92,10 +92,7 @@ impl Preview {
 /// Whether the file starts like an MPEG transport stream (".ts" is also TypeScript): the sync
 /// byte 0x47 at the start and one packet (188 bytes) on.
 pub(super) fn is_transport_stream(dev: &Device, e: &Entry) -> bool {
-    let at = |o: u64| {
-        dev.read_range(&e.path, o, 1)
-            .ok()
-            .and_then(|b| b.first().copied())
-    };
-    at(0) == Some(0x47) && at(188) == Some(0x47)
+    // One read for both bytes: a phone answers each read in its own round trip.
+    dev.read_range(&e.path, 0, 189)
+        .is_ok_and(|b| b.first() == Some(&0x47) && b.get(188) == Some(&0x47))
 }
