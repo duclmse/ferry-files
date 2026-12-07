@@ -258,6 +258,44 @@ pub fn connect(
     Ok(add(st, dev, usb, serial))
 }
 
+/// Which of the devices `look` found to connect on their own: one way per phone (adb, else
+/// iPhone, else MTP; a phone on USB is often listed both by adb and MTP, with the same serial
+/// number), none for a phone already connected (`connected`: their serial numbers), and none of
+/// those `tried` (their `usb`) already.
+pub fn to_connect<'a>(
+    found: &'a [Found],
+    connected: &[Option<String>],
+    tried: &std::collections::HashSet<String>,
+) -> Vec<&'a Found> {
+    let rank = |f: &Found| match f.transport {
+        "adb" => 0,
+        "iphone" => 1,
+        _ => 2,
+    };
+    let mut out: Vec<&Found> = vec![];
+    for f in found {
+        let same = |g: &Found| f.serial.is_some() && g.serial == f.serial;
+        if f.serial.is_some() && connected.contains(&f.serial) {
+            continue;
+        }
+        // Another way to the same phone ranks higher: that one, then.
+        if found.iter().any(|g| same(g) && rank(g) < rank(f)) {
+            continue;
+        }
+        // A way to it tried already (the user may have disconnected it): left alone.
+        if found
+            .iter()
+            .any(|g| (same(g) || g.usb == f.usb) && tried.contains(&g.usb))
+        {
+            continue;
+        }
+        if !out.iter().any(|g| same(g)) {
+            out.push(f);
+        }
+    }
+    out
+}
+
 /// The connected devices, oldest first.
 pub fn connections(st: &AppState) -> Vec<Info> {
     let devs = st.devs();
@@ -341,6 +379,37 @@ mod tests {
                 &None
             ),
             None
+        );
+    }
+
+    #[test]
+    fn one_way_per_phone_is_connected_on_its_own() {
+        let f = |transport: &'static str, which: &str, serial: Option<&str>| Found {
+            usb: format!("{transport}:{which}"),
+            transport,
+            which: which.into(),
+            name: "Phone".into(),
+            serial: serial.map(String::from),
+        };
+        let found = vec![
+            f("mtp", "0-1", Some("A")),
+            f("adb", "A", Some("A")),
+            f("mtp", "0-2", Some("B")),
+            f("mtp", "0-3", None),
+            f("mtp", "0-4", Some("C")),
+        ];
+        let none = std::collections::HashSet::new();
+        let usb = |v: Vec<&Found>| v.into_iter().map(|f| f.usb.clone()).collect::<Vec<_>>();
+        // adb for A, MTP for B and the one with no serial; C is connected already.
+        assert_eq!(
+            usb(to_connect(&found, &[Some("C".into())], &none)),
+            ["adb:A", "mtp:0-2", "mtp:0-3"]
+        );
+        // A tried already, one way or the other: not again.
+        let tried = std::collections::HashSet::from(["mtp:0-1".to_string()]);
+        assert_eq!(
+            usb(to_connect(&found, &[], &tried)),
+            ["mtp:0-2", "mtp:0-3", "mtp:0-4"]
         );
     }
 

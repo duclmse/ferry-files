@@ -422,6 +422,7 @@ impl EpubPeek {
         let find = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Find in the book");
+            f.set_bare();
             f
         });
         let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
@@ -1043,7 +1044,8 @@ impl EpubPeek {
     }
 
     /// The Find panel: the box, what was found, and the matches by chapter.
-    fn find_panel(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn find_panel(&self, t: Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bad = matches!(self.found, Some(Err(_))) && !self.searching;
         let status = match (&self.found, self.searching) {
             (_, true) => Some(("Searching…".to_string(), false)),
             (None, false) => None,
@@ -1194,7 +1196,35 @@ impl EpubPeek {
                     .gap_1()
                     .px_2()
                     .pb_1()
-                    .child(div().flex_1().min_w_0().child(self.find.clone()))
+                    .child(
+                        crate::widgets::search_box(&self.find, bad, window, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .child(toggle_button(
+                                "epub-case",
+                                "Aa",
+                                "Match case",
+                                self.opts.0,
+                                t,
+                                cx.listener(|this, _, _, cx| this.toggle(0, cx)),
+                            ))
+                            .child(toggle_button(
+                                "epub-word",
+                                "ab",
+                                "Match whole word",
+                                self.opts.1,
+                                t,
+                                cx.listener(|this, _, _, cx| this.toggle(1, cx)),
+                            ))
+                            .child(toggle_button(
+                                "epub-regex",
+                                ".*",
+                                "Use regular expression",
+                                self.opts.2,
+                                t,
+                                cx.listener(|this, _, _, cx| this.toggle(2, cx)),
+                            )),
+                    )
                     .child(crate::widgets::prev_next(
                         "epub-find-steps",
                         (Icon::PrevMatch, Icon::NextMatch),
@@ -1211,38 +1241,6 @@ impl EpubPeek {
                         true,
                         t,
                         cx.listener(|this, _, _, cx| this.close_find(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_1()
-                    .px_2()
-                    .pb_1()
-                    .child(toggle_button(
-                        "epub-case",
-                        "Aa",
-                        "Match case",
-                        self.opts.0,
-                        t,
-                        cx.listener(|this, _, _, cx| this.toggle(0, cx)),
-                    ))
-                    .child(toggle_button(
-                        "epub-word",
-                        "ab",
-                        "Whole word",
-                        self.opts.1,
-                        t,
-                        cx.listener(|this, _, _, cx| this.toggle(1, cx)),
-                    ))
-                    .child(toggle_button(
-                        "epub-regex",
-                        ".*",
-                        "Regular expression",
-                        self.opts.2,
-                        t,
-                        cx.listener(|this, _, _, cx| this.toggle(2, cx)),
                     )),
             )
             .when_some(status, |d, (s, bad)| {
@@ -1525,7 +1523,7 @@ impl Render for EpubPeek {
         // The page's bar; a chapter's list has its own, and this one never shows beside it.
         let body = crate::scrollbar::div_with(body, &self.scroll);
         let side = if self.finding {
-            Some((FIND, self.find_panel(t, cx).into_any_element()))
+            Some((FIND, self.find_panel(t, window, cx).into_any_element()))
         } else if self.chapters_open && !self.chapters.is_empty() {
             Some((CHAPTERS, self.chapters_panel(t, cx).into_any_element()))
         } else {

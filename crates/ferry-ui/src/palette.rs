@@ -9,7 +9,7 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, toggle_button, word_button};
+use crate::widgets::{icon_button, toggle_button, word_button};
 use ferry_core::device::Entry;
 use ferry_core::find::FindOpts;
 use gpui::{
@@ -404,27 +404,9 @@ impl Render for PaletteView {
             .into_any_element()
         };
         let has_found = self.files.is_some() && !self.found.is_empty();
-        let edge = if self.field.read(cx).focused(window) {
-            t.accent
-        } else {
-            t.line_strong
-        };
         // The field, with the file search's options inside its box.
-        let field_box = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let field_box = crate::widgets::search_box(&self.field, false, window, cx)
             .flex_none()
-            .h(px(crate::theme::size::CTL_MD))
-            .pl_2()
-            .pr_1()
-            .gap_0p5()
-            .bg(t.bg)
-            .border_1()
-            .border_color(edge)
-            .rounded(crate::theme::size::r8())
-            .child(icon(Icon::Search, t.muted))
-            .child(div().flex_1().min_w_0().child(self.field.clone()))
             .child(opt(
                 "pal-inside",
                 "≡",

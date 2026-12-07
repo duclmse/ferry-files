@@ -62,7 +62,7 @@ pub struct Prefs {
     #[serde(default)]
     pub verify: bool,
     /// Phones are connected when they're plugged in.
-    #[serde(default)]
+    #[serde(default = "yes")]
     pub auto_connect: bool,
     /// Phones' and servers' pictures get thumbnails (each is read whole from the device).
     #[serde(default = "yes")]
@@ -217,7 +217,7 @@ impl Default for Prefs {
             line_numbers: true,
             pdf_night: false,
             verify: false,
-            auto_connect: false,
+            auto_connect: true,
             phone_thumbs: true,
             import_pattern: by_month(),
             script_places: vec![],

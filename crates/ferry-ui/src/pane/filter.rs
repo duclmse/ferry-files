@@ -564,28 +564,10 @@ impl Pane {
                 )
             })
         };
-        let edge = if field.read(cx).focused(window) {
-            t.accent
-        } else {
-            t.line_strong
-        };
         // The field, with its find options inside its box.
-        let field_box = div()
-            .flex()
-            .flex_row()
-            .items_center()
+        let field_box = crate::widgets::search_box(field, self.bad_filter.is_some(), window, cx)
             .flex_1()
             .min_w(px(160.))
-            .h(px(crate::theme::size::CTL_MD))
-            .pl_2()
-            .pr_1()
-            .gap_0p5()
-            .bg(t.bg)
-            .border_1()
-            .border_color(edge)
-            .rounded(crate::theme::size::r8())
-            .child(icon(Icon::Search, t.muted))
-            .child(div().flex_1().min_w_0().child(field.clone()))
             .children(
                 [
                     (

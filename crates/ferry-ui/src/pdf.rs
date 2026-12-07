@@ -13,7 +13,7 @@
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, toggle_button};
+use crate::widgets::{icon_button, toggle_button};
 use ferry_core::books::epub::{Query, Snippet};
 use ferry_core::device::Device;
 use ferry_core::preview::{pdf, pdfium};
@@ -327,6 +327,7 @@ impl PdfView {
         let find = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Find in the PDF");
+            f.set_bare();
             f
         });
         let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
@@ -686,32 +687,35 @@ impl Render for PdfView {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .child(icon(Icon::Search, t.muted))
-                .child(div().flex_1().min_w(px(80.)).child(self.find.clone()))
-                .child(opt(
-                    "pdf-case",
-                    "Aa",
-                    "Match case",
-                    o.case,
-                    |o| o.case = !o.case,
-                    cx,
-                ))
-                .child(opt(
-                    "pdf-word",
-                    "ab",
-                    "Match whole word",
-                    o.word,
-                    |o| o.word = !o.word,
-                    cx,
-                ))
-                .child(opt(
-                    "pdf-regex",
-                    ".*",
-                    "Use regular expression",
-                    o.regex,
-                    |o| o.regex = !o.regex,
-                    cx,
-                ))
+                .child(
+                    crate::widgets::search_box(&self.find, false, window, cx)
+                        .flex_1()
+                        .min_w(px(160.))
+                        .child(opt(
+                            "pdf-case",
+                            "Aa",
+                            "Match case",
+                            o.case,
+                            |o| o.case = !o.case,
+                            cx,
+                        ))
+                        .child(opt(
+                            "pdf-word",
+                            "ab",
+                            "Match whole word",
+                            o.word,
+                            |o| o.word = !o.word,
+                            cx,
+                        ))
+                        .child(opt(
+                            "pdf-regex",
+                            ".*",
+                            "Use regular expression",
+                            o.regex,
+                            |o| o.regex = !o.regex,
+                            cx,
+                        )),
+                )
                 .when(self.query.is_some(), |d| {
                     d.child(
                         div()

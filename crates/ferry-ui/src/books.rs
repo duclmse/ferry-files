@@ -501,7 +501,7 @@ impl Render for BookView {
                 .text_color(t.muted)
                 .child("Opening the book…")
                 .into_any_element(),
-            None => self.body(cx),
+            None => self.body(window, cx),
         };
         use reading::{Bigger, FindInBook, NextMatch, PrevMatch, SaveBook, Smaller, UsualSize};
         let reading = self.mode == Mode::Read;

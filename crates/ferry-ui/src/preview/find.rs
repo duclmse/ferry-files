@@ -61,6 +61,7 @@ impl TextFind {
         let field = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Find in the text");
+            f.set_bare();
             f
         });
         let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
@@ -332,7 +333,12 @@ impl Preview {
     }
 
     /// The find bar, over the text, when it's open.
-    pub(super) fn find_bar(&self, t: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn find_bar(
+        &self,
+        t: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.find.on {
             return None;
         }
@@ -367,32 +373,40 @@ impl Preview {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                .child(crate::widgets::icon(Icon::Search, t.muted))
-                .child(div().flex_1().min_w(px(80.)).child(self.find.field.clone()))
-                .child(opt(
-                    "text-case",
-                    "Aa",
-                    "Match case",
-                    o.case,
-                    |o| o.case = !o.case,
-                    cx,
-                ))
-                .child(opt(
-                    "text-word",
-                    "ab",
-                    "Match whole word",
-                    o.word,
-                    |o| o.word = !o.word,
-                    cx,
-                ))
-                .child(opt(
-                    "text-regex",
-                    ".*",
-                    "Use regular expression",
-                    o.regex,
-                    |o| o.regex = !o.regex,
-                    cx,
-                ))
+                .child(
+                    crate::widgets::search_box(
+                        &self.find.field,
+                        self.find.error.is_some(),
+                        window,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w(px(160.))
+                    .child(opt(
+                        "text-case",
+                        "Aa",
+                        "Match case",
+                        o.case,
+                        |o| o.case = !o.case,
+                        cx,
+                    ))
+                    .child(opt(
+                        "text-word",
+                        "ab",
+                        "Match whole word",
+                        o.word,
+                        |o| o.word = !o.word,
+                        cx,
+                    ))
+                    .child(opt(
+                        "text-regex",
+                        ".*",
+                        "Use regular expression",
+                        o.regex,
+                        |o| o.regex = !o.regex,
+                        cx,
+                    )),
+                )
                 .children(
                     self.find
                         .count_text()

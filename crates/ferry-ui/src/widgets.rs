@@ -503,3 +503,55 @@ pub fn panel_label(text: impl Into<SharedString>, t: Theme) -> impl IntoElement 
         .text_color(t.muted)
         .child(text.into())
 }
+
+/// A search field in a box drawn around it: the magnifier, the field (made with
+/// `TextField::set_bare`), then whatever the caller adds, its options (`toggle_button`s) first.
+/// Edged in the accent while it has the keyboard, in red when what's typed can't be used.
+pub fn search_box(
+    field: &gpui::Entity<crate::text_field::TextField>,
+    bad: bool,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    boxed_field(field, Some(Icon::Search), bad, window, cx)
+}
+
+/// The same box without the magnifier, for a field that goes with a search (Replace with).
+pub fn field_box(
+    field: &gpui::Entity<crate::text_field::TextField>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    boxed_field(field, None, false, window, cx)
+}
+
+fn boxed_field(
+    field: &gpui::Entity<crate::text_field::TextField>,
+    lead: Option<Icon>,
+    bad: bool,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    let t = theme(cx);
+    let edge = if bad {
+        t.danger
+    } else if field.read(cx).focused(window) {
+        t.accent
+    } else {
+        t.line_strong
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(size::CTL_MD))
+        .pl_2()
+        .pr_1()
+        .gap_0p5()
+        .bg(t.bg)
+        .border_1()
+        .border_color(edge)
+        .rounded(size::r8())
+        .children(lead.map(|i| icon(i, t.muted)))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}

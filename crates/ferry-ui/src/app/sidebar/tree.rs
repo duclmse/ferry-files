@@ -18,6 +18,23 @@ impl Ferry {
         tree: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.side_item_with(id, i, name, src, path, depth, tree, None, cx)
+    }
+
+    /// The same, with `fold` in the twisty's place: a phone's arrow folding its folders away.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn side_item_with(
+        &self,
+        id: SharedString,
+        i: Icon,
+        name: String,
+        src: String,
+        path: String,
+        depth: usize,
+        tree: bool,
+        fold: Option<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
         let here = {
             let p = self.active_pane().read(cx);
@@ -30,32 +47,21 @@ impl Ferry {
             .map(|(_, f, _)| f.clone());
         let twisty = tree.then(|| {
             let state = self.side_open.get(&(src.clone(), path.clone()));
-            let open = state.is_some();
             // Nothing to show under it once listed and empty.
-            let leaf = matches!(state, Some(Some(k)) if k.is_empty());
-            let tip = if open { "Hide folders" } else { "Show folders" };
+            if matches!(state, Some(Some(k)) if k.is_empty()) {
+                return div().size(px(SIDE_TWISTY)).flex_none().into_any_element();
+            }
             let (s, p) = (src.clone(), path.clone());
-            div()
-                .id(SharedString::from(format!("{id}-fold")))
-                .size(px(SIDE_TWISTY))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(crate::theme::size::r4())
-                .when(!leaf, |d| {
-                    d.child(crate::widgets::sized_icon(
-                        if open { Icon::ChevDown } else { Icon::Forward },
-                        12.,
-                        t.subtle,
-                    ))
-                    .hover(|s| s.bg(t.hover_strong))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.side_toggle(s.clone(), p.clone(), cx);
-                    }))
-                })
+            Self::twisty(
+                SharedString::from(format!("{id}-fold")),
+                state.is_some(),
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.side_toggle(s.clone(), p.clone(), cx);
+                }),
+            )
+            .into_any_element()
         });
         div()
             .id(id.clone())
@@ -74,9 +80,10 @@ impl Ferry {
                 d.hover(|s| s.bg(t.hover)).active(|s| s.bg(t.hover_strong))
             })
             // Twisty room on every row, so a level's icons line up.
-            .child(match twisty {
-                Some(tw) => tw.into_any_element(),
-                None => div().size(px(SIDE_TWISTY)).flex_none().into_any_element(),
+            .child(match (fold, twisty) {
+                (Some(f), _) => f,
+                (None, Some(tw)) => tw,
+                (None, None) => div().size(px(SIDE_TWISTY)).flex_none().into_any_element(),
             })
             .child(icon(i, if here { t.accent } else { t.muted }))
             .child(match renaming {
@@ -115,6 +122,32 @@ impl Ferry {
                     this.go(src.clone(), path.clone(), window, cx)
                 }
             }))
+    }
+
+    /// The arrow before a row that shows or hides what's under it.
+    pub(in crate::app) fn twisty(
+        id: SharedString,
+        open: bool,
+        t: crate::theme::Theme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let tip = if open { "Hide folders" } else { "Show folders" };
+        div()
+            .id(id)
+            .size(px(SIDE_TWISTY))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(crate::theme::size::r4())
+            .child(crate::widgets::sized_icon(
+                if open { Icon::ChevDown } else { Icon::Forward },
+                12.,
+                t.subtle,
+            ))
+            .hover(|s| s.bg(t.hover_strong))
+            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+            .on_click(on_click)
     }
 
     /// Items dropped on a sidebar folder: moved on the same device, else copied, with the

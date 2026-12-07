@@ -4,7 +4,7 @@ use super::*;
 use crate::scrollbar::Scrollbars;
 
 impl BookView {
-    pub(super) fn body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn body(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let heading = |words: &'static str| {
             div()
@@ -214,32 +214,40 @@ impl BookView {
                             .flex_row()
                             .gap_2()
                             .items_center()
-                            .child(div().flex_1().flex().flex_col().child(f.clone()))
-                            .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
-                                o.case = !o.case
-                            }))
-                            .child(opt(
-                                "book-word",
-                                "ab",
-                                "Match whole word",
-                                o.word,
-                                |o, _| o.word = !o.word,
-                            ))
-                            .child(opt(
-                                "book-regex",
-                                ".*",
-                                "Use regular expression",
-                                o.regex,
-                                |o, _| o.regex = !o.regex,
-                            ))
-                            .child(div().flex_1().flex().flex_col().child(r.clone()))
-                            .child(opt(
-                                "book-keep",
-                                "AB",
-                                "Preserve case: Foo becomes Bar, FOO becomes BAR",
-                                self.keep_case,
-                                |_, k| *k = !*k,
-                            ))
+                            .child(
+                                crate::widgets::search_box(f, false, window, cx)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
+                                        o.case = !o.case
+                                    }))
+                                    .child(opt(
+                                        "book-word",
+                                        "ab",
+                                        "Match whole word",
+                                        o.word,
+                                        |o, _| o.word = !o.word,
+                                    ))
+                                    .child(opt(
+                                        "book-regex",
+                                        ".*",
+                                        "Use regular expression",
+                                        o.regex,
+                                        |o, _| o.regex = !o.regex,
+                                    )),
+                            )
+                            .child(
+                                crate::widgets::field_box(r, window, cx)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(opt(
+                                        "book-keep",
+                                        "AB",
+                                        "Preserve case: Foo becomes Bar, FOO becomes BAR",
+                                        self.keep_case,
+                                        |_, k| *k = !*k,
+                                    )),
+                            )
                             .child(word_button(
                                 "book-replace-one",
                                 None,

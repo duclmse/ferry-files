@@ -1438,7 +1438,7 @@ impl Render for Preview {
                     .py_1();
                     crate::scrollbar::uniform(lines, Some(&self.lines_scroll)).into_any_element()
                 };
-                let find_bar = self.find_bar(t, cx);
+                let find_bar = self.find_bar(t, window, cx);
                 // Selecting: the pane's copy and select-all keys act on this while it has focus.
                 div()
                     .id("preview-text")

@@ -129,17 +129,22 @@ impl Ferry {
                 p.update(cx, |p, cx| p.device_gone(&id, home, cx));
             }
         }
-        // Plugged in: connected at once when Settings says so, each tried once.
+        // Unplugged: plugged in again, it's connected again.
+        self.tried.retain(|u| {
+            devices.found.iter().any(|f| f.usb == *u)
+                || conns.iter().any(|c| c.usb.as_deref() == Some(u))
+        });
+        // Plugged in: connected at once when Settings says so, one way per phone, each tried
+        // once (one disconnected stays so).
         if prefs(cx).auto_connect {
-            for f in devices.found.clone() {
-                if self.tried.insert(f.usb.clone()) {
-                    self.connect(
-                        f.transport.to_string(),
-                        f.which.clone(),
-                        f.serial.clone(),
-                        cx,
-                    );
-                }
+            let serials: Vec<Option<String>> = conns.iter().map(|c| c.serial.clone()).collect();
+            let picked: Vec<_> = connect::to_connect(&devices.found, &serials, &self.tried)
+                .into_iter()
+                .cloned()
+                .collect();
+            for f in picked {
+                self.tried.insert(f.usb.clone());
+                self.connect(f.transport.to_string(), f.which, f.serial, cx);
             }
         }
         self.devices = devices;

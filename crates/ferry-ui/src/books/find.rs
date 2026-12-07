@@ -10,11 +10,13 @@ impl BookView {
         let f = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Find in the whole book");
+            f.set_bare();
             f
         });
         let r = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Replace with");
+            f.set_bare();
             f
         });
         let subs = vec![cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {

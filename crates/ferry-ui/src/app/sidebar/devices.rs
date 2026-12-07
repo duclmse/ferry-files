@@ -24,21 +24,12 @@ impl Ferry {
                     .any(|(_, p)| *p == here_path || inside(p, &here_path));
             let folded = prefs(cx).side_folded.contains(&fold) && !(follow && in_one);
             let fold_button = (!c.quick_dirs.is_empty()).then(|| {
-                icon_button(
+                Self::twisty(
                     SharedString::from(format!("fold-{}", c.id)),
-                    if folded {
-                        Icon::Forward
-                    } else {
-                        Icon::ChevDown
-                    },
-                    if folded {
-                        "Show folders"
-                    } else {
-                        "Hide folders"
-                    },
-                    true,
+                    !folded,
                     t,
                     cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         let mut p = prefs(cx);
                         if !p.side_folded.remove(&fold) {
                             p.side_folded.insert(fold.clone());
@@ -48,32 +39,32 @@ impl Ferry {
                         cx.notify();
                     }),
                 )
+                .into_any_element()
             });
-            devs = devs.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(self.side_item(
-                        format!("dev-{}", c.id).into(),
-                        Icon::Phone,
-                        format!("{} ({})", c.label, c.transport),
-                        c.id.clone(),
-                        c.default_dir.clone(),
-                        0,
-                        false,
-                        cx,
-                    )))
-                    .children(fold_button)
-                    .child(icon_button(
-                        SharedString::from(format!("disconnect-{}", c.id)),
-                        Icon::Unplug,
-                        format!("Disconnect {}", c.label),
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
-                    )),
+            let row = self.side_item_with(
+                format!("dev-{}", c.id).into(),
+                Icon::Phone,
+                format!("{} ({})", c.label, c.transport),
+                c.id.clone(),
+                c.default_dir.clone(),
+                0,
+                false,
+                fold_button,
+                cx,
             );
+            devs = devs.child(super::row_buttons(
+                row,
+                format!("dev-row-{}", c.id),
+                icon_button(
+                    SharedString::from(format!("disconnect-{}", c.id)),
+                    Icon::Unplug,
+                    format!("Disconnect {}", c.label),
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.disconnect(id.clone(), cx)),
+                ),
+                t,
+            ));
             for (j, (name, path)) in c.quick_dirs.iter().enumerate().filter(|_| !folded) {
                 let id = format!("dev-{}-{j}", c.id);
                 devs = devs.child(self.side_item(
@@ -93,8 +84,10 @@ impl Ferry {
             let busy = self.connecting.contains(&f.usb);
             let (transport, which, serial) =
                 (f.transport.to_string(), f.which.clone(), f.serial.clone());
+            let group = SharedString::from(format!("found-{}", f.usb));
             devs = devs.child(
                 div()
+                    .group(group.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -112,16 +105,34 @@ impl Ferry {
                             .text_color(t.muted)
                             .child(format!("{} ({})", f.name, f.transport)),
                     )
-                    .child(icon_button(
-                        SharedString::from(format!("connect-{}", f.usb)),
-                        Icon::Plug,
-                        if busy { "Connecting…" } else { "Connect" },
-                        !busy,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.connect(transport.clone(), which.clone(), serial.clone(), cx)
-                        }),
-                    )),
+                    .child(if busy {
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(t.subtle)
+                            .child("Connecting…")
+                            .into_any_element()
+                    } else {
+                        super::on_hover(
+                            group.clone(),
+                            icon_button(
+                                SharedString::from(format!("connect-{}", f.usb)),
+                                Icon::Plug,
+                                "Connect",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.connect(
+                                        transport.clone(),
+                                        which.clone(),
+                                        serial.clone(),
+                                        cx,
+                                    )
+                                }),
+                            ),
+                        )
+                        .into_any_element()
+                    }),
             );
         }
         if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
