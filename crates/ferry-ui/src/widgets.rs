@@ -21,6 +21,39 @@ pub fn sized_icon(i: Icon, s: f32, color: Rgba) -> gpui::Svg {
         .text_color(color)
 }
 
+/// Buttons shown only while the pointer is over `group`, laid over the right end of their row
+/// (which must be `relative`) instead of keeping room there, so the row's text runs to its end.
+/// They sit on the row's own colours, `base` and the `wash` over it, which cover the text's end.
+/// GPUI can't switch `display` on hover (the element would be painted without being laid out),
+/// so they're placed over the row rather than added to it.
+pub fn hover_over(
+    group: impl Into<SharedString>,
+    base: Rgba,
+    wash: Option<Rgba>,
+    child: impl IntoElement,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .bg(base)
+        .rounded_r(size::r8())
+        .child(
+            div()
+                .h_full()
+                .pl_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .when_some(wash, |d, w| d.bg(w))
+                .rounded_r(size::r8())
+                .child(child),
+        )
+}
+
 /// A button showing an icon, with what it does shown when the pointer rests on it.
 pub fn icon_button(
     id: impl Into<ElementId>,

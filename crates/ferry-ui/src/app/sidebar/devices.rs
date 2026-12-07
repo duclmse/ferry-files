@@ -87,6 +87,7 @@ impl Ferry {
             let group = SharedString::from(format!("found-{}", f.usb));
             devs = devs.child(
                 div()
+                    .relative()
                     .group(group.clone())
                     .flex()
                     .flex_row()
@@ -130,6 +131,7 @@ impl Ferry {
                                     )
                                 }),
                             ),
+                            t,
                         )
                         .into_any_element()
                     }),

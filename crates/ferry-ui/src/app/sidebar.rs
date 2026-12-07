@@ -261,8 +261,9 @@ impl Ferry {
                     cx.notify();
                 })),
             )
+            .relative()
             .group(SharedString::from(format!("section-{key}")))
-            .children(buttons.map(|b| on_hover(format!("section-{key}"), b)))
+            .children(buttons.map(|b| on_hover(format!("section-{key}"), b, t)))
             .on_drag(
                 DraggedSection(key, title),
                 |d: &DraggedSection, _, _, cx| cx.new(|_| d.clone()),
@@ -423,16 +424,14 @@ pub(in crate::app) fn fold_title(
         .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
 }
 
-/// Shown only while the pointer is over `group`; it keeps its room, so nothing shifts.
+/// Shown only while the pointer is over `group`, a `relative` row on the sidebar, over that
+/// row's right end (`widgets::hover_over`), so the row's text keeps all its room.
 pub(in crate::app) fn on_hover(
     group: impl Into<SharedString>,
     button: impl IntoElement,
+    t: crate::theme::Theme,
 ) -> gpui::Div {
-    div()
-        .flex_none()
-        .opacity(0.)
-        .group_hover(group, |s| s.opacity(1.))
-        .child(button)
+    crate::widgets::hover_over(group, t.side, None, button)
 }
 
 /// `row` with `buttons` at its right end, inside its highlight and shown only while the pointer

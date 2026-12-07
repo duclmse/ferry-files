@@ -205,6 +205,7 @@ impl Ferry {
             .items_center()
             .mx(px(super::sidebar::SIDE_MX))
             .when(!first, |d| d.mt_1().border_t_1().border_color(t.line))
+            .relative()
             .group(group.clone())
             .child(
                 super::sidebar::fold_title(SharedString::from(key), title.into(), folded, t)
@@ -218,7 +219,7 @@ impl Ferry {
                         cx.notify();
                     })),
             )
-            .child(super::sidebar::on_hover(group, button))
+            .child(super::sidebar::on_hover(group, button, t))
     }
 
     /// A kept connection's menu: Connect (or, connected, show it), Change, Duplicate and Forget.

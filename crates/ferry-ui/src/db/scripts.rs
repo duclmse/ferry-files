@@ -350,14 +350,16 @@ impl DbView {
         )
         .text_color(t.muted)
         .group("db-scripts")
+        .relative()
         .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("scripts".into(), cx)))
-        .child(
+        .child(crate::widgets::hover_over(
+            "db-scripts",
+            t.side,
+            Some(t.hover),
             div()
                 .flex()
                 .flex_row()
-                .flex_none()
-                .invisible()
-                .group_hover("db-scripts", |s| s.visible())
+                .items_center()
                 .child(icon_button(
                     "db-script-new",
                     Icon::FilePlus,
@@ -391,7 +393,7 @@ impl DbView {
                         this.relist_scripts(cx)
                     }),
                 )),
-        )
+        ))
         .into_any_element()];
         if open {
             let mut n = 0;
@@ -469,19 +471,7 @@ impl DbView {
             let (p1, p2, p3, p4) = (path.clone(), path.clone(), path.clone(), path.clone());
             let dir_ = e.dir;
             // Over the row's right end, on its hover, so they take no room from the name.
-            let mut buttons = div()
-                .absolute()
-                .right_0()
-                .top_0()
-                .h_full()
-                .pl_1()
-                .flex()
-                .flex_row()
-                .items_center()
-                .bg(t.hover)
-                .when(!armed, |d| {
-                    d.invisible().group_hover(group.clone(), |s| s.visible())
-                });
+            let mut buttons = div().flex().flex_row().items_center();
             if e.dir {
                 let (q1, q2) = (path.clone(), path.clone());
                 buttons = buttons
@@ -562,7 +552,7 @@ impl DbView {
                     label,
                     t,
                 )
-                .group(group)
+                .group(group.clone())
                 .relative()
                 .when(shown, |d| d.bg(t.selected))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -573,7 +563,11 @@ impl DbView {
                         this.open_script(p4.clone(), cx)
                     }
                 }))
-                .child(buttons)
+                .child(
+                    // Kept up while Delete waits for its second click.
+                    crate::widgets::hover_over(group.clone(), t.side, Some(t.hover), buttons)
+                        .when(armed, |d| d.opacity(1.)),
+                )
                 .into_any_element(),
             );
             if open == Some(true) {

@@ -316,7 +316,7 @@ impl Ferry {
                     .gap_1()
                     .h(px(crate::theme::size::row() - 2.))
                     .pl_3()
-                    .pr_0p5()
+                    .pr_3()
                     // Short names don't make a tab too small to hit, long ones are cut.
                     .min_w(px(100.))
                     .max_w(px(150.))
@@ -356,16 +356,15 @@ impl Ferry {
                             .child(name.clone()),
                     )
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    // The close button shows only on the tab under the pointer; elsewhere
-                    // it keeps its room, so names don't shift.
+                    // The close button shows only on the tab under the pointer, over the
+                    // name's end, so the name has the whole tab the rest of the time.
                     .when(!only, |d| {
                         d.child(
-                            div()
-                                .opacity(0.)
-                                .group_hover(SharedString::from(format!("tab-{side}-{i}")), |s| {
-                                    s.opacity(1.)
-                                })
-                                .child(icon_button(
+                            crate::widgets::hover_over(
+                                SharedString::from(format!("tab-{side}-{i}")),
+                                t.side,
+                                Some(if shown { t.hover_strong } else { t.hover }),
+                                icon_button(
                                     SharedString::from(format!("close-tab-{side}-{i}")),
                                     Icon::Close,
                                     "Close tab",
@@ -376,7 +375,10 @@ impl Ferry {
                                         cx.stop_propagation();
                                         this.close_tab_at(side, i, window, cx)
                                     }),
-                                )),
+                                ),
+                            )
+                            // Above the shown tab's line along its foot.
+                            .when(shown, |d| d.bottom(px(2.))),
                         )
                     })
                     .on_click(
@@ -400,7 +402,7 @@ impl Ferry {
                     .drag_over::<DraggedTab>(move |s, d, _, cx| {
                         let c = theme(cx).accent;
                         if drop_after(d.side, d.i, side, i) {
-                            s.border_r_2().pr_0().border_color(c)
+                            s.border_r_2().pr(px(10.)).border_color(c)
                         } else {
                             s.border_l_2().pl(px(10.)).border_color(c)
                         }
