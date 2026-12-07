@@ -1,0 +1,711 @@
+//! RAR, 7z and tar archives (plain, gzip or bzip2), for Ferry: what's in one (`list`), a file read
+//! out of it (`read`, `read_part`, `extract`), and the whole made a ZIP (`to_zip`).
+//!
+//! Each reads the archive through any `Read + Seek` (the `_in` functions), so a phone's or
+//! server's archive is read a range at a time without being copied, with one exception: a RAR's
+//! compressed files, which UnRAR unpacks from a file on the computer only (the path functions).
+//! What reads where:
+//!
+//! - a 7z's names are in its header at the end: listing it reads the start and that header. A
+//!   file is unpacked from its block (the whole block before it too, in a solid 7z).
+//! - a tar's names are each before its file: listing it reads a header a file, and a file's bytes
+//!   lie as they are (`Item::at`), read in place. A `.tar.gz` or `.tar.bz2` is unpacked from its
+//!   start, as it goes, up to what's wanted: never held whole, but all read.
+//! - a RAR's names are each before its file (`rar`): listed a header a file, and a file held as it
+//!   is (`Item::at`) read in place. Others need the file on the computer.
+//!
+//! Names are given as Ferry's ZIP listing gives them: `/` between folders, none at the start,
+//! and a folder's ending in `/`. Archives locked with a password aren't opened.
+
+mod convert;
+pub mod rar;
+
+pub use convert::{to_zip, to_zip_in, zip_name};
+pub use rar::ReadSeek;
+
+use std::fs::File;
+use std::io::{Read, SeekFrom, Write};
+use std::path::Path;
+
+/// A file read out of a RAR is held in memory up to this size; a bigger one is unpacked into a
+/// scratch file first, as UnRAR gives a file whole, not as a stream.
+const IN_MEMORY: u64 = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Rar,
+    SevenZ,
+    Tar,
+    TarGz,
+    TarBz2,
+}
+
+impl Format {
+    /// The format of a file by its name: `.rar` and `.cbr`, `.7z` and `.cb7`, `.tar` and `.cbt`,
+    /// `.tar.gz` and `.tgz`, `.tar.bz2`, `.tbz2` and `.tbz`. None for any other.
+    pub fn of(name: &str) -> Option<Format> {
+        let n = name.to_ascii_lowercase();
+        let ends = |xs: &[&str]| xs.iter().any(|x| n.ends_with(x));
+        if ends(&[".tar.gz", ".tgz"]) {
+            Some(Format::TarGz)
+        } else if ends(&[".tar.bz2", ".tbz2", ".tbz"]) {
+            Some(Format::TarBz2)
+        } else if ends(&[".tar", ".cbt"]) {
+            Some(Format::Tar)
+        } else if ends(&[".rar", ".cbr"]) {
+            Some(Format::Rar)
+        } else if ends(&[".7z", ".cb7"]) {
+            Some(Format::SevenZ)
+        } else {
+            None
+        }
+    }
+
+    /// The format's name in a message: "RAR", "7z" or "tar".
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Rar => "RAR",
+            Format::SevenZ => "7z",
+            Format::Tar | Format::TarGz | Format::TarBz2 => "tar",
+        }
+    }
+}
+
+/// A file or folder in an archive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub name: String,
+    /// Unpacked.
+    pub size: u64,
+    pub dir: bool,
+    /// Where its `size` bytes lie as they are in the archive, when they do (a plain tar's files,
+    /// a RAR's held without compression): read in place, a range at a time.
+    pub at: Option<u64>,
+}
+
+impl Item {
+    /// Whether reading it needs the archive as a file on the computer: a RAR's compressed file.
+    pub fn needs_file(&self, format: Format) -> bool {
+        format == Format::Rar && !self.dir && self.at.is_none()
+    }
+}
+
+/// What's in an archive: the first items, up to the most asked for, and how many there are.
+#[derive(Debug, PartialEq)]
+pub struct Listing {
+    pub items: Vec<Item>,
+    pub total: u64,
+}
+
+/// A name in an archive as Ferry writes it.
+fn clean(name: &str, dir: bool) -> String {
+    let n = name.replace('\\', "/");
+    let mut n = n.as_str();
+    while let Some(rest) = n.strip_prefix("./").or_else(|| n.strip_prefix('/')) {
+        n = rest;
+    }
+    let n = n.trim_end_matches('/');
+    if dir && !n.is_empty() {
+        format!("{n}/")
+    } else {
+        n.to_string()
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn rar_error(name: &str, e: unrar::error::UnrarError) -> String {
+    use unrar::error::Code;
+    match e.code {
+        Code::MissingPassword | Code::BadPassword | Code::UnknownFormat => {
+            format!("{name} is locked with a password, and Ferry doesn't open those.")
+        }
+        Code::BadArchive => format!("{name} isn't a RAR archive."),
+        Code::EOpen if e.when == unrar::error::When::Process => format!(
+            "{name} goes on in another part of the archive, which isn't beside it. Put all \
+             the parts in one folder."
+        ),
+        Code::BadData => format!("{name} is damaged ({e})."),
+        _ => format!("Couldn't read {name}: {e}."),
+    }
+}
+
+fn seven_error(name: &str, e: sevenz_rust::Error) -> String {
+    match e {
+        sevenz_rust::Error::PasswordRequired | sevenz_rust::Error::MaybeBadPassword(_) => {
+            format!("{name} is locked with a password, and Ferry doesn't open those.")
+        }
+        sevenz_rust::Error::BadSignature(_) => format!("{name} isn't a 7z archive."),
+        e => format!("Couldn't read {name}: {e}."),
+    }
+}
+
+fn tar_error(name: &str, e: std::io::Error) -> String {
+    format!("Couldn't read {name}: it isn't a tar archive, or it's damaged ({e}).")
+}
+
+fn open(path: &Path) -> Result<std::io::BufReader<File>, String> {
+    let f = File::open(path).map_err(|e| format!("Couldn't open {}: {e}", file_name(path)))?;
+    Ok(std::io::BufReader::with_capacity(256 * 1024, f))
+}
+
+/// The tar inside `r`, unpacked as it's read when it's compressed.
+fn tar_reader<'a>(r: impl Read + 'a, format: Format) -> Box<dyn Read + 'a> {
+    match format {
+        Format::TarGz => Box::new(flate2::read::MultiGzDecoder::new(r)),
+        Format::TarBz2 => Box::new(bzip2::read::MultiBzDecoder::new(r)),
+        _ => Box::new(r),
+    }
+}
+
+/// The length of `r`, and `r` back at its start.
+fn length(r: &mut dyn ReadSeek) -> std::io::Result<u64> {
+    let len = r.seek(SeekFrom::End(0))?;
+    r.seek(SeekFrom::Start(0))?;
+    Ok(len)
+}
+
+/// What's in the archive at `path`: the first `max` items, and how many there are in all.
+pub fn list(path: &Path, format: Format, max: usize) -> Result<Listing, String> {
+    let name = file_name(path);
+    let got = list_in(&mut open(path)?, &name, format, max);
+    match got {
+        // UnRAR reads some RARs the headers alone don't (one that unpacks itself, say).
+        Err(_) if format == Format::Rar => list_rar_unrar(path, max),
+        got => got,
+    }
+}
+
+fn list_rar_unrar(path: &Path, max: usize) -> Result<Listing, String> {
+    let name = file_name(path);
+    let mut l = Listing {
+        items: Vec::new(),
+        total: 0,
+    };
+    let open = unrar::Archive::new(path)
+        .open_for_listing()
+        .map_err(|e| rar_error(&name, e))?;
+    for h in open {
+        let h = h.map_err(|e| rar_error(&name, e))?;
+        let dir = h.is_directory();
+        let n = clean(&h.filename.to_string_lossy(), dir);
+        if n.is_empty() {
+            continue;
+        }
+        l.total += 1;
+        if l.items.len() < max {
+            l.items.push(Item {
+                name: n,
+                size: h.unpacked_size,
+                dir,
+                at: None,
+            });
+        }
+    }
+    Ok(l)
+}
+
+/// What's in the archive `r` (named `name`, for messages): the first `max` items, and how many
+/// there are in all. Only what it takes to list is read (see the crate's notes).
+pub fn list_in(
+    r: &mut dyn ReadSeek,
+    name: &str,
+    format: Format,
+    max: usize,
+) -> Result<Listing, String> {
+    let mut l = Listing {
+        items: Vec::new(),
+        total: 0,
+    };
+    let mut add = |item: Item| {
+        if item.name.is_empty() {
+            return;
+        }
+        l.total += 1;
+        if l.items.len() < max {
+            l.items.push(item);
+        }
+    };
+    match format {
+        Format::Rar => {
+            let size = length(r).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+            rar::walk(r, size, &mut |h| {
+                let dir = h.dir;
+                add(Item {
+                    name: clean(&h.name, dir),
+                    size: h.size,
+                    dir,
+                    at: h.at,
+                });
+                true
+            })
+            .map_err(|e| format!("{name}: {e}"))?;
+        }
+        Format::SevenZ => {
+            let len = length(r).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+            let z = sevenz_rust::SevenZReader::new(r, len, sevenz_rust::Password::empty())
+                .map_err(|e| seven_error(name, e))?;
+            for f in &z.archive().files {
+                let dir = f.is_directory();
+                add(Item {
+                    name: clean(f.name(), dir),
+                    size: f.size(),
+                    dir,
+                    at: None,
+                });
+            }
+        }
+        Format::Tar | Format::TarGz | Format::TarBz2 => {
+            tar_each(r, name, format, &mut |f, _| {
+                add(Item {
+                    name: f.name,
+                    size: f.size,
+                    dir: f.dir,
+                    // Where it lies in the tar: in a compressed one, that's in the unpacked tar.
+                    at: (format == Format::Tar && !f.dir).then_some(f.at),
+                });
+                Ok(true)
+            })?;
+        }
+    }
+    Ok(l)
+}
+
+/// A file or folder in a tar.
+struct TarFile {
+    name: String,
+    size: u64,
+    dir: bool,
+    /// Where its bytes start in the (unpacked) tar.
+    at: u64,
+}
+
+/// Each file and folder in the tar `r` (links and devices left out), given to `each` with a
+/// reader of its bytes until it returns false. A plain tar's headers are read a file at a time,
+/// what's between skipped; a compressed one is unpacked as it goes.
+fn tar_each(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    each: &mut dyn FnMut(TarFile, &mut dyn Read) -> Result<bool, String>,
+) -> Result<(), String> {
+    fn go<R: Read>(
+        entries: tar::Entries<'_, R>,
+        archive: &str,
+        each: &mut dyn FnMut(TarFile, &mut dyn Read) -> Result<bool, String>,
+    ) -> Result<(), String> {
+        for e in entries {
+            let mut e = e.map_err(|e| tar_error(archive, e))?;
+            let kind = e.header().entry_type();
+            if !kind.is_dir() && !kind.is_file() {
+                continue;
+            }
+            let dir = kind.is_dir();
+            let name = clean(
+                &e.path()
+                    .map_err(|e| tar_error(archive, e))?
+                    .to_string_lossy(),
+                dir,
+            );
+            if name.is_empty() {
+                continue;
+            }
+            let f = TarFile {
+                name,
+                size: e.size(),
+                dir,
+                at: e.raw_file_position(),
+            };
+            if !each(f, &mut e)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+    r.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Couldn't read {archive}: {e}"))?;
+    if format == Format::Tar {
+        let mut a = tar::Archive::new(r);
+        let entries = a.entries_with_seek().map_err(|e| tar_error(archive, e))?;
+        go(entries, archive, each)
+    } else {
+        let mut a = tar::Archive::new(tar_reader(r, format));
+        let entries = a.entries().map_err(|e| tar_error(archive, e))?;
+        go(entries, archive, each)
+    }
+}
+
+fn not_in(want: &str, format: Format) -> String {
+    format!("{want} isn't in the {} archive.", format.label())
+}
+
+fn a_folder(want: &str) -> String {
+    format!("{want} is a folder in the archive, not a file.")
+}
+
+/// The RAR at `path` read up to the file `want`, ready to read it.
+fn rar_find(
+    path: &Path,
+    want: &str,
+) -> Result<unrar::OpenArchive<unrar::Process, unrar::CursorBeforeFile>, String> {
+    let name = file_name(path);
+    let mut a = unrar::Archive::new(path)
+        .open_for_processing()
+        .map_err(|e| rar_error(&name, e))?;
+    loop {
+        let Some(h) = a.read_header().map_err(|e| rar_error(&name, e))? else {
+            return Err(not_in(want, Format::Rar));
+        };
+        if clean(&h.entry().filename.to_string_lossy(), false) == want {
+            if h.entry().is_directory() {
+                return Err(a_folder(want));
+            }
+            return Ok(h);
+        }
+        a = h.skip().map_err(|e| rar_error(&name, e))?;
+    }
+}
+
+/// A scratch file's path, for a RAR's file unpacked whole: this run's own, and not used before.
+fn scratch() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "ferry-ext-archive-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+type Check<'a> = &'a mut dyn FnMut(u64) -> Result<(), String>;
+type With<'a, T> = &'a mut dyn FnMut(u64, &mut dyn Read) -> Result<T, String>;
+
+/// The file `name` in the archive at `path`, given to `with` as its unpacked size and a reader of
+/// it, once `check` has passed its size.
+fn with_entry<T>(
+    path: &Path,
+    format: Format,
+    name: &str,
+    check: Check,
+    with: With<T>,
+) -> Result<T, String> {
+    if format != Format::Rar {
+        return with_entry_in(
+            &mut open(path)?,
+            &file_name(path),
+            format,
+            name,
+            check,
+            with,
+        );
+    }
+    let want = clean(name, false);
+    let h = rar_find(path, &want)?;
+    let size = h.entry().unpacked_size;
+    check(size)?;
+    let archive = file_name(path);
+    if size <= IN_MEMORY {
+        let (data, _) = h.read().map_err(|e| rar_error(&archive, e))?;
+        return with(size, &mut data.as_slice());
+    }
+    let tmp = scratch();
+    let got = h
+        .extract_to(&tmp)
+        .map_err(|e| rar_error(&archive, e))
+        .and_then(|_| {
+            let mut f = File::open(&tmp).map_err(|e| format!("Couldn't unpack {want}: {e}"))?;
+            with(size, &mut f)
+        });
+    let _ = std::fs::remove_file(&tmp);
+    got
+}
+
+/// As `with_entry`, from the archive `r` (named `archive`). A RAR's file is read only when it's
+/// held as it is (`Item::needs_file`).
+fn with_entry_in<T>(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    name: &str,
+    check: Check,
+    with: With<T>,
+) -> Result<T, String> {
+    let want = clean(name, false);
+    match format {
+        Format::Rar => {
+            let size = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
+            let mut found = None;
+            rar::walk(r, size, &mut |h| {
+                if clean(&h.name, false) == want {
+                    found = Some(h);
+                    return false;
+                }
+                true
+            })
+            .map_err(|e| format!("{archive}: {e}"))?;
+            let h = found.ok_or_else(|| not_in(&want, format))?;
+            if h.dir {
+                return Err(a_folder(&want));
+            }
+            let at = h.at.ok_or_else(|| {
+                format!(
+                    "{want} is compressed in the RAR: it's unpacked from a copy on the computer."
+                )
+            })?;
+            check(h.size)?;
+            r.seek(SeekFrom::Start(at))
+                .map_err(|e| format!("Couldn't read {archive}: {e}"))?;
+            with(h.size, &mut r.take(h.size))
+        }
+        Format::SevenZ => {
+            let len = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
+            let mut z = sevenz_rust::SevenZReader::new(r, len, sevenz_rust::Password::empty())
+                .map_err(|e| seven_error(archive, e))?;
+            let mut out = None;
+            z.for_each_entries(|e, rd| {
+                if clean(e.name(), false) != want {
+                    // The next file is read on from where this one is left.
+                    std::io::copy(rd, &mut std::io::sink())?;
+                    return Ok(true);
+                }
+                out = Some(if e.is_directory() {
+                    Err(a_folder(&want))
+                } else {
+                    check(e.size()).and_then(|_| with(e.size(), rd))
+                });
+                Ok(false)
+            })
+            .map_err(|e| seven_error(archive, e))?;
+            out.unwrap_or_else(|| Err(not_in(&want, format)))
+        }
+        Format::Tar | Format::TarGz | Format::TarBz2 => {
+            let mut out = None;
+            tar_each(r, archive, format, &mut |f, rd| {
+                if f.name.trim_end_matches('/') != want {
+                    return Ok(true);
+                }
+                out = Some(if f.dir {
+                    Err(a_folder(&want))
+                } else {
+                    check(f.size).and_then(|_| with(f.size, rd))
+                });
+                Ok(false)
+            })?;
+            out.unwrap_or_else(|| Err(not_in(&want, format)))
+        }
+    }
+}
+
+fn mb(n: u64) -> u64 {
+    n.div_ceil(1024 * 1024)
+}
+
+fn read_checks(max: u64) -> impl FnMut(u64) -> Result<(), String> {
+    move |size| {
+        if size > max {
+            return Err(format!("Too big to show ({} MB unpacked).", mb(size)));
+        }
+        Ok(())
+    }
+}
+
+fn read_all(name: &str) -> impl FnMut(u64, &mut dyn Read) -> Result<Vec<u8>, String> + '_ {
+    move |size, r| {
+        let mut out = Vec::with_capacity(size as usize);
+        r.take(size)
+            .read_to_end(&mut out)
+            .map_err(|e| format!("Couldn't unpack {name}: {e}"))?;
+        Ok(out)
+    }
+}
+
+/// The file `name` in the archive, read into memory. Refused when it's more than `max` bytes.
+pub fn read(path: &Path, format: Format, name: &str, max: u64) -> Result<Vec<u8>, String> {
+    with_entry(
+        path,
+        format,
+        name,
+        &mut read_checks(max),
+        &mut read_all(name),
+    )
+}
+
+/// As `read`, from the archive `r` (named `archive`); not a RAR's compressed file.
+pub fn read_in(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    name: &str,
+    max: u64,
+) -> Result<Vec<u8>, String> {
+    with_entry_in(
+        r,
+        archive,
+        format,
+        name,
+        &mut read_checks(max),
+        &mut read_all(name),
+    )
+}
+
+fn part_checks(
+    name: &str,
+    start: u64,
+    len: u64,
+    max: u64,
+) -> impl FnMut(u64) -> Result<(), String> + '_ {
+    move |size| {
+        let want = len.min(size.saturating_sub(start));
+        if want > max {
+            return Err(format!(
+                "{name}: that's {} MB, more than the {} MB read at once.",
+                mb(want),
+                max / 1024 / 1024
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn read_some(
+    name: &str,
+    start: u64,
+    len: u64,
+) -> impl FnMut(u64, &mut dyn Read) -> Result<(Vec<u8>, u64), String> + '_ {
+    move |size, r| {
+        let want = len.min(size.saturating_sub(start));
+        let bad = |e: std::io::Error| format!("Couldn't unpack {name}: {e}");
+        std::io::copy(&mut (&mut *r).take(start), &mut std::io::sink()).map_err(bad)?;
+        let mut out = Vec::with_capacity(want as usize);
+        r.take(want).read_to_end(&mut out).map_err(bad)?;
+        Ok((out, size))
+    }
+}
+
+/// Up to `len` bytes from `start` of the file `name` in the archive, and how big the file is
+/// unpacked. Refused when the bytes asked for are more than `max`.
+pub fn read_part(
+    path: &Path,
+    format: Format,
+    name: &str,
+    start: u64,
+    len: u64,
+    max: u64,
+) -> Result<(Vec<u8>, u64), String> {
+    with_entry(
+        path,
+        format,
+        name,
+        &mut part_checks(name, start, len, max),
+        &mut read_some(name, start, len),
+    )
+}
+
+/// As `read_part`, from the archive `r` (named `archive`); not a RAR's compressed file.
+#[allow(clippy::too_many_arguments)]
+pub fn read_part_in(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    name: &str,
+    start: u64,
+    len: u64,
+    max: u64,
+) -> Result<(Vec<u8>, u64), String> {
+    with_entry_in(
+        r,
+        archive,
+        format,
+        name,
+        &mut part_checks(name, start, len, max),
+        &mut read_some(name, start, len),
+    )
+}
+
+fn write_to<'a>(
+    name: &'a str,
+    to: &'a Path,
+) -> impl FnMut(u64, &mut dyn Read) -> Result<u64, String> + 'a {
+    move |_, r| {
+        let bad = |e: std::io::Error| format!("Couldn't unpack {name}: {e}");
+        let mut out = std::io::BufWriter::new(File::create(to).map_err(bad)?);
+        let n = std::io::copy(r, &mut out).map_err(bad)?;
+        out.flush().map_err(bad)?;
+        Ok(n)
+    }
+}
+
+/// The file `name` in the archive unpacked into the file `to`, made or replaced. How many bytes
+/// were written. Nothing is left at `to` when it fails.
+pub fn extract(path: &Path, format: Format, name: &str, to: &Path) -> Result<u64, String> {
+    let made = if format == Format::Rar {
+        let want = clean(name, false);
+        rar_find(path, &want).and_then(|h| {
+            let size = h.entry().unpacked_size;
+            h.extract_to(to)
+                .map_err(|e| rar_error(&file_name(path), e))?;
+            Ok(size)
+        })
+    } else {
+        with_entry(path, format, name, &mut |_| Ok(()), &mut write_to(name, to))
+    };
+    if made.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    made
+}
+
+/// As `extract`, from the archive `r` (named `archive`); not a RAR's compressed file.
+pub fn extract_in(
+    r: &mut dyn ReadSeek,
+    archive: &str,
+    format: Format,
+    name: &str,
+    to: &Path,
+) -> Result<u64, String> {
+    let made = with_entry_in(
+        r,
+        archive,
+        format,
+        name,
+        &mut |_| Ok(()),
+        &mut write_to(name, to),
+    );
+    if made.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    made
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_by_name() {
+        assert_eq!(Format::of("a/B.RAR"), Some(Format::Rar));
+        assert_eq!(Format::of("comic.cbr"), Some(Format::Rar));
+        assert_eq!(Format::of("x.part1.rar"), Some(Format::Rar));
+        assert_eq!(Format::of("x.7z"), Some(Format::SevenZ));
+        assert_eq!(Format::of("x.cb7"), Some(Format::SevenZ));
+        assert_eq!(Format::of("x.tar"), Some(Format::Tar));
+        assert_eq!(Format::of("x.tar.gz"), Some(Format::TarGz));
+        assert_eq!(Format::of("x.tgz"), Some(Format::TarGz));
+        assert_eq!(Format::of("x.tar.bz2"), Some(Format::TarBz2));
+        assert_eq!(Format::of("x.gz"), None);
+        assert_eq!(Format::of("x.zip"), None);
+        assert_eq!(Format::of("rar"), None);
+    }
+
+    #[test]
+    fn names_are_written_as_a_zip_listing_writes_them() {
+        assert_eq!(clean("a\\b.txt", false), "a/b.txt");
+        assert_eq!(clean("./a/b", true), "a/b/");
+        assert_eq!(clean("/a/", true), "a/");
+        assert_eq!(clean("./", true), "");
+    }
+}

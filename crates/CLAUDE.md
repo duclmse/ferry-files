@@ -1,8 +1,8 @@
 # CLAUDE.md - fs
 
 These rules cover the fs crates, `crates/fs-*`. `crates/ferry-db-*`,
-`crates/ferry-core` and `crates/ferry-ui` are Ferry's and follow the root
-`AGENTS.md`.
+`crates/ferry-ext-archive`, `crates/ferry-core` and `crates/ferry-ui` are
+Ferry's and follow the root `AGENTS.md`.
 
 ## Build commands
 
@@ -21,7 +21,6 @@ cargo fs-build --release
 # Single crate
 cargo build -p fs-server          # binary: fsd
 cargo build -p fs-cli             # binary: fs
-cargo build -p fs-ext-rar2zip     # binary: fs-ext-rar2zip
 cargo build -p fs-ext-sftpd       # binary: fs-ext-sftpd
 
 # Check only (fast)
@@ -38,10 +37,8 @@ cargo fs-doc
 All crates build on Windows, Linux and macOS. `fsd install-service` registers
 with the Windows SCM (`windows-service`), systemd or launchd (`service.rs`).
 The systemd and launchd code compiles on every OS, so a Windows check covers it.
-rar2zip and sftpd are executable extensions that `fsd` discovers under
-`extensions_dir` and configures from `[extensions.<name>]`. RAR extraction uses the `unrar`
-crate, which compiles the bundled RARLAB UnRAR C++ source, so building
-`fs-ext-rar2zip` requires a C++ compiler.
+sftpd is an executable extension that `fsd` discovers under `extensions_dir`
+and configures from `[extensions.<name>]`.
 
 ## Test commands
 
@@ -53,7 +50,6 @@ cargo fs-test
 cargo test -p fs-server
 cargo test -p fs-cli
 cargo test -p fs-protocol
-cargo test -p fs-ext-rar2zip
 cargo test -p fs-ext-sftpd
 cargo test -p fs-common
 
@@ -101,20 +97,6 @@ crates/
     scheduler/    archive request scheduling and rate limits
     extensions.rs, extensions/  discovery, trust checks, process supervision
     watch_list.rs WatchList: add / remove watch paths for the APIs; edits the config file
-  fs-ext-rar2zip/src/
-    main.rs       extension executable (`run`, `validate`)
-    extension.rs  Extension impl (lifecycle, client commands)
-    app.rs        orchestration, process_job
-    config.rs     TOML config, Destination struct
-    watcher.rs    folder watcher, min-age gate
-    intake.rs     dedup, multi-part RAR, strategy selection
-    convert.rs    streaming RAR/7Z/TAR → ZIP
-    transfer.rs   SSH/SFTP, token-bucket throttle, checksum
-    queue.rs      SQLite job queue, WAL mode
-    metrics.rs    Prometheus (tiny_http)
-    dashboard.rs  auto-refresh HTML
-    alerts.rs     webhook + email
-    hostkey.rs    SSH host key policy (strict / accept-new / off, pins)
   fs-ext-sftpd/src/
     main.rs       extension executable (`run`, `validate`)
     extension.rs  Extension impl (`status` command)
@@ -149,20 +131,16 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
 
 - `notify` / `notify-debouncer-full` - filesystem watcher on Linux and macOS
   (and Windows with `watcher.backend = "notify"`; the default there is
-  `watcher/live/rdcw.rs`). Debounce is 500ms in
-  fs, 5s min-age gate in rar2zip.
+  `watcher/live/rdcw.rs`). Debounce is 500ms.
 - `tantivy` - full-text index. Schema is defined once in `tantivy_store.rs`; do
   not add fields without migrating existing indices.
 - `nucleo` - SIMD fuzzy matcher (used for `fuzzy:` queries). Called from rayon
   threads via `spawn_blocking`.
-- `russh` / `russh-sftp` - pure-Rust SSH and SFTP: rar2zip's client and
-  sftpd's server. Public-key auth only; no password auth. rar2zip verifies
-  server host keys in `hostkey.rs` (default `strict`).
-- rar2zip's remote commands (`sha256sum`, `rm -f`) go through `shell_quote`;
-  sftpd's `exec.rs` parses the same quoting. Change them together.
-- rar2zip's transfer tests (`tests/sftpd.rs`) run against sftpd, a
-  dev-dependency only. Extension crates must not depend on each other
-  otherwise.
+- `russh` / `russh-sftp` - pure-Rust SSH and SFTP: sftpd's server.
+  Public-key auth only; no password auth.
+- sftpd's `exec.rs` parses shell-style quoting for `sha256sum` and `rm -f`;
+  a client quoting paths for it must quote the same way.
+- Extension crates must not depend on each other.
 - `windows-service` - Windows SCM integration. Only compiled on Windows
   (`#[cfg(target_os = "windows")]`).
 - `tonic` / `prost` - gRPC. Uses a bundled `protoc`; stubs
@@ -180,9 +158,6 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
 - The `archive_path` column is `NULL` for real files and non-null for ZIP inner
   files. Queries that should exclude inner files must filter
   `WHERE archive_path IS NULL`.
-- `rar2zip` job recovery runs on startup: any job stuck in `converting` or
-  `transferring` is reset to `pending`. If you add a new non-terminal state,
-  update `queue::recover_stale`.
 - A system service (`daemon --service`: every Windows service, `--system`
   units elsewhere) opens its IPC socket or pipe to all local users, and
   `ipc_server` refuses requests that act as the daemon's account (`Open`,

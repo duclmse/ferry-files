@@ -1,0 +1,612 @@
+//! Archives other than ZIP (RAR, 7z and tar, plain or compressed), read with `ferry-ext-archive`
+//! (feature `archive`) so that the preview, the column view and scripts show and read them as
+//! they do a ZIP (`zipped`), and made ZIPs (`to_zip`). Which is which goes by the archive's name
+//! (`is_packed`).
+//!
+//! A phone's or server's archive is read where it is, a range at a time (`DeviceReader`): a 7z's
+//! header at its end, a tar's or RAR's header before each file, and a file held as it is (a plain
+//! tar's, a RAR's stored one) in place, as a ZIP's stored file is (`span`). A compressed tar is
+//! unpacked from its start up to the file. Only a RAR's compressed file needs the archive on the
+//! computer, as UnRAR reads nothing else: it's copied to this run's scratch folder, whole, and
+//! the copy is used again while the file keeps its size. A few copies are kept; older ones go. A
+//! RAR in parts is read whole only on the computer, where its other parts lie beside it.
+
+use crate::device::Device;
+use crate::preview::archive::Listing;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+#[cfg(feature = "archive")]
+use {
+    crate::device,
+    crate::preview::archive::{Packed, LIST_MAX},
+    std::path::PathBuf,
+};
+
+/// Copies kept of other devices' archives, besides the one in use.
+#[cfg(feature = "archive")]
+const KEPT: usize = 3;
+
+#[cfg(not(feature = "archive"))]
+const NOT_BUILT: &str = "This copy of Ferry was built without RAR, 7z and tar archives.";
+
+/// Whether a file of this name is an archive read here: `.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`,
+/// `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`… False for all when built without them.
+pub fn is_packed(name: &str) -> bool {
+    #[cfg(feature = "archive")]
+    {
+        ferry_ext_archive::Format::of(device::basename(name)).is_some()
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = name;
+        false
+    }
+}
+
+#[cfg(feature = "archive")]
+fn format_of(path: &str) -> Result<ferry_ext_archive::Format, String> {
+    let name = device::basename(path);
+    ferry_ext_archive::Format::of(name)
+        .ok_or_else(|| format!("{name} isn't a RAR, 7z or tar archive."))
+}
+
+/// The scratch folder for other devices' archives: this run's own.
+#[cfg(feature = "archive")]
+fn copies_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("ferry-archives-{}", std::process::id()))
+}
+
+/// The archive at `path` (`size` bytes) as a file on the computer, copied there first when it's
+/// on another device.
+#[cfg(feature = "archive")]
+fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
+    if dev.kind() == "mac" {
+        return Ok(crate::platform::native(path));
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (dev.kind(), dev.label(), path, size).hash(&mut h);
+    let dir = copies_dir();
+    let file = dir.join(crate::preview::zipped::scratch_name(
+        &format!("{:016x}", h.finish()),
+        path,
+    ));
+    if file.is_file() {
+        return Ok(file);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a copy: {e}"))?;
+    forget_old(&dir);
+    // Copied under another name and moved, so a half-made copy is never taken for a whole one.
+    let part = file.with_extension("part");
+    dev.read_to(path, &part, &mut |_| {}, &AtomicBool::new(false))
+        .map_err(|e| format!("Couldn't copy {} to read it: {e}", device::basename(path)))?;
+    std::fs::rename(&part, &file).map_err(|e| format!("Couldn't make a copy: {e}"))?;
+    Ok(file)
+}
+
+/// The oldest copies in `dir` go, all but the newest `KEPT`.
+#[cfg(feature = "archive")]
+fn forget_old(dir: &Path) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut copies: Vec<(std::time::SystemTime, PathBuf)> = read
+        .filter_map(|e| e.ok())
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
+    for (_, p) in copies.into_iter().skip(KEPT) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// The archive read by its path, when it's on the computer.
+#[cfg(feature = "archive")]
+fn on_computer(dev: &Device, path: &str) -> Option<PathBuf> {
+    (dev.kind() == "mac").then(|| crate::platform::native(path))
+}
+
+/// A reader of the archive at `path` on another device, a range at a time. Headers read a file
+/// at a time (a RAR's, a plain tar's) take smaller ranges than a stream unpacked as it goes.
+#[cfg(feature = "archive")]
+fn ranges<'a>(
+    dev: &'a Device,
+    path: &'a str,
+    size: u64,
+    format: ferry_ext_archive::Format,
+) -> crate::device_reader::DeviceReader<'a> {
+    use ferry_ext_archive::Format;
+    let chunk = match format {
+        Format::Rar | Format::Tar => 64 * 1024,
+        _ => crate::device_reader::CHUNK,
+    };
+    crate::device_reader::RangeReader::with_chunk(
+        Box::new(move |at, len| {
+            dev.read_range(path, at, len)
+                .map_err(|e| std::io::Error::other(e.to_string()))
+        }),
+        size,
+        chunk,
+    )
+}
+
+/// What's in the archive, kept for the last one asked about: `span` asks it for each file read.
+#[cfg(feature = "archive")]
+fn listing(
+    dev: &Device,
+    path: &str,
+    size: u64,
+) -> Result<std::sync::Arc<ferry_ext_archive::Listing>, String> {
+    use std::sync::{Arc, Mutex};
+    type Kept = (String, Arc<ferry_ext_archive::Listing>);
+    static LAST: Mutex<Option<Kept>> = Mutex::new(None);
+    let key = format!("{}:{}\n{path}\n{size}", dev.kind(), dev.label());
+    if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *k == key {
+            return Ok(l.clone());
+        }
+    }
+    let format = format_of(path)?;
+    let l = match on_computer(dev, path) {
+        Some(file) => ferry_ext_archive::list(&file, format, LIST_MAX)?,
+        None => {
+            let name = device::basename(path);
+            match ferry_ext_archive::list_in(
+                &mut ranges(dev, path, size, format),
+                name,
+                format,
+                LIST_MAX,
+            ) {
+                // UnRAR reads some RARs their headers alone don't give (one that unpacks
+                // itself, say).
+                Err(_) if format == ferry_ext_archive::Format::Rar => {
+                    ferry_ext_archive::list(&local(dev, path, size)?, format, LIST_MAX)?
+                }
+                got => got?,
+            }
+        }
+    };
+    let l = Arc::new(l);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, l.clone()));
+    Ok(l)
+}
+
+/// What's in the archive at `path` on `dev` (`size` bytes), as a ZIP's listing gives it. A
+/// plain tar's files and a RAR's held as they are are `stored`: read in place (`span`).
+pub fn list(dev: &Device, path: &str, size: u64) -> Result<Listing, String> {
+    #[cfg(feature = "archive")]
+    {
+        let l = listing(dev, path, size)?;
+        Ok(Listing {
+            items: l
+                .items
+                .iter()
+                .map(|i| Packed {
+                    name: i.name.clone(),
+                    size: i.size,
+                    dir: i.dir,
+                    stored: i.at.is_some(),
+                })
+                .collect(),
+            total: l.total,
+        })
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size);
+        Err(NOT_BUILT.into())
+    }
+}
+
+/// Where the file `name` lies in the archive as it is, as (offset, length), when it does: then
+/// it's read in place, as a ZIP's stored file is. None for one compressed, or past the first
+/// `LIST_MAX` in the archive.
+pub fn span(dev: &Device, path: &str, size: u64, name: &str) -> Result<Option<(u64, u64)>, String> {
+    #[cfg(feature = "archive")]
+    {
+        let want = name.trim_start_matches('/');
+        Ok(listing(dev, path, size)?
+            .items
+            .iter()
+            .find(|i| i.name == want && !i.dir)
+            .and_then(|i| Some((i.at?, i.size))))
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, name);
+        Ok(None)
+    }
+}
+
+/// `by_file` with the archive on the computer, else `by_ranges` reading it where it is; a RAR's
+/// compressed file is unpacked from a copy on the computer.
+#[cfg(feature = "archive")]
+fn reading<T>(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+    by_file: impl FnOnce(&Path, ferry_ext_archive::Format) -> Result<T, String>,
+    by_ranges: impl FnOnce(
+        &mut dyn ferry_ext_archive::ReadSeek,
+        &str,
+        ferry_ext_archive::Format,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
+    let format = format_of(path)?;
+    if let Some(file) = on_computer(dev, path) {
+        return by_file(&file, format);
+    }
+    let rar = format == ferry_ext_archive::Format::Rar;
+    if rar && !matches!(span(dev, path, size, name), Ok(Some(_))) {
+        return by_file(&local(dev, path, size)?, format);
+    }
+    by_ranges(
+        &mut ranges(dev, path, size, format),
+        device::basename(path),
+        format,
+    )
+}
+
+/// The file `name` in the archive, read into memory. Refused when it's more than `max` bytes.
+pub fn read(dev: &Device, path: &str, size: u64, name: &str, max: u64) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "archive")]
+    {
+        reading(
+            dev,
+            path,
+            size,
+            name,
+            |file, format| ferry_ext_archive::read(file, format, name, max),
+            |r, archive, format| ferry_ext_archive::read_in(r, archive, format, name, max),
+        )
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, name, max);
+        Err(NOT_BUILT.into())
+    }
+}
+
+/// Up to `len` bytes from `start` of the file `name` in the archive, and how big the file is
+/// unpacked. Refused when the bytes asked for are more than `max`.
+pub fn read_part(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    name: &str,
+    start: u64,
+    len: u64,
+    max: u64,
+) -> Result<(Vec<u8>, u64), String> {
+    #[cfg(feature = "archive")]
+    {
+        if let Ok(Some((at, n))) = span(dev, path, size, name) {
+            let want = len.min(n.saturating_sub(start));
+            if want > max {
+                return Err(format!(
+                    "{name}: that's more than the {} MB read at once.",
+                    max / 1024 / 1024
+                ));
+            }
+            let data = dev
+                .read_range(path, at + start.min(n), want)
+                .map_err(|e| e.to_string())?;
+            return Ok((data, n));
+        }
+        reading(
+            dev,
+            path,
+            size,
+            name,
+            |file, format| ferry_ext_archive::read_part(file, format, name, start, len, max),
+            |r, archive, format| {
+                ferry_ext_archive::read_part_in(r, archive, format, name, start, len, max)
+            },
+        )
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, name, start, len, max);
+        Err(NOT_BUILT.into())
+    }
+}
+
+/// The file `name` in the archive unpacked into the file `to` on the computer. How many bytes
+/// were written; nothing is left at `to` when it fails.
+pub fn extract(dev: &Device, path: &str, size: u64, name: &str, to: &Path) -> Result<u64, String> {
+    #[cfg(feature = "archive")]
+    {
+        reading(
+            dev,
+            path,
+            size,
+            name,
+            |file, format| ferry_ext_archive::extract(file, format, name, to),
+            |r, archive, format| ferry_ext_archive::extract_in(r, archive, format, name, to),
+        )
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, name, to);
+        Err(NOT_BUILT.into())
+    }
+}
+/// The name of the ZIP made of the archive `name`: `x.rar` makes `x.zip`, a comic book's
+/// `x.cbr` makes `x.cbz`.
+pub fn zip_name(name: &str) -> String {
+    #[cfg(feature = "archive")]
+    {
+        ferry_ext_archive::zip_name(name)
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        format!("{name}.zip")
+    }
+}
+
+/// `name`, or when `taken` says it is, "x (2).zip", "x (3).zip"…
+#[cfg_attr(not(feature = "archive"), allow(dead_code))]
+fn untaken(name: &str, taken: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
+    if !taken(name)? {
+        return Ok(name.to_string());
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(at) if at > 0 => (&name[..at], &name[at..]),
+        _ => (name, ""),
+    };
+    for n in 2..1000 {
+        let next = format!("{stem} ({n}){ext}");
+        if !taken(&next)? {
+            return Ok(next);
+        }
+    }
+    Err(format!("Every name like {name} is taken in the folder."))
+}
+
+/// The archive at `path` on `dev` (`size` bytes) made a ZIP beside it, written through
+/// `Device::write_from` and never over a file already there (`x (2).zip` then). The ZIP's path,
+/// and how many files are in it. Stops between files once `stop` is set.
+pub fn to_zip(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    stop: &AtomicBool,
+) -> Result<(String, u64), String> {
+    #[cfg(feature = "archive")]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let format = format_of(path)?;
+        let tmp = std::env::temp_dir().join(format!(
+            "ferry-to-zip-{}-{}.zip",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let n = match on_computer(dev, path) {
+            Some(file) => ferry_ext_archive::to_zip(&file, format, &tmp, stop)?,
+            None if format == ferry_ext_archive::Format::Rar => {
+                ferry_ext_archive::to_zip(&local(dev, path, size)?, format, &tmp, stop)?
+            }
+            None => ferry_ext_archive::to_zip_in(
+                &mut ranges(dev, path, size, format),
+                device::basename(path),
+                format,
+                &tmp,
+                stop,
+            )?,
+        };
+        let dir = device::dirname(path);
+        let put = untaken(&zip_name(device::basename(path)), |name| {
+            Ok(dev
+                .stat(&device::join(&dir, name))
+                .map_err(|e| e.to_string())?
+                .is_some())
+        })
+        .and_then(|name| {
+            let to = device::join(&dir, &name);
+            dev.write_from(&to, &tmp, None, true)
+                .map_err(|e| format!("Couldn't save {name}: {e}"))?;
+            Ok(to)
+        });
+        let _ = std::fs::remove_file(&tmp);
+        Ok((put?, n))
+    }
+    #[cfg(not(feature = "archive"))]
+    {
+        let _ = (dev, path, size, stop);
+        Err(NOT_BUILT.into())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zip_never_goes_over_a_file_there() {
+        let taken = ["x.zip", "x (2).zip", "noext"];
+        let is = |n: &str| Ok(taken.contains(&n));
+        assert_eq!(untaken("y.zip", is).unwrap(), "y.zip");
+        assert_eq!(untaken("x.zip", is).unwrap(), "x (3).zip");
+        assert_eq!(untaken("noext", is).unwrap(), "noext (2)");
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn a_tar_is_listed_read_and_made_a_zip_beside_it() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("ferry-packed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tar_path = dir.join("a.tar");
+        {
+            let tar = tar_of(&[("hi.txt", b"hello")]);
+            std::fs::File::create(&tar_path)
+                .unwrap()
+                .write_all(&tar)
+                .unwrap();
+        }
+        // A file already named as the ZIP would be stays as it is.
+        std::fs::write(dir.join("a.zip"), b"mine").unwrap();
+        let dev = Device::new(Box::new(crate::local::Local));
+        let p = crate::platform::app_path(&tar_path);
+        let size = std::fs::metadata(&tar_path).unwrap().len();
+        assert!(is_packed(&p));
+        assert!(!is_packed("x.zip"));
+
+        let l = list(&dev, &p, size).unwrap();
+        assert_eq!(l.items.len(), 1);
+        assert_eq!(l.items[0].name, "hi.txt");
+        // A plain tar's file lies as it is: read in place.
+        assert!(l.items[0].stored);
+        assert_eq!(read(&dev, &p, size, "hi.txt", 100).unwrap(), b"hello");
+        assert_eq!(
+            read_part(&dev, &p, size, "hi.txt", 1, 3, 100).unwrap(),
+            (b"ell".to_vec(), 5)
+        );
+        let out = dir.join("out.txt");
+        assert_eq!(extract(&dev, &p, size, "hi.txt", &out).unwrap(), 5);
+        assert_eq!(std::fs::read(&out).unwrap(), b"hello");
+
+        // The ZIP's own reads take it too, by its name.
+        use crate::preview::zipped;
+        assert_eq!(zipped::list(&dev, &p, size).unwrap().total, 1);
+        assert_eq!(
+            zipped::stored_span(&dev, &p, size, "hi.txt").unwrap(),
+            Some((512, 5))
+        );
+        assert_eq!(
+            zipped::read_inner(&dev, &p, size, "hi.txt", 100).unwrap(),
+            b"hello"
+        );
+        let f = zipped::extracted(&dev, &p, size, "hi.txt", &dir.join("x")).unwrap();
+        assert_eq!(std::fs::read(f).unwrap(), b"hello");
+
+        let (made, n) = to_zip(&dev, &p, size, &AtomicBool::new(false)).unwrap();
+        assert!(made.ends_with("/a (2).zip"), "{made}");
+        assert_eq!(n, 1);
+        assert_eq!(std::fs::read(dir.join("a.zip")).unwrap(), b"mine");
+        let z = std::fs::File::open(dir.join("a (2).zip")).unwrap();
+        assert!(zip::ZipArchive::new(z).unwrap().by_name("hi.txt").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The computer's files as if on another device, counting the bytes read from them.
+    #[cfg(feature = "archive")]
+    struct Far;
+
+    #[cfg(feature = "archive")]
+    static FAR_READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    #[cfg(feature = "archive")]
+    impl crate::device::Transport for Far {
+        fn kind(&self) -> &'static str {
+            "test-far"
+        }
+        fn label(&self) -> String {
+            "Far".into()
+        }
+        fn default_dir(&self) -> String {
+            "/".into()
+        }
+        fn quick_dirs(&self) -> Vec<(String, String)> {
+            vec![]
+        }
+        fn listdir(&self, path: &str) -> crate::device::Result<Vec<crate::device::Entry>> {
+            crate::local::Local.listdir(path)
+        }
+        fn stat(&self, path: &str) -> crate::device::Result<Option<crate::device::Entry>> {
+            crate::local::Local.stat(path)
+        }
+        fn read(&self, path: &str) -> crate::device::Result<(Vec<u8>, String)> {
+            let got = crate::local::Local.read(path)?;
+            FAR_READ.fetch_add(got.0.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            Ok(got)
+        }
+        fn read_range(&self, path: &str, start: u64, len: u64) -> crate::device::Result<Vec<u8>> {
+            let got = crate::local::Local.read_range(path, start, len)?;
+            FAR_READ.fetch_add(got.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            Ok(got)
+        }
+        fn version(&self, path: &str) -> crate::device::Result<Option<String>> {
+            crate::local::Local.version(path)
+        }
+        fn replace(&self, path: &str, data: &[u8], exists: bool) -> crate::device::Result<String> {
+            crate::local::Local.replace(path, data, exists)
+        }
+        fn delete(&self, path: &str, is_dir: bool) -> crate::device::Result<()> {
+            crate::local::Local.delete(path, is_dir)
+        }
+        fn make_dir(&self, path: &str) -> crate::device::Result<()> {
+            crate::local::Local.make_dir(path)
+        }
+        fn rename(&self, path: &str, new_name: &str) -> crate::device::Result<()> {
+            crate::local::Local.rename(path, new_name)
+        }
+    }
+
+    #[cfg(feature = "archive")]
+    #[test]
+    fn another_devices_tar_is_read_where_it_is_a_range_at_a_time() {
+        use std::sync::atomic::Ordering;
+        let dir = std::env::temp_dir().join(format!("ferry-packed-far-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A big file first, that listing and reading the small one after it skip.
+        let big: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let tar_path = dir.join("far.tar");
+        std::fs::write(
+            &tar_path,
+            tar_of(&[("big.bin", &big), ("hi.txt", b"hello")]),
+        )
+        .unwrap();
+        let dev = Device::new(Box::new(Far));
+        let p = crate::platform::app_path(&tar_path);
+        let size = std::fs::metadata(&tar_path).unwrap().len();
+
+        FAR_READ.store(0, Ordering::SeqCst);
+        let l = list(&dev, &p, size).unwrap();
+        assert_eq!(l.total, 2);
+        assert!(l.items.iter().all(|i| i.stored));
+        assert_eq!(read(&dev, &p, size, "hi.txt", 100).unwrap(), b"hello");
+        assert_eq!(
+            read_part(&dev, &p, size, "big.bin", 1000, 4, 100).unwrap(),
+            (big[1000..1004].to_vec(), big.len() as u64)
+        );
+        let read = FAR_READ.load(Ordering::SeqCst);
+        assert!(read < 600_000, "read {read} of {size} bytes");
+        // Nothing was copied to the computer.
+        let copied = std::fs::read_dir(copies_dir())
+            .map(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().ends_with("far.tar"))
+            })
+            .unwrap_or(false);
+        assert!(!copied);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tar of the files `files`, made by hand: ferry-core has no tar writer.
+    #[cfg(feature = "archive")]
+    pub(crate) fn tar_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = Vec::new();
+        for (name, data) in files {
+            let mut h = vec![0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[100..107].copy_from_slice(b"0000644");
+            h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+            h[136..147].copy_from_slice(b"00000000000");
+            h[156] = b'0';
+            h[257..262].copy_from_slice(b"ustar");
+            h[263..265].copy_from_slice(b"00");
+            h[148..156].copy_from_slice(b"        ");
+            let sum: u32 = h.iter().map(|&b| b as u32).sum();
+            h[148..155].copy_from_slice(format!("{sum:06o} ").as_bytes());
+            tar.extend(h);
+            let mut body = data.to_vec();
+            body.resize(data.len().div_ceil(512) * 512, 0);
+            tar.extend(body);
+        }
+        tar.extend([0u8; 1024]);
+        tar
+    }
+}

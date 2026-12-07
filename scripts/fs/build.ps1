@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Build fsd, fs and the rar2zip and sftpd extensions in release mode.
+# Build fsd, fs and the sftpd extension in release mode.
 #
 # A running fsd.exe from target\release locks it and its extensions, so the
 # build stops that fsd first (scripts\fs\fsd.ps1 stop -Force) and starts it again
@@ -29,8 +29,8 @@ if ($running.Count -gt 0) {
     }
 }
 
-Write-Host "==> Building fsd + fs + rar2zip + sftpd (release)"
-cargo build --release -p fs-server -p fs-cli -p fs-ext-rar2zip -p fs-ext-sftpd
+Write-Host "==> Building fsd + fs + sftpd (release)"
+cargo build --release -p fs-server -p fs-cli -p fs-ext-sftpd
 $code = $LASTEXITCODE
 
 if ($running.Count -gt 0 -and -not $NoRestart) {
@@ -45,4 +45,4 @@ if ($code -ne 0) {
     exit $code
 }
 
-Write-Host "==> Done: target\release\fsd.exe, target\release\fs.exe, target\release\fs-ext-rar2zip.exe, target\release\fs-ext-sftpd.exe"
+Write-Host "==> Done: target\release\fsd.exe, target\release\fs.exe, target\release\fs-ext-sftpd.exe"

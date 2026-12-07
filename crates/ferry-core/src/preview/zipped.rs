@@ -2,9 +2,12 @@
 //! a time (`stored_span`, `crate::device_reader::PartReader`); a compressed one is unpacked as it
 //! is read, into a scratch file (`extracted`), so no size of it is held in memory. A picture is
 //! read into memory instead (`read_inner`), with no scratch file.
+//!
+//! A RAR, 7z or tar (`packed::is_packed`, by its name) is read the same way through `packed`:
+//! nothing in one is stored as it is, so each file is unpacked.
 
 use crate::device::Device;
-use crate::preview::archive;
+use crate::preview::{archive, packed};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -19,6 +22,17 @@ fn msg(e: impl ToString) -> String {
     e.to_string()
 }
 
+/// What's in the ZIP (or RAR, 7z or tar) at `path`, `size` bytes: only the end of a ZIP and its
+/// directory are read.
+pub fn list(dev: &Device, path: &str, size: u64) -> Result<archive::Listing, String> {
+    if packed::is_packed(path) {
+        return packed::list(dev, path, size);
+    }
+    archive::list(size, &mut |at, len| {
+        dev.read_range(path, at, len).map_err(msg)
+    })
+}
+
 /// Where the file `name` lies in the ZIP, as (offset, length), when it's stored as it is. The
 /// last answer is kept, as a viewer asks a piece at a time.
 pub fn stored_span(
@@ -27,6 +41,9 @@ pub fn stored_span(
     size: u64,
     name: &str,
 ) -> Result<Option<(u64, u64)>, String> {
+    if packed::is_packed(path) {
+        return packed::span(dev, path, size, name);
+    }
     /// The key asked about and its answer.
     type Answer = (String, Option<(u64, u64)>);
     static LAST: Mutex<Option<Answer>> = Mutex::new(None);
@@ -64,6 +81,7 @@ pub fn read_inner(
             }
             Ok(data)
         }
+        None if packed::is_packed(path) => packed::read(dev, path, zip_size, name, max),
         None => archive::unpack(
             zip_size,
             &mut |at, len| dev.read_range(path, at, len).map_err(msg),
@@ -127,6 +145,11 @@ pub fn extracted(
                     out.write_all(&piece).map_err(msg)?;
                     done += piece.len() as u64;
                 }
+            }
+            None if packed::is_packed(path) => {
+                drop(out);
+                packed::extract(dev, path, zip_size, name, &part)?;
+                return std::fs::rename(&part, &file).map_err(msg);
             }
             None => {
                 archive::unpack_to(

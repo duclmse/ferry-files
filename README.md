@@ -19,7 +19,8 @@ and the computer's own files and disks, with tools for EPUB books.
   - text and code in colour (about 50 languages), and hex with go-to-offset;
   - PDFs drawn by PDFium, with an outline, search, selectable text and links (needs PDFium);
   - fonts, EPUBs (cover or a chapter at a time, with Edit for the EPUB editor), and ZIP, APK
-    and JAR contents, read without unpacking.
+    and JAR contents, read without unpacking; RAR, 7z and tar contents too, and Convert to ZIP
+    for them (a phone's or server's archive is copied to the computer first).
 - **Files**: copy, move, rename, delete, new file or folder, by menu, F5/F6, ⌘C/⌘X/⌘V (shared
   with Finder) or drag and drop. Copies merge folders, never replace a file, show progress and
   can be cancelled. A file over 4 GB isn't copied to a FAT32 disk.
@@ -134,16 +135,18 @@ cargo run -p ferry-core --example epub_smoke [-- adb|mtp]
   - `servers/`: SFTP, SMB and NFS, WebDAV, FTP, S3, Everything, another computer's fsd, and
     the keychain.
   - `books/`: EPUB reading, editing and batch work.
-  - `preview/`: ZIPs, PDFs, media, thumbnails, colouring, subtitles, streaming and ffmpeg.
+  - `preview/`: ZIPs (and RAR, 7z and tar through `packed.rs`, feature `archive`), PDFs, media,
+    thumbnails, colouring, subtitles, streaming and ffmpeg.
   - `db/`: the Databases view's drivers and sessions; `transfer.rs`: copying, moving, comparing
     and syncing; `files.rs`: finding by name, removing whole folders, copies for other apps.
   - `fsd.rs` (feature `fsd`): searching with fsd; `state.rs`: what's connected and open
     (`AppState`); `platform.rs`: what differs between operating systems.
 - `crates/`: the workspace's other crates (`ferry-ui` is outside it). `ferry-core` is the backend
   (above); `ferry-db-protocol` is what the database extensions speak, and `ferry-db-mysql` and
-  `ferry-db-redis` are two of them (MySQL and MariaDB; Redis and Valkey). The `fs-*` crates are the fs project, with its history: fsd (the indexing
+  `ferry-db-redis` are two of them (MySQL and MariaDB; Redis and Valkey). `ferry-ext-archive`
+  reads RAR, 7z and tar archives and makes them ZIPs (ferry-core's `archive` feature). The `fs-*` crates are the fs project, with its history: fsd (the indexing
   daemon, `fs-server`), the `fs` command line (`fs-cli`), the wire format and client
-  (`fs-protocol`), and the rar2zip and sftpd extensions. `cargo fs-build`, `fs-test` and
+  (`fs-protocol`), and the sftpd extension. `cargo fs-build`, `fs-test` and
   `fs-clippy` build, test and lint them alone. Ferry uses only `fs-protocol`, to talk to
   fsd. [crates/README.md](crates/README.md) and [crates/CLAUDE.md](crates/CLAUDE.md) say
   more. fs's docs are in [docs/fs/](docs/fs/) and its scripts (build, install, run,

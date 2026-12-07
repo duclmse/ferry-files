@@ -149,11 +149,26 @@ pub fn zipped_reader(
     size: u64,
     name: &str,
 ) -> Result<Input, String> {
-    use crate::preview::{archive, zipped};
+    use crate::preview::{archive, packed, zipped};
     if let Some((at, len)) = zipped::stored_span(dev, path, size, name)? {
         return Ok(Input::Reader(Box::new(
             crate::device_reader::PartReader::new(dev.clone(), path, at, len),
         )));
+    }
+    if packed::is_packed(path) {
+        // Unpacked beside the spool and copied in: UnRAR opens the file it writes by itself,
+        // and the spool already holds `tmp` open.
+        return spooled(|tmp| {
+            let out = tmp.with_extension("unpacked");
+            packed::extract(dev, path, size, name, &out)?;
+            let copied = (|| {
+                let mut from = std::fs::File::open(&out)?;
+                let mut to = std::fs::OpenOptions::new().write(true).open(tmp)?;
+                std::io::copy(&mut from, &mut to).map(|_| ())
+            })();
+            let _ = std::fs::remove_file(&out);
+            copied.map_err(|e| format!("Couldn't make a copy: {e}"))
+        });
     }
     spooled(|tmp| {
         let mut out = std::io::BufWriter::new(

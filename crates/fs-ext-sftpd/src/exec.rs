@@ -1,6 +1,6 @@
 //! The few commands clients may run over an exec channel.
 //!
-//! There is no shell. rar2zip checks each upload with `sha256sum <path>` and
+//! There is no shell. An uploader checks each upload with `sha256sum <path>` and
 //! removes a partial one with `rm -f <path>`, so those two are answered here,
 //! inside the jail, with output shaped like the coreutils tools.
 

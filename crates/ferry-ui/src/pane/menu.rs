@@ -368,6 +368,11 @@ impl Pane {
         let one = self.selected.len() == 1;
         let one_file = one && self.chosen().first().is_some_and(|e| !e.dir);
         let one_book = one_file && self.chosen().first().is_some_and(|e| is_epub(&e.name));
+        let one_packed = one_file
+            && self
+                .chosen()
+                .first()
+                .is_some_and(|e| ferry_core::preview::packed::is_packed(&e.name));
         let one_dir = match self.chosen().as_slice() {
             [e] if e.dir => Some(e.name.clone()),
             _ => None,
@@ -548,6 +553,17 @@ impl Pane {
                     ))
                 })
                 .when(one_file, |m| m.child(self.preview_as_menu(cx)))
+                .when(one_packed, |m| {
+                    m.child(item(
+                        "m-to-zip",
+                        Icon::FilePlus,
+                        "Convert to ZIP",
+                        "",
+                        true,
+                        Box::new(ConvertToZip),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "m-look",
                     Icon::Eye,

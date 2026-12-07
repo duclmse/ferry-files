@@ -508,7 +508,7 @@ tempfile = "3"
 ```
 
 If `zip` is already in `[workspace.dependencies]`, reference with
-`{ workspace = true }`. Both `fs` and `rar2zip` must use the same
+`{ workspace = true }`. Every crate that uses it must use the same
 major version.
 
 ---

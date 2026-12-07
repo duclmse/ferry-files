@@ -1,0 +1,351 @@
+//! What's in a RAR, from its block headers, read through any `Read + Seek`: only the headers are
+//! read, each one's data skipped, so a phone's or server's RAR is listed a few bytes a file
+//! without being copied. RAR 1.5-4.x and RAR 5 are both read, as RARLAB's technical notes
+//! describe them. Unpacking a file still needs UnRAR, which reads only files on the computer;
+//! a file held as it is (method "store") is read in place, from where its bytes lie.
+
+use std::io::{Read, Seek, SeekFrom};
+
+const RAR4: &[u8; 7] = b"Rar!\x1a\x07\x00";
+const RAR5: &[u8; 8] = b"Rar!\x1a\x07\x01\x00";
+
+/// A file or folder found in the headers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Header {
+    pub name: String,
+    pub size: u64,
+    pub dir: bool,
+    /// Where its bytes lie as they are, when it's held without compression or encryption and
+    /// whole in this part of the archive.
+    pub at: Option<u64>,
+}
+
+fn bad(what: &str) -> String {
+    format!("The RAR's headers are damaged ({what}).")
+}
+
+const LOCKED: &str = "The RAR's names are locked with a password, and Ferry doesn't open those.";
+
+fn read_exact(r: &mut dyn ReadSeek, n: usize) -> Result<Vec<u8>, String> {
+    let mut b = vec![0u8; n];
+    r.read_exact(&mut b)
+        .map_err(|_| bad("it ends in a header"))?;
+    Ok(b)
+}
+
+/// A reader that can also seek.
+pub trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek + ?Sized> ReadSeek for T {}
+
+/// The files and folders in the RAR `r` (`size` bytes long), in order, calling `each` with each
+/// one; it returns false to stop. Files carried on from an earlier part of a multi-part RAR
+/// aren't given (they're given in the part they start in).
+pub fn walk(
+    r: &mut dyn ReadSeek,
+    size: u64,
+    each: &mut dyn FnMut(Header) -> bool,
+) -> Result<(), String> {
+    r.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let sig = read_exact(r, 7).map_err(|_| "Not a RAR archive.".to_string())?;
+    if sig == RAR4 {
+        walk4(r, size, each)
+    } else if sig[..] == RAR5[..7] {
+        let last = read_exact(r, 1)?;
+        if last[0] != 0 {
+            return Err("This RAR is of a version newer than Ferry reads.".into());
+        }
+        walk5(r, size, each)
+    } else {
+        Err("Not a RAR archive.".into())
+    }
+}
+
+fn u16_at(b: &[u8], at: usize) -> u64 {
+    u16::from_le_bytes([b[at], b[at + 1]]) as u64
+}
+
+fn u32_at(b: &[u8], at: usize) -> u64 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as u64
+}
+
+/// RAR 1.5-4.x: blocks of a 7-byte head (CRC, type, flags, size), then their own fields.
+fn walk4(
+    r: &mut dyn ReadSeek,
+    size: u64,
+    each: &mut dyn FnMut(Header) -> bool,
+) -> Result<(), String> {
+    let mut at = 7u64;
+    while at + 7 <= size {
+        r.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+        let head = read_exact(r, 7)?;
+        let (kind, flags, head_size) = (head[2], u16_at(&head, 3), u16_at(&head, 5));
+        if head_size < 7 {
+            return Err(bad("a header's size"));
+        }
+        let rest = read_exact(r, head_size as usize - 7)?;
+        let add = |n: usize| -> u64 {
+            if flags & 0x8000 != 0 && rest.len() >= n + 4 {
+                u32_at(&rest, n)
+            } else {
+                0
+            }
+        };
+        match kind {
+            // The archive's header: names encrypted?
+            0x73 => {
+                if flags & 0x0080 != 0 {
+                    return Err(LOCKED.into());
+                }
+                at += head_size + add(0);
+            }
+            0x74 => {
+                if rest.len() < 25 {
+                    return Err(bad("a file's header"));
+                }
+                let mut packed = u32_at(&rest, 0);
+                let mut unpacked = u32_at(&rest, 4);
+                let host = rest[8];
+                let method = rest[18];
+                let name_len = u16_at(&rest, 19) as usize;
+                let mut n = 25;
+                if flags & 0x0100 != 0 {
+                    if rest.len() < n + 8 {
+                        return Err(bad("a big file's header"));
+                    }
+                    packed |= u32_at(&rest, n) << 32;
+                    unpacked |= u32_at(&rest, n + 4) << 32;
+                    n += 8;
+                }
+                let raw = rest
+                    .get(n..n + name_len)
+                    .ok_or_else(|| bad("a file's name"))?;
+                let name = name4(raw, flags & 0x0200 != 0);
+                let name = if host == 0 || host == 2 {
+                    // DOS and Windows write `\` between folders.
+                    name.replace('\\', "/")
+                } else {
+                    name
+                };
+                let dir = flags & 0x00E0 == 0x00E0;
+                let (before, after, locked) =
+                    (flags & 0x01 != 0, flags & 0x02 != 0, flags & 0x04 != 0);
+                let data = at + head_size;
+                if !before {
+                    let stored = method == 0x30 && !after && !locked && !dir;
+                    let h = Header {
+                        name,
+                        size: unpacked,
+                        dir,
+                        at: stored.then_some(data),
+                    };
+                    if !each(h) {
+                        return Ok(());
+                    }
+                }
+                at = data + packed;
+            }
+            0x7B => return Ok(()),
+            _ => at += head_size + add(0),
+        }
+    }
+    Ok(())
+}
+
+/// A RAR 4 file name: bytes in the system's code page, or with a Unicode name packed after a
+/// zero byte (RARLAB's `EncodeFileName`), which is unpacked against them.
+fn name4(raw: &[u8], unicode: bool) -> String {
+    let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    if !unicode {
+        return lossy(raw);
+    }
+    let Some(zero) = raw.iter().position(|&b| b == 0) else {
+        // Unicode with no packed part: the name is UTF-8.
+        return lossy(raw);
+    };
+    let (plain, enc) = (&raw[..zero], &raw[zero + 1..]);
+    decode_unicode(plain, enc).unwrap_or_else(|| lossy(plain))
+}
+
+fn decode_unicode(plain: &[u8], enc: &[u8]) -> Option<String> {
+    let high = *enc.first()? as u16;
+    let mut out: Vec<u16> = Vec::new();
+    let (mut pos, mut flags, mut bits) = (1usize, 0u8, 0u8);
+    while pos < enc.len() {
+        if bits == 0 {
+            flags = enc[pos];
+            pos += 1;
+            bits = 8;
+        }
+        match flags >> 6 {
+            0 => {
+                out.push(*enc.get(pos)? as u16);
+                pos += 1;
+            }
+            1 => {
+                out.push(*enc.get(pos)? as u16 + (high << 8));
+                pos += 1;
+            }
+            2 => {
+                out.push(*enc.get(pos)? as u16 + ((*enc.get(pos + 1)? as u16) << 8));
+                pos += 2;
+            }
+            _ => {
+                let len = *enc.get(pos)?;
+                pos += 1;
+                if len & 0x80 != 0 {
+                    let fix = *enc.get(pos)? as u16;
+                    pos += 1;
+                    for _ in 0..(len & 0x7F) as usize + 2 {
+                        let c = *plain.get(out.len())? as u16;
+                        out.push(((c + fix) & 0xFF) + (high << 8));
+                    }
+                } else {
+                    for _ in 0..len as usize + 2 {
+                        out.push(*plain.get(out.len())? as u16);
+                    }
+                }
+            }
+        }
+        flags <<= 2;
+        bits -= 2;
+    }
+    String::from_utf16(&out).ok()
+}
+
+/// A RAR 5 variable-length number, and how many bytes it took.
+fn vint(b: &[u8], at: usize) -> Option<(u64, usize)> {
+    let mut v = 0u64;
+    for (i, &byte) in b.get(at..)?.iter().take(10).enumerate() {
+        v |= ((byte & 0x7F) as u64) << (7 * i);
+        if byte & 0x80 == 0 {
+            return Some((v, i + 1));
+        }
+    }
+    None
+}
+
+/// RAR 5: blocks of a CRC, a size, then the header (type, flags, its fields) and data.
+fn walk5(
+    r: &mut dyn ReadSeek,
+    size: u64,
+    each: &mut dyn FnMut(Header) -> bool,
+) -> Result<(), String> {
+    let mut at = 8u64;
+    while at + 5 < size {
+        r.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+        // The CRC, then the header's size: a number of up to 3 bytes for any header there is.
+        let start = read_exact(r, 7.min((size - at) as usize))?;
+        let (head_size, n) = vint(&start, 4).ok_or_else(|| bad("a header's size"))?;
+        if head_size == 0 || head_size > 2 * 1024 * 1024 {
+            return Err(bad("a header's size"));
+        }
+        let head_at = at + 4 + n as u64;
+        r.seek(SeekFrom::Start(head_at))
+            .map_err(|e| e.to_string())?;
+        let h = read_exact(r, head_size as usize)?;
+        let mut p = 0;
+        let next = |p: &mut usize| -> Result<u64, String> {
+            let (v, n) = vint(&h, *p).ok_or_else(|| bad("a header"))?;
+            *p += n;
+            Ok(v)
+        };
+        let kind = next(&mut p)?;
+        let flags = next(&mut p)?;
+        let extra = if flags & 0x0001 != 0 {
+            next(&mut p)?
+        } else {
+            0
+        };
+        let data_size = if flags & 0x0002 != 0 {
+            next(&mut p)?
+        } else {
+            0
+        };
+        let data = head_at + head_size;
+        match kind {
+            // The archive's names are encrypted.
+            4 => return Err(LOCKED.into()),
+            5 => return Ok(()),
+            2 => {
+                let file_flags = next(&mut p)?;
+                let unpacked = next(&mut p)?;
+                let _attributes = next(&mut p)?;
+                if file_flags & 0x0002 != 0 {
+                    p += 4;
+                }
+                if file_flags & 0x0004 != 0 {
+                    p += 4;
+                }
+                let compression = next(&mut p)?;
+                let _host = next(&mut p)?;
+                let name_len = next(&mut p)? as usize;
+                let name = h.get(p..p + name_len).ok_or_else(|| bad("a file's name"))?;
+                let name = String::from_utf8_lossy(name).into_owned();
+                p += name_len;
+                let locked = extra > 0 && encrypted5(h.get(p..).unwrap_or_default());
+                let dir = file_flags & 0x0001 != 0;
+                let (before, after) = (flags & 0x0008 != 0, flags & 0x0010 != 0);
+                let stored = (compression >> 7) & 0x7 == 0;
+                if !before {
+                    let whole = stored && !after && !locked && !dir;
+                    let header = Header {
+                        name,
+                        size: unpacked,
+                        dir,
+                        at: whole.then_some(data),
+                    };
+                    if !each(header) {
+                        return Ok(());
+                    }
+                }
+            }
+            _ => {}
+        }
+        at = data + data_size;
+    }
+    Ok(())
+}
+
+/// Whether a RAR 5 file header's extra area holds an encryption record (type 1).
+fn encrypted5(extra: &[u8]) -> bool {
+    let mut p = 0;
+    while p < extra.len() {
+        let Some((size, n)) = vint(extra, p) else {
+            return false;
+        };
+        let Some((kind, _)) = vint(extra, p + n) else {
+            return false;
+        };
+        if kind == 1 {
+            return true;
+        }
+        p += n + size as usize;
+        if size == 0 {
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_take_seven_bits_a_byte() {
+        assert_eq!(vint(&[0x05], 0), Some((5, 1)));
+        assert_eq!(vint(&[0x80 | 0x01, 0x02], 0), Some((1 + (2 << 7), 2)));
+        assert_eq!(vint(&[0x80], 0), None);
+    }
+
+    #[test]
+    fn a_rar4_unicode_name_unpacks_against_its_plain_name() {
+        // "ab" plain, then: high byte 0x04, flags 0b00_01_00_00 (a plain byte, then one in
+        // the high page): "a" and U+0431 (б).
+        let s = decode_unicode(b"ab", &[0x04, 0b0001_0000, b'a', 0x31]).unwrap();
+        assert_eq!(s, "aб");
+        // Copied from the plain name: flag 3, length 0 (+2).
+        let s = decode_unicode(b"xyz", &[0x00, 0b1100_0000, 0x00]).unwrap();
+        assert_eq!(s, "xy");
+    }
+}

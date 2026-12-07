@@ -21,7 +21,6 @@ an unprivileged user.
 | NTFS file table crawl (`indexer.use_mft`) | `auto` (default) uses it for whole-drive roots, the walk elsewhere; slower than the walk for a small root |
 | Crawling disks at once (`indexer.disks_at_once`) | Windows: roots on different physical disks crawl at the same time, one disk's roots in turn; elsewhere every root in turn |
 | Services | Windows Service, systemd unit, launchd job (`install-service`, `--user` or `--system`); runs the extensions. User units and LaunchAgents are not tested in CI |
-| `rar2zip` extension | Host keys checked (`strict` by default); moved-in and pre-existing archives picked up |
 | `sftpd` extension | Public-key SFTP server confined to one folder |
 
 [BENCHMARKS.md](BENCHMARKS.md) has the measured crawl times, memory and
@@ -56,7 +55,7 @@ falls back to the walk.
 - [Benchmarks](BENCHMARKS.md) - crawl, memory, query latency, `index.fsid`
   and binary sizes
 - [Overview](overview.md) - workspace crates (`fs-common`, `fs-protocol`,
-  `fs-server` daemon, `fs-cli` client, `rar2zip` and `sftpd` extensions),
+  `fs-server` daemon, `fs-cli` client, `sftpd` extension),
   archive service summary, design decisions
 
 ## Reference
@@ -69,7 +68,5 @@ falls back to the walk.
   snapshot file
 - [Archive Sidecar Formats](reference/archive-formats.md) - `.zidx` and
   `.dzx` layouts, and how ranges are read
-- [rar2zip Modules](reference/rar2zip-modules.md) - config, queue, intake,
-  convert, transfer, metrics, service, CLI
 - [ZIP Inner Streaming](reference/zip-inner-streaming.md) - `!/` virtual
   paths, `archive_path` column, `archive.rs`, crawler/query/API/TUI changes

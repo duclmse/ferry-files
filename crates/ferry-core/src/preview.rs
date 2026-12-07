@@ -7,6 +7,7 @@ pub mod ffmpeg;
 pub mod highlight;
 pub mod media;
 pub mod office;
+pub mod packed;
 pub mod pdf;
 pub mod pdfium;
 pub mod peek;

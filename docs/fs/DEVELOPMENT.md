@@ -11,7 +11,7 @@ invariants).
 | Need                                                                        | Why                                                               |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Rust stable (1.94 or newer), with `clippy` and `rustfmt`                    | CI runs `cargo fmt --check` and `clippy -D warnings`              |
-| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | bundled SQLite (`rusqlite`), RARLAB UnRAR (`unrar`, rar2zip only) |
+| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | bundled SQLite (`rusqlite`)                                        |
 | `curl` (bash scripts), PowerShell 5.1+ (Windows scripts)                    | benchmark and helper scripts                                      |
 | `sqlite3` on `PATH` (optional)                                              | `scripts/fs/db.sh` / `db.ps1`                                        |
 
@@ -31,13 +31,12 @@ crates/
   fs-protocol/     IPC wire format + client (bump PROTOCOL_VERSION on change)
   fs-server/       daemon `fsd`: watcher, indexer, stores, query engine, APIs
   fs-cli/          client `fs` (CLI + TUI); depends on fs-protocol only
-  fs-ext-rar2zip/  extension: RAR/7Z/TAR -> ZIP, SFTP upload
   fs-ext-sftpd/    extension: public-key SFTP server over one folder
 ```
 
 Dependency direction is strict: `fs-cli -> fs-protocol -> common`,
 `fs-server -> {fs-protocol, common}`, extensions `-> common`. Extensions never
-depend on each other (sftpd is only a dev-dependency of rar2zip's tests), and
+depend on each other, and
 the client never depends on the server.
 
 ## 3. Build
@@ -49,7 +48,7 @@ cargo build --release -p fs-server -p fs-cli   # or scripts/fs/build.sh / build.
 cargo build --release --workspace           # also both extensions
 ```
 
-Release binaries land in `target/release/` (`fsd`, `fs`, `fs-ext-rar2zip`,
+Release binaries land in `target/release/` (`fsd`, `fs`,
 `fs-ext-sftpd`, plus `.exe` on Windows). The release profile is `opt-level = 3`
 and `strip = true`.
 
@@ -107,15 +106,11 @@ running daemon). Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 cargo test --workspace                     # what CI runs
 cargo test -p fs-server query::parser      # one module
 cargo test -p fs-server -- --nocapture     # see output
-cargo test -p fs-ext-rar2zip --test sftpd  # rar2zip transfer against a real sftpd
 ```
 
 - SQLite is never mocked: use `":memory:"` or a `tempfile::TempDir`.
 - `crates/fs-server/tests/integration.rs` starts real stores and APIs.
-- `fs-ext-rar2zip --features integration --test integration` needs a live SFTP
-  server; see the env vars at the top of that file. Without them it skips.
-- Watcher tests are timing-sensitive (500 ms debounce in fsd, 5 s min-age in
-  rar2zip). Wait for the event, don't sleep a fixed short time.
+- Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the event, don't sleep a fixed short time.
 
 ## 6. Before you push
 
@@ -127,7 +122,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 for api in "" rest grpc ipc; do  # fsd with one API, or none
   cargo clippy -p fs-server --all-targets --no-default-features ${api:+--features $api} -- -D warnings
 done
-cargo clippy -p fs-ext-rar2zip --all-targets --features integration -- -D warnings
 cargo test --workspace
 cargo build --release --workspace
 ```
@@ -145,8 +139,7 @@ unprivileged user.
 | `fs-protocol/src/ipc_protocol.rs`          | bump `PROTOCOL_VERSION`; client and daemon must match                                |
 | Tantivy schema (`tantivy_store.rs`)        | migrate existing indices; never just add a field                                     |
 | `index.fsid` layout (`store/memory_store/`) | bump the header version; update [index-fsid-format.md](reference/index-fsid-format.md) |
-| rar2zip job states                         | update `queue::recover_stale`                                                        |
-| rar2zip `shell_quote` / sftpd `exec.rs`    | change both together                                                                 |
+| sftpd `exec.rs` quoting                    | keep it shell-style: uploaders quote paths that way                                  |
 | a new `/fs/*` route that writes            | put it in the `mutating` router; call `ensure_unprotected`                           |
 | a dependency version                       | update the crate's `VERSIONS.md`                                                     |
 | watcher event handling                     | keep subtree walk/remove for directory renames and moves                             |

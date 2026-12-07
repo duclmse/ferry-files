@@ -18,7 +18,7 @@ tracing-subscriber = { workspace = true }
 clap               = { workspace = true }
 anyhow             = { workspace = true }
 fs-common          = { path = "../fs-common" }
-# Same backend choice as rar2zip: ring avoids aws-lc-rs, which needs NASM on Windows.
+# ring, not aws-lc-rs, which needs NASM on Windows.
 russh      = { version = "0.60", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2"
 # Host key generation; the version russh's ssh-key uses.

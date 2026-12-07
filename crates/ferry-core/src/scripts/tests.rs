@@ -345,6 +345,46 @@ fn the_grayscale_script_moves_gray_pictures_three_levels_down() {
     );
 }
 
+#[cfg(feature = "archive")]
+#[test]
+fn scripts_read_whats_in_a_tar_as_in_a_zip() {
+    let (_s, dir) = scratch("tar");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let tar = crate::preview::packed::tests::tar_of(&[
+        ("ch1/a.txt", b"plain text"),
+        ("b.txt", &b"abc".repeat(100)),
+    ]);
+    let a = device::join(&dir, "a.cbt");
+    dev.write(&a, &tar, None, true).unwrap();
+    let code = r#"
+        local t = ferry.items[1]
+        local items, total = ferry.zip(t)
+        print(total)
+        for _, e in ipairs(items) do print(e.name, e.size, e.dir, e.stored) end
+        print(ferry.unzip(t, "ch1/a.txt"))
+        print(ferry.unzip(t, "/b.txt", 298, 10))
+        print(pcall(ferry.unzip, t, "nope.txt"))
+    "#;
+    let stop = Box::leak(Box::new(AtomicBool::new(false)));
+    let r = run(dev, &dir, &[a.clone()], "tar", code, stop);
+    assert_eq!(r.error, None);
+    assert_eq!(
+        r.output[..5],
+        [
+            "2",
+            "ch1/a.txt	10	false	true",
+            "b.txt	300	false	true",
+            "plain text	10",
+            "bc	300",
+        ]
+    );
+    assert!(
+        r.output[5].starts_with("false	") && r.output[5].contains("isn't in the tar archive"),
+        "{}",
+        r.output[5]
+    );
+}
+
 #[test]
 fn scripts_read_whats_in_a_zip_a_range_at_a_time() {
     use std::io::Write;

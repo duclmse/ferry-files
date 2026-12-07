@@ -350,10 +350,18 @@ pub enum Fit {
     File(Vec<u8>),
 }
 
-/// The photo `path` for the preview (see `Fit`). A shrunk one is cached as a JPEG (a PNG with
-/// transparency), written after it's handed back, so encoding it doesn't hold the preview up:
-/// that took about 0.1 s for each photo, and decoding it again as long.
-pub fn fitted(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Result<Fit, String> {
+/// The photo `path` for the preview, as `Fit` says, and its width and height as its header gives
+/// them: read once, whole. A shrunk one is cached as a JPEG (a PNG with transparency), with its
+/// size beside it (`.dims`), so seeing it again reads nothing from the device. The cache is
+/// written after it's handed back, so encoding it doesn't hold the preview up: that took about
+/// 0.1 s for each photo, and decoding it again as long.
+pub fn fitted(
+    src: &str,
+    dev: &Device,
+    path: &str,
+    size: u64,
+    mtime: i64,
+) -> Result<(Fit, Option<(u32, u32)>), String> {
     let dir = previews_dir();
     let base = dir.join(key(src, path, size, mtime, FIT));
     for ext in ["jpg", "png"] {
@@ -362,21 +370,43 @@ pub fn fitted(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Res
             // One cut short (by a crash while it was written) is made again.
             if let Ok(img) = image::load_from_memory(&data) {
                 touch(&at);
-                return Ok(Fit::Pixels(img.into_rgba8()));
+                let dims = std::fs::read_to_string(base.with_extension("dims"))
+                    .ok()
+                    .and_then(|s| {
+                        let (w, h) = s.trim().split_once(' ')?;
+                        Some((w.parse().ok()?, h.parse().ok()?))
+                    });
+                // Cached before sizes were kept beside: the header is read for it.
+                let dims = dims.or_else(|| {
+                    let head = dev.read_range(path, 0, crate::preview::media::HEAD.min(size));
+                    head.ok().and_then(|h| crate::preview::media::picture(&h))
+                });
+                return Ok((Fit::Pixels(img.into_rgba8()), dims));
             }
         }
     }
-    let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
+    // Part of the file to its end, not `read`: no version to work out (an MD5 of it, on a
+    // phone through adb), and no waiting behind a copy to or from the device.
+    let data = dev.read_range(path, 0, size).map_err(|e| e.to_string())?;
+    let head = &data[..data.len().min(crate::preview::media::HEAD as usize)];
+    let dims = crate::preview::media::picture(head);
     let (fit, img) = fit_of(data);
     if let Some(img) = img {
         std::thread::spawn(move || {
             if let Ok((out, mime)) = to_bytes(img, 85) {
                 let ext = if mime == "image/png" { "png" } else { "jpg" };
+                if let Some((w, h)) = dims {
+                    store(
+                        &dir,
+                        &base.with_extension("dims"),
+                        format!("{w} {h}").as_bytes(),
+                    );
+                }
                 store(&dir, &base.with_extension(ext), &out);
             }
         });
     }
-    Ok(fit)
+    Ok((fit, dims))
 }
 
 /// A photo's bytes for the preview as `fitted` gives them, kept nowhere (one in a ZIP).
@@ -548,6 +578,40 @@ pub fn make(src: &str, dev: &Device, path: &str, size: u64, mtime: i64) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A big photo is read once for its picture and its size; seen again, it comes from the
+    /// cache with the same size, its file not read (it's gone by then).
+    #[test]
+    fn a_fitted_photo_keeps_its_size_with_the_cached_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("big.png");
+        image::RgbaImage::from_pixel(FIT + 40, 30, image::Rgba([9, 99, 199, 255]))
+            .save(&file)
+            .unwrap();
+        let dev = Device::new(Box::new(crate::local::Local));
+        let p = crate::platform::app_path(&file);
+        let size = std::fs::metadata(&file).unwrap().len();
+        let src = format!("test-fitted-{}", std::process::id());
+        let (fit, dims) = fitted(&src, &dev, &p, size, 1).unwrap();
+        assert!(matches!(fit, Fit::Pixels(_)));
+        assert_eq!(dims, Some((FIT + 40, 30)));
+        let base = previews_dir().join(key(&src, &p, size, 1, FIT));
+        // Cached in the background.
+        for _ in 0..500 {
+            if base.with_extension("png").exists() || base.with_extension("jpg").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(&file).unwrap();
+        let again = fitted(&src, &dev, &p, size, 1);
+        for ext in ["png", "jpg", "dims"] {
+            let _ = std::fs::remove_file(base.with_extension(ext));
+        }
+        let (fit, dims) = again.unwrap();
+        assert!(matches!(fit, Fit::Pixels(_)));
+        assert_eq!(dims, Some((FIT + 40, 30)));
+    }
 
     /// A JPEG's start: an EXIF block (orientation `o`, photo size `size`) holding `thumb`.
     fn exif_jpeg(o: u16, size: (u32, u32), thumb: &[u8]) -> Vec<u8> {

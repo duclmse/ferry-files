@@ -69,15 +69,6 @@ New-Item -ItemType Directory -Force -Path "$dataDir\logs" | Out-Null
 Copy-Item "$from\fsd.exe" $exePath -Force
 Copy-Item "$from\fs.exe" (Join-Path $Prefix "fs.exe") -Force
 
-if (Test-Path (& $extExe rar2zip)) {
-    $extDir = Join-Path $Prefix "extensions\rar2zip"
-    Write-Host "==> Installing rar2zip extension to $extDir"
-    New-Item -ItemType Directory -Force -Path $extDir | Out-Null
-    Copy-Item (& $extExe rar2zip) $extDir -Force
-    Copy-Item (& $extToml rar2zip) $extDir -Force
-    Write-Host "==> To enable it, add to the top of ${configFile}: extensions_dir = '$Prefix\extensions'"
-}
-
 if (Test-Path (& $extExe sftpd)) {
     $extDir = Join-Path $Prefix "extensions\sftpd"
     Write-Host "==> Installing sftpd extension to $extDir"

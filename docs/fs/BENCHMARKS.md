@@ -93,7 +93,6 @@ Sizes in MiB.
 | Binary               |  Size |
 | -------------------- | ----: |
 | `fsd.exe`            | 20.03 |
-| `fs-ext-rar2zip.exe` | 11.93 |
 | `fs-ext-sftpd.exe`   |  6.47 |
 | `fs.exe`             |  1.80 |
 

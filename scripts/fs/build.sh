@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Build fsd and fs in release mode. Extra arguments go to cargo, e.g.
-#   scripts/fs/build.sh -p fs-ext-rar2zip   # also build the rar2zip extension
 #   scripts/fs/build.sh -p fs-ext-sftpd     # also build the sftpd extension
 #
 # An fsd running from target/release is stopped first (scripts/fs/fsd.sh stop) and

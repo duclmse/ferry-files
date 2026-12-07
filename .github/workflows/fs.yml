@@ -56,8 +56,6 @@ jobs:
           for api in rest grpc ipc; do
             cargo clippy -p fs-server --all-targets --no-default-features --features "$api" -- -D warnings
           done
-      - name: Clippy (rar2zip integration feature)
-        run: cargo clippy -p fs-ext-rar2zip --all-targets --features integration -- -D warnings
       - name: Test
         run: cargo fs-test
       - name: Release build

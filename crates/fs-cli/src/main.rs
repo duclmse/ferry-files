@@ -89,7 +89,7 @@ enum Command {
     /// Launch the interactive TUI
     Tui,
 
-    /// Send a command to an extension (e.g. `fs ext rar2zip status`)
+    /// Send a command to an extension (e.g. `fs ext sftpd status`)
     Ext {
         /// Extension name
         name: String,

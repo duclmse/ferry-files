@@ -14,6 +14,7 @@ impl Preview {
         }
         self.showing = Some(id.clone());
         self.asked += 1;
+        self.colour_jobs.clear();
         self.turning = None;
         self.sel = None;
         self.selecting = false;
@@ -106,6 +107,7 @@ impl Preview {
                 };
                 if let Shown::Text { lines, .. } = &this.shown {
                     this.wrapped.reset(lines.len() + 1);
+                    this.text_shown(cx);
                     let me = cx.entity().downgrade();
                     this.wrapped.set_scroll_handler(move |ev, _, cx| {
                         if ev.visible_range.end + 40 >= ev.count {
@@ -350,11 +352,11 @@ pub(super) fn read(
     match forced {
         Some(As::Bytes) => return Shown::ToBytes(e),
         Some(As::Zip) => return zip(&dev, e),
-        Some(As::Text) => return text(key, &dev, e, colour, true),
+        Some(As::Text) => return text(&dev, e, colour, true),
         Some(As::Picture) => return by_content(key, &dev, e),
         None => {}
     }
-    if ZIP_EXTS.contains(&ext(&e.name).as_str()) {
+    if is_zip(&e.name) {
         return zip(&dev, e);
     }
     if is_epub(&e.name) {
@@ -395,7 +397,7 @@ pub(super) fn read(
     if let Some(format) = picture_format(&e.name) {
         return picture(key, &dev, e, format);
     }
-    text(key, &dev, e, colour, false)
+    text(&dev, e, colour, false)
 }
 
 /// A picture file as `format`: shrunk when big (cached), with its size from the header.
@@ -404,21 +406,21 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
         return Shown::About(e);
     }
     // Big photos come shrunk, as the Tauri app's preview has them (and cached alike); all
-    // come decoded here, off the UI thread, but those GPUI draws itself.
+    // come decoded here, off the UI thread, but those GPUI draws itself. The file is read once:
+    // its width and height come from the same bytes (a shrunk copy's would be smaller).
     let got = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
         dev.read_range(&e.path, 0, e.size)
-            .map(|b| Pic::file(format, b))
+            .map(|b| {
+                let dims = media::picture(&b[..b.len().min(media::HEAD as usize)]);
+                (Pic::file(format, b), dims)
+            })
             .map_err(|e| e.to_string())
     } else {
-        thumbs::fitted(key, dev, &e.path, e.size, e.mtime).map(|f| pic_of_fit(format, f))
+        thumbs::fitted(key, dev, &e.path, e.size, e.mtime)
+            .map(|(f, dims)| (pic_of_fit(format, f), dims))
     };
-    // Its width and height, from the header (a shrunk copy's would be smaller).
-    let dims = dev
-        .read_range(&e.path, 0, media::HEAD.min(e.size))
-        .ok()
-        .and_then(|head| media::picture(&head));
     match got {
-        Ok(pic) => Shown::Picture(e.name, pic, dims),
+        Ok((pic, dims)) => Shown::Picture(e.name, pic, dims),
         Err(why) => Shown::Failed(why),
     }
 }
@@ -491,8 +493,8 @@ pub(super) fn heif(dev: &Device, e: Entry) -> Shown {
     if e.size > thumbs::MAX_SOURCE || ferry_core::preview::ffmpeg::tools().is_none() {
         return Shown::About(e);
     }
-    let data = match dev.read(&e.path) {
-        Ok((d, _)) => d,
+    let data = match dev.read_range(&e.path, 0, e.size) {
+        Ok(d) => d,
         Err(why) => return Shown::Failed(why.to_string()),
     };
     let dims = media::picture(&data[..data.len().min(media::HEAD as usize)]);
@@ -532,10 +534,9 @@ fn read_original(dev: &Device, e: &Entry) -> Result<(Vec<u8>, ImageFormat), Stri
     }
 }
 
-/// A ZIP's contents, from its directory at the end.
+/// A ZIP's contents, from its directory at the end; a RAR's, 7z's or tar's (`packed`) too.
 pub(super) fn zip(dev: &Device, e: Entry) -> Shown {
-    let mut read = |at: u64, len: u64| dev.read_range(&e.path, at, len).map_err(|e| e.to_string());
-    match archive::list(e.size, &mut read) {
+    match ferry_core::preview::zipped::list(dev, &e.path, e.size) {
         Ok(l) => Shown::Zip {
             name: e.name,
             tree: ZipTree::new(&l.items, l.total, e.size),

@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// A file as text: its first piece, coloured as code. `anyway`: even when it looks binary.
-pub(super) fn text(key: &str, dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown {
+/// A file as text: its first piece, plain, with its text kept to colour as code after it's
+/// shown (`colour`). `anyway`: even when it looks binary.
+pub(super) fn text(dev: &Device, e: Entry, colour: bool, anyway: bool) -> Shown {
     let mut bytes = match dev.read_range(&e.path, 0, PIECE + 1) {
         Ok(b) => b,
         Err(why) => return Shown::Failed(why.to_string()),
@@ -20,33 +21,27 @@ pub(super) fn text(key: &str, dev: &Device, e: Entry, colour: bool, anyway: bool
         }
     }
     let (text, next) = piece(bytes, 0, more);
-    let (lines, stopped) = coloured(key, &e, 0, &text, next, colour);
     Shown::Text {
         name: e.name,
-        lines,
+        lines: lines(&text, None),
         next,
         open: next.is_some() && !text.ends_with('\n'),
-        stopped,
+        stopped: false,
         loading: false,
         error: None,
+        uncoloured: colour.then_some(text),
     }
 }
 
-/// A piece's lines, coloured as code when `colour` (going on from the piece before).
-pub(super) fn coloured(
-    key: &str,
-    e: &Entry,
+/// A piece of the text shown plain, to colour: where it starts in the file and where the next
+/// one does, its text, and where its lines are: from line `line`, the first one from byte
+/// `offset` of it (the piece's first line went on the last one's).
+pub(crate) struct ColourJob {
     start: u64,
-    text: &str,
     next: Option<u64>,
-    colour: bool,
-) -> (Vec<Line>, bool) {
-    let c = if colour {
-        highlight::colour(&format!("{key}\n{}", e.path), &e.name, start, text, next)
-    } else {
-        Default::default()
-    };
-    (lines(text, c.runs.as_deref()), c.stopped)
+    text: String,
+    line: usize,
+    offset: usize,
 }
 
 /// `piece`'s lines put after `lines`: its first line goes on the last when that was `open`.
@@ -190,7 +185,7 @@ impl Preview {
         }
         *loading = true;
         let at = *at;
-        let Some((key, dev, e)) = self.last.clone() else {
+        let Some((_, dev, e)) = self.last.clone() else {
             return;
         };
         let colour = crate::settings::prefs(cx).colour;
@@ -205,9 +200,8 @@ impl Preview {
                     let more = b.len() as u64 > PIECE;
                     b.truncate(PIECE as usize);
                     let (text, next) = piece(b, at, more);
-                    let (lines, stopped) = coloured(&key, &e, at, &text, next, colour);
                     let open = next.is_some() && !text.ends_with('\n');
-                    Ok::<_, String>((lines, next, open, stopped))
+                    Ok::<_, String>((lines(&text, None), next, open, text))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -218,7 +212,6 @@ impl Preview {
                     lines,
                     next,
                     open,
-                    stopped,
                     loading,
                     error,
                     ..
@@ -228,17 +221,104 @@ impl Preview {
                 };
                 *loading = false;
                 match got {
-                    Ok((new, n, o, s)) => {
+                    Ok((new, n, o, text)) => {
                         let was = lines.len();
+                        let offset = if *open {
+                            lines.last().map_or(0, |l| l.0.len())
+                        } else {
+                            0
+                        };
                         let kept = add_piece(lines, new, *open);
                         // The lines changed (the last one joined) and added, before the row under.
                         this.wrapped.splice(kept..was, lines.len() - kept);
                         (*next, *open) = (n, o);
-                        *stopped |= s;
+                        if colour {
+                            this.colour_jobs.push_back(ColourJob {
+                                start: at,
+                                next: n,
+                                text,
+                                line: kept,
+                                offset,
+                            });
+                            this.colour_next(cx);
+                        }
                     }
                     Err(e) => *error = Some(e),
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The first piece read: it's coloured after it's shown, when colours are on.
+    pub(super) fn text_shown(&mut self, cx: &mut Context<Self>) {
+        self.colour_jobs.clear();
+        if let Shown::Text {
+            uncoloured, next, ..
+        } = &mut self.shown
+        {
+            if let Some(text) = uncoloured.take() {
+                self.colour_jobs.push_back(ColourJob {
+                    start: 0,
+                    next: *next,
+                    text,
+                    line: 0,
+                    offset: 0,
+                });
+                self.colour_next(cx);
+            }
+        }
+    }
+
+    /// Colours the next piece waiting, unless one is being coloured: off the UI thread, then
+    /// its colours go on its lines, as they're shown.
+    pub(super) fn colour_next(&mut self, cx: &mut Context<Self>) {
+        if self.colouring.is_some() {
+            return;
+        }
+        let Some(job) = self.colour_jobs.pop_front() else {
+            return;
+        };
+        let Some((key, _, e)) = self.last.clone() else {
+            return;
+        };
+        let asked = self.asked;
+        self.colouring = Some(asked);
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let file = format!("{key}\n{}", e.path);
+                    let c = highlight::colour(&file, &e.name, job.start, &job.text, job.next);
+                    let coloured = c.runs.as_deref().map(|runs| lines(&job.text, Some(runs)));
+                    (job.line, job.offset, coloured, c.stopped)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.colouring = None;
+                if this.asked == asked {
+                    let (line, offset, coloured, done_stopped) = done;
+                    if let Shown::Text { lines, stopped, .. } = &mut this.shown {
+                        *stopped |= done_stopped;
+                        for (i, (_, spans)) in coloured.into_iter().flatten().enumerate() {
+                            let Some(l) = lines.get_mut(line + i) else {
+                                break;
+                            };
+                            if i == 0 && offset > 0 {
+                                l.1.extend(
+                                    spans
+                                        .into_iter()
+                                        .map(|(r, k)| (r.start + offset..r.end + offset, k)),
+                                );
+                            } else {
+                                l.1 = spans;
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+                this.colour_next(cx);
             });
         })
         .detach();

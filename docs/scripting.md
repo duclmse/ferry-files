@@ -133,6 +133,12 @@ read, never the whole ZIP, so these are quick on a phone or a server too. Nothin
 changed: to change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pack` (in
 "Making a ZIP", below) makes a new ZIP from files and folders.
 
+A RAR, 7z or tar (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`,
+`.tbz2`) is read with the same `ferry.zip` and `ferry.unzip`, by its name. These are read
+differently: one on a phone or a server is copied to the computer first, whole; nothing in one
+is `stored`, so each file is unpacked to be read; and an archive locked with a password can't
+be read.
+
 | Function                                | What it does                                                                                                                                                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ferry.zip(path)`                       | What's packed in the ZIP at `path`: a list of tables with `name` (its full name in the ZIP, `ch1/003.jpg`; folders end in `/`), `size` (bytes, unpacked), `dir`, and `stored` (`true` when packed without compression). Then how many items it has in all: the list has the first 5000. |

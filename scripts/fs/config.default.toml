@@ -32,10 +32,10 @@ data_dir = "data"
 # Daily rolling JSON logs.
 log_dir = "logs"
 
-# Folder of extension executables (fs-ext-rar2zip, fs-ext-sftpd), each with
+# Folder of extension executables (fs-ext-sftpd), each with
 # its extension.toml. Unset, no extensions run. fsd refuses a folder others
 # can write to. Each extension reads an [extensions.<name>] section of this
-# file; see crates/fs-ext-rar2zip/config.toml and crates/fs-ext-sftpd/config.toml.
+# file; see crates/fs-ext-sftpd/config.toml.
 # extensions_dir = "extensions"
 
 # ── Store ─────────────────────────────────────────────────────────────────────

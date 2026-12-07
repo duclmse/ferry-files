@@ -1,0 +1,19 @@
+[package]
+name    = "ferry-ext-archive"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "RAR, 7z and tar archives for Ferry: what's in one, a file read out of it, and the whole made a ZIP"
+
+[dependencies]
+# RAR: RARLAB's UnRAR C++ source, compiled in (a C++ compiler is needed to build it). UnRAR's
+# licence allows reading RAR archives, never making them.
+unrar       = "0.5"
+sevenz-rust = "0.6"
+tar         = "0.4"
+flate2      = "1"
+bzip2       = "0.6"
+zip         = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

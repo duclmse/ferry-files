@@ -26,5 +26,5 @@ idle_timeout_secs = 600
 # One block per login. Public-key authentication only. The file is reread
 # on every login, so keys can be added without a restart.
 [[extensions.sftpd.users]]
-name            = "rar2zip"
-authorized_keys = "/etc/fs/sftpd/rar2zip.authorized_keys"
+name            = "uploader"
+authorized_keys = "/etc/fs/sftpd/uploader.authorized_keys"

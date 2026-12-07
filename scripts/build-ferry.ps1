@@ -13,7 +13,7 @@ The bundle is a Ferry folder in crates/ferry-ui/target/<profile>/bundle, holding
 - pdfium.dll, a prebuilt PDFium (bblanchon/pdfium-binaries), fetched into libs/pdfium when
   missing. Its version is fetch-pdfium.sh's, for pdfium-render's pdfium_8125 bindings.
 - ffmpeg, an LGPL build (BtbN/FFmpeg-Builds), fetched into libs/ffmpeg when missing.
-- licenses, PDFium's and ffmpeg's.
+- licenses, PDFium's, ffmpeg's and UnRAR's.
 With -Zip, the folder is also zipped as Ferry-<version>-windows-<arch>.zip beside it.
 
 .EXAMPLE
@@ -200,6 +200,19 @@ Get-ChildItem (Join-Path $libs 'pdfium') -Filter '*LICENSE*.txt' -ErrorAction Si
     Copy-Item -Destination "$dir\licenses"
 Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
     Copy-Item -Destination "$dir\licenses"
+# UnRAR's license, from the source the unrar crate compiled into the app (ferry-ext-archive): its
+# license asks that it go with the program.
+Push-Location $appDir
+try {
+    $meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
+} finally { Pop-Location }
+$unrar = $meta.packages | Where-Object { $_.name -eq "unrar_sys" } | Select-Object -First 1
+$license = if ($unrar) { Join-Path (Split-Path $unrar.manifest_path) "vendor\unrar\license.txt" }
+if ($license -and (Test-Path $license)) {
+    Copy-Item $license "$dir\licenses\UnRAR-license.txt"
+} else {
+    Write-Warning "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it."
+}
 Write-Host "Ferry ${version}: $dir"
 
 if ($Zip) {

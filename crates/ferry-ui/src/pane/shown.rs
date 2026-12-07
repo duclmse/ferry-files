@@ -174,6 +174,35 @@ impl Pane {
         }
     }
 
+    /// Convert to ZIP: the RAR, 7z or tar picked made a ZIP beside it (`x.zip`, or `x (2).zip`
+    /// when that's taken), off the UI thread.
+    pub(super) fn convert_to_zip(
+        &mut self,
+        _: &ConvertToZip,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let e = match self.chosen().as_slice() {
+            [e] if !e.dir && ferry_core::preview::packed::is_packed(&e.name) => e.clone(),
+            _ => return,
+        };
+        let dev = self.dev.clone();
+        self.work(
+            format!("Converting {} to a ZIP", e.name),
+            move || {
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                let (made, n) = ferry_core::preview::packed::to_zip(&dev, &e.path, e.size, &stop)?;
+                let files = if n == 1 { "file" } else { "files" };
+                Ok(Some(format!(
+                    "Made {} from {}: {n} {files}.",
+                    ferry_core::device::basename(&made),
+                    e.name
+                )))
+            },
+            cx,
+        );
+    }
+
     pub(super) fn edit_text(&mut self, _: &EditText, _: &mut Window, cx: &mut Context<Self>) {
         if let [e] = self.chosen().as_slice() {
             if !e.dir {

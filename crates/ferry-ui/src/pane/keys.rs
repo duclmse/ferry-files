@@ -60,6 +60,7 @@ actions!(
         ShowAsText,
         ShowAsBytes,
         OpenAsZip,
+        ConvertToZip,
     ]
 );
 

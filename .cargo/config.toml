@@ -8,8 +8,8 @@ LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
 
 # The fs crates alone; `--workspace` takes in ferry-core too. `cargo fs-test`, `cargo fs-clippy -- -D warnings`.
 [alias]
-fs-build = "build -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
-fs-check = "check -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
-fs-test = "test -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
-fs-clippy = "clippy --all-targets -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
-fs-doc = "doc --no-deps -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-rar2zip -p fs-ext-sftpd"
+fs-build = "build -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"
+fs-check = "check -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"
+fs-test = "test -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"
+fs-clippy = "clippy --all-targets -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"
+fs-doc = "doc --no-deps -p fs-server -p fs-cli -p fs-protocol -p fs-common -p fs-ext-sftpd"

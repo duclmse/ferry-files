@@ -468,8 +468,8 @@ Nested ZIPs over 256 MiB, and encrypted nested ZIPs, are indexed as plain
 files and not recursed, with a warning. `POST /open` and the TUI extract nested
 entries the same way as first-level ones.
 
-RAR, 7z and TAR archives are not indexed as archives. Use `rar2zip` to convert
-them first.
+RAR, 7z and TAR archives are not indexed as archives. Ferry's Convert to ZIP
+makes one a ZIP first.
 
 ---
 

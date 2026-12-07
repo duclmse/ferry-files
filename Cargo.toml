@@ -1,6 +1,17 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/ferry-core",
+    "crates/ferry-db-mysql",
+    "crates/ferry-db-protocol",
+    "crates/ferry-db-redis",
+    "crates/ferry-ext-archive",
+    "crates/fs-cli",
+    "crates/fs-common",
+    "crates/fs-ext-sftpd",
+    "crates/fs-protocol",
+    "crates/fs-server",
+]
 # The app keeps its own Cargo.lock and target/: GPUI is before 1.0 and pins exact versions
 # (core-foundation, taffy, cocoa), which would hold back the fs crates' and drivers' ones here.
 exclude = ["crates/ferry-ui"]
@@ -24,7 +35,6 @@ rusqlite           = { version = "0.42", features = ["bundled"] }
 r2d2               = "0.8"
 r2d2_sqlite        = "0.37"
 clap               = { version = "4", features = ["derive"] }
-glob               = "0.3"
 uuid               = { version = "1", features = ["v4"] }
 bytes              = "1"
 blake3             = "1"
@@ -43,9 +53,6 @@ codegen-units = 1
 strip = true
 
 [profile.release.package.fs-cli]
-strip = true
-
-[profile.release.package.fs-ext-rar2zip]
 strip = true
 
 [profile.release.package.fs-ext-sftpd]

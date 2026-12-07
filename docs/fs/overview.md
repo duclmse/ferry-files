@@ -11,7 +11,6 @@ Crates in one Cargo workspace, plus an archive service layer built inside
 | `fs-server` | Cross-platform file-search daemon `fsd` (Everything-compatible) |
 | `fs-cli` | CLI and TUI client `fs`, talks to `fsd` over IPC |
 | `fs-protocol` | IPC wire format and client |
-| `fs-ext-rar2zip` | Extension executable: watch → convert archives → SFTP transfer |
 
 The **archive service** extends `fs` with a network-backed
 virtual filesystem over ZIP. It adds:
@@ -52,10 +51,6 @@ zipfs/
     │   ├── VERSIONS.md     ← resolved crate versions + API deviations
     │   ├── proto/
     │   └── src/
-    └── fs-ext-rar2zip/     ← archive transfer extension crate
-        ├── Cargo.toml
-        ├── VERSIONS.md
-        └── src/
 ```
 
 ---
@@ -64,8 +59,8 @@ zipfs/
 
 ### Workspace
 
-- **`crates/common`** holds the logger initialiser and `CommonError` so neither
-  `fs` nor `rar2zip` duplicate tracing setup.
+- **`crates/common`** holds the logger initialiser and `CommonError` so the daemon
+  and the extensions don't duplicate tracing setup.
 - **Latest stable crate versions** are used at implementation time. Resolved
   versions and any API deviations from the spec are recorded in each crate's
   `VERSIONS.md`.
@@ -87,23 +82,6 @@ zipfs/
   DashMap path→id cache lives in RAM.
 - **Three APIs:** REST (Axum), gRPC (Tonic), IPC (Unix socket / Named Pipe).
 - **TUI frontend** built with ratatui + crossterm.
-
-### rar2zip
-
-- **Streaming pipeline:** archives are converted to ZIP entry-by-entry in 64 KB
-  chunks - no full extraction to disk.
-- **Two transfer strategies:**
-  - `Disk`: zip written to disk first, then SFTP'd. Source archive is the only
-    local file until transfer completes.
-  - `Stream`: source archive → in-memory pipe → SFTP. **No zip file exists on
-    disk at any point.** The source archive is deleted only after remote
-    checksum verification passes.
-- **Durable job queue:** SQLite WAL-mode DB survives crashes; stale jobs are
-  re-enqueued on startup.
-- **Multi-part timeout:** incomplete multi-part RAR groups are expired after
-  `multipart_timeout_hours` (default 24). Parts are moved to `failed/`.
-- **Windows Service:** registers with SCM via `windows-service` crate; also
-  runnable directly from CLI for development.
 
 ---
 

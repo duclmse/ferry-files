@@ -77,11 +77,22 @@ out="$app_dir/target/$profile"
 bundle="$out/bundle"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$app_dir/Cargo.toml" | head -1)"
 
+# UnRAR's licence, from the source the unrar crate compiled into the app (ferry-ext-archive): its
+# licence asks that it go with the program.
+unrar_license="$(cd "$app_dir" && cargo metadata --format-version 1 --locked 2>/dev/null |
+  grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
+  sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
+
 copy_licenses() {
   local to="$1"
   mkdir -p "$to"
   cp "$libs/pdfium/"*LICENSE*.txt "$to/" 2>/dev/null || true
   cp "$libs/"*-COPYING.txt "$to/" 2>/dev/null || true
+  if [ -f "$unrar_license" ]; then
+    cp "$unrar_license" "$to/UnRAR-license.txt"
+  else
+    echo "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it." >&2
+  fi
 }
 
 if [ "$os" = Darwin ]; then

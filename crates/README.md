@@ -1,13 +1,12 @@
 # fs
 
-A Rust workspace for file search, with optional archive-transfer and SFTP server extensions.
+A Rust workspace for file search, with an optional SFTP server extension.
 
 | Crate            | Binary | Purpose                                                                                                     |
 | ---------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
 | `fs-server`      | `fsd`  | Cross-platform file-search daemon - indexes 1–10M files, exposes REST/gRPC/IPC APIs with < 50ms search latency |
 | `fs-cli`         | `fs`   | Command-line and TUI client; talks to `fsd` over IPC                                                        |
 | `fs-protocol`    | -      | IPC wire format and client                                                                                  |
-| `fs-ext-rar2zip` | `fs-ext-rar2zip` | Drop-in extension - converts RAR/7Z/TAR archives to ZIP and transfers them to SFTP servers                   |
 | `fs-ext-sftpd`   | `fs-ext-sftpd`   | Drop-in extension - serves one folder over SFTP, public-key login only                                       |
 | `fs-common`      | -      | Shared logger, error types, and the extension trait                                                         |
 
@@ -184,105 +183,10 @@ compatible with `grpcurl`.
 
 ---
 
-## rar2zip
-
-### What it does
-
-`rar2zip` is a drop-in `fsd` extension that:
-
-1. Watches an input folder for RAR, 7Z, TAR, TAR.GZ, and TAR.BZ2 archives
-   that are created, moved or renamed into it, and on start picks up those
-   already there. `failed_folder` is skipped even when it is inside it.
-2. Verifies archive integrity before processing.
-3. Converts archives to ZIP via streaming (entry-by-entry, 64 KB chunks - never
-   loads the full file).
-4. Transfers the resulting ZIP to one or more remote SFTP servers.
-5. Handles multi-part RAR groups (both `.part1.rar` and legacy `.r00`/`.r01`
-   styles).
-6. Exposes Prometheus metrics and an auto-refreshing dashboard.
-
-Transfer **strategy** is selected automatically by file size:
-
-| Strategy | Description                                                                        |
-| -------- | ---------------------------------------------------------------------------------- |
-| `Disk`   | Convert → ZIP on disk → transfer → delete                                          |
-| `Stream` | Pipe archive directly into SFTP (no ZIP on disk). Source file is the retry anchor. |
-
-### Quick start
-
-```toml
-# config.toml (fsd's config; rar2zip reads its own section)
-extensions_dir = "/usr/local/lib/fs/extensions"
-
-[extensions.rar2zip]
-watch_folder  = "/srv/incoming"
-failed_folder = "/srv/incoming/failed"
-
-[extensions.rar2zip.conversion]
-stream_to_transfer_threshold_mb = 500
-
-[extensions.rar2zip.transfer]
-max_concurrent = 3
-host_key_check = "strict"
-
-[[extensions.rar2zip.destinations]]
-host         = "sftp.example.com"
-port         = 22
-user         = "deploy"
-remote_path  = "/uploads"
-ssh_key_path = "/etc/fs/rar2zip/id_ed25519"
-
-[extensions.rar2zip.observability]
-metrics_port   = 9090
-dashboard_port = 8080
-```
-
-Every setting is in `crates/fs-ext-rar2zip/config.toml`.
-
-### Host keys
-
-rar2zip verifies each SFTP server's host key before it authenticates:
-
-| `host_key_check` | Unknown host                     | Changed key | Notes                               |
-| ---------------- | -------------------------------- | ----------- | ----------------------------------- |
-| `strict`         | refused                          | refused     | default                             |
-| `accept-new`     | recorded in `known_hosts`, used  | refused     | trust on first use                  |
-| `off`            | used                             | used        | logs a warning on every connection  |
-
-`transfer.host_key_check` sets the mode and each destination can override it.
-`transfer.known_hosts` names the OpenSSH file to use (default
-`~/.ssh/known_hosts`). A destination with `host_keys = ["SHA256:..."]` is
-checked against those fingerprints only. To add a host to `known_hosts`:
-`ssh-keyscan -p 22 sftp.example.com >> ~/.ssh/known_hosts`. `validate` reports
-destinations that `strict` would refuse.
-
-```sh
-# Validate config without starting
-fsd --config config.toml validate-config
-
-# Run the daemon with the extension enabled
-fsd --config config.toml daemon
-
-# Check queue status
-fs --config config.toml ext rar2zip status
-
-# Retry failed jobs
-fs --config config.toml ext rar2zip retry-failed
-```
-
-### Dashboard
-
-The dashboard is at `http://localhost:8080/ui` (`dashboard_port`) - queue
-stats, recent jobs (last 20), and transfer stats with 5-second auto-refresh.
-Prometheus metrics are at `http://localhost:9090/metrics` (`metrics_port`).
-
----
-
 ## sftpd
 
 `sftpd` is a drop-in `fsd` extension that serves one folder over SFTP, with
-public-key login only. It can be a rar2zip destination on the same or another
-machine. See `crates/fs-ext-sftpd/README.md` and
+public-key login only. See `crates/fs-ext-sftpd/README.md` and
 `crates/fs-ext-sftpd/config.toml`.
 
 ```toml
@@ -292,8 +196,8 @@ root     = "/srv/fs/incoming"
 host_key = "/var/lib/fs/sftpd/ssh_host_ed25519_key"   # generated if missing
 
 [[extensions.sftpd.users]]
-name            = "rar2zip"
-authorized_keys = "/etc/fs/sftpd/rar2zip.authorized_keys"
+name            = "uploader"
+authorized_keys = "/etc/fs/sftpd/uploader.authorized_keys"
 ```
 
 ```sh
@@ -333,17 +237,15 @@ config key. Leaving it unset disables extensions. Each extension is a subfolder
 holding an `extension.toml` and its executable:
 
 ```text
-extensions/rar2zip/extension.toml
-extensions/rar2zip/fs-ext-rar2zip
 extensions/sftpd/extension.toml
 extensions/sftpd/fs-ext-sftpd
 ```
 
 ```toml
-name = "rar2zip"         # must match the folder name
+name = "sftpd"           # must match the folder name
 version = "0.1.0"
 protocol = 1
-executable = "fs-ext-rar2zip"
+executable = "fs-ext-sftpd"
 ```
 
 Extensions are discovered at startup, restarted if they crash, and receive the
@@ -364,9 +266,6 @@ cannot change the folder or the config file.
 # Daemon and client
 cargo build --release -p fs-server -p fs-cli
 
-# The rar2zip extension (needs a C++ compiler)
-cargo build --release -p fs-ext-rar2zip
-
 # The sftpd extension
 cargo build --release -p fs-ext-sftpd
 ```
@@ -374,7 +273,6 @@ cargo build --release -p fs-ext-sftpd
 **Requirements:**
 
 - Rust stable (edition 2021)
-- A C++ compiler, for the rar2zip extension's bundled UnRAR source
 
 ---
 
@@ -383,7 +281,6 @@ cargo build --release -p fs-ext-sftpd
 ```sh
 cargo test --workspace
 cargo test -p fs-server
-cargo test -p fs-ext-rar2zip
 ```
 
 ---

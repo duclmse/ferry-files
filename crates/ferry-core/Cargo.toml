@@ -9,6 +9,9 @@ description = "Ferry's backend, shared by its UIs: devices, servers, previews, b
 # Searches of the computer from the index of fsd (the fs project's search daemon), and folders
 # that list again when fsd sees them change.
 fsd = ["dep:fs-protocol"]
+# RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
+# (`preview::packed`). UnRAR is C++, so building it needs a C++ compiler.
+archive = ["dep:ferry-ext-archive"]
 # What other crates' tests use: `db::testdb`, a sample SQLite database.
 test-support = ["dep:tempfile"]
 
@@ -101,6 +104,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ferry-db-protocol = { path = "../ferry-db-protocol" }
 # fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
 fs-protocol = { path = "../fs-protocol", optional = true }
+# RAR, 7z and tar archives (feature `archive`).
+ferry-ext-archive = { path = "../ferry-ext-archive", optional = true }
 plist = "1.8"
 # Saved passwords go in the system's keychain: Keychain on macOS, Credential Manager on Windows, and
 # the Secret Service over zbus elsewhere, so no C library. keyring 4 names them as 3 did.

@@ -192,15 +192,20 @@ pub(super) fn api(
     t.set("colour", colour.clone())?;
     t.set("color", colour)?;
     // A ZIP's directory and the files packed in it, read a range at a time: never the whole ZIP.
+    // A RAR, 7z or tar is read the same way through `preview::packed`.
     let d = dev.clone();
     t.set(
         "zip",
         func(lua, move |lua, path: String| {
             let e = zip_file(&d, &path)?;
-            let l = crate::preview::archive::list(e.size, &mut |at, len| {
-                stopped(stop)?;
-                d.read_range(&path, at, len).map_err(|e| e.to_string())
-            })
+            let l = if crate::preview::packed::is_packed(&path) {
+                crate::preview::packed::list(&d, &path, e.size)
+            } else {
+                crate::preview::archive::list(e.size, &mut |at, len| {
+                    stopped(stop)?;
+                    d.read_range(&path, at, len).map_err(|e| e.to_string())
+                })
+            }
             .map_err(|e| fail(format!("{path}: {e}")))?;
             let items = lua.create_table()?;
             for (i, p) in l.items.iter().enumerate() {
@@ -222,17 +227,24 @@ pub(super) fn api(
             move |lua, (path, name, start, count): (String, String, Option<u64>, Option<u64>)| {
                 let e = zip_file(&d, &path)?;
                 let name = name.trim_start_matches('/');
-                let (data, size) = crate::preview::archive::unpack_part(
-                    e.size,
-                    &mut |at, len| {
-                        stopped(stop)?;
-                        d.read_range(&path, at, len).map_err(|e| e.to_string())
-                    },
-                    name,
-                    start.unwrap_or(0),
-                    count.unwrap_or(u64::MAX),
-                    READ_MAX,
-                )
+                let (start, count) = (start.unwrap_or(0), count.unwrap_or(u64::MAX));
+                let (data, size) = if crate::preview::packed::is_packed(&path) {
+                    crate::preview::packed::read_part(
+                        &d, &path, e.size, name, start, count, READ_MAX,
+                    )
+                } else {
+                    crate::preview::archive::unpack_part(
+                        e.size,
+                        &mut |at, len| {
+                            stopped(stop)?;
+                            d.read_range(&path, at, len).map_err(|e| e.to_string())
+                        },
+                        name,
+                        start,
+                        count,
+                        READ_MAX,
+                    )
+                }
                 .map_err(|e| fail(format!("{path}: {e}")))?;
                 Ok((lua.create_string(&data)?, size))
             },

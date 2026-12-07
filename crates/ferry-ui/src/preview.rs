@@ -90,9 +90,10 @@ pub(crate) fn is_media(name: &str) -> bool {
         )
 }
 
-/// Whether a file of this name is shown as a ZIP's contents.
+/// Whether a file of this name is shown as a ZIP's contents: a ZIP, or a RAR, 7z or tar
+/// (`packed`).
 pub(crate) fn is_zip(name: &str) -> bool {
-    ZIP_EXTS.contains(&loading::ext(name).as_str())
+    ZIP_EXTS.contains(&loading::ext(name).as_str()) || ferry_core::preview::packed::is_packed(name)
 }
 
 /// Packed files' names that make a file shown as a ZIP's contents.
@@ -196,6 +197,8 @@ enum Shown {
         stopped: bool,
         loading: bool,
         error: Option<String>,
+        /// The first piece's text, shown plain and still to colour (`text::ColourJob`).
+        uncoloured: Option<String>,
     },
     /// A font file, its letters drawn in it: the family it's loaded as.
     Font(String, SharedString),
@@ -306,6 +309,10 @@ pub struct Preview {
     forced: Option<As>,
     /// The text's lines when they wrap (their heights differ), and one more under them.
     wrapped: ListState,
+    /// The text's pieces shown plain, to colour one after the other (each goes on from the
+    /// parser's state the one before left), and the file (`asked`) of the one being coloured.
+    colour_jobs: std::collections::VecDeque<text::ColourJob>,
+    colouring: Option<u64>,
     /// Font files loaded for their samples (path and time changed), and their family.
     fonts: std::collections::HashMap<(String, i64), SharedString>,
     /// The picture shown full screen; whether the window was made full screen for it, and what
@@ -350,6 +357,8 @@ impl Preview {
             last: None,
             forced: None,
             wrapped: ListState::new(0, ListAlignment::Top, px(400.)),
+            colour_jobs: Default::default(),
+            colouring: None,
             fonts: Default::default(),
             zoom: None,
             pan: pictures::FROM_TOP,

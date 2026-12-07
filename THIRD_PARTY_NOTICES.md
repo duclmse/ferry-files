@@ -18,11 +18,13 @@ fetched with it:
 Rust crates compiled into the app keep the licences in their own packages;
 `cargo tree` lists them.
 
-## UnRAR (`crates/fs-ext-rar2zip`)
+## UnRAR (`crates/ferry-ext-archive`)
 
-`fs-ext-rar2zip` uses the `unrar` crate, which builds RARLAB's UnRAR source.
-It is not part of the app bundle or of `ferry-fsd`. Anyone who ships it must
-keep UnRAR's licence with it, which includes this paragraph:
+`ferry-ext-archive`, in the app through ferry-core's `archive` feature (on by
+default in `crates/ferry-ui`), uses the `unrar` crate, which builds RARLAB's
+UnRAR source. `scripts/build-ferry.sh` and `build-ferry.ps1` put UnRAR's
+licence in the bundle's `licenses` folder (`UnRAR-license.txt`); anyone who
+ships the app otherwise must keep it with it. It includes this paragraph:
 
 > UnRAR source code may be used in any software to handle RAR archives without
 > limitations free of charge, but cannot be used to develop RAR (WinRAR)

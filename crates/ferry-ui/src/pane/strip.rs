@@ -530,10 +530,8 @@ impl Pane {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut read = |at: u64, len: u64| {
-                        dev.read_range(&e.path, at, len).map_err(|e| e.to_string())
-                    };
-                    archive::list(e.size, &mut read).map(|l| (Arc::new(l.items), l.total))
+                    ferry_core::preview::zipped::list(&dev, &e.path, e.size)
+                        .map(|l| (Arc::new(l.items), l.total))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

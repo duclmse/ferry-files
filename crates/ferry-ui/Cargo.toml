@@ -10,10 +10,14 @@ name = "Ferry"
 path = "src/main.rs"
 
 [features]
+# Both on unless built with --no-default-features.
+default = ["fsd", "archive"]
 # fsd's search of the computer (the palette's `:`) and folders that list again when fsd sees
-# them change. On unless built with --no-default-features.
-default = ["fsd"]
+# them change.
 fsd = ["ferry-core/fsd"]
+# RAR, 7z and tar archives shown as a ZIP is, and made ZIPs. Building it needs a C++ compiler
+# (UnRAR).
+archive = ["ferry-core/archive"]
 
 [build-dependencies]
 # The app's icon in the Windows exe (build.rs).
