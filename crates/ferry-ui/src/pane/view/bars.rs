@@ -669,16 +669,24 @@ impl Pane {
                     .into_any_element()
             }
             Notice::DeleteForever(items) => {
-                let words = match items.as_slice() {
-                    [e] => format!(
+                let words = match (items.as_slice(), self.src == "mac") {
+                    ([e], true) => format!(
                         "Delete {} permanently? It isn't put in the {} and no backup is kept.",
                         e.name,
                         trash_name()
                     ),
-                    _ => format!(
+                    (_, true) => format!(
                         "Delete {} items permanently, folders with everything in them? Nothing is put in the {} and no backup is kept.",
                         items.len(),
                         trash_name()
+                    ),
+                    ([e], false) => format!(
+                        "Delete {} from the phone permanently? No backup is kept on the computer.",
+                        e.name
+                    ),
+                    (_, false) => format!(
+                        "Delete {} items from the phone permanently, folders with everything in them? No backup is kept on the computer.",
+                        items.len()
                     ),
                 };
                 let items = items.clone();

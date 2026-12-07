@@ -93,10 +93,11 @@ isn't the user's own session.
 
 - **User data comes first.** Every write to the phone goes through
   `Device::write` and `Device::remove`, which check the version and make a
-  backup. Never bypass them. The only deletes without a backup are on the
-  computer: the Trash (`Device::trash`) and Delete permanently
-  (`Device::remove_forever`), which the user picks by name; phones and servers
-  never get them. Tests and experiments must work on scratch copies (as
+  backup. Never bypass them. The only deletes without a backup are the
+  computer's Trash (`Device::trash`) and Delete permanently
+  (`Device::remove_forever`), which the user picks by name and confirms. Delete
+  permanently works on the computer and on phones (never a whole storage);
+  servers never get it. Tests and experiments must work on scratch copies (as
   `epub_smoke` does), never on the user's real files, and must clean up
   afterwards.
 - **EPUB edits splice the original text.** `crates/ferry-core/src/books/epub.rs`

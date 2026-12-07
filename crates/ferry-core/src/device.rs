@@ -45,6 +45,11 @@ impl fmt::Display for DevError {
 
 pub type Result<T> = std::result::Result<T, DevError>;
 
+/// Whether a transport (`Transport::kind`) is a phone's: adb, MTP or an iPhone.
+pub fn is_phone(kind: &str) -> bool {
+    matches!(kind, "adb" | "mtp" | "iphone")
+}
+
 pub fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(DevError::Msg(msg.into()))
 }
@@ -123,9 +128,9 @@ pub trait Transport: Send + Sync {
     fn to_trash(&self, _path: &str) -> Result<bool> {
         Ok(false)
     }
-    /// Deletes a file, or a folder with everything in it, with no backup. Ok(false) when the
-    /// transport doesn't allow that: only the computer's own files can be deleted this way, as
-    /// its user chose to instead of the Trash. Phones and servers always keep a backup.
+    /// Deletes a file, or a folder with everything in it, with no backup, in one step. Ok(false)
+    /// when the transport has no such delete: `Device::remove_forever` then deletes a phone's
+    /// one item at a time, and refuses a server's, which always keeps a backup.
     fn delete_forever(&self, _path: &str) -> Result<bool> {
         Ok(false)
     }
@@ -616,18 +621,37 @@ impl Device {
         self.t.to_trash(&path)
     }
 
-    /// Deletes a file or a folder with everything in it, with no backup; only on the computer.
-    /// The one delete that keeps nothing, so it's only ever what the user asked for by name.
+    /// Deletes a file or a folder with everything in it, with no backup: on the computer, or on a
+    /// phone (never a whole storage). The one delete that keeps nothing, so it's only ever what the
+    /// user asked for by name and confirmed.
     pub fn remove_forever(&self, path: &str) -> Result<()> {
         let path = norm(path)?;
+        let phone = is_phone(self.t.kind());
+        // A phone's storages are its top folders.
+        if phone && dirname(&path) == "/" {
+            return err("A phone's whole storage can't be deleted.");
+        }
         let _g = self.lock();
-        if self.t.stat(&path)?.is_none() {
+        let Some(st) = self.t.stat(&path)? else {
             return err(format!("No such file or folder: {path}"));
+        };
+        if self.t.delete_forever(&path)? {
+            return Ok(());
         }
-        if !self.t.delete_forever(&path)? {
-            return err("Only files on the computer can be deleted permanently. Delete keeps a backup of them instead.");
+        if !phone {
+            return err("A server's files can't be deleted permanently. Delete keeps a backup of them instead.");
         }
-        Ok(())
+        self.delete_tree(&path, st.dir)
+    }
+
+    /// Deletes `path` and, for a folder, everything in it first, deepest first.
+    fn delete_tree(&self, path: &str, dir: bool) -> Result<()> {
+        if dir {
+            for e in self.t.listdir(path)? {
+                self.delete_tree(&e.path, e.dir)?;
+            }
+        }
+        self.t.delete(path, dir)
     }
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
@@ -799,5 +823,76 @@ mod tests {
         assert_eq!(basename("/a/b.txt"), "b.txt");
         assert_eq!(join("/", "x"), "/x");
         assert_eq!(join("/a", "x"), "/a/x");
+    }
+
+    /// The computer's files as a phone's or a server's would be: no one-step delete.
+    struct Like(&'static str);
+
+    impl Transport for Like {
+        fn kind(&self) -> &'static str {
+            self.0
+        }
+        fn label(&self) -> String {
+            self.0.into()
+        }
+        fn default_dir(&self) -> String {
+            "/".into()
+        }
+        fn quick_dirs(&self) -> Vec<(String, String)> {
+            vec![]
+        }
+        fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
+            crate::local::Local.listdir(path)
+        }
+        fn stat(&self, path: &str) -> Result<Option<Entry>> {
+            crate::local::Local.stat(path)
+        }
+        fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
+            crate::local::Local.read(path)
+        }
+        fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
+            crate::local::Local.read_range(path, start, len)
+        }
+        fn version(&self, path: &str) -> Result<Option<String>> {
+            crate::local::Local.version(path)
+        }
+        fn replace(&self, path: &str, data: &[u8], exists: bool) -> Result<String> {
+            crate::local::Local.replace(path, data, exists)
+        }
+        fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
+            crate::local::Local.delete(path, is_dir)
+        }
+        fn make_dir(&self, path: &str) -> Result<()> {
+            crate::local::Local.make_dir(path)
+        }
+        fn rename(&self, path: &str, new_name: &str) -> Result<()> {
+            crate::local::Local.rename(path, new_name)
+        }
+    }
+
+    #[test]
+    fn a_phones_files_are_deleted_permanently_one_by_one_and_a_servers_never() {
+        let root = std::env::temp_dir().join(format!("ferry-forever-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a/b/c")).unwrap();
+        std::fs::write(root.join("a/one.txt"), "1").unwrap();
+        std::fs::write(root.join("a/b/c/two.txt"), "2").unwrap();
+        std::fs::write(root.join("kept.txt"), "k").unwrap();
+        let dir = crate::platform::app_path(&root);
+        let a = join(&dir, "a");
+
+        let server = Device::new(Box::new(Like("sftp")));
+        assert!(server.remove_forever(&a).is_err());
+        assert!(root.join("a/one.txt").exists());
+
+        let phone = Device::new(Box::new(Like("mtp")));
+        // Refused before anything is looked at, so a missing name shows it safely.
+        let e = phone.remove_forever("/ferry-no-such-storage").unwrap_err();
+        assert!(e.to_string().contains("storage"), "{e}");
+        phone.remove_forever(&a).unwrap();
+        assert!(!root.join("a").exists());
+        assert!(root.join("kept.txt").exists());
+        assert!(phone.remove_forever(&a).is_err(), "already gone");
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -528,9 +528,10 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.src != "mac" {
+        if self.src != "mac" && !ferry_core::device::is_phone(self.dev.kind()) {
             self.tell(
-                "Only the computer's files can be deleted permanently: phones and servers keep a backup.".into(),
+                "A server's files can't be deleted permanently: Delete keeps a backup of them."
+                    .into(),
                 true,
                 cx,
             );

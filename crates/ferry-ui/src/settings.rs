@@ -289,7 +289,7 @@ const KEYS: &[(&str, &str, &str)] = &[
         "Delete",
     ),
     (
-        "Delete permanently (the computer's files)",
+        "Delete permanently (the computer's and phones' files)",
         "⇧⌫",
         "Shift+Delete",
     ),
