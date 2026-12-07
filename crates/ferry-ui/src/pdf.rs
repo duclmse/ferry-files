@@ -518,7 +518,6 @@ impl Render for PdfView {
         self.show_page(now, window, cx);
         // Where the pages are is found again as they're drawn.
         self.page_bounds.borrow_mut().clear();
-        let selected = self.sel_range().is_some_and(|(a, b)| a != b);
         let area = self.area.clone();
         let mac = |m: &'static str, o: &'static str| crate::pane::keys(m, o);
         let bar = div()
@@ -565,19 +564,6 @@ impl Render for PdfView {
                     .flex()
                     .children(self.chapter_place(now, t, cx)),
             )
-            .when(selected, |d| {
-                d.child(icon_button(
-                    "pdf-copy",
-                    Icon::Copy,
-                    mac(
-                        "Copy the text selected (⌘C)",
-                        "Copy the text selected (Ctrl+C)",
-                    ),
-                    true,
-                    t,
-                    cx.listener(|this, _, window, cx| this.copy_text(&CopyText, window, cx)),
-                ))
-            })
             // The page in view, typed over to go to another, and how many there are.
             .child(
                 div()
@@ -602,7 +588,7 @@ impl Render for PdfView {
                             .child(format!("/ {n}")),
                     ),
             )
-            .child(crate::widgets::prev_next(
+            .child(crate::widgets::prev_next_stacked(
                 "pdf-pages",
                 (Icon::PrevMatch, Icon::NextMatch),
                 ("Previous page", "Next page"),
@@ -751,7 +737,7 @@ impl Render for PdfView {
                             .child(self.count_text()),
                     )
                 })
-                .child(crate::widgets::prev_next(
+                .child(crate::widgets::prev_next_stacked(
                     "pdf-hits",
                     (Icon::PrevMatch, Icon::NextMatch),
                     (

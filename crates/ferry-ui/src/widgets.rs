@@ -59,21 +59,61 @@ pub fn prev_next(
     on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    joined(id, false, icons, tips, enabled, t, on_prev, on_next)
+}
+
+/// [`prev_next`] with previous above and next below, as small as a text box is tall: for
+/// pages and matches that run top to bottom.
+pub fn prev_next_stacked(
+    id: &'static str,
+    icons: (Icon, Icon),
+    tips: (impl Into<SharedString>, impl Into<SharedString>),
+    enabled: (bool, bool),
+    t: Theme,
+    on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    joined(id, true, icons, tips, enabled, t, on_prev, on_next)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn joined(
+    id: &'static str,
+    stacked: bool,
+    icons: (Icon, Icon),
+    tips: (impl Into<SharedString>, impl Into<SharedString>),
+    enabled: (bool, bool),
+    t: Theme,
+    on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let half = |k: usize, i: Icon, tip: SharedString, on: bool| {
-        div()
+        let color = if on { t.muted } else { t.disabled };
+        let d = div()
             .id((id, k))
             .flex()
             .flex_none()
             .items_center()
-            .justify_center()
-            .w(px(size::CTL_SM - 4.))
-            .h(px(size::CTL_SM - 2.))
-            .when(k == 0, |d| d.rounded_l(size::r8()))
-            .when(k == 1, |d| {
-                d.rounded_r(size::r8()).border_l_1().border_color(t.line)
-            })
-            .child(icon(i, if on { t.muted } else { t.disabled }))
-            .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
+            .justify_center();
+        let d = if stacked {
+            // Two halves and the borders make a box as tall as the page box beside it.
+            d.w(px(size::CTL_SM - 6.))
+                .h(px(11.))
+                .when(k == 0, |d| d.rounded_t(size::r6()))
+                .when(k == 1, |d| {
+                    d.rounded_b(size::r6()).border_t_1().border_color(t.line)
+                })
+                .child(sized_icon(i, 10., color))
+        } else {
+            d.w(px(size::CTL_SM - 4.))
+                .h(px(size::CTL_SM - 2.))
+                .when(k == 0, |d| d.rounded_l(size::r8()))
+                .when(k == 1, |d| {
+                    d.rounded_r(size::r8()).border_l_1().border_color(t.line)
+                })
+                .child(icon(i, color))
+        };
+        d.tooltip(move |_, cx| Tip::view(tip.clone(), cx))
             .when(on, |d| {
                 d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
                     .active(|s| s.bg(t.line_strong))
@@ -81,9 +121,10 @@ pub fn prev_next(
     };
     div()
         .flex()
-        .flex_row()
+        .when(stacked, |d| d.flex_col())
+        .when(!stacked, |d| d.flex_row())
         .flex_none()
-        .rounded(size::r8())
+        .rounded(if stacked { size::r6() } else { size::r8() })
         .border_1()
         .border_color(t.line)
         .child(half(0, icons.0, tips.0.into(), enabled.0).when(enabled.0, |d| d.on_click(on_prev)))

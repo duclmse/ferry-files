@@ -461,8 +461,8 @@ impl PdfView {
                     };
                     cx.notify();
                 }))
-                .child(div().min_w_0().truncate().child(place))
-                .child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted)),
+                .child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted).flex_none())
+                .child(div().min_w_0().truncate().child(place)),
         )
     }
 
