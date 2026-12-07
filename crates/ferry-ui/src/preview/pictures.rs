@@ -504,20 +504,13 @@ impl Preview {
             .items_center()
             .justify_center()
             .gap_1()
-            .child(icon_button(
-                "pic-prev",
-                Icon::Back,
-                "Previous picture (←)",
-                true,
+            .child(crate::widgets::prev_next(
+                "pic-steps",
+                (Icon::Back, Icon::Forward),
+                ("Previous picture (←)", "Next picture (→)"),
+                (true, true),
                 t,
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
-            ))
-            .child(icon_button(
-                "pic-next",
-                Icon::Forward,
-                "Next picture (→)",
-                true,
-                t,
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
             ))
             .child(div().w(px(8.)))

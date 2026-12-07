@@ -17,20 +17,13 @@ impl Pane {
             .px_2()
             .h(px(44.))
             .flex_none()
-            .child(icon_button(
-                "back",
-                Icon::Back,
-                "Back",
-                !self.back.is_empty(),
+            .child(crate::widgets::prev_next(
+                "history",
+                (Icon::Back, Icon::Forward),
+                ("Back", "Forward"),
+                (!self.back.is_empty(), !self.forward.is_empty()),
                 t,
                 cx.listener(|this, _, w, cx| this.back(&Back, w, cx)),
-            ))
-            .child(icon_button(
-                "forward",
-                Icon::Forward,
-                "Forward",
-                !self.forward.is_empty(),
-                t,
                 cx.listener(|this, _, w, cx| this.forward(&Forward, w, cx)),
             ))
             .child(icon_button(

@@ -25,32 +25,21 @@ impl PlayerView {
         let mut items: Vec<gpui::AnyElement> = vec![];
         // In the preview: the folder's media before and after, left of Play.
         if self.inline {
-            for (id, i, tip, by) in [
-                (
-                    "player-prev",
-                    Icon::Back,
-                    "Previous video or sound in the folder",
-                    -1,
-                ),
-                (
-                    "player-next",
-                    Icon::Forward,
-                    "Next video or sound in the folder",
-                    1,
-                ),
-            ] {
-                items.push(
-                    icon_button(
-                        id,
-                        i,
-                        tip,
-                        true,
-                        t,
-                        cx.listener(move |_, _, _, cx| cx.emit(PlayerEvent::Step(by))),
-                    )
-                    .into_any_element(),
-                );
-            }
+            items.push(
+                crate::widgets::prev_next(
+                    "player-steps",
+                    (Icon::Back, Icon::Forward),
+                    (
+                        "Previous video or sound in the folder",
+                        "Next video or sound in the folder",
+                    ),
+                    (true, true),
+                    t,
+                    cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Step(-1))),
+                    cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Step(1))),
+                )
+                .into_any_element(),
+            );
         }
         items.push(
             icon_button(

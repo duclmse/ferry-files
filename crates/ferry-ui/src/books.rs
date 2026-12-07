@@ -541,20 +541,13 @@ impl Render for BookView {
                         if dirty { " (changed)" } else { "" }
                     )))
                     .child(div().flex_1())
-                    .child(icon_button(
-                        "book-prev",
-                        Icon::Prev,
-                        "Previous chapter",
-                        self.at > 0,
+                    .child(crate::widgets::prev_next(
+                        "book-chapters",
+                        (Icon::Prev, Icon::Next),
+                        ("Previous chapter", "Next chapter"),
+                        (self.at > 0, self.at + 1 < self.chapters.len()),
                         t,
                         cx.listener(|this, _, _, cx| this.go(-1, cx)),
-                    ))
-                    .child(icon_button(
-                        "book-next",
-                        Icon::Next,
-                        "Next chapter",
-                        self.at + 1 < self.chapters.len(),
-                        t,
                         cx.listener(|this, _, _, cx| this.go(1, cx)),
                     ))
                     .when(!self.chapters.is_empty(), |d| {
@@ -567,20 +560,13 @@ impl Render for BookView {
                     .when(
                         reading && self.marker.is_some() && !self.hits.is_empty(),
                         |d| {
-                            d.child(icon_button(
-                                "book-prev-match",
-                                Icon::Up,
-                                "Previous match (⇧⌘G)",
-                                true,
+                            d.child(crate::widgets::prev_next(
+                                "book-matches",
+                                (Icon::Up, Icon::Down),
+                                ("Previous match (⇧⌘G)", "Next match (⌘G)"),
+                                (true, true),
                                 t,
                                 cx.listener(|this, _, _, cx| this.step_mark(-1, cx)),
-                            ))
-                            .child(icon_button(
-                                "book-next-match",
-                                Icon::Down,
-                                "Next match (⌘G)",
-                                true,
-                                t,
                                 cx.listener(|this, _, _, cx| this.step_mark(1, cx)),
                             ))
                         },

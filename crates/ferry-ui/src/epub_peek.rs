@@ -1195,20 +1195,13 @@ impl EpubPeek {
                     .px_2()
                     .pb_1()
                     .child(div().flex_1().min_w_0().child(self.find.clone()))
-                    .child(icon_button(
-                        "epub-find-prev",
-                        Icon::PrevMatch,
-                        "Previous match",
-                        has,
+                    .child(crate::widgets::prev_next(
+                        "epub-find-steps",
+                        (Icon::PrevMatch, Icon::NextMatch),
+                        ("Previous match", "Next match"),
+                        (has, has),
                         t,
                         cx.listener(|this, _, _, cx| this.step(-1, cx)),
-                    ))
-                    .child(icon_button(
-                        "epub-find-next",
-                        Icon::NextMatch,
-                        "Next match",
-                        has,
-                        t,
                         cx.listener(|this, _, _, cx| this.step(1, cx)),
                     ))
                     .child(icon_button(
@@ -1328,20 +1321,13 @@ impl Render for EpubPeek {
                     }
                 }),
             ))
-            .child(icon_button(
-                "epub-prev",
-                Icon::Prev,
-                "Previous chapter",
-                self.at.is_some(),
+            .child(crate::widgets::prev_next(
+                "epub-chapters",
+                (Icon::Prev, Icon::Next),
+                ("Previous chapter", "Next chapter"),
+                (self.at.is_some(), self.at.map_or(n > 0, |i| i + 1 < n)),
                 t,
                 cx.listener(|this, _, _, cx| this.go(-1, cx)),
-            ))
-            .child(icon_button(
-                "epub-next",
-                Icon::Next,
-                "Next chapter",
-                self.at.map_or(n > 0, |i| i + 1 < n),
-                t,
                 cx.listener(|this, _, _, cx| this.go(1, cx)),
             ))
             .child(

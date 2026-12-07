@@ -367,20 +367,13 @@ impl Editor {
             ))
             .child(div().w(px(4.)))
             .child(count)
-            .child(icon_button(
-                "find-prev",
-                Icon::PrevMatch,
-                "Previous match (⇧Enter)",
-                !self.hits.is_empty(),
+            .child(crate::widgets::prev_next(
+                "find-steps",
+                (Icon::PrevMatch, Icon::NextMatch),
+                ("Previous match (⇧Enter)", "Next match (Enter)"),
+                (!self.hits.is_empty(), !self.hits.is_empty()),
                 t,
                 cx.listener(|this, _, _, cx| this.prev_hit(cx)),
-            ))
-            .child(icon_button(
-                "find-next",
-                Icon::NextMatch,
-                "Next match (Enter)",
-                !self.hits.is_empty(),
-                t,
                 cx.listener(|this, _, _, cx| this.next_hit(cx)),
             ))
             .child(icon_button(

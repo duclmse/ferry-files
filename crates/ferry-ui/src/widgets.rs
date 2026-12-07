@@ -48,6 +48,48 @@ pub fn icon_button(
         })
 }
 
+/// A previous and a next button joined as one outlined control, split by a hairline: each half
+/// is an icon button of its own, with its tooltip, and is greyed when it can't go that way.
+pub fn prev_next(
+    id: &'static str,
+    icons: (Icon, Icon),
+    tips: (impl Into<SharedString>, impl Into<SharedString>),
+    enabled: (bool, bool),
+    t: Theme,
+    on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let half = |k: usize, i: Icon, tip: SharedString, on: bool| {
+        div()
+            .id((id, k))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(size::CTL_SM - 4.))
+            .h(px(size::CTL_SM - 2.))
+            .when(k == 0, |d| d.rounded_l(size::r8()))
+            .when(k == 1, |d| {
+                d.rounded_r(size::r8()).border_l_1().border_color(t.line)
+            })
+            .child(icon(i, if on { t.muted } else { t.disabled }))
+            .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
+            .when(on, |d| {
+                d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                    .active(|s| s.bg(t.line_strong))
+            })
+    };
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .rounded(size::r8())
+        .border_1()
+        .border_color(t.line)
+        .child(half(0, icons.0, tips.0.into(), enabled.0).when(enabled.0, |d| d.on_click(on_prev)))
+        .child(half(1, icons.1, tips.1.into(), enabled.1).when(enabled.1, |d| d.on_click(on_next)))
+}
+
 /// A button with words (and an icon, if given): a notice's answer, Connect. A `strong` one is
 /// filled with the accent (the action a dialog is for); the others are outlined.
 pub fn word_button(

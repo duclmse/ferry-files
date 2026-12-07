@@ -602,23 +602,16 @@ impl Render for PdfView {
                             .child(format!("/ {n}")),
                     ),
             )
-            .child(icon_button(
-                "pdf-prev",
-                Icon::PrevMatch,
-                "Previous page",
-                now > 1,
+            .child(crate::widgets::prev_next(
+                "pdf-pages",
+                (Icon::PrevMatch, Icon::NextMatch),
+                ("Previous page", "Next page"),
+                (now > 1, now < n),
                 t,
                 cx.listener(|this, _, _, cx| {
                     let p = this.page_now();
                     this.go_page(p.saturating_sub(1).max(1), cx)
                 }),
-            ))
-            .child(icon_button(
-                "pdf-next",
-                Icon::NextMatch,
-                "Next page",
-                now < n,
-                t,
                 cx.listener(|this, _, _, cx| {
                     let p = this.page_now();
                     this.go_page(p + 1, cx)
@@ -758,20 +751,16 @@ impl Render for PdfView {
                             .child(self.count_text()),
                     )
                 })
-                .child(icon_button(
-                    "pdf-prev-hit",
-                    Icon::PrevMatch,
-                    mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
-                    self.total > 0,
+                .child(crate::widgets::prev_next(
+                    "pdf-hits",
+                    (Icon::PrevMatch, Icon::NextMatch),
+                    (
+                        mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
+                        "Next match (Enter)",
+                    ),
+                    (self.total > 0, self.total > 0),
                     t,
                     cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
-                ))
-                .child(icon_button(
-                    "pdf-next-hit",
-                    Icon::NextMatch,
-                    "Next match (Enter)",
-                    self.total > 0,
-                    t,
                     cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
                 ))
                 .child(icon_button(
