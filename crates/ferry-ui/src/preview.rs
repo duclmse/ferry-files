@@ -985,9 +985,10 @@ impl Render for Preview {
                                 if full { gpui::white().into() } else { t.muted },
                             ),
                         ))
-                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                            // The second click of a double click doesn't step again.
-                            if ev.click_count() == 1 && !this.was_dragged() {
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            // Every click steps, quick ones too: a double click here is two
+                            // steps, not a zoom (`press`).
+                            if !this.was_dragged() {
                                 cx.emit(PreviewEvent::Step(if left { -1 } else { 1 }));
                             }
                         }))
