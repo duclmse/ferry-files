@@ -58,9 +58,10 @@ impl SettingsView {
         .detach();
     }
 
-    /// Install or Remove, once asked again, or Restart, which changes nothing kept.
+    /// Install or Remove, once asked again, or Restart or Index again, which change nothing
+    /// kept.
     fn service(&mut self, what: &'static str, cx: &mut Context<Self>) {
-        if what != "restart" && self.search.confirming != Some(what) {
+        if !matches!(what, "restart" | "reindex") && self.search.confirming != Some(what) {
             self.search.confirming = Some(what);
             cx.notify();
             return;
@@ -75,6 +76,7 @@ impl SettingsView {
                     match what {
                         "install" => svc::install(),
                         "restart" => svc::restart(),
+                        "reindex" => svc::reindex(),
                         _ => svc::uninstall(),
                     }
                 })
@@ -90,6 +92,10 @@ impl SettingsView {
                                     "Ferry Service is installed and starting. It indexes the folders below."
                                 }
                                 "restart" => "Ferry Service is restarting with its settings.",
+                                "reindex" => {
+                                    "Ferry Service is indexing its folders again. Searches work \
+                                     meanwhile, and find what it missed once it's done."
+                                }
                                 _ => "Ferry Service is removed. Its settings and index stay.",
                             }
                             .into(),
@@ -297,6 +303,12 @@ impl SettingsView {
             .child(div().text_color(t.muted).child(service))
             .when_some(st.daemon.as_ref(), |d, a| {
                 d.child(div().text_xs().text_color(t.muted).child(about(a)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(format!("Settings: {}", a.config)),
+                    )
                     .when(!a.extensions.is_empty(), |d| {
                         d.child(
                             div()
@@ -375,6 +387,20 @@ impl SettingsView {
                             cx.listener(|this, _, _, cx| {
                                 if !this.search.busy {
                                     this.service("remove", cx)
+                                }
+                            }),
+                        ))
+                    })
+                    .when(st.daemon.is_some(), |d| {
+                        d.child(word_button(
+                            "fsd-reindex",
+                            Some(Icon::Database),
+                            "Index again",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.search.busy {
+                                    this.service("reindex", cx)
                                 }
                             }),
                         ))
@@ -562,7 +588,8 @@ impl SettingsView {
     }
 }
 
-/// The fsd answering in a line: its version, process, how long it has run and for whom.
+/// The fsd answering in a line: its version, process, how long it has run and for whom (its
+/// settings file goes on a line of its own).
 fn about(a: &svc::FsdDaemon) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -576,7 +603,6 @@ fn about(a: &svc::FsdDaemon) -> String {
     if a.system_service {
         line.push_str(", for every user");
     }
-    line.push_str(&format!(". Settings: {}", a.config));
     line
 }
 

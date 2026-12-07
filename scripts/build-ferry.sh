@@ -88,13 +88,75 @@ unrar_license="$(cd "$app_dir" && cargo metadata --format-version 1 --locked 2>/
   grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
   sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
 
-copy_licenses() {
-  local to="$1"
-  mkdir -p "$to"
-  cp "$libs/pdfium/"*LICENSE*.txt "$to/" 2>/dev/null || true
-  cp "$libs/"*-COPYING.txt "$to/" 2>/dev/null || true
+# The bundle is kept between builds: `put` copies a file only when the bundle's copy differs
+# from it, and `prune` then removes what the bundle no longer gets, so a build that changed
+# nothing copies nothing (and a Ferry running from the bundle is in the way only when its own
+# program changed). A copy keeps its source's time (cp -p), so "differs" is another size or
+# time. On macOS the copies are signed, which changes them, so there it's a source newer than
+# its copy.
+kept="$(mktemp)"
+trap 'rm -f "$kept"' EXIT
+copied=0
+put() {
+  local src="$1" dest="$2"
+  printf '%s\n' "$dest" >> "$kept"
+  if [ -e "$dest" ]; then
+    if [ "$os" = Darwin ]; then
+      [ "$src" -nt "$dest" ] || return 0
+    elif [ ! "$src" -nt "$dest" ] && [ ! "$dest" -nt "$src" ] &&
+      [ "$(wc -c < "$src")" = "$(wc -c < "$dest")" ]; then
+      return 0
+    fi
+  fi
+  mkdir -p "$(dirname "$dest")"
+  cp -p "$src" "$dest"
+  copied=$((copied + 1))
+}
+# Every file under a folder, to the same places under another.
+put_tree() {
+  local from="$1" to="$2" f
+  while IFS= read -r f; do
+    put "$f" "$to/${f#"$from"/}"
+  done < <(find "$from" -type f)
+}
+# A file the build writes (Info.plist): replaced only when its text changed.
+put_text() {
+  local dest="$1" tmp
+  tmp="$(mktemp)"
+  cat > "$tmp"
+  printf '%s\n' "$dest" >> "$kept"
+  if ! cmp -s "$tmp" "$dest" 2>/dev/null; then
+    mkdir -p "$(dirname "$dest")"
+    cp "$tmp" "$dest"
+    copied=$((copied + 1))
+  fi
+  rm -f "$tmp"
+}
+# Removes what wasn't put, but for the paths given (codesign's own files).
+removed=0
+prune() {
+  local dir="$1" f
+  shift
+  while IFS= read -r f; do
+    rm -f "$f"
+    removed=$((removed + 1))
+  done < <(find "$dir" -type f "$@" | grep -Fxv -f "$kept" || true)
+  find "$dir" -mindepth 1 -type d -empty -delete
+}
+report() {
+  local total
+  total="$(sort -u "$kept" | wc -l | tr -d ' ')"
+  echo "Ferry $version: $1 ($copied copied, $((total - copied)) unchanged$(
+    [ "$removed" = 0 ] || echo ", $removed removed"))"
+}
+
+put_licenses() {
+  local to="$1" f
+  for f in "$libs/pdfium/"*LICENSE*.txt "$libs/"*-COPYING.txt; do
+    if [ -f "$f" ]; then put "$f" "$to/$(basename "$f")"; fi
+  done
   if [ -f "$unrar_license" ]; then
-    cp "$unrar_license" "$to/UnRAR-license.txt"
+    put "$unrar_license" "$to/UnRAR-license.txt"
   else
     echo "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it." >&2
   fi
@@ -102,33 +164,39 @@ copy_licenses() {
 
 if [ "$os" = Darwin ]; then
   app="$bundle/Ferry.app"
-  rm -rf "$app"
-  mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
-  cp "$out/Ferry" "$app/Contents/MacOS/Ferry"
-  cp "$fsd" "$app/Contents/MacOS/ferry-fsd"
-  cp "$libs/pdfium/libpdfium.dylib" "$app/Contents/Frameworks/"
+  put "$out/Ferry" "$app/Contents/MacOS/Ferry"
+  put "$fsd" "$app/Contents/MacOS/ferry-fsd"
+  put "$libs/pdfium/libpdfium.dylib" "$app/Contents/Frameworks/libpdfium.dylib"
   for lib in libmtp.9.dylib libusb-1.0.0.dylib; do
-    [ -f "$libs/$lib" ] && cp "$libs/$lib" "$app/Contents/Frameworks/"
+    if [ -f "$libs/$lib" ]; then put "$libs/$lib" "$app/Contents/Frameworks/$lib"; fi
   done
   # ffmpeg's libraries beside the others, so they're signed with them (libav.rs looks there).
-  if compgen -G "$libs/ffmpeg/lib/*.dylib" > /dev/null; then
-    cp "$libs/ffmpeg/lib/"*.dylib "$app/Contents/Frameworks/"
-  fi
-  copy_licenses "$app/Contents/Resources/licenses"
-  cp "$libs/ffmpeg/"*-LICENSE.txt "$app/Contents/Resources/licenses/" 2>/dev/null || true
-
-  # The icon, from the 512 px PNG (the Dock's is redrawn in the accent colour at launch).
-  iconset="$(mktemp -d)/Ferry.iconset"
-  mkdir -p "$iconset"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$app_dir/assets/icon.png" --out "$iconset/icon_${s}x${s}.png" >/dev/null
-    [ $s -le 256 ] && sips -z $((s * 2)) $((s * 2)) "$app_dir/assets/icon.png" \
-      --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+  for lib in "$libs/ffmpeg/lib/"*.dylib; do
+    if [ -f "$lib" ]; then put "$lib" "$app/Contents/Frameworks/$(basename "$lib")"; fi
   done
-  iconutil -c icns "$iconset" -o "$app/Contents/Resources/Ferry.icns"
-  rm -rf "$(dirname "$iconset")"
+  put_licenses "$app/Contents/Resources/licenses"
+  for f in "$libs/ffmpeg/"*-LICENSE.txt; do
+    if [ -f "$f" ]; then put "$f" "$app/Contents/Resources/licenses/$(basename "$f")"; fi
+  done
 
-  cat > "$app/Contents/Info.plist" <<EOF
+  # The icon, from the 512 px PNG (the Dock's is redrawn in the accent colour at launch), made
+  # again only when the PNG changed.
+  icns="$app/Contents/Resources/Ferry.icns"
+  printf '%s\n' "$icns" >> "$kept"
+  if [ ! -f "$icns" ] || [ "$app_dir/assets/icon.png" -nt "$icns" ]; then
+    iconset="$(mktemp -d)/Ferry.iconset"
+    mkdir -p "$iconset" "$(dirname "$icns")"
+    for s in 16 32 128 256 512; do
+      sips -z $s $s "$app_dir/assets/icon.png" --out "$iconset/icon_${s}x${s}.png" >/dev/null
+      [ $s -le 256 ] && sips -z $((s * 2)) $((s * 2)) "$app_dir/assets/icon.png" \
+        --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$icns"
+    rm -rf "$(dirname "$iconset")"
+    copied=$((copied + 1))
+  fi
+
+  put_text "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -158,23 +226,29 @@ EOF
     sign=(codesign --force --options runtime --timestamp --sign "$id")
     fsd_sign=("${sign[@]}")
   fi
-  for lib in "$app/Contents/Frameworks/"*.dylib; do "${sign[@]}" "$lib"; done
-  "${fsd_sign[@]}" "$app/Contents/MacOS/ferry-fsd"
-  "${sign[@]}" "$app"
-  codesign --verify --strict "$app"
-  echo "Ferry $version: $app"
+  # Signed again only when something in it changed (or its signature doesn't hold).
+  prune "$app" -not -path '*/_CodeSignature/*'
+  if [ "$copied" != 0 ] || [ "$removed" != 0 ] ||
+    ! codesign --verify --strict "$app" 2>/dev/null; then
+    for lib in "$app/Contents/Frameworks/"*.dylib; do "${sign[@]}" "$lib"; done
+    "${fsd_sign[@]}" "$app/Contents/MacOS/ferry-fsd"
+    "${sign[@]}" "$app"
+    codesign --verify --strict "$app"
+  fi
+  report "$app"
 else
   dir="$bundle/Ferry"
-  rm -rf "$dir"
-  mkdir -p "$dir"
-  cp "$out/Ferry$ext" "$dir/"
-  cp "$fsd" "$dir/ferry-fsd$ext"
-  find "$libs/pdfium" -maxdepth 2 \( -name 'libpdfium.so' -o -name 'pdfium.dll' \) \
-    -exec cp {} "$dir/" \;
-  if has "$libs/ffmpeg"; then cp -R "$libs/ffmpeg" "$dir/ffmpeg"; fi
-  copy_licenses "$dir/licenses"
+  put "$out/Ferry$ext" "$dir/Ferry$ext"
+  put "$fsd" "$dir/ferry-fsd$ext"
+  pdfium="$(find "$libs/pdfium" -maxdepth 2 \( -name 'libpdfium.so' -o -name 'pdfium.dll' \) |
+    head -1)"
+  [ -z "$pdfium" ] || put "$pdfium" "$dir/$(basename "$pdfium")"
+  if has "$libs/ffmpeg"; then put_tree "$libs/ffmpeg" "$dir/ffmpeg"; fi
+  put_licenses "$dir/licenses"
   if [ -z "$ext" ]; then
-    cp "$app_dir/assets/ferry-ui.desktop" "$app_dir/assets/icon.png" "$dir/"
+    put "$app_dir/assets/ferry-ui.desktop" "$dir/ferry-ui.desktop"
+    put "$app_dir/assets/icon.png" "$dir/icon.png"
   fi
-  echo "Ferry $version: $dir"
+  prune "$dir"
+  report "$dir"
 fi

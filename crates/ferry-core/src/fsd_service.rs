@@ -859,6 +859,20 @@ pub fn restart() -> Result<FsdStatus, String> {
     Ok(status())
 }
 
+/// Has the running fsd crawl its folders again now, for what it missed: any fsd that answers,
+/// Ferry's or another (as `fs reindex` does). The index stays searchable meanwhile.
+pub fn reindex() -> Result<FsdStatus, String> {
+    #[cfg(feature = "fsd")]
+    {
+        if !crate::fsd::reindex()? {
+            return Err("Ferry Service isn't running. Start it first.".into());
+        }
+        Ok(status())
+    }
+    #[cfg(not(feature = "fsd"))]
+    Err("This Ferry was built without Ferry Service's searches.".into())
+}
+
 /// Where to let Ferry's fsd into Desktop, Documents and Downloads, on macOS: opens System
 /// Settings at Full Disk Access, and gives the program the service runs, for the UI to show in
 /// Finder to drag into its list. fsd stays out of those folders until then instead of having

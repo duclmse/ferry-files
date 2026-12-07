@@ -186,20 +186,30 @@ $out = Join-Path $appDir "target\$profileName"
 $version = (Select-String -Path (Join-Path $appDir 'Cargo.toml') -Pattern '^version = "(.*)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
 $dir = Join-Path $out 'bundle\Ferry'
-if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-New-Item -ItemType Directory $dir | Out-Null
-Copy-Item "$out\Ferry.exe" $dir
-Copy-Item $Fsd "$dir\ferry-fsd.exe"
-Get-ChildItem (Join-Path $libs 'pdfium') -Recurse -Filter 'pdfium.dll' | Select-Object -First 1 |
-    Copy-Item -Destination $dir
-if (Test-Filled (Join-Path $libs 'ffmpeg')) {
-    Copy-Item -Recurse (Join-Path $libs 'ffmpeg') "$dir\ffmpeg"
+
+# The bundle is kept between builds. What goes in it is listed first (its path in the bundle,
+# and the file it comes from); then a file is copied only when it differs from the one there
+# (size or time: a copy keeps its source's time), and a file the bundle no longer gets is
+# removed. A build that changed nothing copies nothing, and a Ferry running from the bundle is
+# in the way only when its own program changed.
+$files = [ordered]@{}
+function Add-File([string]$to, [string]$from) { $files[$to] = $from }
+function Add-Tree([string]$to, [string]$from) {
+    $base = (Resolve-Path $from).Path.TrimEnd('\')
+    Get-ChildItem -Recurse -File -Force $base | ForEach-Object {
+        Add-File (Join-Path $to $_.FullName.Substring($base.Length + 1)) $_.FullName
+    }
 }
-New-Item -ItemType Directory "$dir\licenses" | Out-Null
+
+Add-File 'Ferry.exe' "$out\Ferry.exe"
+Add-File 'ferry-fsd.exe' $Fsd
+Get-ChildItem (Join-Path $libs 'pdfium') -Recurse -Filter 'pdfium.dll' | Select-Object -First 1 |
+    ForEach-Object { Add-File 'pdfium.dll' $_.FullName }
+if (Test-Filled (Join-Path $libs 'ffmpeg')) { Add-Tree 'ffmpeg' (Join-Path $libs 'ffmpeg') }
 Get-ChildItem (Join-Path $libs 'pdfium') -Filter '*LICENSE*.txt' -ErrorAction SilentlyContinue |
-    Copy-Item -Destination "$dir\licenses"
+    ForEach-Object { Add-File "licenses\$($_.Name)" $_.FullName }
 Get-ChildItem $libs -Filter '*-COPYING.txt' -ErrorAction SilentlyContinue |
-    Copy-Item -Destination "$dir\licenses"
+    ForEach-Object { Add-File "licenses\$($_.Name)" $_.FullName }
 # UnRAR's license, from the source the unrar crate compiled into the app (ferry-ext-archive): its
 # license asks that it go with the program.
 Push-Location $appDir
@@ -209,11 +219,37 @@ try {
 $unrar = $meta.packages | Where-Object { $_.name -eq "unrar_sys" } | Select-Object -First 1
 $license = if ($unrar) { Join-Path (Split-Path $unrar.manifest_path) "vendor\unrar\license.txt" }
 if ($license -and (Test-Path $license)) {
-    Copy-Item $license "$dir\licenses\UnRAR-license.txt"
+    Add-File 'licenses\UnRAR-license.txt' $license
 } else {
     Write-Warning "UnRAR's license.txt wasn't found in the unrar_sys crate; the bundle goes without it."
 }
-Write-Host "Ferry ${version}: $dir"
+
+New-Item -ItemType Directory -Force $dir | Out-Null
+$copied = 0
+foreach ($to in $files.Keys) {
+    $from = Get-Item -Force $files[$to]
+    $dest = Join-Path $dir $to
+    $there = Get-Item -Force $dest -ErrorAction SilentlyContinue
+    if ($there -and $there.Length -eq $from.Length -and $there.LastWriteTimeUtc -eq $from.LastWriteTimeUtc) {
+        continue
+    }
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    try { Copy-Item -Force $from.FullName $dest }
+    catch {
+        throw "Couldn't replace $dest. If Ferry, or Ferry Service (the FsDaemon service), runs from the bundle, quit or stop it and build again. ($_)"
+    }
+    $copied++
+}
+# What the bundle no longer gets, and the folders that leaves empty.
+$removed = 0
+$keep = @{}
+foreach ($to in $files.Keys) { $keep[(Join-Path $dir $to).ToLowerInvariant()] = $true }
+Get-ChildItem -Recurse -File -Force $dir | Where-Object { -not $keep[$_.FullName.ToLowerInvariant()] } |
+    ForEach-Object { Remove-Item -Force $_.FullName; $removed++ }
+Get-ChildItem -Recurse -Directory -Force $dir | Sort-Object { $_.FullName.Length } -Descending |
+    Where-Object { -not (Get-ChildItem -Force $_.FullName) } | Remove-Item -Force
+$unchanged = $files.Count - $copied
+Write-Host "Ferry ${version}: $dir ($copied copied, $unchanged unchanged$(if ($removed) { ", $removed removed" }))"
 
 if ($Zip) {
     $archName = if ($arm) { 'arm64' } else { 'x64' }

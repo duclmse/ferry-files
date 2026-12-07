@@ -392,6 +392,30 @@ pub fn reload() -> Result<Option<Vec<String>>, String> {
     })
 }
 
+/// Asks a running fsd to crawl its folders again, for what it missed (`fs reindex`); it carries
+/// on with a crawl already under way instead. False when it isn't running.
+pub fn reindex() -> Result<bool, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(false);
+            };
+            match fsd.request(Request::Reindex { full: true }).await? {
+                Response::Reindex { accepted } => Ok(accepted),
+                _ => Err("Ferry Service answered something else.".to_string()),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(5), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
+        }
+    })
+}
+
 /// Writes everything fsd finds for `text` (its search syntax) to `file` as an Everything file
 /// list (.efu), which Everything and fsd's `[file_lists]` read; gives how many it wrote.
 pub fn save_efu(text: &str, file: &Path) -> Result<u64, String> {
@@ -852,6 +876,12 @@ mod tests {
         assert_eq!(index.roots, [app_path(&root)]);
         // The root, its folder and the two files, at least.
         assert!(index.entries >= 4, "{} entries", index.entries);
+
+        // Index again: fsd takes it, and its index answers as before meanwhile and after.
+        assert!(reindex().unwrap(), "fsd didn't take the reindex");
+        wait("answer while indexing again", &|| {
+            names("ferry-real-fsd").len() == 2
+        });
 
         // A file made now: fsd's watcher passes it on, to `follow` and to the index.
         let (tx, rx) = std::sync::mpsc::channel();

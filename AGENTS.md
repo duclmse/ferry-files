@@ -43,7 +43,10 @@ ways building without warnings.
 from, "-dirty" when fsd's crates had changes: `build/version.rs`, which `fs` and
 `fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then puts it
 in `Ferry.app/Contents/MacOS` on macOS or beside the program in the `Ferry/`
-folder elsewhere. `scripts/build-ferry.ps1` does the same for Windows from
+folder elsewhere. The bundle is kept between builds: only a file that changed is
+copied into it (another size or time; on macOS, a source newer than its signed
+copy, and the app is signed again only then), and what it no longer gets is
+removed. `scripts/build-ferry.ps1` does the same for Windows from
 PowerShell (with its own copies of the PDFium and ffmpeg fetches): change the
 two scripts together. A debug build of ferry-core looks for fsd in
 `libs/fsd/bin`. Plain `cargo build` needs no fsd. Settings > Search
