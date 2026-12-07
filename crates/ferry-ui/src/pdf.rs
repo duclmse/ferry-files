@@ -520,6 +520,10 @@ impl Render for PdfView {
         self.page_bounds.borrow_mut().clear();
         let area = self.area.clone();
         let mac = |m: &'static str, o: &'static str| crate::pane::keys(m, o);
+        let menu = cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+            this.menu = Some((ev.position, Menu::Zoom));
+            cx.notify();
+        });
         let bar = div()
             .flex()
             .flex_row()
@@ -604,40 +608,20 @@ impl Render for PdfView {
                 }),
             ))
             .child(div().w(px(8.)))
-            .child(icon_button(
-                "pdf-out",
-                Icon::ZoomOut,
-                "Smaller",
-                true,
+            .child(crate::widgets::zoom_control(
+                "pdf-zoom",
+                format!("{:.0}%", self.scale() / ACTUAL * 100.0),
+                ("Smaller", "Bigger"),
+                (true, true),
                 t,
                 cx.listener(|this, _, _, cx| this.zoom_by(1.0 / 1.25, cx)),
-            ))
-            .child(
-                div()
-                    .id("pdf-zoom")
-                    .text_xs()
-                    .text_color(t.muted)
-                    .w(px(40.))
-                    .text_center()
-                    .tooltip(|_, cx| {
+                cx.listener(|this, _, _, cx| this.zoom_by(1.25, cx)),
+                |d| {
+                    d.tooltip(|_, cx| {
                         crate::widgets::Tip::view("Right-click for the fits".into(), cx)
                     })
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                            this.menu = Some((ev.position, Menu::Zoom));
-                            cx.notify();
-                        }),
-                    )
-                    .child(format!("{:.0}%", self.scale() / ACTUAL * 100.0)),
-            )
-            .child(icon_button(
-                "pdf-in",
-                Icon::ZoomIn,
-                "Bigger",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.zoom_by(1.25, cx)),
+                    .on_mouse_down(MouseButton::Right, menu)
+                },
             ))
             .child(div().w(px(8.)))
             .child(

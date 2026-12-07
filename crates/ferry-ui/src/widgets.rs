@@ -48,8 +48,91 @@ pub fn icon_button(
         })
 }
 
-/// A previous and a next button joined as one outlined control, split by a hairline: each half
-/// is an icon button of its own, with its tooltip, and is greyed when it can't go that way.
+/// One button of a [`button_group`]: its icon, its tooltip, whether it can be used now, and what
+/// a click does.
+pub struct GroupButton {
+    icon: Icon,
+    tip: SharedString,
+    enabled: bool,
+    on_click: Box<OnClick>,
+}
+
+type OnClick = dyn Fn(&ClickEvent, &mut Window, &mut App);
+
+pub fn group_button(
+    icon: Icon,
+    tip: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> GroupButton {
+    GroupButton {
+        icon,
+        tip: tip.into(),
+        enabled,
+        on_click: Box::new(on_click),
+    }
+}
+
+/// The outline buttons are joined in, side by side.
+fn group_box(t: Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .rounded(size::r8())
+        .border_1()
+        .border_color(t.line)
+}
+
+/// A part of a joined group: rounded where it ends the group, split from the one before it by
+/// a hairline.
+fn segment(id: ElementId, first: bool, last: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(size::CTL_SM - 2.))
+        .when(first, |d| d.rounded_l(size::r8()))
+        .when(last, |d| d.rounded_r(size::r8()))
+        .when(!first, |d| d.border_l_1().border_color(t.line))
+}
+
+/// An icon button as part of a group, greyed when it can't be used.
+fn group_part(
+    id: ElementId,
+    b: GroupButton,
+    first: bool,
+    last: bool,
+    t: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let (tip, on) = (b.tip, b.enabled);
+    segment(id, first, last, t)
+        .w(px(size::CTL_SM - 4.))
+        .child(icon(b.icon, if on { t.muted } else { t.disabled }))
+        .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
+        .when(on, |d| {
+            d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                .active(|s| s.bg(t.line_strong))
+                .on_click(b.on_click)
+        })
+}
+
+/// Icon buttons that belong together (previous and next, turn left and right) joined as one
+/// outlined control, split by hairlines: each is a button of its own, with its tooltip.
+pub fn button_group(id: &'static str, buttons: Vec<GroupButton>, t: Theme) -> impl IntoElement {
+    let n = buttons.len();
+    group_box(t).children(
+        buttons
+            .into_iter()
+            .enumerate()
+            .map(|(k, b)| group_part((id, k).into(), b, k == 0, k + 1 == n, t)),
+    )
+}
+
+/// A previous and a next button joined as one outlined control, each greyed when it can't go
+/// that way.
 pub fn prev_next(
     id: &'static str,
     icons: (Icon, Icon),
@@ -59,7 +142,52 @@ pub fn prev_next(
     on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    joined(id, false, icons, tips, enabled, t, on_prev, on_next)
+    button_group(
+        id,
+        vec![
+            group_button(icons.0, tips.0, enabled.0, on_prev),
+            group_button(icons.1, tips.1, enabled.1, on_next),
+        ],
+        t,
+    )
+}
+
+/// Zoom out, the zoom now, and zoom in, joined as one control. `mid` adds to the zoom's part what
+/// a click (or right click) on it does, and its tooltip.
+#[allow(clippy::too_many_arguments)]
+pub fn zoom_control(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tips: (impl Into<SharedString>, impl Into<SharedString>),
+    enabled: (bool, bool),
+    t: Theme,
+    on_out: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_in: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    mid: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    group_box(t)
+        .child(group_part(
+            (id, 0usize).into(),
+            group_button(Icon::ZoomOut, tips.0, enabled.0, on_out),
+            true,
+            false,
+            t,
+        ))
+        .child(mid(segment((id, 1usize).into(), false, false, t)
+            .min_w(px(46.))
+            .px_1()
+            .text_xs()
+            .text_color(t.muted)
+            .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+            .child(label)))
+        .child(group_part(
+            (id, 2usize).into(),
+            group_button(Icon::ZoomIn, tips.1, enabled.1, on_in),
+            false,
+            true,
+            t,
+        ))
 }
 
 /// [`prev_next`] with previous above and next below, as small as a text box is tall: for
@@ -73,47 +201,23 @@ pub fn prev_next_stacked(
     on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    joined(id, true, icons, tips, enabled, t, on_prev, on_next)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn joined(
-    id: &'static str,
-    stacked: bool,
-    icons: (Icon, Icon),
-    tips: (impl Into<SharedString>, impl Into<SharedString>),
-    enabled: (bool, bool),
-    t: Theme,
-    on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
     let half = |k: usize, i: Icon, tip: SharedString, on: bool| {
         let color = if on { t.muted } else { t.disabled };
-        let d = div()
+        div()
             .id((id, k))
             .flex()
             .flex_none()
             .items_center()
-            .justify_center();
-        let d = if stacked {
+            .justify_center()
             // Two halves and the borders make a box as tall as the page box beside it.
-            d.w(px(size::CTL_SM - 6.))
-                .h(px(11.))
-                .when(k == 0, |d| d.rounded_t(size::r6()))
-                .when(k == 1, |d| {
-                    d.rounded_b(size::r6()).border_t_1().border_color(t.line)
-                })
-                .child(sized_icon(i, 10., color))
-        } else {
-            d.w(px(size::CTL_SM - 4.))
-                .h(px(size::CTL_SM - 2.))
-                .when(k == 0, |d| d.rounded_l(size::r8()))
-                .when(k == 1, |d| {
-                    d.rounded_r(size::r8()).border_l_1().border_color(t.line)
-                })
-                .child(icon(i, color))
-        };
-        d.tooltip(move |_, cx| Tip::view(tip.clone(), cx))
+            .w(px(size::CTL_SM - 6.))
+            .h(px(11.))
+            .when(k == 0, |d| d.rounded_t(size::r6()))
+            .when(k == 1, |d| {
+                d.rounded_b(size::r6()).border_t_1().border_color(t.line)
+            })
+            .child(sized_icon(i, 10., color))
+            .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
             .when(on, |d| {
                 d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
                     .active(|s| s.bg(t.line_strong))
@@ -121,10 +225,9 @@ fn joined(
     };
     div()
         .flex()
-        .when(stacked, |d| d.flex_col())
-        .when(!stacked, |d| d.flex_row())
+        .flex_col()
         .flex_none()
-        .rounded(if stacked { size::r6() } else { size::r8() })
+        .rounded(size::r6())
         .border_1()
         .border_color(t.line)
         .child(half(0, icons.0, tips.0.into(), enabled.0).when(enabled.0, |d| d.on_click(on_prev)))

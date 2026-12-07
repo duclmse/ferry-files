@@ -3,7 +3,9 @@
 //! the file's `Device`, so a phone's file shows as the computer's does.
 
 use self::ahead::{Kept, KEPT};
-use self::pictures::{clamp_pan, natural_size, step_zone, too_soft, PanDrag, PAD};
+use self::pictures::{
+    clamp_pan, natural_size, step_zone, too_soft, PanDrag, BAR_GAP, BAR_ZONE, PAD,
+};
 use self::select::Sel;
 use crate::epub_peek::{EpubPeek, EpubPeekEvent};
 use crate::folder;
@@ -272,6 +274,8 @@ pub struct Preview {
     /// The menus (open as, fit modes) and where they were asked for.
     open_as: Option<gpui::Point<gpui::Pixels>>,
     fit_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Full screen, whether the pointer is near the bottom, where the bar then shows.
+    bar_near: bool,
     /// A picture read and waiting to be decoded; whether the one on show is kept until then (and
     /// may be: not after picking another way to show it).
     next_pic: Option<Pending>,
@@ -368,6 +372,7 @@ impl Preview {
             stage_at: Default::default(),
             open_as: None,
             fit_menu: None,
+            bar_near: false,
             next_pic: None,
             holding: false,
             hold_ok: true,
@@ -1036,18 +1041,50 @@ impl Render for Preview {
                 let fit_menu = self.fit_menu_view(t, cx);
                 if full {
                     let vp = window.viewport_size();
+                    // The bar floats over the picture, shown only while the pointer is near the
+                    // bottom (or on the bar, or its menu is open). It takes the clicks on it, so
+                    // they don't step or drag the picture under it.
+                    let shown_bar = self.bar_near || self.fit_menu.is_some();
+                    let bar = div()
+                        .id("picture-full-bar")
+                        .absolute()
+                        .bottom(px(BAR_GAP))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            bar.id("picture-full-bar-box")
+                                .occlude()
+                                .p_1p5()
+                                .rounded(crate::theme::size::r12())
+                                .bg(t.overlay)
+                                .shadow(t.floating())
+                                .opacity(if shown_bar { 1. } else { 0. })
+                                .hover(|s| s.opacity(1.)),
+                        );
+                    let near = vp.height - px(BAR_ZONE);
                     let shown = div()
                         .id("picture-full")
+                        .relative()
                         .track_focus(&self.focus)
                         .on_key_down(cx.listener(Self::picture_keys))
+                        .on_mouse_move(cx.listener(
+                            move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                                let now = ev.position.y >= near;
+                                if now != this.bar_near {
+                                    this.bar_near = now;
+                                    cx.notify();
+                                }
+                            },
+                        ))
                         .w(vp.width)
                         .h(vp.height)
-                        .flex()
-                        .flex_col()
                         .bg(gpui::black())
-                        .child(div().flex_1().min_h_0().child(card))
-                        .child(div().flex_none().bg(t.overlay).child(bar))
-                        .children(fit_menu);
+                        .child(card)
+                        .child(bar);
+                    // The menu goes beside the full screen view, not in it: it is drawn deferred
+                    // already, and GPUI can't defer drawing inside what's deferred.
                     div()
                         .flex_1()
                         .child(note(
@@ -1062,6 +1099,7 @@ impl Render for Preview {
                             )
                             .with_priority(2),
                         )
+                        .children(fit_menu)
                         .into_any_element()
                 } else {
                     div()
@@ -1070,7 +1108,7 @@ impl Render for Preview {
                         .flex()
                         .flex_col()
                         .child(div().flex_1().min_h_0().p_1().child(card))
-                        .child(bar)
+                        .child(bar.flex_none().h(px(40.)).px_2())
                         .children(fit_menu)
                         .into_any_element()
                 }

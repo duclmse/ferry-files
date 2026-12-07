@@ -1276,6 +1276,7 @@ impl Render for EpubPeek {
             None if self.opening => "Reading the contents…".to_string(),
             None => format!("{n} chapters"),
         };
+        let reset = cx.listener(|this, _, _, cx| this.set_zoom(100, cx));
         let bar = div()
             .flex_none()
             .flex()
@@ -1378,38 +1379,24 @@ impl Render for EpubPeek {
                 t,
                 cx.listener(|this, _, _, cx| cx.emit(EpubPeekEvent::Edit(this.path.clone()))),
             ))
-            .child(icon_button(
-                "epub-zoom-out",
-                Icon::ZoomOut,
-                "Smaller text",
-                self.zoom > ZOOMS.0,
+            .child(crate::widgets::zoom_control(
+                "epub-zoom",
+                format!("{}%", self.zoom),
+                ("Smaller text", "Bigger text"),
+                (self.zoom > ZOOMS.0, self.zoom < ZOOMS.1),
                 t,
                 cx.listener(|this, _, _, cx| {
                     let z = this.zoom.saturating_sub(10);
                     this.set_zoom(z, cx)
                 }),
-            ))
-            .child(
-                div()
-                    .id("epub-zoom-reset")
-                    .text_xs()
-                    .text_color(t.muted)
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.accent))
-                    .tooltip(|_, cx| crate::widgets::Tip::view("Back to 100%".into(), cx))
-                    .child(format!("{}%", self.zoom))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_zoom(100, cx))),
-            )
-            .child(icon_button(
-                "epub-zoom-in",
-                Icon::ZoomIn,
-                "Bigger text",
-                self.zoom < ZOOMS.1,
-                t,
                 cx.listener(|this, _, _, cx| {
                     let z = this.zoom + 10;
                     this.set_zoom(z, cx)
                 }),
+                |d| {
+                    d.tooltip(|_, cx| crate::widgets::Tip::view("Back to 100%".into(), cx))
+                        .on_click(reset)
+                },
             ));
         let body = div()
             .id("epub-peek")

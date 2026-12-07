@@ -6,6 +6,10 @@ use super::*;
 pub const MAX_ZOOM: f32 = 8.0;
 /// The space between a picture's stage and the card's edge.
 pub const PAD: f32 = 4.0;
+/// Full screen, the bar floats this far above the bottom, and shows while the pointer is this
+/// near it.
+pub const BAR_GAP: f32 = 16.0;
+pub const BAR_ZONE: f32 = 96.0;
 
 /// A picture to show: decoded already (off the UI thread, as a photo is shrunk or read ahead),
 /// or a file GPUI decodes when it's first drawn (an animated GIF, an SVG).
@@ -285,6 +289,7 @@ impl Preview {
             return;
         }
         self.full = on;
+        self.bar_near = false;
         if on {
             self.back_focus = window.focused(cx);
             self.full_os = !window.is_fullscreen();
@@ -489,21 +494,27 @@ impl Preview {
         self.drag.as_ref().is_some_and(|d| d.moved)
     }
 
-    /// Under a picture: ‹ ›, zoom out, the zoom (click for 100% or to fit; right-click for the
-    /// fit modes), zoom in, and turns.
-    pub(super) fn picture_bar(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::widgets::icon_button;
+    /// Under a picture, in groups: ‹ ›; zoom out, the zoom (click for 100% or to fit;
+    /// right-click for the fit modes) and zoom in; the turns; and full screen.
+    pub(super) fn picture_bar(&self, t: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::widgets::{button_group, group_button, zoom_control};
         let can_zoom = self.nat.is_some();
         let label = format!("{:.0}%", self.current_zoom(cx) * 100.);
+        let toggle = cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+            if ev.standard_click() {
+                this.toggle_fit((0., 0.), cx);
+            }
+        });
+        let menu = cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+            this.fit_menu = Some(ev.position);
+            cx.notify();
+        });
         div()
-            .flex_none()
-            .h(px(40.))
-            .px_2()
             .flex()
             .flex_row()
             .items_center()
             .justify_center()
-            .gap_1()
+            .gap_2()
             .child(crate::widgets::prev_next(
                 "pic-steps",
                 (Icon::Back, Icon::Forward),
@@ -513,95 +524,67 @@ impl Preview {
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
             ))
-            .child(div().w(px(8.)))
-            .child(icon_button(
-                "pic-zoom-out",
-                Icon::ZoomOut,
-                "Zoom out (−)",
-                can_zoom,
+            .child(zoom_control(
+                "pic-zoom",
+                label,
+                ("Zoom out (−)", "Zoom in (+)"),
+                (can_zoom, can_zoom),
                 t,
                 cx.listener(|this, _, _, cx| this.zoom_button(1. / ZOOM_STEP, cx)),
-            ))
-            .child(
-                div()
-                    .id("pic-zoom")
-                    .w(px(52.))
-                    .h(px(crate::theme::size::CTL_SM))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(crate::theme::size::r8())
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(label)
-                    .tooltip(|_, cx| {
+                cx.listener(|this, _, _, cx| this.zoom_button(ZOOM_STEP, cx)),
+                |d| {
+                    d.tooltip(|_, cx| {
                         crate::widgets::Tip::view(
                             "Click for 100% or to fit; right-click for fit modes".into(),
                             cx,
                         )
                     })
                     .when(can_zoom, |d| {
-                        d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
-                            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
-                                if ev.standard_click() {
-                                    this.toggle_fit((0., 0.), cx);
-                                }
-                            }))
-                            .on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                                    this.fit_menu = Some(ev.position);
-                                    cx.notify();
-                                }),
-                            )
-                    }),
-            )
-            .child(icon_button(
-                "pic-zoom-in",
-                Icon::ZoomIn,
-                "Zoom in (+)",
-                can_zoom,
-                t,
-                cx.listener(|this, _, _, cx| this.zoom_button(ZOOM_STEP, cx)),
-            ))
-            .child(div().w(px(8.)))
-            .child(icon_button(
-                "pic-turn-left",
-                Icon::TurnLeft,
-                "Turn left",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    this.turns = (this.turns + 3) % 4;
-                    cx.notify();
-                }),
-            ))
-            .child(icon_button(
-                "pic-turn-right",
-                Icon::TurnRight,
-                "Turn right",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    this.turns = (this.turns + 1) % 4;
-                    cx.notify();
-                }),
-            ))
-            .child(div().w(px(8.)))
-            .child(icon_button(
-                "pic-full",
-                Icon::FullScreen,
-                if self.full {
-                    "Leave full screen (F or Esc)"
-                } else {
-                    "Full screen (F)"
+                        d.on_click(toggle)
+                            .on_mouse_down(gpui::MouseButton::Right, menu)
+                    })
                 },
-                true,
+            ))
+            .child(button_group(
+                "pic-turns",
+                vec![
+                    group_button(
+                        Icon::TurnLeft,
+                        "Turn left",
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.turns = (this.turns + 3) % 4;
+                            cx.notify();
+                        }),
+                    ),
+                    group_button(
+                        Icon::TurnRight,
+                        "Turn right",
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.turns = (this.turns + 1) % 4;
+                            cx.notify();
+                        }),
+                    ),
+                ],
                 t,
-                cx.listener(|this, _, window, cx| {
-                    let on = !this.full;
-                    this.set_full(on, window, cx);
-                }),
+            ))
+            .child(button_group(
+                "pic-full",
+                vec![group_button(
+                    Icon::FullScreen,
+                    if self.full {
+                        "Leave full screen (F or Esc)"
+                    } else {
+                        "Full screen (F)"
+                    },
+                    true,
+                    cx.listener(|this, _, window, cx| {
+                        let on = !this.full;
+                        this.set_full(on, window, cx);
+                    }),
+                )],
+                t,
             ))
     }
 

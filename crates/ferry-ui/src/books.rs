@@ -572,30 +572,21 @@ impl Render for BookView {
                         },
                     )
                     .when(reading, |d| {
-                        d.child(icon_button(
-                            "book-smaller",
-                            Icon::ZoomOut,
-                            "Smaller text (⌘-)",
-                            self.text_px > TEXT_PX.0,
+                        let reset = cx.listener(|this, _, _, cx| this.text_size(0., cx));
+                        d.child(crate::widgets::zoom_control(
+                            "book-size",
+                            format!("{}%", (self.text_px / 15. * 100.).round()),
+                            ("Smaller text (⌘-)", "Bigger text (⌘=)"),
+                            (self.text_px > TEXT_PX.0, self.text_px < TEXT_PX.1),
                             t,
                             cx.listener(|this, _, _, cx| this.text_size(-1., cx)),
-                        ))
-                        .child(
-                            div()
-                                .id("book-size")
-                                .text_xs()
-                                .text_color(t.muted)
-                                .cursor_pointer()
-                                .child(format!("{}%", (self.text_px / 15. * 100.).round()))
-                                .on_click(cx.listener(|this, _, _, cx| this.text_size(0., cx))),
-                        )
-                        .child(icon_button(
-                            "book-bigger",
-                            Icon::ZoomIn,
-                            "Bigger text (⌘=)",
-                            self.text_px < TEXT_PX.1,
-                            t,
                             cx.listener(|this, _, _, cx| this.text_size(1., cx)),
+                            |d| {
+                                d.tooltip(|_, cx| {
+                                    crate::widgets::Tip::view("Back to 100%".into(), cx)
+                                })
+                                .on_click(reset)
+                            },
                         ))
                     })
                     .child(tab(Mode::Read, "Read", cx))
