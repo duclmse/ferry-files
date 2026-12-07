@@ -136,6 +136,22 @@ cargo run --release -p ferry-core --example list_bench
 On an M1 Pro (APFS, warm cache), medians of 5 runs over three tries: 0.53–0.63 s in all, of
 which 0.46–0.55 s reading the folder (a metadata call per item), 20–32 ms sorting and 29–48 ms
 JSON; peak memory 49 MB. Sorting took 179 ms while it lowercased both names at every comparison.
+Reading the folder with macOS's `getattrlistbulk` (many items' details a call) since: 195 ms in
+all, 157 ms of it reading, where a metadata call per item took 309 ms on the same day.
+
+How long the slower jobs on the computer take, beside the system's own tools: copying 5,000
+small files and 4 of 64 MB (verified too, and with `cp -R` or robocopy), finding duplicates
+among them, and thumbnails and previews of 12-megapixel JPEGs, one and several at a time. All
+in a scratch folder, deleted afterwards; with HOME set to another, so the thumbnails don't go in
+your caches:
+
+```sh
+HOME=$(mktemp -d) cargo run --release -p ferry-core --example ops_bench
+```
+
+On the same M1 Pro: copying 1.16 s (`cp -R` 1.75 s), verified 1.35 s; duplicates among
+10,008 files 0.37 s, where md5 one file at a time took 1.49 s; a thumbnail 64 ms (59 ms of it
+decoding the JPEG), 41 a second 3 at once and 65 a second 7 at once.
 
 ## Layout
 
