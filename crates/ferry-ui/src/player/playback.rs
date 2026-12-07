@@ -43,7 +43,7 @@ impl PlayerView {
         if info.size.is_some() && w > 0 {
             match decode::frames(&input, at, w, h) {
                 Ok(mut child) => {
-                    if let Some(mut out) = child.stdout.take() {
+                    if let Some(mut out) = child.take_out() {
                         // A few frames ahead at most: ffmpeg waits while they're unshown.
                         let (tx, rx): (SyncSender<(image::RgbaImage, u8)>, _) =
                             mpsc::sync_channel(6);
@@ -114,9 +114,8 @@ impl PlayerView {
         let (volume, rate) = (self.volume, self.rate as f32);
         match decode::sound(&input, at) {
             Ok(mut child) => {
-                let out = child.stdout.take();
+                let out = child.take_out();
                 let Some(run) = self.run.as_mut() else {
-                    let _ = child.kill();
                     return;
                 };
                 if let Some(out) = out {

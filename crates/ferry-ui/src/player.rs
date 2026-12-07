@@ -41,7 +41,6 @@ use shape::{clock, Edge, Latest};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::process::Child;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -206,20 +205,11 @@ enum SoundCtl {
     Speed(f32),
 }
 
-/// ffmpeg running for one start: its pictures and sound, and what stops them.
+/// ffmpeg decoding for one start: its pictures and sound, stopped when they're let go of.
 struct Run {
-    children: Vec<Child>,
+    children: Vec<decode::Decoding>,
     frames: Option<Receiver<(image::RgbaImage, u8)>>,
     sound: Option<mpsc::Sender<SoundCtl>>,
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        for c in &mut self.children {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-    }
 }
 
 pub struct PlayerView {

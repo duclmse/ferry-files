@@ -172,6 +172,18 @@ impl Server {
         format!("{}/out/{token}", self.base())
     }
 
+    /// The phone's or server's file behind an address `add_input` gave, for a reader in this
+    /// program (`libav`) to read without going through the server. None for a file on the
+    /// computer, whose address is its path.
+    #[cfg_attr(not(feature = "libav"), allow(dead_code))]
+    pub(super) fn input_at(&self, url: &str) -> Option<Arc<Input>> {
+        let token = url.strip_prefix(&format!("{}/in/", self.base()))?;
+        self.files()
+            .iter()
+            .find(|e| e.token == token)
+            .map(|e| e.input.clone())
+    }
+
     fn get(&self, token: &str) -> Option<(Arc<Input>, Option<Plan>, Running)> {
         self.files()
             .iter()
@@ -268,6 +280,39 @@ impl Read for DeviceReader {
         out[..len].copy_from_slice(&data[from..from + len]);
         self.at += len as u64;
         Ok(len)
+    }
+}
+
+impl Input {
+    /// How many bytes it has: a part's own length. None for a file on the computer.
+    #[cfg_attr(not(feature = "libav"), allow(dead_code))]
+    pub(super) fn len(&self) -> Option<u64> {
+        match self {
+            Input::File(_) => None,
+            Input::Device(_, _, size) => Some(*size),
+            Input::Part(_, _, _, len) => Some(*len),
+        }
+    }
+
+    /// Up to `out.len()` of its bytes from `at`, through the pieces kept (as `/in/` reads them).
+    #[cfg_attr(not(feature = "libav"), allow(dead_code))]
+    pub(super) fn read_at(&self, at: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        let (dev, path, base, len, whole) = match self {
+            Input::Device(dev, path, size) => (dev, path, 0, *size, *size),
+            Input::Part(dev, path, from, len) => (dev, path, *from, *len, from + len),
+            Input::File(_) => return Err(std::io::Error::other("a file on the computer")),
+        };
+        if at >= len {
+            return Ok(0);
+        }
+        DeviceReader {
+            dev: dev.clone(),
+            path: path.clone(),
+            size: whole,
+            at: base + at,
+            end: base + len,
+        }
+        .read(out)
     }
 }
 

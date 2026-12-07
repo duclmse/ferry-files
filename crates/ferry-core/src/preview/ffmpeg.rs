@@ -16,6 +16,8 @@ use std::sync::OnceLock;
 use crate::platform;
 
 pub mod decode;
+#[cfg(feature = "libav")]
+mod libav;
 pub mod serve;
 
 /// What ffmpeg's tools are called.

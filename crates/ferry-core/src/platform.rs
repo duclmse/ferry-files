@@ -357,6 +357,18 @@ unsafe fn shell_thumb(path: &Path, px: u32) -> Option<image::DynamicImage> {
 /// Whether the computer can make thumbnails of its own files of any type (`system_thumb`).
 pub const SYSTEM_THUMBS: bool = cfg!(windows);
 
+/// A shared library's file name as the system names it, by its base name and major version:
+/// `avutil-60.dll` on Windows, `libavutil.60.dylib` on macOS, `libavutil.so.60` elsewhere.
+pub fn shared_library(base: &str, major: u32) -> String {
+    if cfg!(windows) {
+        format!("{base}-{major}.dll")
+    } else if cfg!(target_os = "macos") {
+        format!("lib{base}.{major}.dylib")
+    } else {
+        format!("lib{base}.so.{major}")
+    }
+}
+
 /// The computer's path for an app path.
 pub fn native(path: &str) -> PathBuf {
     #[cfg(windows)]

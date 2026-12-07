@@ -12,6 +12,10 @@ fsd = ["dep:fs-protocol"]
 # RAR, 7z and tar archives shown and read by scripts as a ZIP is, and made ZIPs
 # (`preview::packed`). UnRAR is C++, so building it needs a C++ compiler.
 archive = ["dep:ferry-ext-archive"]
+# Videos and sounds decoded in this program with ffmpeg's libraries (LGPL, loaded at runtime
+# from the app's ffmpeg folder, never linked in), not by an ffmpeg process each
+# (`preview::ffmpeg::libav`). Without the libraries, the ffmpeg program is run as before.
+libav = []
 # What other crates' tests use: `db::testdb`, a sample SQLite database.
 test-support = ["dep:tempfile"]
 
