@@ -12,7 +12,9 @@ mod docx;
 mod scan;
 mod xlsx;
 
-pub use docx::{Align, Block, Doc, ListMark, Para, Pic, Picture, Run, Table, TableCell};
+pub use docx::{
+    Align, Block, Doc, Line, ListMark, Page, Para, Pic, Picture, Run, Table, TableCell,
+};
 pub use xlsx::{Cell, Kind, Merge, More, Sheet, Workbook, ROWS_MAX};
 
 /// Whether a file of this extension (lower case) is read here.

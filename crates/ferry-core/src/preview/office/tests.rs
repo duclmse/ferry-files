@@ -251,3 +251,47 @@ fn reading_from_a_reader_matches_reading_from_bytes() {
         .unwrap_err()
         .contains("password"));
 }
+
+#[test]
+fn a_document_reads_its_page_spacing_and_colours() {
+    let styles = format!(
+        r#"<w:styles {W}><w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="0"/></w:pPr><w:rPr><w:color w:val="2F5496"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="List"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style></w:styles>"#
+    );
+    let doc = format!(
+        r#"<w:document {W}><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Head</w:t></w:r></w:p>
+<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t> auto</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="List"/><w:spacing w:line="300" w:lineRule="exact"/><w:ind w:hanging="360"/></w:pPr><w:r><w:t>item</w:t></w:r></w:p>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800"/></w:sectPr>
+</w:body></w:document>"#
+    );
+    let data = zipped(&[
+        ("word/document.xml", doc.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+    ]);
+    let d = read_doc(data).unwrap();
+    // A4, with Word's wider side margins.
+    assert_eq!((d.page.width, d.page.height), (595.3, 841.9));
+    assert_eq!((d.page.left, d.page.top), (90.0, 72.0));
+    let p: Vec<&Para> = d
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((p[0].space_before, p[0].space_after), (12.0, 0.0));
+    assert_eq!(p[0].runs[0].color, Some(0x2F5496));
+    // The default style's spacing, for a paragraph naming no style.
+    assert_eq!(p[1].space_after, 8.0);
+    assert_eq!(p[1].line, Line::Multiple(259.0 / 240.0));
+    assert_eq!(p[1].style, "Normal");
+    assert_eq!(p[1].runs.len(), 1);
+    assert!(p[2].contextual);
+    assert_eq!((p[2].indent, p[2].first_line), (36.0, -18.0));
+    assert_eq!(p[2].line, Line::Exact(15.0));
+}

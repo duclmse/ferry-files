@@ -30,6 +30,8 @@ pub struct Run {
     pub strike: bool,
     /// In points, where the document gives it.
     pub size: Option<f32>,
+    /// The colour as 0xRRGGBB, where the document gives one ("auto" is none).
+    pub color: Option<u32>,
     /// Where a link goes (any address: the app decides what it opens).
     pub link: Option<String>,
     pub pic: Option<Pic>,
@@ -50,6 +52,22 @@ pub struct ListMark {
     pub marker: String,
 }
 
+/// The space between a paragraph's lines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Line {
+    /// Times single spacing.
+    Multiple(f32),
+    /// In points: exactly, or at least.
+    Exact(f32),
+    AtLeast(f32),
+}
+
+impl Default for Line {
+    fn default() -> Line {
+        Line::Multiple(1.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Para {
     pub runs: Vec<Run>,
@@ -59,6 +77,16 @@ pub struct Para {
     pub align: Align,
     /// Left indent in points, apart from a list's.
     pub indent: f32,
+    /// The first line's indent in points beyond `indent`: less than 0 hangs it.
+    pub first_line: f32,
+    /// Space above and below, in points.
+    pub space_before: f32,
+    pub space_after: f32,
+    pub line: Line,
+    /// Its style, and whether the space between it and a paragraph of the same style is left out
+    /// (as between list items).
+    pub style: String,
+    pub contextual: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,12 +110,39 @@ pub enum Block {
     PageBreak,
 }
 
+/// A page's size and margins, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Page {
+    pub width: f32,
+    pub height: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl Default for Page {
+    /// Letter, with inch margins: Word's own when a document says nothing.
+    fn default() -> Page {
+        Page {
+            width: 612.0,
+            height: 792.0,
+            top: 72.0,
+            right: 72.0,
+            bottom: 72.0,
+            left: 72.0,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Doc {
     pub blocks: Vec<Block>,
     pub pictures: Vec<Picture>,
     /// The size of body text, in points: sizes are shown relative to it.
     pub base: f32,
+    /// The body's page (its last section's).
+    pub page: Page,
 }
 
 /// A picture over this isn't read, and all together are limited.
@@ -232,7 +287,83 @@ struct Style {
     underline: Option<bool>,
     strike: Option<bool>,
     size: Option<f32>,
+    color: Option<Option<u32>>,
     num: Option<(String, usize)>,
+    para: ParaProps,
+}
+
+/// Paragraph properties a style or a paragraph sets; what's unset comes from further up.
+#[derive(Debug, Clone, Default)]
+struct ParaProps {
+    align: Option<Align>,
+    indent: Option<f32>,
+    first_line: Option<f32>,
+    before: Option<f32>,
+    after: Option<f32>,
+    line: Option<Line>,
+    contextual: Option<bool>,
+}
+
+impl ParaProps {
+    /// What a `pPr` says.
+    fn of(ppr: &El) -> ParaProps {
+        let twips = |e: &El, k: &str| e.attr(k)?.parse::<f32>().ok().map(|t| t / 20.0);
+        let mut out = ParaProps {
+            contextual: ppr.flag("contextualSpacing"),
+            ..Default::default()
+        };
+        if let Some(jc) = ppr.child("jc").and_then(|e| e.attr("val")) {
+            out.align = Some(match jc.as_str() {
+                "center" => Align::Center,
+                "right" | "end" => Align::Right,
+                _ => Align::Left,
+            });
+        }
+        if let Some(ind) = ppr.child("ind") {
+            out.indent = twips(ind, "left")
+                .or_else(|| twips(ind, "start"))
+                .map(|t| t.clamp(0.0, 240.0));
+            out.first_line = twips(ind, "hanging")
+                .map(|h| -h)
+                .or_else(|| twips(ind, "firstLine"))
+                .map(|t| t.clamp(-240.0, 240.0));
+        }
+        if let Some(sp) = ppr.child("spacing") {
+            out.before = twips(sp, "before").map(|t| t.clamp(0.0, 200.0));
+            out.after = twips(sp, "after").map(|t| t.clamp(0.0, 200.0));
+            out.line = sp
+                .attr("line")
+                .and_then(|v| v.parse::<f32>().ok())
+                .map(|v| match sp.attr("lineRule").as_deref() {
+                    Some("exact") => Line::Exact((v / 20.0).clamp(1.0, 200.0)),
+                    Some("atLeast") => Line::AtLeast((v / 20.0).clamp(1.0, 200.0)),
+                    _ => Line::Multiple((v / 240.0).clamp(0.5, 5.0)),
+                });
+        }
+        out
+    }
+
+    /// `over`'s settings over these.
+    fn then(&mut self, over: &ParaProps) {
+        self.align = over.align.or(self.align);
+        self.indent = over.indent.or(self.indent);
+        self.first_line = over.first_line.or(self.first_line);
+        self.before = over.before.or(self.before);
+        self.after = over.after.or(self.after);
+        self.line = over.line.or(self.line);
+        self.contextual = over.contextual.or(self.contextual);
+    }
+}
+
+/// A colour attribute ("2F5496", "auto"): `Some(None)` for auto, none if it isn't one.
+fn color(el: &El) -> Option<Option<u32>> {
+    let v = el.child("color")?.attr("val")?;
+    if v.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    (v.len() == 6)
+        .then(|| u32::from_str_radix(&v, 16).ok())?
+        .map(Some)
 }
 
 #[derive(Debug, Default)]
@@ -240,6 +371,10 @@ struct Styles {
     by_id: HashMap<String, Style>,
     /// The document's text size in points.
     base: f32,
+    /// The paragraph properties every paragraph starts from.
+    para: ParaProps,
+    /// The style of paragraphs that name none.
+    default_para: Option<String>,
 }
 
 /// Run properties in force: what a style chain and the run itself say, the last one winning.
@@ -250,6 +385,7 @@ struct Props {
     underline: bool,
     strike: bool,
     size: Option<f32>,
+    color: Option<u32>,
 }
 
 impl Props {
@@ -272,6 +408,9 @@ impl Props {
         {
             self.size = Some(sz / 2.0);
         }
+        if let Some(c) = color(rpr) {
+            self.color = c;
+        }
     }
 
     fn apply_style(&mut self, s: &Style) {
@@ -280,6 +419,7 @@ impl Props {
         self.underline = s.underline.unwrap_or(self.underline);
         self.strike = s.strike.unwrap_or(self.strike);
         self.size = s.size.or(self.size);
+        self.color = s.color.unwrap_or(self.color);
     }
 }
 
@@ -322,6 +462,15 @@ impl Styles {
         0
     }
 
+    /// The paragraph properties of the defaults and the style chain to `id`.
+    fn para(&self, id: &str) -> ParaProps {
+        let mut out = self.para.clone();
+        for s in self.chain(id) {
+            out.then(&s.para);
+        }
+        out
+    }
+
     fn num(&self, id: &str) -> Option<(String, usize)> {
         self.chain(id).iter().rev().find_map(|s| s.num.clone())
     }
@@ -344,10 +493,22 @@ fn styles(xml: Option<&str>) -> Styles {
     {
         out.base = (sz / 2.0).max(1.0);
     }
+    if let Some(p) = root
+        .child("docDefaults")
+        .and_then(|d| d.child("pPrDefault"))
+        .and_then(|d| d.child("pPr"))
+    {
+        out.para = ParaProps::of(p);
+    }
     for s in root.els().filter(|e| e.name == "style") {
         let Some(id) = s.attr("styleId") else {
             continue;
         };
+        if s.attr("type").as_deref() == Some("paragraph")
+            && s.attr("default").is_some_and(|d| d == "1" || d == "true")
+        {
+            out.default_para = Some(id.clone());
+        }
         let mut st = Style {
             name: s
                 .child("name")
@@ -365,6 +526,10 @@ fn styles(xml: Option<&str>) -> Styles {
                 .child("sz")
                 .and_then(|e| e.attr("val")?.parse::<f32>().ok())
                 .map(|v| v / 2.0);
+            st.color = color(r);
+        }
+        if let Some(p) = s.child("pPr") {
+            st.para = ParaProps::of(p);
         }
         if let Some(n) = s.child("pPr").and_then(|p| p.child("numPr")) {
             if let Some(num) = n.child("numId").and_then(|e| e.attr("val")) {
@@ -584,7 +749,35 @@ pub fn read(mut zip: Zip<'_>, packed: u64) -> Result<Doc, String> {
         blocks,
         pictures: cx.pictures,
         base,
+        page: body_el.child("sectPr").map(page).unwrap_or_default(),
     })
+}
+
+/// A section's page size and margins (`pgSz`, `pgMar`, in twips), Letter's where they're missing
+/// or make no sense.
+fn page(sect: &El) -> Page {
+    let mut out = Page::default();
+    let pt = |e: Option<&El>, k: &str| {
+        e?.attr(k)?
+            .parse::<f32>()
+            .ok()
+            .map(|t| t / 20.0)
+            .filter(|v| v.is_finite())
+    };
+    let size = sect.child("pgSz");
+    if let (Some(w), Some(h)) = (pt(size, "w"), pt(size, "h")) {
+        if (72.0..=4000.0).contains(&w) && (72.0..=4000.0).contains(&h) {
+            out.width = w;
+            out.height = h;
+        }
+    }
+    let mar = sect.child("pgMar");
+    let fit = |v: Option<f32>, d: f32| v.map_or(d, |v| v.abs().min(out.width / 3.0));
+    out.top = fit(pt(mar, "top"), out.top);
+    out.bottom = fit(pt(mar, "bottom"), out.bottom);
+    out.left = fit(pt(mar, "left"), out.left);
+    out.right = fit(pt(mar, "right"), out.right);
+    out
 }
 
 /// The blocks inside `el` (the body or a table cell).
@@ -647,28 +840,27 @@ fn paragraph(p: &El, cx: &mut Cx, out: &mut Vec<Block>) -> Result<(), String> {
     let ppr = p.child("pPr");
     let style = ppr
         .and_then(|e| e.child("pStyle")?.attr("val"))
+        .or_else(|| cx.styles.default_para.clone())
         .unwrap_or_default();
     let mut base = Props::default();
     cx.styles.props(&style, &mut base);
+    let mut pp = cx.styles.para(&style);
+    if let Some(ppr) = ppr {
+        pp.then(&ParaProps::of(ppr));
+    }
     let mut para = Para {
         heading: cx.styles.heading(&style),
+        align: pp.align.unwrap_or_default(),
+        indent: pp.indent.unwrap_or(0.0),
+        first_line: pp.first_line.unwrap_or(0.0),
+        space_before: pp.before.unwrap_or(0.0),
+        space_after: pp.after.unwrap_or(0.0),
+        line: pp.line.unwrap_or_default(),
+        contextual: pp.contextual.unwrap_or(false),
+        style: style.clone(),
         ..Default::default()
     };
     if let Some(ppr) = ppr {
-        para.align = match ppr.child("jc").and_then(|e| e.attr("val")).as_deref() {
-            Some("center") => Align::Center,
-            Some("right" | "end") => Align::Right,
-            _ => Align::Left,
-        };
-        para.indent = ppr
-            .child("ind")
-            .and_then(|e| {
-                e.attr("left")
-                    .or_else(|| e.attr("start"))?
-                    .parse::<f32>()
-                    .ok()
-            })
-            .map_or(0.0, |t| (t / 20.0).clamp(0.0, 240.0));
         if ppr.flag("pageBreakBefore") == Some(true) {
             out.push(Block::PageBreak);
         }
@@ -781,6 +973,7 @@ fn run(
                 underline: props.underline || link.is_some(),
                 strike: props.strike,
                 size: props.size,
+                color: props.color,
                 link: link.clone(),
                 pic: None,
             },
@@ -858,6 +1051,7 @@ fn push(para: &mut Para, run: Run) {
             && last.underline == run.underline
             && last.strike == run.strike
             && last.size == run.size
+            && last.color == run.color
             && last.link == run.link
         {
             last.text.push_str(&run.text);
