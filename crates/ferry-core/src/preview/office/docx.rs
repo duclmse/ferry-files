@@ -12,13 +12,16 @@ use std::collections::HashMap;
 pub struct Picture {
     pub bytes: Vec<u8>,
     pub ext: &'static str,
+    /// Its own size in pixels, where its header gives it, for a picture Word gave no size.
+    pub size: Option<(u32, u32)>,
 }
 
-/// A picture in a run: which of the document's pictures, and the width Word gave it, in pixels.
+/// A picture in a run: which of the document's pictures, and the size Word gave it, in pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pic {
     pub index: usize,
     pub width: Option<f32>,
+    pub height: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -30,6 +33,8 @@ pub struct Run {
     pub strike: bool,
     /// In points, where the document gives it.
     pub size: Option<f32>,
+    /// The font's name, where the document gives one.
+    pub font: Option<String>,
     /// The colour as 0xRRGGBB, where the document gives one ("auto" is none).
     pub color: Option<u32>,
     /// Where a link goes (any address: the app decides what it opens).
@@ -43,6 +48,8 @@ pub enum Align {
     Left,
     Center,
     Right,
+    /// Lines stretched to both edges, but for a paragraph's last.
+    Justify,
 }
 
 /// A list item's marker ("•", "2.", "b)") and how deep it is, from 0.
@@ -288,6 +295,7 @@ struct Style {
     strike: Option<bool>,
     size: Option<f32>,
     color: Option<Option<u32>>,
+    font: Option<String>,
     num: Option<(String, usize)>,
     para: ParaProps,
 }
@@ -316,6 +324,7 @@ impl ParaProps {
             out.align = Some(match jc.as_str() {
                 "center" => Align::Center,
                 "right" | "end" => Align::Right,
+                "both" | "distribute" | "thaiDistribute" => Align::Justify,
                 _ => Align::Left,
             });
         }
@@ -355,6 +364,48 @@ impl ParaProps {
     }
 }
 
+/// The theme's fonts: its headings' (major) and its body's (minor).
+#[derive(Debug, Default)]
+struct Fonts {
+    major: Option<String>,
+    minor: Option<String>,
+}
+
+fn theme_fonts(xml: Option<&str>) -> Fonts {
+    let Some(xml) = xml else {
+        return Fonts::default();
+    };
+    let doc = tree(xml);
+    let latin = |name: &str| {
+        doc.find("fontScheme")?
+            .child(name)?
+            .child("latin")?
+            .attr("typeface")
+            .filter(|f| !f.is_empty())
+    };
+    Fonts {
+        major: latin("majorFont"),
+        minor: latin("minorFont"),
+    }
+}
+
+/// The font an `rFonts` names for Latin text: by name, or the theme's.
+fn font(rpr: &El, theme: &Fonts) -> Option<String> {
+    let f = rpr.child("rFonts")?;
+    let named = f
+        .attr("ascii")
+        .or_else(|| f.attr("hAnsi"))
+        .filter(|n| !n.is_empty());
+    named.or_else(|| {
+        let t = f.attr("asciiTheme").or_else(|| f.attr("hAnsiTheme"))?;
+        if t.starts_with("major") {
+            theme.major.clone()
+        } else {
+            theme.minor.clone()
+        }
+    })
+}
+
 /// A colour attribute ("2F5496", "auto"): `Some(None)` for auto, none if it isn't one.
 fn color(el: &El) -> Option<Option<u32>> {
     let v = el.child("color")?.attr("val")?;
@@ -375,6 +426,9 @@ struct Styles {
     para: ParaProps,
     /// The style of paragraphs that name none.
     default_para: Option<String>,
+    /// The font text has where nothing names one, and the theme's.
+    font: Option<String>,
+    theme: Fonts,
 }
 
 /// Run properties in force: what a style chain and the run itself say, the last one winning.
@@ -386,10 +440,14 @@ struct Props {
     strike: bool,
     size: Option<f32>,
     color: Option<u32>,
+    font: Option<String>,
 }
 
 impl Props {
-    fn apply_el(&mut self, rpr: &El) {
+    fn apply_el(&mut self, rpr: &El, theme: &Fonts) {
+        if let Some(f) = font(rpr, theme) {
+            self.font = Some(f);
+        }
         if let Some(v) = rpr.flag("b") {
             self.bold = v;
         }
@@ -420,6 +478,9 @@ impl Props {
         self.strike = s.strike.unwrap_or(self.strike);
         self.size = s.size.or(self.size);
         self.color = s.color.unwrap_or(self.color);
+        if s.font.is_some() {
+            self.font = s.font.clone();
+        }
     }
 }
 
@@ -476,9 +537,10 @@ impl Styles {
     }
 }
 
-fn styles(xml: Option<&str>) -> Styles {
+fn styles(xml: Option<&str>, theme: Fonts) -> Styles {
     let mut out = Styles {
         base: 11.0,
+        theme,
         ..Default::default()
     };
     let Some(xml) = xml else { return out };
@@ -486,13 +548,11 @@ fn styles(xml: Option<&str>) -> Styles {
     let Some(root) = doc.child("styles") else {
         return out;
     };
-    if let Some(sz) = root
-        .child("docDefaults")
-        .and_then(|d| d.find("rPr"))
-        .and_then(|r| r.child("sz")?.attr("val")?.parse::<f32>().ok())
-    {
+    let defaults = root.child("docDefaults").and_then(|d| d.find("rPr"));
+    if let Some(sz) = defaults.and_then(|r| r.child("sz")?.attr("val")?.parse::<f32>().ok()) {
         out.base = (sz / 2.0).max(1.0);
     }
+    out.font = defaults.and_then(|r| font(r, &out.theme));
     if let Some(p) = root
         .child("docDefaults")
         .and_then(|d| d.child("pPrDefault"))
@@ -527,6 +587,7 @@ fn styles(xml: Option<&str>) -> Styles {
                 .and_then(|e| e.attr("val")?.parse::<f32>().ok())
                 .map(|v| v / 2.0);
             st.color = color(r);
+            st.font = font(r, &out.theme);
         }
         if let Some(p) = s.child("pPr") {
             st.para = ParaProps::of(p);
@@ -728,12 +789,19 @@ pub fn read(mut zip: Zip<'_>, packed: u64) -> Result<Doc, String> {
     let rel_xml = b.text(&mut zip, "word/_rels/document.xml.rels", PART_MAX)?;
     let style_xml = b.text(&mut zip, "word/styles.xml", PART_MAX)?;
     let num_xml = b.text(&mut zip, "word/numbering.xml", PART_MAX)?;
-    let styles = styles(style_xml.as_deref());
+    let rels_found = rel_xml.as_deref().map(rels).unwrap_or_default();
+    let theme_part = rels_found
+        .iter()
+        .find(|r| !r.2 && r.1.contains("theme/"))
+        .map(|r| resolve("word", &r.1))
+        .unwrap_or_else(|| "word/theme/theme1.xml".into());
+    let theme_xml = b.text(&mut zip, &theme_part, PART_MAX)?;
+    let styles = styles(style_xml.as_deref(), theme_fonts(theme_xml.as_deref()));
     let base = styles.base;
     let mut cx = Cx {
         styles,
         numbering: numbering(num_xml.as_deref()),
-        rels: rel_xml.as_deref().map(rels).unwrap_or_default(),
+        rels: rels_found,
         zip: &mut zip,
         budget: &mut b,
         pictures: vec![],
@@ -842,7 +910,10 @@ fn paragraph(p: &El, cx: &mut Cx, out: &mut Vec<Block>) -> Result<(), String> {
         .and_then(|e| e.child("pStyle")?.attr("val"))
         .or_else(|| cx.styles.default_para.clone())
         .unwrap_or_default();
-    let mut base = Props::default();
+    let mut base = Props {
+        font: cx.styles.font.clone(),
+        ..Default::default()
+    };
     cx.styles.props(&style, &mut base);
     let mut pp = cx.styles.para(&style);
     if let Some(ppr) = ppr {
@@ -953,7 +1024,7 @@ fn run(
         if let Some(s) = rpr.child("rStyle").and_then(|e| e.attr("val")) {
             cx.styles.props(&s, &mut props);
         }
-        props.apply_el(rpr);
+        props.apply_el(rpr, &cx.styles.theme);
     }
     let link = rc.link.clone().or_else(|| {
         // Between a field's separator and its end, the field's address.
@@ -973,6 +1044,7 @@ fn run(
                 underline: props.underline || link.is_some(),
                 strike: props.strike,
                 size: props.size,
+                font: props.font.clone(),
                 color: props.color,
                 link: link.clone(),
                 pic: None,
@@ -1051,6 +1123,7 @@ fn push(para: &mut Para, run: Run) {
             && last.underline == run.underline
             && last.strike == run.strike
             && last.size == run.size
+            && last.font == run.font
             && last.color == run.color
             && last.link == run.link
         {
@@ -1073,14 +1146,17 @@ fn picture(el: &El, cx: &mut Cx) -> Result<Option<Pic>, String> {
     } else {
         el
     };
-    let (rid, width) = if let Some(b) = scope.find("blip") {
-        let w = scope
-            .find("extent")
-            .and_then(|e| e.attr("cx")?.parse::<f32>().ok())
-            .map(|emu| emu / 9525.0);
-        (b.attr("embed"), w)
+    let (rid, width, height) = if let Some(b) = scope.find("blip") {
+        let extent = scope.find("extent");
+        let px = |k: &str| {
+            extent
+                .and_then(|e| e.attr(k)?.parse::<f32>().ok())
+                .map(|emu| emu / 9525.0)
+                .filter(|v| v.is_finite() && *v > 0.0)
+        };
+        (b.attr("embed"), px("cx"), px("cy"))
     } else if let Some(i) = scope.find("imagedata") {
-        (i.attr("id"), None)
+        (i.attr("id"), None, None)
     } else {
         return Ok(None);
     };
@@ -1109,7 +1185,11 @@ fn picture(el: &El, cx: &mut Cx) -> Result<Option<Pic>, String> {
         _ => return Ok(None),
     };
     if let Some(known) = cx.by_path.get(&target) {
-        return Ok(known.map(|index| Pic { index, width }));
+        return Ok(known.map(|index| Pic {
+            index,
+            width,
+            height,
+        }));
     }
     let left = PICTURES_MAX
         .saturating_sub(cx.picture_bytes)
@@ -1118,9 +1198,21 @@ fn picture(el: &El, cx: &mut Cx) -> Result<Option<Pic>, String> {
     let bytes = cx.budget.bytes(cx.zip, &target, left).unwrap_or_default();
     let index = bytes.map(|b| {
         cx.picture_bytes += b.len() as u64;
-        cx.pictures.push(Picture { bytes: b, ext });
+        let size = image::ImageReader::new(std::io::Cursor::new(&b))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| r.into_dimensions().ok());
+        cx.pictures.push(Picture {
+            bytes: b,
+            ext,
+            size,
+        });
         cx.pictures.len() - 1
     });
     cx.by_path.insert(target, index);
-    Ok(index.map(|index| Pic { index, width }))
+    Ok(index.map(|index| Pic {
+        index,
+        width,
+        height,
+    }))
 }

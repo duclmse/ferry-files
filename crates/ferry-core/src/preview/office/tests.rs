@@ -210,7 +210,7 @@ fn a_document_reads_headings_runs_lists_tables_links_and_pictures() {
         .unwrap();
     assert!(matches!(&d.blocks[at - 1], Block::Para(p) if p.runs[0].text == "before"));
     assert!(matches!(&d.blocks[at + 1], Block::Para(p) if p.runs[0].text == "after"));
-    // The picture: 1905000 EMU is 200 px wide; the .emf one is left out.
+    // The picture: 1905000 by 952500 EMU is 200 by 100 px; the .emf one is left out.
     assert_eq!(d.pictures.len(), 1);
     assert_eq!(d.pictures[0].ext, "png");
     let Some(Block::Para(last)) = d.blocks.last() else {
@@ -221,7 +221,8 @@ fn a_document_reads_headings_runs_lists_tables_links_and_pictures() {
         vec![Run {
             pic: Some(Pic {
                 index: 0,
-                width: Some(200.0)
+                width: Some(200.0),
+                height: Some(100.0),
             }),
             ..Default::default()
         }]
@@ -294,4 +295,38 @@ fn a_document_reads_its_page_spacing_and_colours() {
     assert!(p[2].contextual);
     assert_eq!((p[2].indent, p[2].first_line), (36.0, -18.0));
     assert_eq!(p[2].line, Line::Exact(15.0));
+}
+
+#[test]
+fn a_document_names_its_fonts_and_justifies() {
+    let theme = r#"<a:theme xmlns:a="x"><a:themeElements><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+    let styles = format!(
+        r#"<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:rFonts w:asciiTheme="majorHAnsi"/></w:rPr></w:style></w:styles>"#
+    );
+    let doc = format!(
+        r#"<w:document {W}><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Head</w:t></w:r></w:p>
+<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>Body </w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/></w:rPr><w:t>serif</w:t></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let data = zipped(&[
+        ("word/document.xml", doc.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/theme/theme1.xml", theme.as_bytes()),
+    ]);
+    let d = read_doc(data).unwrap();
+    let p: Vec<&Para> = d
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    let font = |p: &Para, i: usize| p.runs[i].font.clone();
+    assert_eq!(font(p[0], 0).as_deref(), Some("Calibri Light"));
+    assert_eq!(font(p[1], 0).as_deref(), Some("Calibri"));
+    assert_eq!(font(p[1], 1).as_deref(), Some("Times New Roman"));
+    assert_eq!(p[1].align, Align::Justify);
 }
