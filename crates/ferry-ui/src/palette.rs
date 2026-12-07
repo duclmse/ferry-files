@@ -442,8 +442,8 @@ impl Render for PaletteView {
             .child(div().w_px().h(px(16.)).mx_0p5().bg(t.line))
             .child(icon_button(
                 "pal-tab",
-                Icon::PopOut,
-                "Open what's found in a new tab",
+                Icon::NewTab,
+                "Open in new tab",
                 has_found,
                 t,
                 cx.listener(|this, _, _, cx| this.open_tab(cx)),

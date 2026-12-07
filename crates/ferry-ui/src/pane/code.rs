@@ -379,7 +379,7 @@ impl Pane {
                         ))
                         .child(self.tree_item(
                             "t-tab",
-                            Icon::Plus,
+                            Icon::NewTab,
                             "Open in new tab",
                             true,
                             {

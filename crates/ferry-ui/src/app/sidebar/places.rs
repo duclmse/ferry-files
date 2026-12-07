@@ -220,7 +220,7 @@ impl Ferry {
         let (s, p) = (src.clone(), path.clone());
         m = m.child(crate::widgets::menu_item(
             "place-tab",
-            Icon::Plus,
+            Icon::NewTab,
             "Open in new tab",
             "",
             true,

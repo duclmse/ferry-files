@@ -134,6 +134,7 @@ icons! {
     Group => "group", r#"<path d="M2.5 3h11M5 5.5h8.5M5 8h8.5M2.5 10.5h11M5 13h8.5"/>"#;
     Crop => "crop", r#"<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>"#;
     Desktop => "desktop", r#"<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M8 11v2.5M5 13.5h6"/>"#;
+    NewTab => "new-tab", r#"<path d="M7 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9"/><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5"/>"#;
     Compare => "compare", r#"<rect x="1.5" y="3" width="5.5" height="10" rx="1"/><rect x="9" y="3" width="5.5" height="10" rx="1"/>"#;
 }
 

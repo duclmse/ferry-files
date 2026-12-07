@@ -629,8 +629,8 @@ impl Pane {
             if one_dir.is_some() {
                 parts.push(Some(item(
                     "m-tab",
-                    Icon::Plus,
-                    "Open in a new tab",
+                    Icon::NewTab,
+                    "Open in new tab",
                     "",
                     true,
                     Box::new(OpenInTab),
