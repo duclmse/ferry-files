@@ -598,7 +598,7 @@ impl Pane {
         // to play it; a picture is read into memory. Anything else is copied out first.
         let plays_in_place = item.stored
             && crate::player::plays(&item.name)
-            && ferry_core::preview::ffmpeg::tools().is_some();
+            && ferry_core::preview::ffmpeg::available();
         let picture = crate::preview::zipped_picture(&item.name, item.size).is_some();
         if crate::preview::is_pdf(&item.name) || plays_in_place || picture {
             z.shown = Some(ZipShown::InPlace(crate::preview::ZipFile {

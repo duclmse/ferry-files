@@ -6,8 +6,9 @@
 #   FERRY_FSD=/path/to/fsd bundles that one instead.
 # - PDFium (scripts/fetch-pdfium.sh), fetched when missing.
 # - On macOS, libmtp and libusb from Homebrew (scripts/bundle-libmtp.sh), when installed.
-# - On Linux and Windows, an LGPL ffmpeg (scripts/fetch-ffmpeg.sh), fetched when missing; on
-#   macOS one in libs/ffmpeg is carried if there, else the app uses one on the PATH.
+# - An LGPL ffmpeg (scripts/fetch-ffmpeg.sh), when missing: fetched on Linux and Windows, its
+#   libraries built from source on macOS (a few minutes, the first time), where they go in
+#   Contents/Frameworks.
 #
 # The bundle goes in crates/ferry-ui/target/<profile>/bundle: Ferry.app on macOS, a Ferry
 # folder elsewhere. On macOS, APPLE_SIGNING_IDENTITY signs it ("-" or unset: ad hoc).
@@ -63,6 +64,10 @@ if [ "$os" = Darwin ]; then
   if [ ! -f "$libs/libmtp.9.dylib" ] && ! bash "$root/scripts/bundle-libmtp.sh"; then
     echo "Bundling without libmtp: phones need a Homebrew libmtp on this Mac." >&2
   fi
+  if ! compgen -G "$libs/ffmpeg/lib/libavformat.*.dylib" > /dev/null &&
+    ! bash "$root/scripts/fetch-ffmpeg.sh"; then
+    echo "Bundling without ffmpeg: videos need an ffmpeg on this Mac." >&2
+  fi
 elif ! has "$libs/ffmpeg"; then
   bash "$root/scripts/fetch-ffmpeg.sh"
 fi
@@ -105,8 +110,12 @@ if [ "$os" = Darwin ]; then
   for lib in libmtp.9.dylib libusb-1.0.0.dylib; do
     [ -f "$libs/$lib" ] && cp "$libs/$lib" "$app/Contents/Frameworks/"
   done
-  if has "$libs/ffmpeg"; then cp -R "$libs/ffmpeg" "$app/Contents/Resources/ffmpeg"; fi
+  # ffmpeg's libraries beside the others, so they're signed with them (libav.rs looks there).
+  if compgen -G "$libs/ffmpeg/lib/*.dylib" > /dev/null; then
+    cp "$libs/ffmpeg/lib/"*.dylib "$app/Contents/Frameworks/"
+  fi
   copy_licenses "$app/Contents/Resources/licenses"
+  cp "$libs/ffmpeg/"*-LICENSE.txt "$app/Contents/Resources/licenses/" 2>/dev/null || true
 
   # The icon, from the 512 px PNG (the Dock's is redrawn in the accent colour at launch).
   iconset="$(mktemp -d)/Ferry.iconset"

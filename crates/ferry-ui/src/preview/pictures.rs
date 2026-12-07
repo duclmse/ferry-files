@@ -221,8 +221,7 @@ pub fn turned_size((w, h): (f32, f32), turns: u8) -> (f32, f32) {
 /// Whether the preview shows `name` as a picture. HEIC, HEIF and AVIF are only with an ffmpeg to
 /// decode them.
 pub fn is_picture(name: &str) -> bool {
-    picture_format(name).is_some()
-        || (is_heif(name) && ferry_core::preview::ffmpeg::tools().is_some())
+    picture_format(name).is_some() || (is_heif(name) && ferry_core::preview::ffmpeg::available())
 }
 
 /// Whether `name` is a HEIC, HEIF or AVIF photo (decoded by ffmpeg).

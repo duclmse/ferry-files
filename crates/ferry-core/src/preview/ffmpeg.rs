@@ -29,25 +29,30 @@ pub struct Tools {
     pub ffprobe: PathBuf,
 }
 
-/// Folders an ffmpeg may be in, the app's own first: `bin` of the bundle's `ffmpeg` folder
-/// (next to the app on Windows, in its resources on macOS and Linux), then the source tree's
-/// `libs/ffmpeg` for a debug build.
-fn dirs() -> Vec<PathBuf> {
+/// The folders an ffmpeg of the app's may be in, its `bin` (programs) and `lib` (libraries)
+/// inside: the bundle's `ffmpeg` folder (next to the app on Windows, in its resources on macOS
+/// and Linux), then the source tree's `libs/ffmpeg` for a debug build.
+fn roots() -> Vec<PathBuf> {
     let mut out = vec![];
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(PathBuf::from))
     {
         #[cfg(target_os = "macos")]
-        out.push(dir.join("../Resources/ffmpeg/bin"));
+        out.push(dir.join("../Resources/ffmpeg"));
         #[cfg(all(unix, not(target_os = "macos")))]
-        out.push(dir.join("../lib/Ferry Files/ffmpeg/bin"));
-        out.push(dir.join("ffmpeg/bin"));
+        out.push(dir.join("../lib/Ferry Files/ffmpeg"));
+        out.push(dir.join("ffmpeg"));
     }
     // The repo's libs folder (scripts/fetch-ffmpeg.sh), for debug builds run from the tree.
     #[cfg(debug_assertions)]
-    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../libs/ffmpeg/bin"));
+    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../libs/ffmpeg"));
     out
+}
+
+/// Folders an ffmpeg program may be in, the app's own first.
+fn dirs() -> Vec<PathBuf> {
+    roots().into_iter().map(|r| r.join("bin")).collect()
 }
 
 fn runs(exe: &std::path::Path) -> bool {
@@ -83,6 +88,12 @@ pub fn tools() -> Option<&'static Tools> {
                 .find(|t| runs(&t.ffprobe) && runs(&t.ffmpeg))
         })
         .as_ref()
+}
+
+/// Whether videos, sounds and HEIF photos can be decoded: by ffmpeg's libraries in the app
+/// (`decode::in_process`), else by the ffmpeg program (`tools`).
+pub fn available() -> bool {
+    decode::in_process() || tools().is_some()
 }
 
 pub const NO_FFMPEG: &str =

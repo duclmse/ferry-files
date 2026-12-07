@@ -23,6 +23,24 @@ int main(void) {
   O(AVCodecParameters, profile) O(AVCodecParameters, level) O(AVCodecParameters, width)
   O(AVCodecParameters, height) O(AVCodecParameters, sample_rate) O(AVCodecParameters, ch_layout)
   O(AVPacket, pts) O(AVPacket, dts) O(AVPacket, stream_index) O(AVPacket, flags)
+  O(AVPacket, duration) O(AVPacket, data) O(AVPacket, size)
+  O(AVCodecParameters, coded_side_data) O(AVCodecParameters, nb_coded_side_data)
+  O(AVPacketSideData, data) O(AVPacketSideData, size) O(AVPacketSideData, type)
+  printf("sizeof.AVPacketSideData %zu\n", sizeof(AVPacketSideData));
+  O(AVFormatContext, nb_stream_groups) O(AVFormatContext, stream_groups)
+  O(AVStreamGroup, index) O(AVStreamGroup, type) O(AVStreamGroup, params) O(AVStreamGroup, disposition)
+  O(AVStreamGroup, nb_streams) O(AVStreamGroup, streams)
+  O(AVStreamGroupTileGrid, nb_tiles) O(AVStreamGroupTileGrid, coded_width)
+  O(AVStreamGroupTileGrid, coded_height) O(AVStreamGroupTileGrid, offsets)
+  O(AVStreamGroupTileGrid, background) O(AVStreamGroupTileGrid, horizontal_offset)
+  O(AVStreamGroupTileGrid, vertical_offset) O(AVStreamGroupTileGrid, width)
+  O(AVStreamGroupTileGrid, height) O(AVStreamGroupTileGrid, coded_side_data)
+  O(AVStreamGroupTileGrid, nb_coded_side_data)
+  printf("sizeof.tile_grid.offsets %zu\n", sizeof(*((AVStreamGroupTileGrid *)0)->offsets));
+  O(AVSubtitle, format) O(AVSubtitle, start_display_time) O(AVSubtitle, end_display_time)
+  O(AVSubtitle, num_rects) O(AVSubtitle, rects) O(AVSubtitle, pts)
+  printf("sizeof.AVSubtitle %zu\n", sizeof(AVSubtitle));
+  O(AVSubtitleRect, type) O(AVSubtitleRect, text) O(AVSubtitleRect, ass)
   O(AVFrame, data) O(AVFrame, linesize) O(AVFrame, extended_data) O(AVFrame, width)
   O(AVFrame, height) O(AVFrame, nb_samples) O(AVFrame, format) O(AVFrame, pts)
   O(AVFrame, best_effort_timestamp) O(AVFrame, sample_rate) O(AVFrame, ch_layout) O(AVFrame, flags)
@@ -36,5 +54,6 @@ int main(void) {
   V(AVERROR_EOF) V(AVERROR(EAGAIN)) V(AVSEEK_SIZE) V(AVSEEK_FORCE) V(AV_NOPTS_VALUE)
   V(SWS_BILINEAR) V(SWS_FAST_BILINEAR) V(AVDISCARD_ALL) V(AVDISCARD_DEFAULT) V(AVDISCARD_NONKEY) V(AV_TIME_BASE)
   V(AV_PKT_FLAG_KEY) V(AV_FRAME_FLAG_KEY) V(AVSEEK_FLAG_BACKWARD) V(AV_CODEC_ID_NONE)
+  V(AV_STREAM_GROUP_PARAMS_TILE_GRID) V(AV_PKT_DATA_DISPLAYMATRIX) V(SUBTITLE_TEXT) V(SUBTITLE_ASS)
   return 0;
 }

@@ -70,8 +70,8 @@ jobs:
         working-directory: crates/ferry-ui
         run: cargo test
 
-      # Builds fsd into libs/fsd and bundles it beside the app, with PDFium (and ffmpeg on
-      # Linux and Windows, libmtp on macOS).
+      # Builds fsd into libs/fsd and bundles it beside the app, with PDFium and ffmpeg (built
+      # from source on macOS, a few minutes), and libmtp on macOS.
       - name: Bundle
         shell: bash
         run: bash scripts/build-ferry.sh --debug

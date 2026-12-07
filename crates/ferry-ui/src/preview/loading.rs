@@ -377,7 +377,7 @@ pub(super) fn read(
     if crate::player::plays(&e.name)
         && (ext(&e.name) != "ts" || media_view::is_transport_stream(&dev, &e))
     {
-        return if ferry_core::preview::ffmpeg::tools().is_some() {
+        return if ferry_core::preview::ffmpeg::available() {
             Shown::ToPlayer(e)
         } else {
             Shown::NoFfmpeg(e)
@@ -492,7 +492,7 @@ fn by_content(key: &str, dev: &Device, e: Entry) -> Shown {
 /// it to fit. The computer's is read by ffmpeg where it is; only its head is read here, for its
 /// size.
 pub(super) fn heif(key: &str, dev: &Device, e: Entry) -> Shown {
-    if e.size > thumbs::MAX_SOURCE || ferry_core::preview::ffmpeg::tools().is_none() {
+    if e.size > thumbs::MAX_SOURCE || !ferry_core::preview::ffmpeg::available() {
         return Shown::About(e);
     }
     let local = key == "mac";

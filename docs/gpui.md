@@ -211,13 +211,13 @@ from Git Bash, or `scripts/build-ferry.ps1 [-Debug] [-RebuildFsd] [-Zip]` from
 PowerShell) builds
 the app and bundles it into `target/<profile>/bundle/` here: `Ferry.app` on
 macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd` (when missing
-or older than its crates) and carries it as `ferry-fsd`, fetches PDFium (and
-ffmpeg on Linux and Windows) into `libs/` when missing, and on macOS bundles
-libmtp and libusb.
+or older than its crates) and carries it as `ferry-fsd`, fetches PDFium and
+ffmpeg into `libs/` when missing (on macOS, ffmpeg's libraries are built from
+source, a few minutes the first time), and on macOS bundles libmtp and libusb.
 
-PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg/bin`
-(the `scripts/fetch-*.sh` scripts), a release build beside the program. ffmpeg
-on the PATH works too.
+PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg` (its
+`lib` and `bin`; the `scripts/fetch-*.sh` scripts), a release build in its
+bundle. ffmpeg on the PATH works too.
 
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and
 `icon.ico` are drawn from it with `rsvg-convert`) is put on the Dock at launch on

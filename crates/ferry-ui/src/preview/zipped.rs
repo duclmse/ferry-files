@@ -80,9 +80,8 @@ impl Preview {
         }
         // A video or sound stored as it is plays in place; one that's compressed is unpacked by
         // the caller.
-        let media = crate::player::plays(&name)
-            && f.stored
-            && ferry_core::preview::ffmpeg::tools().is_some();
+        let media =
+            crate::player::plays(&name) && f.stored && ferry_core::preview::ffmpeg::available();
         let picture = zipped_picture(&name, f.size);
         if ext(&name) != "pdf" && !media && picture.is_none() {
             return false;

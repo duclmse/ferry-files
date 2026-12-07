@@ -88,7 +88,7 @@ impl Pane {
             self.open_book(e.path, cx);
             return;
         }
-        if crate::player::plays(&e.name) && ferry_core::preview::ffmpeg::tools().is_none() {
+        if crate::player::plays(&e.name) && !ferry_core::preview::ffmpeg::available() {
             // Said plainly rather than opened elsewhere unasked: the preview has the button.
             self.notice = Some(Notice::Error(
                 "Ferry can't play this: ffmpeg isn't installed. The preview can open it in its app."

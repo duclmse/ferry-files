@@ -205,16 +205,66 @@ pub fn to_vtt(data: &[u8], name: &str) -> Result<String, String> {
     if cues.is_empty() {
         return Err("No subtitles found in this file.".into());
     }
+    Ok(vtt(&cues))
+}
+
+/// Cues written as WebVTT.
+fn vtt(cues: &[Raw]) -> String {
     let mut out = String::from("WEBVTT\n\n");
     for (start, end, text) in cues {
         out.push_str(&format!(
             "{} --> {}\n{}\n\n",
-            stamp(start),
-            stamp(end),
+            stamp(*start),
+            stamp(*end),
             text.trim_end()
         ));
     }
-    Ok(out)
+    out
+}
+
+/// Cues whose text is an ASS dialogue's, as ffmpeg's decoders give every text subtitle
+/// ("{\i1}" for italics, "\N" between lines), written as WebVTT.
+pub fn ass_to_vtt(cues: &[(u64, u64, String)]) -> String {
+    let cues: Vec<Raw> = cues
+        .iter()
+        .map(|(a, b, text)| (*a, *b, ass_lines(text)))
+        .filter(|c| !c.2.trim().is_empty())
+        .collect();
+    vtt(&cues)
+}
+
+/// An ASS dialogue's text as VTT lines: italics, bold and underline kept as tags, other codes
+/// ("{\an8}", "{\pos(…)}") taken out.
+fn ass_lines(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let Some(j) = rest[i..].find('}') else {
+            rest = &rest[i..];
+            break;
+        };
+        for code in rest[i + 1..i + j].split('\\') {
+            let tag = match code {
+                "i1" => "<i>",
+                "i0" => "</i>",
+                "b1" => "<b>",
+                "b0" => "</b>",
+                "u1" => "<u>",
+                "u0" => "</u>",
+                _ => continue,
+            };
+            out.push_str(tag);
+        }
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(rest);
+    out.replace("\\h", "\u{a0}")
+        .split("\\N")
+        .flat_map(|l| l.split("\\n"))
+        .map(clean)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A cue: start and end in milliseconds, and its text (lines with tags VTT knows).
@@ -501,6 +551,27 @@ mod tests {
         assert_eq!(super::at(&c, 1.5), "Hello & bye\nmore");
         assert_eq!(super::at(&c, 3.0), "");
         assert_eq!(super::at(&c, 60.5), "Later");
+    }
+
+    /// ffmpeg's decoders give every text subtitle as an ASS dialogue's text: its styles become
+    /// VTT's tags, its other codes go, and "\N" breaks the line.
+    #[test]
+    fn ass_dialogue_text_becomes_vtt() {
+        let cues = [
+            (
+                1_000,
+                2_500,
+                "{\\an8}{\\i1}Hello{\\i0} & {\\b1\\fs20}bye{\\b0}\\Nmore".into(),
+            ),
+            (3_000, 4_000, "{\\pos(10,10)}".into()),
+            (60_000, 61_000, "a\\hb < c".into()),
+        ];
+        let vtt = super::ass_to_vtt(&cues);
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<i>Hello</i> &amp; <b>bye</b>\nmore\n\n\
+             00:01:00.000 --> 00:01:01.000\na\u{a0}b &lt; c\n\n"
+        );
     }
 
     use super::*;

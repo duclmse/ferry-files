@@ -481,13 +481,16 @@ pub enum Photo<'a> {
     Bytes(&'a [u8]),
 }
 
-/// A HEIC, HEIF or AVIF photo's first picture as a BMP, shrunk by ffmpeg to fit `fit`×`fit` when
-/// it's bigger (at its own size without `fit`); `None` without an ffmpeg (the app's or the
-/// computer's), or when it can't read the photo. A BMP, not a PNG: ffmpeg writes it as fast as
-/// it can send it (a 12-megapixel PNG took it 950 ms, the fitted BMP 250 ms), and it's read
-/// back without decompressing.
+/// A HEIC, HEIF or AVIF photo's picture as ffmpeg shows it (its tiles put together, upright) as
+/// a BMP, shrunk to fit `fit`×`fit` when it's bigger (at its own size without `fit`). Decoded by
+/// ffmpeg's libraries when they're here, else by the ffmpeg program; `None` without either, or
+/// when the photo can't be read. A BMP, not a PNG: it's written as fast as it's sent (the
+/// program took 950 ms for a 12-megapixel PNG, 250 ms for the fitted BMP), and it's read back
+/// without decompressing.
 pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
-    let tools = super::ffmpeg::tools()?;
+    if !super::ffmpeg::available() {
+        return None;
+    }
     let scratch = match photo {
         Photo::File(_) => None,
         Photo::Bytes(data) => {
@@ -505,6 +508,31 @@ pub fn heif_still(photo: Photo, fit: Option<u32>) -> Option<Vec<u8>> {
         (Photo::File(p), _) => p.to_path_buf(),
         (_, Some(s)) => s.clone(),
         _ => return None,
+    };
+    if let Some(pic) = super::ffmpeg::decode::picture(&src.to_string_lossy()) {
+        if let Some(s) = scratch {
+            let _ = std::fs::remove_file(s);
+        }
+        let (w, h, mut px) = pic.ok()?;
+        // BGRA to RGBA.
+        px.as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p.swap(0, 2));
+        let img = DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, px)?);
+        let img = match fit {
+            Some(fit) => shrunk(&img, fit),
+            None => img,
+        };
+        let mut bmp = Cursor::new(vec![]);
+        img.write_to(&mut bmp, ImageFormat::Bmp).ok()?;
+        return Some(bmp.into_inner());
+    }
+    let Some(tools) = super::ffmpeg::tools() else {
+        if let Some(s) = scratch {
+            let _ = std::fs::remove_file(s);
+        }
+        return None;
     };
     let mut cmd = crate::platform::command(&tools.ffmpeg);
     cmd.args(["-v", "error", "-nostdin", "-i"])

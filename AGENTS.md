@@ -132,23 +132,26 @@ isn't the user's own session.
   never over a file there. Archives with a password aren't opened. UnRAR's
   licence allows reading RAR, never making it.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
-  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-ffmpeg.sh`; none for
-  macOS), else one on the PATH; never link it in or bundle a GPL build. A
-  phone's or server's file reaches ffmpeg through a small server on 127.0.0.1
-  (`ffmpeg/serve.rs`): each file gets a random token, and the bytes are read
-  with `Device::read_range`. With ferry-core's `libav` feature (on in ferry-ui),
-  the player's probe, frames, sound and seek-bar pictures are decoded in the app
-  by ffmpeg's libraries (`ffmpeg/libav.rs`), loaded at runtime with libloading
-  and hand-written bindings, and read a phone's file through `serve`'s pieces
-  without HTTP. The bindings are for ffmpeg 8 only (libavformat 62, libavcodec
-  62, libavutil 60, libswscale 9, libswresample 6), and libraries of other
-  versions aren't used: moving to another ffmpeg means checking every offset and
-  constant again with `ffmpeg/libav_offsets.c`. A file stays open between uses
+  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-ffmpeg.sh`: BtbN's for
+  Linux and Windows, its libraries built from source for macOS, carried in
+  `Contents/Frameworks`), else one on the PATH; never link it in or bundle a GPL
+  build. A phone's or server's file reaches ffmpeg through a small server on
+  127.0.0.1 (`ffmpeg/serve.rs`): each file gets a random token, and the bytes
+  are read with `Device::read_range`. With ferry-core's `libav` feature (on in
+  ferry-ui), the player's probe, frames, sound and seek-bar pictures, subtitles
+  inside a video and HEIF photos (`thumbs::heif_still`: tiles put together and
+  turned upright as ffmpeg's tool does) are decoded in the app by ffmpeg's
+  libraries (`ffmpeg/libav.rs`), loaded at runtime with libloading and
+  hand-written bindings, and read a phone's file through `serve`'s pieces
+  without HTTP. The bindings are for ffmpeg 9 (libavformat 63, libavcodec 63,
+  libavutil 61, libswscale 10, libswresample 7) and ffmpeg 8 (62, 62, 60, 9, 6),
+  whose offsets and functions are the same, and libraries of other versions
+  aren't used: adding another ffmpeg means checking every offset, constant and
+  function again with `ffmpeg/libav_offsets.c`. A file stays open between uses
   (the probe, a start after a seek, the next seek-bar picture) for up to 5 s,
   and the player lets go of it as it closes (`decode::let_go`): a file held open
   can't be deleted on Windows. Without the libraries, the ffmpeg program runs as
-  before; subtitles, HEIF photos (as a BMP fitted by ffmpeg,
-  `thumbs::heif_still`) and the web view's MP4 still use the program.
+  before. `ffmpeg::available()` says whether either is there.
 - **Platforms**: OS differences go in `crates/ferry-core/src/platform.rs`, not
   scattered `cfg`s. The computer's paths are app paths everywhere ("/C:/Users"
   on Windows); convert with `platform::native`/`app_path` only where the file

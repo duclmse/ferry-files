@@ -116,7 +116,7 @@ function Get-Pdfium {
 
 # ffmpeg, an LGPL build with shared libraries: as scripts/fetch-ffmpeg.sh.
 function Get-Ffmpeg {
-    $series = if ($env:FFMPEG_SERIES) { $env:FFMPEG_SERIES } else { '8.1' }
+    $series = if ($env:FFMPEG_SERIES) { $env:FFMPEG_SERIES } else { '9.1' }
     $arch = if ($arm) { 'winarm64' } else { 'win64' }
     $asset = "ffmpeg-n$series-latest-$arch-lgpl-shared-$series.zip"
     $out = Join-Path $libs 'ffmpeg'

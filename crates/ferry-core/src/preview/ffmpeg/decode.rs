@@ -206,9 +206,14 @@ fn inner_subs(streams: &[super::Stream]) -> Vec<InnerSub> {
         .collect()
 }
 
-/// The subtitle stream `index` of `input`, as WebVTT. Slow: ffmpeg reads the whole file, as a
-/// stream's subtitles are spread through it.
+/// The subtitle stream `index` of `input`, as WebVTT: read by ffmpeg's libraries when they're
+/// here, else by the ffmpeg program. Slow: the whole file is read, as a stream's subtitles are
+/// spread through it.
 pub fn sub_text(input: &str, index: usize) -> Result<String, String> {
+    #[cfg(feature = "libav")]
+    if let Some(cues) = super::libav::subtitles(input, index) {
+        return Ok(crate::preview::subs::ass_to_vtt(&cues?));
+    }
     let t = tools().ok_or(NO_FFMPEG)?;
     let out = platform::command(&t.ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])
@@ -235,6 +240,23 @@ pub fn sub_text(input: &str, index: usize) -> Result<String, String> {
             .to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// A picture's width, height and BGRA pixels.
+pub type Picture = (u32, u32, Vec<u8>);
+
+/// The picture of a still-image file (HEIC, HEIF, AVIF) at `input`, as ffmpeg's tool shows it.
+/// `None` without ffmpeg's libraries (feature `libav`).
+pub fn picture(input: &str) -> Option<Result<Picture, String>> {
+    #[cfg(feature = "libav")]
+    {
+        super::libav::picture(input)
+    }
+    #[cfg(not(feature = "libav"))]
+    {
+        let _ = input;
+        None
+    }
 }
 
 /// What ffmpeg reads the file as: its path on the computer, else an address of `serve`'s that
