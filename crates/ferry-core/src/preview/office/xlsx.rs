@@ -19,6 +19,60 @@ pub struct Cell {
     pub text: String,
     /// Numbers, dates and times line up on the right.
     pub right: bool,
+    pub kind: Kind,
+    /// What's stored, where it isn't what's shown; boxed, as most cells have neither.
+    pub more: Option<Box<More>>,
+}
+
+/// What a cell holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Text,
+    Number,
+    Percent,
+    Date,
+    Time,
+    Boolean,
+    Error,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Text => "Text",
+            Kind::Number => "Number",
+            Kind::Percent => "Percent",
+            Kind::Date => "Date",
+            Kind::Time => "Time",
+            Kind::Boolean => "Boolean",
+            Kind::Error => "Error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct More {
+    /// The value as stored, all its digits (a number shown rounded or grouped), when that's
+    /// not the text shown.
+    pub value: Option<String>,
+    /// The formula that gave the value, without its "=" (a shared formula's other cells don't
+    /// carry it).
+    pub formula: Option<String>,
+}
+
+impl Cell {
+    /// The value as stored: all its digits, else the text shown.
+    pub fn value(&self) -> &str {
+        self.more
+            .as_ref()
+            .and_then(|m| m.value.as_deref())
+            .unwrap_or(&self.text)
+    }
+
+    pub fn formula(&self) -> Option<&str> {
+        self.more.as_ref().and_then(|m| m.formula.as_deref())
+    }
 }
 
 /// A merged range: first and last row and column, from 0.
@@ -352,6 +406,7 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
         style: usize,
         v: String,
         has_v: bool,
+        f: String,
     }
     let mut cell: Option<Open> = None;
     let (mut in_v, mut in_t, mut in_f, mut phonetic) = (false, false, false, 0);
@@ -414,6 +469,7 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
                     style: attr(attrs, "s").and_then(|v| v.parse().ok()).unwrap_or(0),
                     v: String::new(),
                     has_v: false,
+                    f: String::new(),
                 };
                 if empty {
                     cell = None;
@@ -445,7 +501,16 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
             Ev::Close("f") => in_f = false,
             Ev::Close("t") => in_t = false,
             Ev::Close("rPh") => phonetic -= 1,
-            Ev::Text(t) | Ev::Raw(t) if !in_f && (in_v || (in_t && phonetic == 0)) => {
+            Ev::Text(t) | Ev::Raw(t) if in_f => {
+                if let Some(c) = cell.as_mut() {
+                    if matches!(e, Ev::Raw(_)) {
+                        c.f.push_str(t);
+                    } else {
+                        c.f.push_str(&unescape(t));
+                    }
+                }
+            }
+            Ev::Text(t) | Ev::Raw(t) if in_v || (in_t && phonetic == 0) => {
                 if let Some(c) = cell.as_mut() {
                     let raw = matches!(e, Ev::Raw(_));
                     if raw {
@@ -461,9 +526,13 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
                 if row >= ROWS_MAX || c.col >= COLS_MAX || !c.has_v || *budget == 0 {
                     continue;
                 }
-                let out = shown(&c.ty, &c.v, fmts.get(c.style), strings, date1904);
+                let mut out = shown(&c.ty, &c.v, fmts.get(c.style), strings, date1904);
                 if out.text.is_empty() {
                     continue;
+                }
+                let f = c.f.trim();
+                if !f.is_empty() {
+                    out.more.get_or_insert_default().formula = Some(clip(f.to_string()));
                 }
                 *budget -= 1;
                 let r = &mut s.rows[row];
@@ -503,12 +572,14 @@ fn sheet(xml: &str, strings: &[String], fmts: &[Fmt], date1904: bool, budget: &m
 
 /// A cell's text as shown.
 fn shown(ty: &str, v: &str, fmt: Option<&Fmt>, strings: &[String], date1904: bool) -> Cell {
-    let left = |t: String| Cell {
+    let left = |t: String, kind| Cell {
         text: clip(t),
-        right: false,
+        kind,
+        ..Cell::default()
     };
+    let text = |t: String| left(t, Kind::Text);
     match ty {
-        "s" => left(
+        "s" => text(
             v.trim()
                 .parse::<usize>()
                 .ok()
@@ -516,15 +587,43 @@ fn shown(ty: &str, v: &str, fmt: Option<&Fmt>, strings: &[String], date1904: boo
                 .cloned()
                 .unwrap_or_default(),
         ),
-        "str" | "inlineStr" | "d" => left(v.to_string()),
-        "b" => left(if v.trim() == "1" { "TRUE" } else { "FALSE" }.to_string()),
-        "e" => left(v.to_string()),
+        "str" | "inlineStr" => text(v.to_string()),
+        "d" => left(v.to_string(), Kind::Date),
+        "b" => left(
+            if v.trim() == "1" { "TRUE" } else { "FALSE" }.to_string(),
+            Kind::Boolean,
+        ),
+        "e" => left(v.to_string(), Kind::Error),
         _ => match v.trim().parse::<f64>() {
-            Ok(n) if n.is_finite() => Cell {
-                text: number(n, fmt.unwrap_or(&Fmt::General), date1904),
-                right: true,
-            },
-            _ => left(v.to_string()),
+            Ok(n) if n.is_finite() => {
+                let fmt = fmt.unwrap_or(&Fmt::General);
+                let kind = match fmt {
+                    Fmt::Percent { .. } => Kind::Percent,
+                    Fmt::Date { .. } => Kind::Date,
+                    Fmt::Time { .. } => Kind::Time,
+                    _ => Kind::Number,
+                };
+                let shown = number(n, fmt, date1904);
+                // As Excel's formula bar has it: a number with all its digits, a percent as
+                // one; a date or time as shown.
+                let value = match kind {
+                    Kind::Number => full(n),
+                    Kind::Percent => format!("{}%", full(n * 100.0)),
+                    _ => shown.clone(),
+                };
+                Cell {
+                    more: (value != shown).then(|| {
+                        Box::new(More {
+                            value: Some(value),
+                            formula: None,
+                        })
+                    }),
+                    text: shown,
+                    right: true,
+                    kind,
+                }
+            }
+            _ => text(v.to_string()),
         },
     }
 }
@@ -563,6 +662,12 @@ fn general(n: f64) -> String {
     if !(1e-4..1e11).contains(&a) {
         return format!("{rounded:e}").replace("e", "E");
     }
+    format!("{rounded}")
+}
+
+/// A number with the 15 significant digits Excel keeps, no trailing zeros.
+fn full(n: f64) -> String {
+    let rounded: f64 = format!("{:.14e}", n).parse().unwrap_or(n);
     format!("{rounded}")
 }
 
@@ -632,6 +737,8 @@ mod tests {
     fn numbers_by_their_format() {
         assert_eq!(general(0.1 + 0.2), "0.3");
         assert_eq!(general(1234.0), "1234");
+        assert_eq!(full(0.1 + 0.2), "0.3");
+        assert_eq!(full(1234.5678912345), "1234.5678912345");
         assert_eq!(grouped(1234567.891, 2, true), "1,234,567.89");
         assert_eq!(grouped(-1234.0, 0, true), "-1,234");
         assert_eq!(parse_code("0.00%"), Fmt::Percent { dec: 2 });

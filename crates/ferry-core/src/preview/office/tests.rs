@@ -62,6 +62,17 @@ fn a_spreadsheet_reads_strings_numbers_dates_and_merges() {
     assert_eq!(s.rows[2][1].text, "1,234.50");
     assert_eq!(s.rows[2][2].text, "26%");
     assert_eq!(s.rows[2][3].text, "2");
+    // What the value box shows: the type, the value as stored, and a formula.
+    assert_eq!(s.rows[0][0].kind, Kind::Text);
+    assert_eq!(s.rows[0][3].kind, Kind::Boolean);
+    assert_eq!(s.rows[2][0].kind, Kind::Date);
+    assert_eq!(s.rows[2][1].kind, Kind::Number);
+    assert_eq!(s.rows[2][1].value(), "1234.5");
+    assert_eq!(s.rows[2][2].kind, Kind::Percent);
+    assert_eq!(s.rows[2][2].value(), "25.6%");
+    assert_eq!(s.rows[2][3].formula(), Some("1+1"));
+    assert_eq!(s.rows[2][3].value(), "2");
+    assert_eq!(s.rows[0][0].formula(), None);
     assert_eq!(s.widths[..2], [Some(20.0), Some(20.0)]);
     assert_eq!(
         s.merges,

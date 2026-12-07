@@ -169,6 +169,8 @@ struct SheetsView {
     scroll: UniformListScrollHandle,
     /// The selection: where it began and where it is now.
     sel: Option<(At, At)>,
+    /// Where the list of sheets was asked for, while it's open.
+    menu: Option<gpui::Point<gpui::Pixels>>,
 }
 
 impl SheetsView {
@@ -182,6 +184,7 @@ impl SheetsView {
             width: Rc::new(Cell::new(900.0)),
             scroll: UniformListScrollHandle::new(),
             sel: None,
+            menu: None,
         }
     }
 
@@ -202,7 +205,7 @@ impl SheetsView {
 
     fn scroll_x(&mut self, by: f32) {
         let max = (self.total_width() + GUTTER - self.width.get()).max(0.0);
-        self.x = (self.x + by).clamp(0.0, max);
+        self.x = (self.x.min(max) + by).clamp(0.0, max);
     }
 
     fn select_all(&mut self) {
@@ -331,55 +334,10 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
     let n_rows = sheet.rows.len();
     let n_cols = sheet.cols;
 
-    // The tabs, and Copy.
-    let tabs = div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .pb_2()
-        .child(
-            div()
-                .id("sheet-tabs")
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .gap_1()
-                .overflow_x_scroll()
-                .children(book.sheets.iter().enumerate().map(|(i, s)| {
-                    div()
-                        .id(("sheet-tab", i))
-                        .flex_none()
-                        .px_2()
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
-                        .rounded(crate::theme::size::r4())
-                        .text_xs()
-                        .cursor_pointer()
-                        .when(i == at, |d| d.bg(t.selected).text_color(t.text))
-                        .when(i != at, |d| d.text_color(t.muted).hover(|h| h.bg(t.hover)))
-                        .child(s.name.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Body::Sheets(v) = &mut this.body {
-                                v.switch(i);
-                            }
-                            cx.notify();
-                        }))
-                }))
-                .scrollbars(),
-        )
-        .child(icon_button(
-            "sheet-copy",
-            Icon::Copy,
-            "Copy the selected cells",
-            sel.is_some(),
-            t,
-            cx.listener(|this, _, _, cx| this.copy(cx)),
-        ));
+    let value_bar = value_bar(v, t, cx);
+    let max_x = (v.total_width() + GUTTER - width.get()).max(0.0);
+    // The width last measured may have grown since it was scrolled.
+    let x = x.min(max_x);
 
     // The header: the column letters.
     let head_cells: Vec<AnyElement> = {
@@ -471,6 +429,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
         )
     };
 
+    let me_wheel = cx.entity().downgrade();
     let grid = div()
         .flex_1()
         .min_h_0()
@@ -478,30 +437,47 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
-            let d = ev.delta.pixel_delta(px(ROW_H));
-            // Sideways with the trackpad, or with Shift on a wheel.
-            let by = if d.x != px(0.) {
-                f32::from(d.x)
-            } else if ev.modifiers.shift {
-                f32::from(d.y)
-            } else {
-                0.0
-            };
-            if by != 0.0 {
-                if let Body::Sheets(v) = &mut this.body {
-                    v.scroll_x(-by);
-                    cx.notify();
-                }
-            }
-        }))
         .child(
             canvas(
                 {
                     let width = width.clone();
-                    move |bounds, _, _| width.set(f32::from(bounds.size.width))
+                    move |bounds, window, _| {
+                        width.set(f32::from(bounds.size.width));
+                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                    }
                 },
-                |_, _, _, _| {},
+                move |_, hitbox, window, _| {
+                    // Before the rows' list sees it: that list scrolls only up and down, and
+                    // takes a swipe across with nothing up or down in it as one up or down.
+                    window.on_mouse_event(move |ev: &gpui::ScrollWheelEvent, phase, window, cx| {
+                        if phase != gpui::DispatchPhase::Capture
+                            || !hitbox.should_handle_scroll(window)
+                        {
+                            return;
+                        }
+                        let d = ev.delta.pixel_delta(px(ROW_H));
+                        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                        // Sideways with the trackpad, or with Shift on a wheel (which macOS
+                        // and Windows already turn sideways).
+                        let by = if dx != 0.0 {
+                            dx
+                        } else if ev.modifiers.shift {
+                            dy
+                        } else {
+                            return;
+                        };
+                        let _ = me_wheel.update(cx, |this, cx| {
+                            if let Body::Sheets(v) = &mut this.body {
+                                v.scroll_x(-by);
+                                cx.notify();
+                            }
+                        });
+                        // Mostly across: the rows stay where they are.
+                        if dx.abs() > dy.abs() || ev.modifiers.shift {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
             )
             .absolute()
             .size_full(),
@@ -519,6 +495,36 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
             )
         });
 
+    let tabs = div()
+        .id("sheet-tabs")
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .gap_1()
+        .overflow_x_scroll()
+        .children(book.sheets.iter().enumerate().map(|(i, s)| {
+            div()
+                .id(("sheet-tab", i))
+                .flex_none()
+                .px_2()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .rounded(crate::theme::size::r4())
+                .text_xs()
+                .cursor_pointer()
+                .when(i == at, |d| d.bg(t.selected).text_color(t.text))
+                .when(i != at, |d| d.text_color(t.muted).hover(|h| h.bg(t.hover)))
+                .child(s.name.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Body::Sheets(v) = &mut this.body {
+                        v.switch(i);
+                    }
+                    cx.notify();
+                }))
+        }))
+        .scrollbars();
     let status = {
         let mut s = format!(
             "{} rows, {} columns",
@@ -532,36 +538,201 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                 with_commas(sheet.more_rows)
             );
         }
-        if let Some(sel) = sel {
-            s = format!("{}   {}", range_name(sel), s);
-        }
         div()
             .flex_none()
-            .px_3()
-            .py_1()
-            .border_t_1()
-            .border_color(t.line)
             .text_xs()
             .text_color(t.muted)
+            .whitespace_nowrap()
             .child(s)
     };
+    // All the sheets by name, for a book with more than the tabs show.
+    let list = icon_button(
+        "sheet-list",
+        Icon::Menu,
+        "All sheets",
+        true,
+        t,
+        cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+            if let Body::Sheets(v) = &mut this.body {
+                v.menu = Some(ev.position());
+            }
+            cx.notify();
+        }),
+    );
+    let menu = v.menu.map(|at_point| {
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        crate::widgets::dropdown(
+            "sheet-list-menu",
+            at_point,
+            book.sheets.iter().map(|s| s.name.clone().into()).collect(),
+            at,
+            t,
+            3,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if let Body::Sheets(v) = &mut this.body {
+                        if v.at != i {
+                            v.switch(i);
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    if let Body::Sheets(v) = &mut this.body {
+                        v.menu = None;
+                    }
+                    cx.notify();
+                });
+            },
+        )
+    });
+    // The sheets below the grid, as in Excel, with the size of this one on the right.
+    let bottom = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_1()
+        .border_t_1()
+        .border_color(t.line)
+        .child(list)
+        .child(tabs)
+        .child(status);
+    // The bar for sideways: the grid keeps its own place across (`x`), as only the columns in
+    // view are built.
+    let me_bar = cx.entity().downgrade();
+    let grid = crate::scrollbar::custom(
+        "sheet-grid",
+        grid,
+        gpui::point(px(x), px(0.)),
+        gpui::size(px(max_x), px(0.)),
+        move |to, cx| {
+            let _ = me_bar.update(cx, |this, cx| {
+                if let Body::Sheets(v) = &mut this.body {
+                    v.x = f32::from(to.x).clamp(0.0, max_x);
+                    cx.notify();
+                }
+            });
+        },
+    );
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(tabs)
+        .child(value_bar)
         .child(grid)
-        .child(status)
+        .child(bottom)
+        .children(menu)
         .into_any_element()
+}
+
+/// Above the grid, as Excel's formula bar: the cells picked, and the first one's value as stored
+/// (its formula, if it has one, with the result after it) and type, with Copy.
+fn value_bar(v: &SheetsView, t: Theme, cx: &mut Context<OfficeView>) -> gpui::Div {
+    let picked = v.sel.map(|sel| {
+        // A merged range's value is in its first cell.
+        let (r, c) = sel.0;
+        let (r, c) = v.states[v.at]
+            .merges
+            .get(&r)
+            .and_then(|ms| ms.iter().find(|m| m.c0 <= c && c <= m.c1))
+            .map_or((r, c), |m| (m.r0, m.c0));
+        let cell = v.sheet().rows.get(r).and_then(|row| row.get(c)).cloned();
+        (range_name(sel), cell)
+    });
+    let chip = |label: &'static str| {
+        div()
+            .flex_none()
+            .px_1p5()
+            .rounded(crate::theme::size::r4())
+            .bg(t.hover)
+            .text_xs()
+            .text_color(t.muted)
+            .child(label)
+    };
+    let one_line = |s: &str| s.replace(['\r', '\n', '\t'], " ");
+    let mut bar = div()
+        .flex_none()
+        .h(px(30.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .border_b_1()
+        .border_color(t.line)
+        .child(
+            div()
+                .flex_none()
+                .min_w(px(72.))
+                .h(px(22.))
+                .px_1p5()
+                .flex()
+                .items_center()
+                .rounded(crate::theme::size::r4())
+                .border_1()
+                .border_color(t.line)
+                .text_xs()
+                .whitespace_nowrap()
+                .child(picked.as_ref().map(|p| p.0.clone()).unwrap_or_default()),
+        );
+    let value = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .whitespace_nowrap()
+        .overflow_hidden();
+    // The value first, then what kind it is, as the value is what's looked for.
+    let mut chips = vec![];
+    bar = match picked {
+        None => bar.child(value),
+        Some((_, None)) => {
+            chips.push(chip("Empty"));
+            bar.child(value)
+        }
+        Some((_, Some(cell))) => {
+            chips.push(chip(cell.kind.name()));
+            if cell.formula().is_some() {
+                chips.push(chip("Formula"));
+            }
+            bar.child(match cell.formula() {
+                Some(f) => value
+                    .child(div().truncate().child(format!("={}", one_line(f))))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(t.muted)
+                            .child(format!("→ {}", one_line(cell.value()))),
+                    ),
+                None => value.child(div().truncate().child(one_line(cell.value()))),
+            })
+        }
+    };
+    bar.children(chips).child(icon_button(
+        "sheet-copy",
+        Icon::Copy,
+        "Copy the selected cells",
+        v.sel.is_some(),
+        t,
+        cx.listener(|this, _, _, cx| this.copy(cx)),
+    ))
 }
 
 /// The columns in view, from `x` pixels along and `w` wide: first, and one past the last.
 fn visible(col_x: &[f32], x: f32, w: f32) -> (usize, usize) {
     let cols = col_x.len().saturating_sub(1);
-    let left = (x - GUTTER).max(0.0);
-    let first = col_x.partition_point(|&p| p <= left).saturating_sub(1);
-    let last = col_x.partition_point(|&p| p < left + w) + 1;
+    // Columns sit from GUTTER, moved left by x: those from x to x + w - GUTTER show.
+    let first = col_x.partition_point(|&p| p <= x).saturating_sub(1);
+    let last = col_x.partition_point(|&p| p < x + w - GUTTER) + 1;
     (first.min(cols), last.min(cols))
 }
 
@@ -1042,7 +1213,7 @@ mod tests {
     fn sheet() -> Sheet {
         let c = |t: &str| C {
             text: t.into(),
-            right: false,
+            ..Default::default()
         };
         Sheet {
             name: "s".into(),

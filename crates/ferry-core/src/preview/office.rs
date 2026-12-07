@@ -13,7 +13,7 @@ mod scan;
 mod xlsx;
 
 pub use docx::{Align, Block, Doc, ListMark, Para, Pic, Picture, Run, Table, TableCell};
-pub use xlsx::{Cell, Merge, Sheet, Workbook, ROWS_MAX};
+pub use xlsx::{Cell, Kind, Merge, More, Sheet, Workbook, ROWS_MAX};
 
 /// Whether a file of this extension (lower case) is read here.
 pub fn is_sheet(ext: &str) -> bool {
