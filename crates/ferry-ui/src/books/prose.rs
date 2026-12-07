@@ -16,6 +16,8 @@ use std::rc::Rc;
 pub struct Prose {
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
+    /// Where a line shorter than the width sits: 0 at the left, 0.5 centred, 1 at the right.
+    align: f32,
     laid: Rc<RefCell<Option<Laid>>>,
 }
 
@@ -30,6 +32,17 @@ struct Laid {
     size: Size<Pixels>,
     /// Where the text was placed, once it is.
     bounds: Option<Bounds<Pixels>>,
+    align: f32,
+}
+
+impl Laid {
+    /// How far line `i` is moved right in `width`, for its alignment.
+    fn shift(&self, i: usize, width: Pixels) -> Pixels {
+        match self.lines.get(i) {
+            Some(l) if self.align > 0. => ((width - l.width) * self.align).max(px(0.)),
+            _ => px(0.),
+        }
+    }
 }
 
 /// A handle to a `Prose`'s lines once laid out, for finding the text under the mouse.
@@ -51,7 +64,7 @@ impl ProseLayout {
             if pos.y > b.top() + l.line_height * (i + 1) as f32 {
                 continue;
             }
-            let x = pos.x - b.left();
+            let x = pos.x - b.left() - l.shift(i, b.size.width);
             let start = l.starts[i];
             return match line.index_for_x(x).filter(|_| x >= px(0.)) {
                 Some(j) => Ok(start + j),
@@ -74,6 +87,7 @@ pub fn prose(text: impl Into<SharedString>) -> Prose {
     Prose {
         text,
         highlights: vec![],
+        align: 0.,
         laid: Rc::default(),
     }
 }
@@ -82,6 +96,12 @@ impl Prose {
     /// Its lines, to ask where things are once it's drawn.
     pub fn layout(&self) -> ProseLayout {
         ProseLayout(self.laid.clone())
+    }
+
+    /// Lines centred (0.5) or put at the right (1) where they're shorter than the width.
+    pub fn align(mut self, align: f32) -> Self {
+        self.align = align.clamp(0., 1.);
+        self
     }
 
     /// Highlights by byte range, in order and not overlapping, as `StyledText::with_highlights`.
@@ -207,7 +227,7 @@ impl Element for Prose {
         if at < self.text.len() {
             runs.push(style.to_run(self.text.len() - at));
         }
-        let (text, laid) = (self.text.clone(), self.laid.clone());
+        let (text, laid, align) = (self.text.clone(), self.laid.clone(), self.align);
         let id =
             window.request_measured_layout(Default::default(), move |known, space, window, _| {
                 let width = known.width.or(match space.width {
@@ -249,12 +269,17 @@ impl Element for Prose {
                         })
                         .collect()
                 };
+                let widest = lines
+                    .iter()
+                    .map(|l| l.width)
+                    .fold(px(0.), Pixels::max)
+                    .ceil();
                 let size = Size {
-                    width: lines
-                        .iter()
-                        .map(|l| l.width)
-                        .fold(px(0.), Pixels::max)
-                        .ceil(),
+                    // Aligned lines are placed in the whole width.
+                    width: match width {
+                        Some(w) if align > 0. => w.max(widest),
+                        _ => widest,
+                    },
                     height: line_height * lines.len() as f32,
                 };
                 *laid.borrow_mut() = Some(Laid {
@@ -265,6 +290,7 @@ impl Element for Prose {
                     line_height,
                     size,
                     bounds: None,
+                    align,
                 });
                 size
             });
@@ -300,9 +326,10 @@ impl Element for Prose {
             return;
         };
         let mut origin = bounds.origin;
-        for line in &laid.lines {
-            let _ = line.paint_background(origin, laid.line_height, window, cx);
-            let _ = line.paint(origin, laid.line_height, window, cx);
+        for (i, line) in laid.lines.iter().enumerate() {
+            let at = gpui::point(origin.x + laid.shift(i, bounds.size.width), origin.y);
+            let _ = line.paint_background(at, laid.line_height, window, cx);
+            let _ = line.paint(at, laid.line_height, window, cx);
             origin.y += laid.line_height;
         }
     }
