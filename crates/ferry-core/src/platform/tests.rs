@@ -171,3 +171,49 @@ fn typed_shorthand_is_filled_in_on_each_system() {
     // Relative: left for the app to put under the folder shown.
     assert_eq!(win(r"%P%\x"), "pics/x");
 }
+
+/// One item of getattrlistbulk's answer as the manual lays it out: a file's name, kind, time,
+/// flags and size, and a link marked to be asked for again.
+#[test]
+fn reads_a_bulk_listing_item() {
+    let item = |kind: u32, flags: u32, with_size: bool, error: u32| {
+        let mut e = vec![0u8; 4];
+        // Returned: common (error, name, kind, time, flags), volume, folder, file, fork.
+        e.extend(0x8004_0409u32.wrapping_add(0x2000_0000).to_ne_bytes());
+        e.extend([0u8; 8]);
+        e.extend(if with_size { 0x200u32 } else { 0 }.to_ne_bytes());
+        e.extend([0u8; 4]);
+        e.extend(error.to_ne_bytes());
+        let name_at = e.len();
+        e.extend([0u8; 8]);
+        e.extend(kind.to_ne_bytes());
+        e.extend(1_700_000_000i64.to_ne_bytes());
+        e.extend(5i64.to_ne_bytes());
+        e.extend(flags.to_ne_bytes());
+        if with_size {
+            e.extend(1234i64.to_ne_bytes());
+        }
+        let name = e.len();
+        e.extend("Ünï.txt\0".as_bytes());
+        e[name_at..name_at + 4].copy_from_slice(&((name - name_at) as i32).to_ne_bytes());
+        e[name_at + 4..name_at + 8].copy_from_slice(&10u32.to_ne_bytes());
+        let len = e.len() as u32;
+        e[..4].copy_from_slice(&len.to_ne_bytes());
+        e
+    };
+    let file = Listed {
+        name: "Ünï.txt".into(),
+        dir: false,
+        size: 1234,
+        mtime: 1_700_000_000,
+        hidden: true,
+        again: false,
+    };
+    assert_eq!(listed_one(&item(1, 0x8000, true, 0)), Some(file));
+    let d = listed_one(&item(2, 0, false, 0)).unwrap();
+    assert!(d.dir && d.size == 0 && !d.hidden && !d.again);
+    assert!(listed_one(&item(5, 0, true, 0)).unwrap().again);
+    assert!(listed_one(&item(1, 0, true, 13)).unwrap().again);
+    // Cut short: nothing made up.
+    assert_eq!(listed_one(&item(1, 0, true, 0)[..30]), None);
+}

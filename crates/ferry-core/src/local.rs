@@ -128,6 +128,29 @@ impl Transport for Local {
                 .map(|d| top(&d))
                 .collect());
         }
+        // Many items' details in each call where the system has one (macOS).
+        if let Some(items) = crate::platform::listed(&native(path)) {
+            let mut out = Vec::with_capacity(items.len());
+            for it in items {
+                let p = crate::device::join(path, &it.name);
+                if it.again {
+                    // A link is followed; a broken one is skipped, as below.
+                    if let Ok(m) = fs::metadata(native(&p)) {
+                        out.push(entry(&p, &m));
+                    }
+                } else {
+                    out.push(Entry {
+                        name: it.name,
+                        path: p,
+                        dir: it.dir,
+                        size: it.size,
+                        mtime: it.mtime,
+                        hidden: it.hidden,
+                    });
+                }
+            }
+            return Ok(out);
+        }
         let rd = fs::read_dir(native(path)).map_err(|e| io(path, e))?;
         let mut out = vec![];
         for item in rd.flatten() {
@@ -432,5 +455,54 @@ mod tests {
             std::fs::remove_file(b).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The listing made many items at a time (macOS) says what a `stat` of each says: names,
+    /// kinds, sizes, times and the hidden mark, links followed and broken ones left out.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bulk_listing_matches_a_stat_of_each() {
+        use super::*;
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::write(d.join("a.txt"), b"hello").unwrap();
+        std::fs::write(d.join("Ünïcode name.bin"), vec![7u8; 5000]).unwrap();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        std::fs::write(d.join("flagged"), b"x").unwrap();
+        let c = std::ffi::CString::new(d.join("flagged").as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::chflags(c.as_ptr(), 0x8000) }, 0);
+        std::os::unix::fs::symlink(d.join("a.txt"), d.join("link")).unwrap();
+        std::os::unix::fs::symlink(d.join("sub"), d.join("folder link")).unwrap();
+        std::os::unix::fs::symlink(d.join("gone"), d.join("broken")).unwrap();
+        let root = app_path(d);
+        let fast = Local.listdir(&root).unwrap();
+        assert!(crate::platform::listed(d).is_some(), "bulk listing used");
+        let mut slow: Vec<Entry> = std::fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .filter_map(|i| {
+                let p = crate::device::join(&root, &i.file_name().to_string_lossy());
+                std::fs::metadata(native(&p)).ok().map(|m| entry(&p, &m))
+            })
+            .collect();
+        let mut fast = fast;
+        let key = |e: &Entry| e.name.clone();
+        fast.sort_by_key(key);
+        slow.sort_by_key(key);
+        let show = |v: &[Entry]| {
+            v.iter()
+                .map(|e| {
+                    format!(
+                        "{} {} {} {} {} {}",
+                        e.name, e.path, e.dir, e.size, e.mtime, e.hidden
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(show(&fast), show(&slow));
+        assert_eq!(fast.len(), 6);
+        assert!(fast.iter().any(|e| e.name == "flagged" && e.hidden));
+        assert!(fast.iter().any(|e| e.name == "folder link" && e.dir));
     }
 }
