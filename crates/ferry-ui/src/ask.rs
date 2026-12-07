@@ -1,7 +1,8 @@
 //! A question in a dialog over the window, before something is done that can't easily be undone
-//! (deleting files, forgetting a connection): what will happen, and two buttons. Esc or a click
-//! on the dimmed window cancels; Enter answers yes only when nothing is lost for good. The
-//! window draws the one asked last (`layer`); a new question replaces the one before.
+//! (deleting files, forgetting a connection): what will happen, and two buttons. The button
+//! that does it has the focus, so Enter or Space answers yes; Tab moves the focus to Cancel and
+//! back. Esc or a click on the dimmed window cancels. The window draws the one asked last
+//! (`layer`); a new question replaces the one before.
 
 use crate::icons::Icon;
 use crate::theme::{size, theme};
@@ -22,7 +23,7 @@ pub struct Ask {
     body: SharedString,
     yes: SharedString,
     icon: Option<Icon>,
-    /// Lost for good (no backup, no Trash): the button is red and Enter doesn't answer.
+    /// Lost for good (no backup, no Trash): the button is red.
     danger: bool,
     on_yes: Yes,
 }
@@ -67,8 +68,15 @@ impl Ask {
 
 struct Showing {
     ask: Rc<Ask>,
-    /// The dialog's focus, and what had it before, once the dialog is drawn.
-    focus: Option<(FocusHandle, Option<FocusHandle>)>,
+    /// The buttons' focus, and what had it before, once the dialog is drawn.
+    focus: Option<Focus>,
+}
+
+#[derive(Clone)]
+struct Focus {
+    yes: FocusHandle,
+    no: FocusHandle,
+    before: Option<FocusHandle>,
 }
 
 #[derive(Default)]
@@ -82,7 +90,7 @@ fn close(window: &mut Window, cx: &mut App) {
         .try_global::<Asking>()
         .and_then(|a| a.0.as_ref())
         .and_then(|s| s.focus.as_ref())
-        .and_then(|f| f.1.clone());
+        .and_then(|f| f.before.clone());
     cx.set_global(Asking(None));
     if let Some(f) = back {
         window.focus(&f);
@@ -106,24 +114,43 @@ fn answer(window: &mut Window, cx: &mut App) {
 /// The question over a dimmed window, if one is asked.
 pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
     let ask = cx.try_global::<Asking>()?.0.as_ref()?.ask.clone();
-    // Focused once, when first drawn, so Esc and Enter come here.
+    // The button that does it takes the focus once, when first drawn, so keys come here.
     let focus = match cx
         .try_global::<Asking>()
         .and_then(|a| a.0.as_ref())
-        .and_then(|s| s.focus.as_ref())
+        .and_then(|s| s.focus.clone())
     {
-        Some((f, _)) => f.clone(),
+        Some(f) => f,
         None => {
-            let f = cx.focus_handle();
-            let before = window.focused(cx);
-            window.focus(&f);
+            let f = Focus {
+                yes: cx.focus_handle(),
+                no: cx.focus_handle(),
+                before: window.focused(cx),
+            };
+            window.focus(&f.yes);
             if let Some(s) = cx.global_mut::<Asking>().0.as_mut() {
-                s.focus = Some((f.clone(), before));
+                s.focus = Some(f.clone());
             }
             f
         }
     };
+    let on_no = focus.no.is_focused(window);
     let t = theme(cx);
+    // A ring around the button with the focus.
+    let ring = move |focused: bool, button: gpui::AnyElement| {
+        div()
+            .rounded(size::r8() + px(2.))
+            .border_2()
+            .border_color(if focused {
+                gpui::Rgba {
+                    a: 0.45,
+                    ..t.accent
+                }
+            } else {
+                gpui::Rgba { a: 0., ..t.accent }
+            })
+            .child(button)
+    };
     let danger = ask.danger;
     let yes_fg = t.on_accent;
     let yes_bg = if danger { t.danger } else { t.accent };
@@ -145,7 +172,17 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
         })
         .when_some(ask.icon, |d, i| d.child(icon(i, yes_fg)))
         .child(ask.yes.clone())
+        .track_focus(&focus.yes)
         .on_click(|_, window, cx| answer(window, cx));
+    let no = div().track_focus(&focus.no).child(word_button(
+        "ask-no",
+        None,
+        "Cancel",
+        false,
+        t,
+        |_, window, cx| close(window, cx),
+    ));
+    let (yes_f, no_f) = (focus.yes.clone(), focus.no.clone());
     Some(
         div()
             .id("ask-layer")
@@ -161,12 +198,21 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
             .child(
                 dialog_box(t, 420.)
                     .id("ask")
-                    .track_focus(&focus)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_key_down(move |e: &KeyDownEvent, window, cx| {
                         match e.keystroke.key.as_str() {
                             "escape" => close(window, cx),
-                            "enter" if !danger => answer(window, cx),
+                            "enter" | "space" if no_f.is_focused(window) => close(window, cx),
+                            "enter" | "space" => answer(window, cx),
+                            "tab" | "left" | "right" => {
+                                let to = if no_f.is_focused(window) {
+                                    &yes_f
+                                } else {
+                                    &no_f
+                                };
+                                window.focus(to);
+                                window.refresh();
+                            }
                             _ => return,
                         }
                         cx.stop_propagation();
@@ -180,15 +226,8 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
                             .justify_end()
                             .gap_2()
                             .pt_1()
-                            .child(word_button(
-                                "ask-no",
-                                None,
-                                "Cancel",
-                                false,
-                                t,
-                                |_, window, cx| close(window, cx),
-                            ))
-                            .child(yes),
+                            .child(ring(on_no, no.into_any_element()))
+                            .child(ring(!on_no, yes.into_any_element())),
                     ),
             ),
     )

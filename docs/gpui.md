@@ -474,9 +474,10 @@ made with the crate's source and examples
 - **Both light and dark mode** work.
 - **Asked twice before it's done**: deleting, mirroring, installing a service,
   running SQL that destroys something. Deleting files and removing or forgetting
-  a connection ask in a dialog over the window (`ask::Ask`: Esc cancels, Enter
-  answers yes unless nothing can bring it back, `danger`); elsewhere the first
-  click turns the button into the question.
+  a connection ask in a dialog over the window (`ask::Ask`: the button that does
+  it has the focus, so Enter answers yes, Tab moves to Cancel, Esc cancels; it's
+  red when nothing can bring it back, `danger`); elsewhere the first click turns
+  the button into the question.
 
 ## Adding a feature
 
