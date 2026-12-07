@@ -283,6 +283,11 @@ impl TextField {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose_all(cx);
+    }
+
+    /// Selects all its text, so what's typed next replaces it.
+    pub fn choose_all(&mut self, cx: &mut Context<Self>) {
         self.selected = 0..self.content.len();
         self.reversed = false;
         cx.notify();

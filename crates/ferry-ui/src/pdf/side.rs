@@ -395,3 +395,130 @@ impl PdfView {
         )
     }
 }
+
+impl PdfView {
+    /// Keeps the page box on the page in view while it isn't being typed in, and selects it
+    /// all as it gets the keyboard, so a number typed replaces it.
+    pub(super) fn show_page(&mut self, now: usize, window: &Window, cx: &mut Context<Self>) {
+        let focused = self.page_field.read(cx).focused(window);
+        if focused && !self.page_focused {
+            self.page_field.update(cx, |f, cx| f.choose_all(cx));
+        }
+        self.page_focused = focused;
+        let shown = now.to_string();
+        if !focused && self.page_field.read(cx).text() != shown {
+            self.page_field.update(cx, |f, cx| f.set_text(&shown, cx));
+        }
+    }
+
+    /// The outline's heading the page `now` is under: the last that starts on it or before.
+    fn heading_at(&self, now: usize) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (k, h) in self.outline.iter().enumerate() {
+            if h.page <= now && best.is_none_or(|b| h.page >= self.outline[b].page) {
+                best = Some(k);
+            }
+        }
+        best
+    }
+
+    /// In the bar: the heading of the page in view, which opens the outline's menu to go to
+    /// another, as the EPUB preview's chapter name does. Nothing for a PDF with no outline.
+    pub(super) fn chapter_place(
+        &self,
+        now: usize,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        if self.outline.is_empty() {
+            return None;
+        }
+        let at = self.heading_at(now);
+        let place = at.map_or("Contents".to_string(), |k| self.outline[k].title.clone());
+        Some(
+            div()
+                .id("pdf-place")
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded(crate::theme::size::r6())
+                .text_xs()
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.hover).text_color(t.text))
+                .tooltip(|_, cx| crate::widgets::Tip::view("Go to a chapter".into(), cx))
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                    this.chapter_menu = match this.chapter_menu {
+                        Some(_) => None,
+                        None => {
+                            this.chapter_menu_scroll.scroll_to_item(at.unwrap_or(0));
+                            Some(ev.position() + gpui::point(px(0.), px(12.)))
+                        }
+                    };
+                    cx.notify();
+                }))
+                .child(div().min_w_0().truncate().child(place))
+                .child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted)),
+        )
+    }
+
+    /// The outline's menu: the headings indented by level with their pages, the one the page
+    /// in view is under marked.
+    pub(super) fn chapter_menu_view(
+        &self,
+        now: usize,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let at = self.chapter_menu?;
+        let current = self.heading_at(now);
+        let menu = crate::widgets::menu_box(t)
+            .id("pdf-chapter-menu")
+            .max_w(px(420.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .track_scroll(&self.chapter_menu_scroll)
+            .occlude()
+            .children(self.outline.iter().enumerate().map(|(k, h)| {
+                let page = h.page;
+                div()
+                    .id(("pdf-menu-heading", k))
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .pl(px(10. * h.level.saturating_sub(1) as f32 + 8.))
+                    .pr_2()
+                    .py_0p5()
+                    .rounded(crate::theme::size::r6())
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(current == Some(k), |d| {
+                        d.bg(t.selected).font_weight(gpui::FontWeight::MEDIUM)
+                    })
+                    .hover(|s| s.bg(t.hover))
+                    .child(div().flex_1().min_w_0().truncate().child(h.title.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(t.subtle)
+                            .child(page.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.chapter_menu = None;
+                        this.go_page(page, cx)
+                    }))
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.chapter_menu = None;
+                cx.notify();
+            }));
+        Some(deferred(anchored().position(at).snap_to_window().child(
+            crate::scrollbar::div_with(menu, &self.chapter_menu_scroll),
+        )))
+    }
+}

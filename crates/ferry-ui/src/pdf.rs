@@ -217,6 +217,12 @@ pub struct PdfView {
     /// Counts the redraws asked for (turned, night): pages drawn for an older one are dropped.
     redraws: u64,
     page_field: Entity<TextField>,
+    /// Whether the page box had the keyboard last frame: it shows the page in view while it
+    /// hasn't, and selects it all when it gets it.
+    page_focused: bool,
+    /// The outline's menu under the heading's name in the bar, open where it was clicked.
+    chapter_menu: Option<Point<Pixels>>,
+    chapter_menu_scroll: gpui::ScrollHandle,
     side: Side,
     info: Option<Result<pdf::Info, String>>,
     /// The text selected: from where the pointer went down to where it is or went up, grown by
@@ -338,6 +344,7 @@ impl PdfView {
         let page_field = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Page");
+            f.set_bare();
             f
         });
         let page_sub = cx.subscribe(&page_field, |this, _, ev: &FieldEvent, cx| {
@@ -345,6 +352,8 @@ impl PdfView {
                 match text.trim().parse::<usize>() {
                     Ok(p) if (1..=this.sizes.len()).contains(&p) => {
                         this.error = None;
+                        // Back to the pages, so the box shows the page in view again.
+                        this.focus_pages = true;
                         this.go_page(p, cx);
                     }
                     _ => {
@@ -366,6 +375,9 @@ impl PdfView {
             night,
             redraws: 0,
             page_field,
+            page_focused: false,
+            chapter_menu: None,
+            chapter_menu_scroll: gpui::ScrollHandle::new(),
             side: Side::Contents,
             info: None,
             sel: None,
@@ -503,6 +515,7 @@ impl Render for PdfView {
         }
         self.lay_out(cx);
         let now = self.page_now().min(n);
+        self.show_page(now, window, cx);
         // Where the pages are is found again as they're drawn.
         self.page_bounds.borrow_mut().clear();
         let selected = self.sel_range().is_some_and(|(a, b)| a != b);
@@ -545,7 +558,13 @@ impl Render for PdfView {
                         cx.listener(|this, _, window, cx| this.open_find(window, cx)),
                     )),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(80.))
+                    .flex()
+                    .children(self.chapter_place(now, t, cx)),
+            )
             .when(selected, |d| {
                 d.child(icon_button(
                     "pdf-copy",
@@ -559,12 +578,29 @@ impl Render for PdfView {
                     cx.listener(|this, _, window, cx| this.copy_text(&CopyText, window, cx)),
                 ))
             })
-            .child(div().w(px(48.)).child(self.page_field.clone()))
+            // The page in view, typed over to go to another, and how many there are.
             .child(
                 div()
+                    .h(px(24.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .pr_2()
+                    .rounded(crate::theme::size::r6())
+                    .border_1()
+                    .border_color(t.line)
                     .text_xs()
-                    .text_color(t.muted)
-                    .child(format!("{now} of {n}")),
+                    .child(
+                        div()
+                            .w(px(7. * n.max(1).to_string().len() as f32 + 18.))
+                            .child(self.page_field.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.muted)
+                            .whitespace_nowrap()
+                            .child(format!("/ {n}")),
+                    ),
             )
             .child(icon_button(
                 "pdf-prev",
@@ -890,6 +926,7 @@ impl Render for PdfView {
                     .child(pages),
             )
             .children(self.menu_view(t, cx))
+            .children(self.chapter_menu_view(now, t, cx))
     }
 }
 
