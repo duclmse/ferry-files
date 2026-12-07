@@ -1,5 +1,6 @@
 //! Finding duplicate files across folders on any devices: files of the same size, then the same
-//! first 64 KiB, then the same whole content (by md5). Only files still tied are read further.
+//! first 64 KiB, then the same whole content (by BLAKE3 hash). Only files still tied are read further,
+//! several of the computer's at a time.
 //! `emit` gets how far along it is, in words.
 
 use crate::device::{Device, Entry};
@@ -36,41 +37,104 @@ const MAX_FILES: usize = 200_000;
 /// Bytes read for the first comparison.
 const HEAD: u64 = 64 << 10;
 
-/// md5 of `len` bytes of `path` from the start, read in parts.
+/// How many of the computer's files are read and hashed at once: an SSD and the cores keep up
+/// with several. A phone's or a server's are read one at a time, as they take turns anyway.
+const AT_ONCE: usize = 4;
+
+type Hash = [u8; 32];
+
+/// BLAKE3 of `len` bytes of `path` from `start`, read in parts.
 fn digest(
     dev: &Device,
     path: &str,
+    start: u64,
     len: u64,
     stop: &std::sync::atomic::AtomicBool,
-) -> Option<[u8; 16]> {
+) -> Option<Hash> {
     const PART: u64 = 4 << 20;
-    let mut ctx = md5::Context::new();
-    let mut at = 0;
-    while at < len {
+    let mut h = blake3::Hasher::new();
+    let (mut at, end) = (start, start + len);
+    while at < end {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
-        let n = PART.min(len - at);
-        let data = dev.read_range(path, at, n).ok()?;
+        let data = dev.read_range(path, at, PART.min(end - at)).ok()?;
         if data.is_empty() {
             break;
         }
         at += data.len() as u64;
-        ctx.consume(&data);
+        h.update(&data);
     }
-    Some(ctx.finalize().0)
+    Some(*h.finalize().as_bytes())
 }
 
-/// Splits each group by `key` (files it can't read drop out), keeping groups of two or more.
-fn split<K: std::hash::Hash + Eq>(
+/// Splits each group by the hash of the part of each file `part` names (start, length), keeping
+/// groups of two or more; files that can't be read drop out, and those `part` names no part of
+/// stay together. The computer's files are hashed `AT_ONCE` at a time, the others' one at a time
+/// beside them; `done` hears of each file hashed.
+fn split(
+    devs: &[(Arc<Device>, String)],
     groups: Vec<Vec<(usize, Entry)>>,
-    mut key: impl FnMut(&(usize, Entry)) -> Option<K>,
+    part: impl Fn(&Entry) -> Option<(u64, u64)> + Sync,
+    stop: &std::sync::atomic::AtomicBool,
+    mut done: impl FnMut(),
 ) -> Vec<Vec<(usize, Entry)>> {
+    // Each file's hash, by group and place in it; [0; 32] for those with no part to hash.
+    let mut keys: Vec<Vec<Option<Hash>>> = groups
+        .iter()
+        .map(|g| vec![Some([0; 32]); g.len()])
+        .collect();
+    let (mut here, mut there) = (vec![], vec![]);
+    for (gi, g) in groups.iter().enumerate() {
+        for (fi, (at, e)) in g.iter().enumerate() {
+            if let Some(p) = part(e) {
+                let job = (gi, fi, p);
+                if devs[*at].0.kind() == "mac" {
+                    here.push(job);
+                } else {
+                    there.push(job);
+                }
+            }
+        }
+    }
+    let hash = |&(gi, fi, (start, len)): &(usize, usize, (u64, u64))| {
+        let (at, e) = &groups[gi][fi];
+        (gi, fi, digest(&devs[*at].0, &e.path, start, len, stop))
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..AT_ONCE.min(here.len()) {
+            let (tx, next, here, hash) = (tx.clone(), &next, &here, &hash);
+            s.spawn(move || {
+                while let Some(job) = here.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if tx.send(hash(job)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if !there.is_empty() {
+            let (tx, there, hash) = (tx.clone(), &there, &hash);
+            s.spawn(move || {
+                for job in there {
+                    if tx.send(hash(job)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for (gi, fi, k) in rx {
+            keys[gi][fi] = k;
+            done();
+        }
+    });
     let mut out = vec![];
-    for g in groups {
-        let mut by: HashMap<K, Vec<(usize, Entry)>> = HashMap::new();
-        for f in g {
-            if let Some(k) = key(&f) {
+    for (g, keys) in groups.into_iter().zip(keys) {
+        let mut by: HashMap<Hash, Vec<(usize, Entry)>> = HashMap::new();
+        for (f, k) in g.into_iter().zip(keys) {
+            if let Some(k) = k {
                 by.entry(k).or_default().push(f);
             }
         }
@@ -199,29 +263,37 @@ pub fn find_dupes(
     let groups: Vec<_> = by_size.into_values().filter(|g| g.len() > 1).collect();
     let n: usize = groups.iter().map(Vec::len).sum();
     let mut done = 0;
-    let groups = split(groups, |(at, e)| {
-        done += 1;
-        if done % 50 == 0 {
-            emit(format!(
-                "Comparing the starts of {n} files of the same size: {done}…"
-            ));
-        }
-        digest(&devs[*at].0, &e.path, e.size.min(HEAD), stop)
-    });
+    let groups = split(
+        devs,
+        groups,
+        |e| Some((0, e.size.min(HEAD))),
+        stop,
+        || {
+            done += 1;
+            if done % 50 == 0 {
+                emit(format!(
+                    "Comparing the starts of {n} files of the same size: {done}…"
+                ));
+            }
+        },
+    );
     let n: usize = groups
         .iter()
         .filter(|g| g[0].1.size > HEAD)
         .map(Vec::len)
         .sum();
+    // The rest of each file: their starts are the same already.
     let mut done = 0;
-    let mut groups = split(groups, |(at, e)| {
-        if e.size <= HEAD {
-            return Some([0; 16]);
-        }
-        done += 1;
-        emit(format!("Comparing {n} files whole: {done}…"));
-        digest(&devs[*at].0, &e.path, e.size, stop)
-    });
+    let mut groups = split(
+        devs,
+        groups,
+        |e| (e.size > HEAD).then(|| (HEAD, e.size - HEAD)),
+        stop,
+        || {
+            done += 1;
+            emit(format!("Comparing {n} files whole: {done}…"));
+        },
+    );
     if stop.load(Ordering::Relaxed) {
         report.complete = false;
     }
