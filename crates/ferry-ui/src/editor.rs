@@ -258,6 +258,8 @@ pub struct Editor {
     scroll: UniformListScrollHandle,
     /// A character's width (the font is monospaced), and where the text is on the screen.
     char_w: Rc<Cell<f32>>,
+    /// The window's scale, as last drawn: the caret goes on whole device pixels.
+    scale: Cell<f32>,
     text_at: Rc<Cell<Point<Pixels>>>,
     /// How many lines are in view, for Page Up and Down.
     rows: Rc<Cell<usize>>,
@@ -372,6 +374,7 @@ impl Editor {
             edits: 0,
             scroll: UniformListScrollHandle::new(),
             char_w: Rc::new(Cell::new(8.0)),
+            scale: Cell::new(1.0),
             text_at: Rc::new(Cell::new(Point::default())),
             rows: Rc::new(Cell::new(30)),
             hcol: Cell::new(0),
@@ -650,6 +653,7 @@ impl Render for Editor {
             None,
         );
         self.char_w.set(m.width.into());
+        self.scale.set(window.scale_factor());
         let n = self.lines.len();
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();

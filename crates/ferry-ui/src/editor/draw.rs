@@ -289,6 +289,9 @@ impl Editor {
         let drawn = self.drawn.clone();
         div()
             .id(("line", i))
+            // As wide as the list, not as the text: the caret past a line's end (and on an empty
+            // line) is inside the text's clipped box.
+            .w_full()
             .h(px(LINE_H))
             .relative()
             .flex()
@@ -338,24 +341,18 @@ impl Editor {
                             .child(StyledText::new(text).with_highlights(highlights)),
                     )
                     .when_some(caret, |d, x| {
-                        // Painted on whole pixels, inside the text's left edge (`caret_bounds`).
-                        let colour = t.accent;
+                        // On whole device pixels and as wide everywhere (2 at 1×, 3 at 2×), as
+                        // `text_field::caret_bounds` has it; a div, as the marks are.
+                        let s = self.scale.get().max(0.5);
+                        let w = (1.5 * s).round().max(1.0) / s;
                         d.child(
-                            canvas(
-                                |_, _, _| {},
-                                move |b, _, window, _| {
-                                    let at = crate::text_field::caret_bounds(
-                                        b.left() + px(x),
-                                        b.left(),
-                                        b.top(),
-                                        b.size.height,
-                                        window.scale_factor(),
-                                    );
-                                    window.paint_quad(gpui::fill(at, colour));
-                                },
-                            )
-                            .absolute()
-                            .size_full(),
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px((x * s).round() / s))
+                                .w(px(w))
+                                .h(px(LINE_H))
+                                .bg(t.accent),
                         )
                     }),
             )
