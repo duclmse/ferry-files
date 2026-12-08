@@ -966,8 +966,6 @@ impl Render for Ferry {
                             div()
                                 .flex_1()
                                 .min_h_0()
-                                .border_r_1()
-                                .border_color(t.line)
                                 .child(self.developer(cx))
                                 .into_any_element()
                         } else {

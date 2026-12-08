@@ -220,6 +220,8 @@ impl BookView {
             .h_full()
             .flex()
             .flex_col()
+            .border_r_1()
+            .border_color(t.line)
             .child(
                 div()
                     .flex_none()
