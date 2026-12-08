@@ -150,7 +150,8 @@ impl Pane {
                         let w: f32 = bounds.size.width.into();
                         if (w - width.get()).abs() > 1.0 {
                             width.set(w);
-                            window.refresh();
+                            // Drawn again next frame: `refresh` while drawing does nothing.
+                            window.request_animation_frame();
                         }
                     },
                     |_, _, _, _| {},

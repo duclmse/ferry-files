@@ -247,6 +247,8 @@ pub struct PdfView {
     list: ListState,
     /// The reader's width and height, as last drawn.
     area: Rc<Cell<(f32, f32)>>,
+    /// The toolbar's width, as last drawn: a narrow one leaves out the page box, then the zoom.
+    bar_w: Rc<Cell<f32>>,
     /// The widest page as shown, for the turns it was found for: `scale` asks for it for every
     /// page drawn.
     widest: Cell<Option<(u8, f32)>>,
@@ -396,6 +398,7 @@ impl PdfView {
             fit_ref: 0,
             list: ListState::new(n, ListAlignment::Top, px(600.)),
             area: Rc::new(Cell::new((0.0, 0.0))),
+            bar_w: Rc::new(Cell::new(f32::MAX)),
             widest: Cell::new(None),
             layout: Layout::default(),
             view_y: 0.0,
@@ -527,7 +530,11 @@ impl Render for PdfView {
             this.menu = Some((ev.position, Menu::Zoom));
             cx.notify();
         });
+        // Narrow, the page box and its arrows go first, then the zoom.
+        let bar_w = self.bar_w.clone();
+        let (pages_shown, zoom_shown) = (bar_w.get() >= PAGES_FROM, bar_w.get() >= ZOOM_FROM);
         let bar = div()
+            .relative()
             .flex()
             .flex_row()
             .flex_wrap()
@@ -537,6 +544,21 @@ impl Render for PdfView {
             .py_1()
             .border_b_1()
             .border_color(t.line)
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        let now: f32 = b.size.width.into();
+                        if (now - bar_w.get()).abs() > 1.0 {
+                            bar_w.set(now);
+                            // Drawn again next frame: `refresh` while drawing does nothing.
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(icon_button(
                 "pdf-outline",
                 Icon::Contents,
@@ -572,61 +594,65 @@ impl Render for PdfView {
                     .children(self.chapter_place(now, t, cx)),
             )
             // The page in view, typed over to go to another, and how many there are.
-            .child(
-                div()
-                    .h(px(24.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .pr_2()
-                    .rounded(crate::theme::size::r6())
-                    .border_1()
-                    .border_color(t.line)
-                    .text_xs()
-                    .child(
-                        div()
-                            .w(px(7. * n.max(1).to_string().len() as f32 + 18.))
-                            .child(self.page_field.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_color(t.muted)
-                            .whitespace_nowrap()
-                            .child(format!("/ {n}")),
-                    ),
-            )
-            .child(crate::widgets::prev_next_stacked(
-                "pdf-pages",
-                (Icon::PrevMatch, Icon::NextMatch),
-                ("Previous page", "Next page"),
-                (now > 1, now < n),
-                t,
-                cx.listener(|this, _, _, cx| {
-                    let p = this.page_now();
-                    this.go_page(p.saturating_sub(1).max(1), cx)
-                }),
-                cx.listener(|this, _, _, cx| {
-                    let p = this.page_now();
-                    this.go_page(p + 1, cx)
-                }),
-            ))
-            .child(div().w(px(8.)))
-            .child(crate::widgets::zoom_control(
-                "pdf-zoom",
-                format!("{:.0}%", self.scale() / ACTUAL * 100.0),
-                ("Smaller", "Bigger"),
-                (true, true),
-                t,
-                cx.listener(|this, _, _, cx| this.zoom_by(1.0 / 1.25, cx)),
-                cx.listener(|this, _, _, cx| this.zoom_by(1.25, cx)),
-                |d| {
-                    d.tooltip(|_, cx| {
-                        crate::widgets::Tip::view("Right-click for the fits".into(), cx)
-                    })
-                    .on_mouse_down(MouseButton::Right, menu)
-                },
-            ))
-            .child(div().w(px(8.)))
+            .when(pages_shown, |d| {
+                d.child(
+                    div()
+                        .h(px(24.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .pr_2()
+                        .rounded(crate::theme::size::r6())
+                        .border_1()
+                        .border_color(t.line)
+                        .text_xs()
+                        .child(
+                            div()
+                                .w(px(7. * n.max(1).to_string().len() as f32 + 18.))
+                                .child(self.page_field.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_color(t.muted)
+                                .whitespace_nowrap()
+                                .child(format!("/ {n}")),
+                        ),
+                )
+                .child(crate::widgets::prev_next_stacked(
+                    "pdf-pages",
+                    (Icon::PrevMatch, Icon::NextMatch),
+                    ("Previous page", "Next page"),
+                    (now > 1, now < n),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        let p = this.page_now();
+                        this.go_page(p.saturating_sub(1).max(1), cx)
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        let p = this.page_now();
+                        this.go_page(p + 1, cx)
+                    }),
+                ))
+                .child(div().w(px(8.)))
+            })
+            .when(zoom_shown, |d| {
+                d.child(crate::widgets::zoom_control(
+                    "pdf-zoom",
+                    format!("{:.0}%", self.scale() / ACTUAL * 100.0),
+                    ("Smaller", "Bigger"),
+                    (true, true),
+                    t,
+                    cx.listener(|this, _, _, cx| this.zoom_by(1.0 / 1.25, cx)),
+                    cx.listener(|this, _, _, cx| this.zoom_by(1.25, cx)),
+                    |d| {
+                        d.tooltip(|_, cx| {
+                            crate::widgets::Tip::view("Right-click for the fits".into(), cx)
+                        })
+                        .on_mouse_down(MouseButton::Right, menu)
+                    },
+                ))
+                .child(div().w(px(8.)))
+            })
             .child(
                 div()
                     .rounded(crate::theme::size::r6())
@@ -786,7 +812,8 @@ impl Render for PdfView {
                         let was: (f32, f32) = area.get();
                         if (now.0 - was.0).abs() > 1.0 || (now.1 - was.1).abs() > 1.0 {
                             area.set(now);
-                            window.refresh();
+                            // Drawn again next frame: `refresh` while drawing does nothing.
+                            window.request_animation_frame();
                         }
                     },
                     |_, _, _, _| {},
@@ -864,6 +891,11 @@ impl Render for PdfView {
             .children(self.chapter_menu_view(now, t, cx))
     }
 }
+
+/// The toolbar's widths from which the page box (with its arrows) and the zoom are shown: below
+/// them the chapter's name would be squeezed to nothing.
+const PAGES_FROM: f32 = 460.;
+const ZOOM_FROM: f32 = 360.;
 
 /// The PDF's contents and info, down the left of its pages.
 const OUTLINE: crate::split::Part = crate::split::Part {
