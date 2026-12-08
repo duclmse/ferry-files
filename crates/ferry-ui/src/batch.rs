@@ -1,5 +1,5 @@
 //! Renaming several items at once (the Tauri app's `src/app/batch.rs`; F2 with more than one
-//! picked): find and replace, a name pattern with numbering and dates, and case. The preview shows
+//! picked): finds and replaces, one after another, a name pattern with numbering and dates, and case. The preview shows
 //! each new name and anything wrong with it before anything is renamed. The rules are
 //! ferry-core's (`rename`).
 
@@ -7,9 +7,9 @@ use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{check_box, icon, icon_button, word_button};
+use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
 use ferry_core::device::{dirname, Device, Entry};
-use ferry_core::rename::{self, Row, Rule, CASES};
+use ferry_core::rename::{self, Row, Rule, Swap, CASES};
 use ferry_core::undo::Undo;
 use gpui::{
     div, prelude::*, px, uniform_list, Context, Entity, EventEmitter, Focusable, SharedString,
@@ -36,8 +36,8 @@ pub struct BatchView {
     items: Vec<Entry>,
     /// By folder, the lower-cased names of what else is there.
     taken: HashMap<String, HashSet<String>>,
-    find: Entity<TextField>,
-    with: Entity<TextField>,
+    /// The find and replace lines; their options are `rule.swaps`, in the same order.
+    swaps: Vec<SwapFields>,
     template: Entity<TextField>,
     start: Entity<TextField>,
     rule: Rule,
@@ -46,6 +46,45 @@ pub struct BatchView {
     /// Give the keyboard to Find when next drawn.
     focus_first: bool,
     _subs: Vec<Subscription>,
+}
+
+/// One find and replace line's fields.
+struct SwapFields {
+    find: Entity<TextField>,
+    with: Entity<TextField>,
+    _subs: [Subscription; 2],
+}
+
+/// A field of the dialog; a bare one is drawn in a box with its options.
+fn field(
+    text: &str,
+    hint: &'static str,
+    bare: bool,
+    cx: &mut Context<BatchView>,
+) -> Entity<TextField> {
+    cx.new(|cx| {
+        let mut f = TextField::new(text, 0..text.len(), cx);
+        f.set_hint(hint);
+        if bare {
+            f.set_bare();
+        }
+        f
+    })
+}
+
+fn watch(f: &Entity<TextField>, cx: &mut Context<BatchView>) -> Subscription {
+    cx.subscribe(f, |this, _, ev: &FieldEvent, cx| match ev {
+        FieldEvent::Changed(_) => this.again(cx),
+        FieldEvent::Submit(_) => this.run(cx),
+        FieldEvent::Cancel => cx.emit(BatchEvent::Close),
+    })
+}
+
+fn swap_fields(cx: &mut Context<BatchView>) -> SwapFields {
+    let find = field("", "Find", true, cx);
+    let with = field("", "Replace with", true, cx);
+    let _subs = [watch(&find, cx), watch(&with, cx)];
+    SwapFields { find, with, _subs }
 }
 
 impl EventEmitter<BatchEvent> for BatchView {}
@@ -59,27 +98,10 @@ impl BatchView {
         names: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |text: &str, hint: &'static str, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut f = TextField::new(text, 0..text.len(), cx);
-                f.set_hint(hint);
-                f
-            })
-        };
-        let find = field("", "Find", cx);
-        let with = field("", "Replace with", cx);
-        let template = field("{name}", "New name: {name}, {n}, {n:3}, {date}", cx);
-        let start = field("1", "First number", cx);
-        let subs = [&find, &with, &template, &start]
-            .into_iter()
-            .map(|f| {
-                cx.subscribe(f, |this, _, ev: &FieldEvent, cx| match ev {
-                    FieldEvent::Changed(_) => this.again(cx),
-                    FieldEvent::Submit(_) => this.run(cx),
-                    FieldEvent::Cancel => cx.emit(BatchEvent::Close),
-                })
-            })
-            .collect();
+        let swaps = vec![swap_fields(cx)];
+        let template = field("{name}", "New name: {name}, {n}, {n:3}, {date}", true, cx);
+        let start = field("1", "First number", false, cx);
+        let subs = vec![watch(&template, cx), watch(&start, cx)];
         let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
         let picked: HashSet<&str> = items.iter().map(|e| e.name.as_str()).collect();
         if let Some(dir) = items.first().map(|e| dirname(&e.path)) {
@@ -97,11 +119,11 @@ impl BatchView {
             dev,
             items,
             taken,
-            find,
-            with,
+            swaps,
             template,
             start,
             rule: Rule {
+                swaps: vec![Swap::default()],
                 template: "{name}".into(),
                 start: 1,
                 ..Default::default()
@@ -119,22 +141,51 @@ impl BatchView {
     /// Starts with `words` in Find (the filter's, for ⌘R).
     pub fn find_words(&mut self, words: &str, cx: &mut Context<Self>) {
         if !words.is_empty() {
-            self.find.update(cx, |f, cx| f.set_text(words, cx));
+            if let Some(s) = self.swaps.first() {
+                s.find.update(cx, |f, cx| f.set_text(words, cx));
+            }
             self.again(cx);
         }
     }
 
     fn again(&mut self, cx: &mut Context<Self>) {
-        self.rule.find = self.find.read(cx).text().to_string();
-        self.rule.replace = self.with.read(cx).text().to_string();
+        for (f, s) in self.swaps.iter().zip(&mut self.rule.swaps) {
+            s.find = f.find.read(cx).text().to_string();
+            s.replace = f.with.read(cx).text().to_string();
+        }
         self.rule.template = self.template.read(cx).text().to_string();
         self.rule.start = self.start.read(cx).text().trim().parse().unwrap_or(1);
         self.rows = rename::plan(&self.items, &self.rule, &self.taken);
         cx.notify();
     }
 
-    fn flip(&mut self, f: fn(&mut Rule), cx: &mut Context<Self>) {
-        f(&mut self.rule);
+    /// Turns an option of the `i`th find and replace on or off.
+    fn flip(&mut self, i: usize, f: fn(&mut Swap), cx: &mut Context<Self>) {
+        if let Some(s) = self.rule.swaps.get_mut(i) {
+            f(s);
+        }
+        self.again(cx);
+    }
+
+    /// A new find and replace line after the `i`th, with the keyboard in its Find.
+    fn add_swap(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let at = (i + 1).min(self.swaps.len());
+        let fields = swap_fields(cx);
+        window.focus(&fields.find.focus_handle(cx));
+        self.swaps.insert(at, fields);
+        self.rule.swaps.insert(at, Swap::default());
+        self.again(cx);
+    }
+
+    /// Takes the `i`th find and replace line away (not the last one left).
+    fn remove_swap(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.swaps.len() < 2 || i >= self.swaps.len() {
+            return;
+        }
+        self.swaps.remove(i);
+        self.rule.swaps.remove(i);
+        let next = &self.swaps[i.min(self.swaps.len() - 1)];
+        window.focus(&next.find.focus_handle(cx));
         self.again(cx);
     }
 
@@ -187,63 +238,110 @@ impl Render for BatchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         if std::mem::take(&mut self.focus_first) {
-            window.focus(&self.find.focus_handle(cx));
+            if let Some(s) = self.swaps.first() {
+                window.focus(&s.find.focus_handle(cx));
+            }
         }
-        let toggle = |id: &'static str, on: bool, words: &'static str, f: fn(&mut Rule)| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(check_box(on, t))
-                .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| this.flip(f, cx)))
+        // An option, in the box of the field it goes with.
+        let toggle = |id: &'static str,
+                      i: usize,
+                      glyph: &'static str,
+                      label: &'static str,
+                      on: bool,
+                      f: fn(&mut Swap)| {
+            toggle_button(
+                (id, i),
+                glyph,
+                label,
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| this.flip(i, f, cx)),
+            )
         };
-        let r = &self.rule;
-        let toggles = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_3()
-            .child(toggle(
-                "b-pattern",
-                r.pattern,
-                "Pattern (regular expression)",
-                |r| r.pattern = !r.pattern,
-            ))
-            .child(toggle("b-case", r.match_case, "Match case", |r| {
-                r.match_case = !r.match_case
-            }))
-            .child(toggle("b-word", r.whole_word, "Whole words", |r| {
-                r.whole_word = !r.whole_word
-            }))
-            .child(toggle("b-keep", r.keep_case, "Keep the case", |r| {
-                r.keep_case = !r.keep_case
-            }));
-        let cases = div()
-            .flex()
-            .flex_row()
-            .gap_1()
-            .children(CASES.iter().enumerate().map(|(i, words)| {
-                let on = self.rule.case == i;
-                div()
-                    .id(("b-recase", i))
-                    .px_2()
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .rounded(crate::theme::size::r6())
-                    .border_1()
-                    .border_color(if on { t.accent } else { t.line_strong })
-                    .when(on, |d| d.bg(t.selected))
-                    .child(*words)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.rule.case = i;
-                        this.again(cx);
+        let several = self.swaps.len() > 1;
+        let lines: Vec<_> = self
+            .swaps
+            .iter()
+            .zip(&self.rule.swaps)
+            .enumerate()
+            .map(|(i, (f, r))| {
+                let find_box = search_box(&f.find, false, window, cx)
+                    .flex_1()
+                    .child(toggle("b-case", i, "Aa", "Match case", r.match_case, |r| {
+                        r.match_case = !r.match_case
                     }))
-            }));
-        let field = |f: &Entity<TextField>| div().flex_1().flex().flex_col().child(f.clone());
+                    .child(toggle(
+                        "b-word",
+                        i,
+                        "ab",
+                        "Match whole word",
+                        r.whole_word,
+                        |r| r.whole_word = !r.whole_word,
+                    ))
+                    .child(toggle(
+                        "b-pattern",
+                        i,
+                        ".*",
+                        "Use regular expression",
+                        r.pattern,
+                        |r| r.pattern = !r.pattern,
+                    ));
+                let with_box = field_box(&f.with, window, cx).flex_1().child(toggle(
+                    "b-keep",
+                    i,
+                    "AB",
+                    "Keep the case",
+                    r.keep_case,
+                    |r| r.keep_case = !r.keep_case,
+                ));
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(find_box)
+                    .child(with_box)
+                    .child(icon_button(
+                        ("b-add", i),
+                        Icon::Plus,
+                        "Add a find and replace after this one",
+                        true,
+                        t,
+                        cx.listener(move |this, _, w, cx| this.add_swap(i, w, cx)),
+                    ))
+                    .child(icon_button(
+                        ("b-remove", i),
+                        Icon::Close,
+                        "Remove this find and replace",
+                        several,
+                        t,
+                        cx.listener(move |this, _, w, cx| this.remove_swap(i, w, cx)),
+                    ))
+            })
+            .collect();
+        // The case the names end up in: none chosen keeps it as it is.
+        let case = self.rule.case;
+        let template_box = field_box(&self.template, window, cx).flex_1().children(
+            [(1usize, "abc"), (2, "ABC"), (3, "Abc")].map(|(k, glyph)| {
+                toggle_button(
+                    ("b-recase", k),
+                    glyph,
+                    format!("Make it {}", CASES[k]),
+                    case == k,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.rule.case = if this.rule.case == k { 0 } else { k };
+                        this.again(cx);
+                    }),
+                )
+            }),
+        );
+        let mut tab_order: Vec<Entity<TextField>> = self
+            .swaps
+            .iter()
+            .flat_map(|s| [s.find.clone(), s.with.clone()])
+            .collect();
+        tab_order.extend([self.template.clone(), self.start.clone()]);
         let (rows, problem): (Vec<Row>, Option<String>) = match &self.rows {
             Ok(r) => (r.clone(), None),
             Err(e) => (vec![], Some(e.clone())),
@@ -278,65 +376,43 @@ impl Render for BatchView {
                     )),
             )
             .child(
-                crate::text_field::tab_between(
-                    div(),
-                    vec![
-                        self.find.clone(),
-                        self.with.clone(),
-                        self.template.clone(),
-                        self.start.clone(),
-                    ],
-                )
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .child(field(&self.find))
-                        .child(field(&self.with)),
-                )
-                .child(toggles)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .child(field(&self.template))
-                        .child(
+                crate::text_field::tab_between(div(), tab_order)
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(lines)
+                    .child(
+                        div().flex().flex_row().gap_2().child(template_box).child(
                             div()
                                 .w(px(110.))
                                 .flex()
                                 .flex_col()
                                 .child(self.start.clone()),
                         ),
-                )
-                .child(cases)
-                .when_some(problem, |d, p| d.child(div().text_color(t.danger).child(p)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(word_button(
-                            "batch-run",
-                            Some(Icon::Rename),
-                            if self.busy { "Renaming…" } else { "Rename" },
-                            self.ready(),
-                            t,
-                            cx.listener(|this, _, _, cx| this.run(cx)),
-                        ))
-                        .when(bad > 0, |d| {
-                            d.child(div().text_color(t.danger).child(format!(
-                                "{bad} new name{} can't be used: see below.",
-                                if bad == 1 { "" } else { "s" }
-                            )))
-                        }),
-                ),
+                    )
+                    .when_some(problem, |d, p| d.child(div().text_color(t.danger).child(p)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(word_button(
+                                "batch-run",
+                                Some(Icon::Rename),
+                                if self.busy { "Renaming…" } else { "Rename" },
+                                self.ready(),
+                                t,
+                                cx.listener(|this, _, _, cx| this.run(cx)),
+                            ))
+                            .when(bad > 0, |d| {
+                                d.child(div().text_color(t.danger).child(format!(
+                                    "{bad} new name{} can't be used: see below.",
+                                    if bad == 1 { "" } else { "s" }
+                                )))
+                            }),
+                    ),
             )
             .child(
                 uniform_list(

@@ -149,9 +149,10 @@ pub struct EpubPeek {
     /// until asked for, as the PDF's outline is.
     chapters_open: bool,
     chapters_scroll: ScrollHandle,
-    /// The chapters' menu under the chapter's name, open where it was clicked.
+    /// The chapters' menu, open under the chapter's name (`chapter_spot`).
     chapter_menu: Option<Point<Pixels>>,
     chapter_menu_scroll: ScrollHandle,
+    chapter_spot: crate::widgets::Spot,
     /// Scroll to this id once the chapter has been read (a link's fragment).
     to_anchor: Option<String>,
     /// The text selected, whether the mouse is down, and the link it went down on.
@@ -475,6 +476,7 @@ impl EpubPeek {
             chapters_scroll: ScrollHandle::new(),
             chapter_menu: None,
             chapter_menu_scroll: ScrollHandle::new(),
+            chapter_spot: Default::default(),
             to_anchor: None,
             sel: None,
             dragging: None,
@@ -982,6 +984,9 @@ impl EpubPeek {
         let row = |id: (&'static str, usize), depth: usize, on: bool, label: String| {
             div()
                 .id(id)
+                // Kept its height: in the menu's scrolled column, a row that hides its overflow
+                // would be squeezed to fit.
+                .flex_none()
                 .pl(px(10. * depth as f32 + 8.))
                 .pr_2()
                 .py_0p5()
@@ -1226,7 +1231,7 @@ impl EpubPeek {
                                 cx.listener(|this, _, _, cx| this.toggle(2, cx)),
                             )),
                     )
-                    .child(crate::widgets::prev_next(
+                    .child(crate::widgets::prev_next_stacked(
                         "epub-find-steps",
                         (Icon::PrevMatch, Icon::NextMatch),
                         ("Previous match", "Next match"),
@@ -1321,20 +1326,13 @@ impl Render for EpubPeek {
                     }
                 }),
             ))
-            .child(crate::widgets::prev_next(
-                "epub-chapters",
-                (Icon::Prev, Icon::Next),
-                ("Previous chapter", "Next chapter"),
-                (self.at.is_some(), self.at.map_or(n > 0, |i| i + 1 < n)),
-                t,
-                cx.listener(|this, _, _, cx| this.go(-1, cx)),
-                cx.listener(|this, _, _, cx| this.go(1, cx)),
-            ))
             .child(
                 div().flex_1().min_w_0().flex().child(
                     // The chapter's name opens the chapters' menu, to go to another.
                     div()
                         .id("epub-place")
+                        .relative()
+                        .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_row()
@@ -1355,21 +1353,36 @@ impl Render for EpubPeek {
                                     this.chapter_menu = match this.chapter_menu {
                                         Some(_) => None,
                                         None => {
-                                            let below = gpui::point(px(0.), px(12.));
                                             let item = this.at.map_or(0, |i| i + 1);
                                             this.chapter_menu_scroll.scroll_to_item(item);
-                                            Some(ev.position() + below)
+                                            Some(crate::widgets::under(
+                                                &this.chapter_spot,
+                                                ev.position(),
+                                            ))
                                         }
                                     };
                                     cx.notify();
                                 }))
                         })
-                        .child(div().min_w_0().truncate().child(place))
+                        .child(crate::widgets::track(&self.chapter_spot))
                         .when(n > 0, |d| {
-                            d.child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted))
-                        }),
+                            d.child(
+                                crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted)
+                                    .flex_none(),
+                            )
+                        })
+                        .child(div().min_w_0().truncate().child(place)),
                 ),
             )
+            .child(crate::widgets::prev_next_stacked(
+                "epub-chapters",
+                (Icon::PrevMatch, Icon::NextMatch),
+                ("Previous chapter", "Next chapter"),
+                (self.at.is_some(), self.at.map_or(n > 0, |i| i + 1 < n)),
+                t,
+                cx.listener(|this, _, _, cx| this.go(-1, cx)),
+                cx.listener(|this, _, _, cx| this.go(1, cx)),
+            ))
             .child(icon_button(
                 "epub-edit",
                 Icon::Edit,

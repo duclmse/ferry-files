@@ -1,10 +1,8 @@
-//! Renaming several items at once: find and replace (plain or a regular expression, whole words,
-//! keeping the case of what's replaced), a name pattern with numbering and dates, and case. `plan`
-//! works out each new name and what's wrong with it, so a preview can show them before anything
-//! is renamed; `rename_all` renames in an order where no item takes a name another still has.
-//!
-//! The web view keeps its own copy in `src/app/batch.rs` (the frontend is wasm and can't use
-//! ferry-core); the two follow the same rules.
+//! Renaming several items at once: finds and replaces, one after another (each plain or a regular
+//! expression, whole words, keeping the case of what's replaced), a name pattern with numbering
+//! and dates, and case. `plan` works out each new name and what's wrong with it, so a preview can
+//! show them before anything is renamed; `rename_all` renames in an order where no item takes a
+//! name another still has.
 
 use crate::device::{basename, dirname, join, Device, Entry};
 use std::collections::{HashMap, HashSet};
@@ -12,9 +10,20 @@ use std::collections::{HashMap, HashSet};
 /// The cases the new names can end up in.
 pub const CASES: [&str; 4] = ["Keep as is", "lower case", "UPPER CASE", "Title Case"];
 
-/// How to make the new names.
+/// How to make the new names: `swaps` in turn, then `template` and `case`.
 #[derive(Clone, Default, Debug)]
 pub struct Rule {
+    pub swaps: Vec<Swap>,
+    /// The new name before its extension; {name}, {n}, {n:3} and {date} are filled in.
+    pub template: String,
+    pub start: i64,
+    /// An index into `CASES`.
+    pub case: usize,
+}
+
+/// One find and replace.
+#[derive(Clone, Default, Debug)]
+pub struct Swap {
     pub find: String,
     pub replace: String,
     /// `find` is a regular expression (the `regex` crate's), and `replace` may use $1, $2…
@@ -24,11 +33,6 @@ pub struct Rule {
     pub whole_word: bool,
     /// What's put in is in the case of what it replaces (see `keep_case`).
     pub keep_case: bool,
-    /// The new name before its extension; {name}, {n}, {n:3} and {date} are filled in.
-    pub template: String,
-    pub start: i64,
-    /// An index into `CASES`.
-    pub case: usize,
 }
 
 /// One item's new name, or what's wrong with it.
@@ -83,7 +87,7 @@ pub fn regex(source: &str, any_case: bool) -> Result<regex::Regex, String> {
 }
 
 /// Find, as a regular expression, or why it isn't one.
-fn find_regex(r: &Rule) -> Result<Option<regex::Regex>, String> {
+fn find_regex(r: &Swap) -> Result<Option<regex::Regex>, String> {
     if r.find.is_empty() {
         return Ok(None);
     }
@@ -98,7 +102,7 @@ fn find_regex(r: &Rule) -> Result<Option<regex::Regex>, String> {
 /// `name` with every match of `re` replaced (with `r`'s whole word and case options). As a
 /// pattern, `with` may use $1 or $<name> for what a group matched, $& for the whole match, $` and
 /// $' for what's before and after it, and $$ for $.
-pub fn replace(re: &regex::Regex, name: &str, r: &Rule) -> String {
+pub fn replace(re: &regex::Regex, name: &str, r: &Swap) -> String {
     let mut out = String::with_capacity(name.len());
     let (mut last, mut at) = (0, 0);
     while at <= name.len() {
@@ -275,7 +279,18 @@ pub fn plan(
     r: &Rule,
     taken: &HashMap<String, HashSet<String>>,
 ) -> Result<Vec<Row>, String> {
-    let re = find_regex(r)?;
+    // Each that finds something, with which it is when there are several.
+    let several = r.swaps.len() > 1;
+    let swaps: Vec<(regex::Regex, &Swap)> = r
+        .swaps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| match find_regex(s) {
+            Ok(re) => re.map(|re| Ok((re, s))),
+            Err(e) if several => Some(Err(format!("Find {}: {e}", i + 1))),
+            Err(e) => Some(Err(e)),
+        })
+        .collect::<Result<_, _>>()?;
     let template = if r.template.trim().is_empty() {
         "{name}"
     } else {
@@ -285,10 +300,9 @@ pub fn plan(
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let name = match &re {
-                Some(re) => replace(re, &e.name, r),
-                None => e.name.clone(),
-            };
+            let name = swaps
+                .iter()
+                .fold(e.name.clone(), |name, (re, s)| replace(re, &name, s));
             let (stem, ext) = split_ext(&name, e.dir);
             let new = recase(
                 &format!(
@@ -385,8 +399,8 @@ pub fn rename_all(
 mod tests {
     use super::*;
 
-    fn rule(with: &str, pattern: bool) -> Rule {
-        Rule {
+    fn rule(with: &str, pattern: bool) -> Swap {
+        Swap {
             replace: with.into(),
             pattern,
             ..Default::default()
@@ -413,7 +427,7 @@ mod tests {
     #[test]
     fn whole_words_and_kept_case() {
         let re = regex(&regex::escape("cat"), true).unwrap();
-        let r = Rule {
+        let r = Swap {
             whole_word: true,
             keep_case: true,
             ..rule("dog", false)
@@ -421,6 +435,54 @@ mod tests {
         assert_eq!(
             replace(&re, "Cat cats CAT-cat_x.jpg", &r),
             "Dog cats DOG-cat_x.jpg"
+        );
+    }
+
+    /// The finds go one after another, each with its own options, and a bad pattern names
+    /// which find it is.
+    #[test]
+    fn several_finds_go_in_turn() {
+        let e = Entry {
+            name: "Holiday cat.JPG".into(),
+            path: "/d/Holiday cat.JPG".into(),
+            ..Default::default()
+        };
+        let swap = |find: &str, with: &str| Swap {
+            find: find.into(),
+            replace: with.into(),
+            ..Default::default()
+        };
+        let r = Rule {
+            swaps: vec![
+                swap("holiday", "trip"),
+                Swap {
+                    keep_case: true,
+                    ..swap("cat", "dog")
+                },
+                swap("", "ignored"),
+                Swap {
+                    pattern: true,
+                    ..swap(r"\s", "_")
+                },
+            ],
+            ..Default::default()
+        };
+        let rows = plan(std::slice::from_ref(&e), &r, &HashMap::new()).unwrap();
+        assert_eq!(rows[0].new, "trip_dog.JPG");
+        let r = Rule {
+            swaps: vec![
+                swap("a", "b"),
+                Swap {
+                    pattern: true,
+                    ..swap("(", "")
+                },
+            ],
+            ..Default::default()
+        };
+        let err = plan(&[e], &r, &HashMap::new()).unwrap_err();
+        assert!(
+            err.starts_with("Find 2: That pattern doesn't work"),
+            "{err}"
         );
     }
 

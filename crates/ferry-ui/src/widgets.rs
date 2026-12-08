@@ -81,6 +81,32 @@ pub fn icon_button(
         })
 }
 
+/// [`icon_button`] that stays marked while `on`: a mode or a panel that's showing.
+pub fn icon_toggle(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    on: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size::CTL_SM))
+        .rounded(size::r8())
+        .when(on, |d| d.bg(t.selected).border_1().border_color(t.accent))
+        .child(icon(i, if on { t.text } else { t.muted }))
+        .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+        .active(|s| s.bg(t.line_strong))
+        .on_click(on_click)
+}
+
 /// One button of a [`button_group`]: its icon, its tooltip, whether it can be used now, and what
 /// a click does.
 pub struct GroupButton {
@@ -162,6 +188,65 @@ pub fn button_group(id: &'static str, buttons: Vec<GroupButton>, t: Theme) -> im
             .enumerate()
             .map(|(k, b)| group_part((id, k).into(), b, k == 0, k + 1 == n, t)),
     )
+}
+
+/// A button with a menu: the icon does the usual thing (filled with the accent colour when
+/// `urgent`, as Save with changes to save), and the chevron beside it opens a menu of the
+/// other ways (`on_menu`, with the click).
+#[allow(clippy::too_many_arguments)]
+pub fn split_button(
+    id: &'static str,
+    i: Icon,
+    label: impl Into<SharedString>,
+    urgent: bool,
+    menu_label: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_menu: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (label, menu_label): (SharedString, SharedString) = (label.into(), menu_label.into());
+    group_box(t)
+        .when(urgent, |d| d.border_color(t.accent))
+        .child(
+            segment((id, 0usize).into(), true, false, t)
+                .w(px(size::CTL_SM - 2.))
+                .when(urgent, |d| d.bg(t.accent))
+                .child(icon(i, if urgent { t.on_accent } else { t.muted }))
+                .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+                .when(!urgent, |d| d.hover(|s| s.bg(t.hover_strong)))
+                .active(|s| s.opacity(0.8))
+                .on_click(on_click),
+        )
+        .child(
+            segment((id, 1usize).into(), false, true, t)
+                .w(px(16.))
+                .when(urgent, |d| d.border_color(t.accent))
+                .child(sized_icon(Icon::ChevDown, 10., t.muted))
+                .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
+                .hover(|s| s.bg(t.hover_strong))
+                .active(|s| s.bg(t.line_strong))
+                .on_click(on_menu),
+        )
+}
+
+/// Where a button that opens a menu is drawn, in the window, so the menu can open under it.
+pub type Spot = std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
+
+/// Put in a `relative` element, keeps `spot` up to date with where that element is drawn.
+pub fn track(spot: &Spot) -> impl IntoElement {
+    let spot = spot.clone();
+    gpui::canvas(move |b, _, _| spot.set(Some(b)), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// Where a menu opened from the button at `spot` goes: right under it, at its left edge (at
+/// `click` if it hasn't been drawn yet).
+pub fn under(spot: &Spot, click: gpui::Point<gpui::Pixels>) -> gpui::Point<gpui::Pixels> {
+    spot.get()
+        .map_or(click, |b| b.bottom_left() + gpui::point(px(0.), px(2.)))
 }
 
 /// A previous and a next button joined as one outlined control, each greyed when it can't go
@@ -305,8 +390,8 @@ pub fn word_button(
         .on_click(on_click)
 }
 
-/// An option that's on or off, shown by a few characters (Aa, .*) as editors do, filled with
-/// the selection's colour while on.
+/// An option that's on or off, shown by a few characters (Aa, .*) as editors do, written
+/// in the accent colour and bold while on.
 pub fn toggle_button(
     id: impl Into<ElementId>,
     glyph: &'static str,
@@ -327,10 +412,16 @@ pub fn toggle_button(
         .px_1()
         .rounded(size::r8())
         .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if on { t.text } else { t.muted })
-        .when(on, |d| d.bg(t.selected).border_1().border_color(t.accent))
-        .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+        .font_weight(if on {
+            FontWeight::BOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(if on { t.accent } else { t.muted })
+        .hover(move |s| {
+            s.bg(t.hover_strong)
+                .text_color(if on { t.accent } else { t.text })
+        })
         .child(glyph)
         .tooltip(move |_, cx| Tip::view(label.clone(), cx))
         .on_click(on_click)

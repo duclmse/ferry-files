@@ -438,6 +438,7 @@ impl PdfView {
         Some(
             div()
                 .id("pdf-place")
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -457,11 +458,12 @@ impl PdfView {
                         Some(_) => None,
                         None => {
                             this.chapter_menu_scroll.scroll_to_item(at.unwrap_or(0));
-                            Some(ev.position() + gpui::point(px(0.), px(12.)))
+                            Some(crate::widgets::under(&this.chapter_spot, ev.position()))
                         }
                     };
                     cx.notify();
                 }))
+                .child(crate::widgets::track(&self.chapter_spot))
                 .child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted).flex_none())
                 .child(div().min_w_0().truncate().child(place)),
         )
@@ -488,6 +490,7 @@ impl PdfView {
                 let page = h.page;
                 div()
                     .id(("pdf-menu-heading", k))
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .gap_3()

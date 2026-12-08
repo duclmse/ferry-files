@@ -875,6 +875,102 @@ impl Book {
     }
 }
 
+impl Book {
+    /// Takes chapter `path` out of the book: its file, its place in the manifest and the spine,
+    /// and its entries in the contents (entries under one of them that point elsewhere move up a
+    /// level). Links to it from other chapters are left as they are, for Check to list.
+    pub fn remove_chapter(&mut self, path: &str) -> Result<()> {
+        let spine = self.chapters()?;
+        if !spine.iter().any(|c| c.path == path) {
+            return Err(format!(
+                "{} isn't one of the book's chapters.",
+                file_name(path)
+            ));
+        }
+        if spine.len() < 2 {
+            return Err("This is the book's only chapter, and a book needs one.".into());
+        }
+        let p = self.package()?;
+        let item = p
+            .items
+            .iter()
+            .find(|i| i.path == path)
+            .ok_or_else(|| format!("{} isn't in the package file.", file_name(path)))?;
+        if item.props.split_whitespace().any(|w| w == "nav") {
+            return Err("This chapter is the book's table of contents, so it stays.".into());
+        }
+        let toks = xml::tokenize(&p.text)?;
+        let mut cuts = vec![whole_line(&p.text, item.tok.start, item.tok.end)];
+        let mut in_spine = false;
+        for t in &toks {
+            match (t.kind, t.local()) {
+                (Kind::Open, "spine") => in_spine = true,
+                (Kind::Close, "spine") => in_spine = false,
+                (Kind::Empty, "itemref") if in_spine && t.attr("idref") == Some(&item.id) => {
+                    cuts.push(whole_line(&p.text, t.start, t.end));
+                }
+                _ => {}
+            }
+        }
+        let opf = xml::splice(
+            &p.text,
+            cuts.into_iter()
+                .map(|(a, b)| (a, b, String::new()))
+                .collect(),
+        );
+        xml::check(&opf)
+            .map_err(|e| format!("Removing the chapter would break the package file: {e}"))?;
+
+        let mut lists = vec![];
+        for mut l in self.toc_lists()? {
+            if !l.nodes.iter().any(|n| n.path == path) {
+                continue;
+            }
+            let mut k = 0;
+            while k < l.nodes.len() {
+                if l.nodes[k].path != path {
+                    k += 1;
+                    continue;
+                }
+                let depth = l.nodes[k].depth;
+                l.nodes.remove(k);
+                for n in l.nodes[k..].iter_mut().take_while(|n| n.depth > depth) {
+                    n.depth -= 1;
+                }
+            }
+            normalize(&mut l.nodes);
+            lists.push((l.file.clone(), l.written()?));
+        }
+        let opf_path = self.opf.clone();
+        self.set_file(&opf_path, opf.into_bytes());
+        for (f, t) in lists {
+            self.set_file(&f, t.into_bytes());
+        }
+        self.files.retain(|(n, _)| n != path);
+        Ok(())
+    }
+}
+
+/// The tag from `start` to `end`, with the indent before it and the line break after it when
+/// it's alone on its line, so taking it out leaves no empty line.
+fn whole_line(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let b = text.as_bytes();
+    let mut a = start;
+    while a > 0 && matches!(b[a - 1], b' ' | b'\t') {
+        a -= 1;
+    }
+    let alone = a == 0 || b[a - 1] == b'\n';
+    let mut e = end;
+    while e < b.len() && matches!(b[e], b' ' | b'\t' | b'\r') {
+        e += 1;
+    }
+    if alone && e < b.len() && b[e] == b'\n' {
+        (a, e + 1)
+    } else {
+        (start, end)
+    }
+}
+
 /// Characters written as %xx in an address made here.
 const HREF: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b' ')

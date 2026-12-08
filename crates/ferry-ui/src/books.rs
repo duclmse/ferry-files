@@ -6,10 +6,9 @@
 
 use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
-use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, toggle_button, word_button};
+use crate::widgets::{icon, icon_button, icon_toggle, toggle_button, word_button};
 use ferry_core::books::batch::Info;
 use ferry_core::books::epub::{
     media_guess, Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry,
@@ -89,9 +88,14 @@ const TEXT_PX: (f32, f32) = (11., 28.);
 enum Mode {
     Read,
     Source,
-    Contents,
     Info,
-    Check,
+}
+
+/// The side panel's tabs, on the left of the page.
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Chapters,
+    Contents,
     Find,
 }
 
@@ -104,6 +108,14 @@ pub struct BookView {
     chapters: Vec<ChapterRef>,
     at: usize,
     mode: Mode,
+    /// The side panel's tab, and whether the panel is shown.
+    pane: Pane,
+    side: bool,
+    /// The Save button's menu, open at that point, and where the button is.
+    save_menu: Option<gpui::Point<gpui::Pixels>>,
+    save_spot: crate::widgets::Spot,
+    /// The chapter asked to be removed, waiting for Remove or Cancel.
+    removing: Option<usize>,
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
@@ -193,7 +205,7 @@ impl BookView {
                         this.book = Some(Rc::new(RefCell::new(book)));
                         this.show(0, cx);
                         if this.check_first {
-                            this.set_mode(Mode::Check, cx);
+                            this.set_mode(Mode::Info, cx);
                         }
                     }
                     Err(e) => this.error = Some(e),
@@ -211,6 +223,11 @@ impl BookView {
             chapters: vec![],
             at: 0,
             mode: Mode::Read,
+            pane: Pane::Chapters,
+            side: true,
+            save_menu: None,
+            save_spot: Default::default(),
+            removing: None,
             toc: vec![],
             row: None,
             renaming: None,
@@ -458,15 +475,42 @@ impl BookView {
         self.renaming = None;
         match m {
             Mode::Source => self.open_source(cx),
-            Mode::Info => self.open_meta(cx),
-            Mode::Check => {
+            Mode::Info => {
+                self.open_meta(cx);
                 self.issues = self.book.as_ref().map(|b| b.borrow().check());
             }
-            Mode::Find => self.open_find(cx),
-            Mode::Contents => self.reload_contents(),
             Mode::Read => {}
         }
         cx.notify();
+    }
+
+    /// Shows the side panel on `p`.
+    fn open_pane(&mut self, p: Pane, cx: &mut Context<Self>) {
+        self.pane = p;
+        self.side = true;
+        self.renaming = None;
+        match p {
+            Pane::Find => self.open_find(cx),
+            Pane::Contents => self.reload_contents(),
+            Pane::Chapters => {}
+        }
+        cx.notify();
+    }
+
+    /// Shows the side panel on the tab it had, or hides it.
+    fn toggle_side(&mut self, cx: &mut Context<Self>) {
+        if self.side {
+            self.side = false;
+            self.renaming = None;
+            cx.notify();
+        } else {
+            self.open_pane(self.pane, cx);
+        }
+    }
+
+    /// Reading, or `m` (Raw content, Info) when it isn't shown already.
+    fn flip_mode(&mut self, m: Mode, cx: &mut Context<Self>) {
+        self.set_mode(if self.mode == m { Mode::Read } else { m }, cx);
     }
 }
 
@@ -474,21 +518,18 @@ impl Render for BookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         free_all(&mut self.retired, window, cx);
         let t = theme(cx);
-        let tab = |m: Mode, words: &'static str, cx: &mut Context<Self>| {
-            let on = self.mode == m;
-            div()
-                .id(words)
-                .px_2()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(crate::theme::size::r6())
-                .border_1()
-                .border_color(if on { t.accent } else { t.line_strong })
-                .when(on, |d| d.bg(t.selected))
-                .child(words)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_mode(m, cx)))
-        };
+        let tab =
+            |id: &'static str, i: Icon, label: &'static str, m: Mode, cx: &mut Context<Self>| {
+                icon_toggle(
+                    id,
+                    i,
+                    label,
+                    self.mode == m,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.flip_mode(m, cx)),
+                )
+                .into_any_element()
+            };
         let dirty = self.dirty(cx);
         let body = match &self.error {
             Some(e) => div()
@@ -501,7 +542,7 @@ impl Render for BookView {
                 .text_color(t.muted)
                 .child("Opening the book…")
                 .into_any_element(),
-            None => self.body(window, cx),
+            None => self.body(cx),
         };
         use reading::{Bigger, FindInBook, NextMatch, PrevMatch, SaveBook, Smaller, UsualSize};
         let reading = self.mode == Mode::Read;
@@ -512,7 +553,7 @@ impl Render for BookView {
             .bg(t.bg)
             .key_context(reading::BOOK)
             .on_action(cx.listener(|this, _: &FindInBook, window, cx| {
-                this.set_mode(Mode::Find, cx);
+                this.open_pane(Pane::Find, cx);
                 if let Some((f, _, _)) = &this.find {
                     window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
                 }
@@ -534,6 +575,14 @@ impl Render for BookView {
                     .py_1()
                     .border_b_1()
                     .border_color(t.line)
+                    .child(icon_toggle(
+                        "book-side",
+                        Icon::Sidebar,
+                        "Chapters, contents and find",
+                        self.side,
+                        t,
+                        cx.listener(|this, _, _, cx| this.toggle_side(cx)),
+                    ))
                     .child(icon(Icon::Book, t.muted))
                     .child(div().truncate().child(format!(
                         "{}{}",
@@ -560,9 +609,9 @@ impl Render for BookView {
                     .when(
                         reading && self.marker.is_some() && !self.hits.is_empty(),
                         |d| {
-                            d.child(crate::widgets::prev_next(
+                            d.child(crate::widgets::prev_next_stacked(
                                 "book-matches",
-                                (Icon::Up, Icon::Down),
+                                (Icon::PrevMatch, Icon::NextMatch),
                                 ("Previous match (⇧⌘G)", "Next match (⌘G)"),
                                 (true, true),
                                 t,
@@ -589,28 +638,44 @@ impl Render for BookView {
                             },
                         ))
                     })
-                    .child(tab(Mode::Read, "Read", cx))
-                    .child(tab(Mode::Source, "Edit the chapter", cx))
-                    .child(tab(Mode::Contents, "Contents", cx))
-                    .child(tab(Mode::Info, "Info", cx))
-                    .child(tab(Mode::Find, "Find and replace", cx))
-                    .child(tab(Mode::Check, "Check", cx))
-                    .child(icon_button(
-                        "book-save",
-                        Icon::Save,
-                        "Save the book",
-                        dirty,
-                        t,
-                        cx.listener(|this, _, _, cx| this.save(cx)),
+                    .child(tab(
+                        "book-source",
+                        Icon::Code,
+                        "Raw content",
+                        Mode::Source,
+                        cx,
                     ))
-                    .child(word_button(
-                        "book-copy",
-                        None,
-                        format!("Save a copy on {}…", ferry_core::platform::COMPUTER),
-                        false,
-                        t,
-                        cx.listener(|this, _, _, cx| this.save_copy(cx)),
+                    .child(tab(
+                        "book-info",
+                        Icon::Info,
+                        "Info and check",
+                        Mode::Info,
+                        cx,
                     ))
+                    .child(
+                        div()
+                            .relative()
+                            .child(crate::widgets::split_button(
+                                "book-save",
+                                Icon::Save,
+                                "Save the book (⌘S)",
+                                dirty,
+                                "More ways to save",
+                                t,
+                                cx.listener(|this, _, _, cx| this.save(cx)),
+                                cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                    this.save_menu = match this.save_menu {
+                                        Some(_) => None,
+                                        None => Some(crate::widgets::under(
+                                            &this.save_spot,
+                                            ev.position(),
+                                        )),
+                                    };
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(crate::widgets::track(&self.save_spot)),
+                    )
                     .child(icon_button(
                         "book-close",
                         Icon::Close,
@@ -679,39 +744,17 @@ impl Render for BookView {
                     .flex_row()
                     .on_drag_move(crate::split::follow(CHAPTERS))
                     .on_drop(crate::split::done)
-                    .child(crate::split::column(
-                        &CHAPTERS,
-                        240.,
-                        div()
-                            .id("book-chapters")
-                            .w_full()
-                            .flex_none()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .border_r_1()
-                            .border_color(t.line)
-                            .children(self.chapters.iter().enumerate().map(|(i, c)| {
-                                let on = i == self.at;
-                                div()
-                                    .id(("chapter", i))
-                                    .pl(px(8. + 12. * c.depth.saturating_sub(1) as f32))
-                                    .pr_2()
-                                    .py_1()
-                                    .truncate()
-                                    .when(on, |d| d.bg(t.selected))
-                                    .hover(|s| s.bg(t.hover))
-                                    .child(if c.label.is_empty() {
-                                        c.path.clone()
-                                    } else {
-                                        c.label.clone()
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| this.show(i, cx)))
-                            }))
-                            .scrollbars(),
-                        cx,
-                    ))
+                    .when(self.side, |d| {
+                        d.child(crate::split::column(
+                            &CHAPTERS,
+                            260.,
+                            self.pane_view(window, cx),
+                            cx,
+                        ))
+                    })
                     .child(div().flex_1().min_w_0().h_full().child(body)),
             )
+            .children(self.save_menu_view(t, cx))
             // Notices are at the bottom.
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(
@@ -725,10 +768,10 @@ impl Render for BookView {
     }
 }
 
-/// A book's chapters, down the left of its page.
+/// A book's side panel (chapters, contents, find), down the left of its page.
 const CHAPTERS: crate::split::Part = crate::split::Part {
     key: "book-chapters",
     from: crate::split::From::Left,
-    min: 160.,
+    min: 200.,
     rest: 300.,
 };

@@ -99,6 +99,84 @@ impl BookView {
             .find(|r| matches!(r, ContentsRow::Chapter { at, .. } if *at == to));
     }
 
+    /// Takes chapter `at` out of the book, once Remove is clicked.
+    pub(super) fn remove_chapter(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.removing = None;
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        let Some(path) = self.chapters.get(at).map(|c| c.path.clone()) else {
+            return;
+        };
+        if self.at > at {
+            self.at -= 1;
+        }
+        self.row = None;
+        self.change_contents("Chapter removed.".into(), |b| b.remove_chapter(&path), cx);
+    }
+
+    /// The question asked before a chapter is removed.
+    pub(super) fn remove_view(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let at = self.removing?;
+        let c = self.chapters.get(at)?;
+        let name = if c.label.is_empty() {
+            c.path.clone()
+        } else {
+            c.label.clone()
+        };
+        Some(
+            div()
+                .flex_none()
+                .mx_1()
+                .mb_1()
+                .px_2()
+                .py_2()
+                .rounded(crate::theme::size::r8())
+                .bg(t.hover)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().child(format!("Remove “{name}” from the book?")))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child("Its file and its entries in the contents go too. Links to it from other chapters stop working."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(crate::widgets::word_button(
+                            "book-remove-no",
+                            None,
+                            "Cancel",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.removing = None;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(crate::widgets::word_button(
+                            "book-remove-yes",
+                            Some(Icon::Trash),
+                            "Remove",
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.remove_chapter(at, cx)),
+                        )),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn shift_entry(&mut self, k: usize, inward: bool, cx: &mut Context<Self>) {
         if !self.commit_chapter(cx) {
             return;
@@ -205,6 +283,7 @@ impl BookView {
             .flex_none()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .px_3()
@@ -233,6 +312,17 @@ impl BookView {
                     if let Some(a) = chapter {
                         this.move_chapter(a, true, cx)
                     }
+                }),
+            ))
+            .child(icon_button(
+                "toc-delete",
+                Icon::Trash,
+                "Remove the chapter from the book…",
+                chapter.is_some() && n > 1,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.removing = chapter;
+                    cx.notify();
                 }),
             ))
             .child(icon_button(
@@ -296,7 +386,7 @@ impl BookView {
                     .flex_1()
                     .min_w_0()
                     .when_some(self.renaming.as_ref().map(|r| r.0.clone()), |d, f| {
-                        d.flex().flex_col().child(f)
+                        d.min_w(px(140.)).flex().flex_col().child(f)
                     }),
             )
             .when(picked.is_none(), |d| {

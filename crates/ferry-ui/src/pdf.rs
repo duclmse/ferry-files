@@ -220,9 +220,10 @@ pub struct PdfView {
     /// Whether the page box had the keyboard last frame: it shows the page in view while it
     /// hasn't, and selects it all when it gets it.
     page_focused: bool,
-    /// The outline's menu under the heading's name in the bar, open where it was clicked.
+    /// The outline's menu, open under the heading's name in the bar (`chapter_spot`).
     chapter_menu: Option<Point<Pixels>>,
     chapter_menu_scroll: gpui::ScrollHandle,
+    chapter_spot: crate::widgets::Spot,
     side: Side,
     info: Option<Result<pdf::Info, String>>,
     /// The text selected: from where the pointer went down to where it is or went up, grown by
@@ -379,6 +380,7 @@ impl PdfView {
             page_focused: false,
             chapter_menu: None,
             chapter_menu_scroll: gpui::ScrollHandle::new(),
+            chapter_spot: Default::default(),
             side: Side::Contents,
             info: None,
             sel: None,

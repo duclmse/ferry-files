@@ -367,7 +367,7 @@ impl Editor {
             ))
             .child(div().w(px(4.)))
             .child(count)
-            .child(crate::widgets::prev_next(
+            .child(crate::widgets::prev_next_stacked(
                 "find-steps",
                 (Icon::PrevMatch, Icon::NextMatch),
                 ("Previous match (⇧Enter)", "Next match (Enter)"),

@@ -849,3 +849,33 @@ fn chapters_move_with_their_contents_entries() {
         .unwrap_err()
         .contains("first chapter"));
 }
+
+#[test]
+fn chapters_are_removed_with_their_contents_entries() {
+    let mut b = with_ncx_and_a_section();
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    b.remove_chapter(c1).unwrap();
+    assert_eq!(
+        b.chapters()
+            .unwrap()
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        ["OEBPS/text/ch2.xhtml"]
+    );
+    assert!(b.file(c1).is_none());
+    let opf = b.text("OEBPS/content.opf").unwrap();
+    assert!(
+        !opf.contains("idref=\"c1\"") && !opf.contains("ch%201.xhtml"),
+        "{opf}"
+    );
+    assert!(!opf.contains("\n\n"), "no empty lines left: {opf}");
+    assert_eq!(outline(&b), pairs(&[("Two", 1)]));
+    assert_eq!(ncx_outline(&b), pairs(&[("Two", 1)]));
+    xml::check(&b.text("OEBPS/toc.ncx").unwrap()).unwrap();
+    xml::check(&b.text("OEBPS/nav.xhtml").unwrap()).unwrap();
+    assert!(b
+        .remove_chapter("OEBPS/text/ch2.xhtml")
+        .unwrap_err()
+        .contains("only chapter"));
+}
