@@ -241,16 +241,41 @@ impl BookView {
         if !self.commit_chapter(cx) {
             return;
         }
-        match row {
-            ContentsRow::Entry(k) | ContentsRow::Chapter { entry: Some(k), .. } => {
-                self.change_contents("Renamed.".into(), |b| b.rename_toc(k, &label), cx)
+        let old = self.row_label(&row);
+        let entry = match row {
+            ContentsRow::Entry(k) | ContentsRow::Chapter { entry: Some(k), .. } => Some(k),
+            ContentsRow::Chapter { entry: None, .. } => None,
+        };
+        let path = match (entry, &row) {
+            (Some(k), _) => self.toc.get(k).map(|e| e.path.clone()),
+            (None, ContentsRow::Chapter { at, .. }) => {
+                self.chapters.get(*at).map(|c| c.path.clone())
             }
-            ContentsRow::Chapter { at, entry: None } => {
-                let Some(path) = self.chapters.get(at).map(|c| c.path.clone()) else {
-                    return;
-                };
-                self.change_contents("Renamed.".into(), |b| b.rename_chapter(&path, &label), cx)
-            }
+            _ => None,
+        };
+        let Some(path) = path else {
+            return;
+        };
+        // A heading that read as the old name reads as the new one too.
+        let heading = std::rc::Rc::new(std::cell::Cell::new(false));
+        let also = heading.clone();
+        self.change_contents(
+            "Renamed.".into(),
+            |b| {
+                match entry {
+                    Some(k) => b.rename_toc(k, &label)?,
+                    None => b.rename_chapter(&path, &label)?,
+                }
+                also.set(b.rename_heading(&path, &old, &label)?);
+                Ok(())
+            },
+            cx,
+        );
+        if heading.get() {
+            self.note = Some((
+                "Renamed, and the chapter's heading too. Save the book to write it.".into(),
+                false,
+            ));
         }
     }
 

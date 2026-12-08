@@ -373,6 +373,59 @@ impl Book {
         Ok(())
     }
 
+    /// Gives the first heading (h1 to h6) in chapter `path` whose words are `old` the words
+    /// `new`, as a chapter renamed in the contents keeps its heading the same. The heading's
+    /// first piece of text gets the new words and its other text goes, so the tags inside it (a
+    /// link's target, a span) keep their bytes. Ok(false) when no heading there reads `old`.
+    pub fn rename_heading(&mut self, path: &str, old: &str, new: &str) -> Result<bool> {
+        let (old, new) = (squash(old), squash(new));
+        if old.is_empty() || new.is_empty() || old == new {
+            return Ok(false);
+        }
+        let Ok(s) = self.text(path) else {
+            return Ok(false);
+        };
+        let toks = xml::tokenize(&s)?;
+        let heading = (0..toks.len()).find_map(|k| {
+            let t = &toks[k];
+            let is_h = t.kind == Kind::Open
+                && matches!(t.local(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+            let c = xml::matching_close(&toks, k).filter(|_| is_h)?;
+            let inside = &toks[k + 1..c];
+            (squash(&xml::inner_text(&s, inside)) == old
+                && !inside.iter().any(|t| t.kind == Kind::CData))
+            .then_some(inside)
+        });
+        let Some(inside) = heading else {
+            return Ok(false);
+        };
+        let mut edits = vec![];
+        for t in inside.iter().filter(|t| t.kind == Kind::Text) {
+            let text = &s[t.start..t.end];
+            let lead = text.len() - text.trim_start().len();
+            let words = text.trim();
+            if words.is_empty() {
+                continue;
+            }
+            let (a, b) = (t.start + lead, t.start + lead + words.len());
+            let put = if edits.is_empty() {
+                xml::escape_text(&new)
+            } else {
+                String::new()
+            };
+            edits.push((a, b, put));
+        }
+        let text = xml::splice(&s, edits);
+        xml::check(&text).map_err(|e| {
+            format!(
+                "Changing the heading would break {}, so the heading kept its words: {e}",
+                file_name(path)
+            )
+        })?;
+        self.set_file(path, text.into_bytes());
+        Ok(true)
+    }
+
     /// The cover's path as the package document names it, whether or not its file is read
     /// (a book from `contents_only`).
     pub fn cover_named(&self) -> Option<String> {

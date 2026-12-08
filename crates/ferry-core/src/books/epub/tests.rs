@@ -879,3 +879,30 @@ fn chapters_are_removed_with_their_contents_entries() {
         .unwrap_err()
         .contains("only chapter"));
 }
+
+#[test]
+fn renames_a_heading_that_reads_as_the_entry() {
+    let mut b = sample();
+    let ch = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<p>Old  one</p>
+<h2 class="t"><a id="top"></a>Old
+  one <span>  </span></h2>
+<h1>Old one</h1>
+</body></html>"#;
+    b.set_file("OEBPS/text/ch2.xhtml", ch.as_bytes().to_vec());
+    assert!(!b
+        .rename_heading("OEBPS/text/ch2.xhtml", "Other", "New")
+        .unwrap());
+    assert!(b
+        .rename_heading("OEBPS/text/ch2.xhtml", " Old one", "Fish & chips")
+        .unwrap());
+    let t = b.text("OEBPS/text/ch2.xhtml").unwrap();
+    assert!(
+        t.contains(r#"<h2 class="t"><a id="top"></a>Fish &amp; chips <span>  </span></h2>"#),
+        "{t}"
+    );
+    assert!(
+        t.contains("<p>Old  one</p>") && t.contains("<h1>Old one</h1>"),
+        "{t}"
+    );
+}
