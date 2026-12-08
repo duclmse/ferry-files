@@ -339,6 +339,23 @@ pub(crate) fn shrunk(img: &DynamicImage, side: u32) -> DynamicImage {
     }
 }
 
+/// `img` made exactly `w`×`h`, larger or smaller, its sides stretched apart if their ratio
+/// changes: for a saved copy, so with Lanczos, sharper than the preview's filter.
+pub(crate) fn resized(img: &DynamicImage, w: u32, h: u32) -> DynamicImage {
+    use fast_image_resize::{FilterType as Filter, ResizeAlg, ResizeOptions, Resizer};
+    let (w, h) = (w.max(1), h.max(1));
+    if (img.width(), img.height()) == (w, h) {
+        return img.clone();
+    }
+    let mut out = DynamicImage::new(w, h, img.color());
+    let how = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(Filter::Lanczos3));
+    match Resizer::new().resize(img, &mut out, &how) {
+        Ok(()) => out,
+        // A pixel type it doesn't take.
+        Err(_) => img.resize_exact(w, h, FilterType::Lanczos3),
+    }
+}
+
 /// A photo for the preview, as `fitted` gives it.
 pub enum Fit {
     /// Shrunk to fit FIT×FIT and upright, decoded: shown as they are, with nothing to decode.
@@ -349,9 +366,9 @@ pub enum Fit {
 }
 
 /// The photo `path` for the preview, as `Fit` says, and its width and height as its header gives
-/// them: read once, whole. A shrunk one is cached as a JPEG (a PNG with transparency), with its
-/// size beside it (`.dims`), so seeing it again reads nothing from the device. The cache is
-/// written after it's handed back, so encoding it doesn't hold the preview up: that took about
+/// them: read once, whole. A shrunk one is cached as a JPEG (a PNG with transparency) carrying
+/// that size inside it (`with_size`), so seeing it again reads nothing from the device. The cache
+/// is written after it's handed back, so encoding it doesn't hold the preview up: that took about
 /// 0.1 s for each photo, and decoding it again as long.
 pub fn fitted(
     src: &str,
@@ -365,20 +382,13 @@ pub fn fitted(
     for ext in ["jpg", "png"] {
         let at = base.with_extension(ext);
         if let Ok(data) = std::fs::read(&at) {
-            // One cut short (by a crash while it was written) is made again.
+            // One without the size (not ours) or cut short (by a crash while it was written) is
+            // made again.
+            let Some(dims) = stored_size(&data) else {
+                continue;
+            };
             if let Ok(img) = image::load_from_memory(&data) {
                 touch(&at);
-                let dims = std::fs::read_to_string(base.with_extension("dims"))
-                    .ok()
-                    .and_then(|s| {
-                        let (w, h) = s.trim().split_once(' ')?;
-                        Some((w.parse().ok()?, h.parse().ok()?))
-                    });
-                // Cached before sizes were kept beside: the header is read for it.
-                let dims = dims.or_else(|| {
-                    let head = dev.read_range(path, 0, crate::preview::media::HEAD.min(size));
-                    head.ok().and_then(|h| crate::preview::media::picture(&h))
-                });
                 return Ok((Fit::Pixels(img.into_rgba8()), dims));
             }
         }
@@ -392,19 +402,110 @@ pub fn fitted(
     if let Some(img) = img {
         std::thread::spawn(move || {
             if let Ok((out, mime)) = to_bytes(img, 85) {
-                let ext = if mime == "image/png" { "png" } else { "jpg" };
-                if let Some((w, h)) = dims {
+                let png = mime == "image/png";
+                if let Some(out) = with_size(out, png, dims) {
                     store(
                         &dir,
-                        &base.with_extension("dims"),
-                        format!("{w} {h}").as_bytes(),
+                        &base.with_extension(if png { "png" } else { "jpg" }),
+                        &out,
                     );
                 }
-                store(&dir, &base.with_extension(ext), &out);
             }
         });
     }
     Ok((fit, dims))
+}
+
+/// Marks a cached preview as Ferry's and names the original's size in it: a JPEG's APP15 segment
+/// or a PNG's private chunk, which viewers skip.
+const SIZE_TAG: &[u8; 6] = b"Ferry\0";
+const SIZE_CHUNK: &[u8; 4] = b"feRy";
+
+/// `img` (a JPEG, or a PNG if `png`) with the original's width and height `dims` (0×0 when the
+/// header didn't give them) put in as 8 bytes, before the picture. `None` if it isn't one.
+fn with_size(img: Vec<u8>, png: bool, dims: Option<(u32, u32)>) -> Option<Vec<u8>> {
+    let (w, h) = dims.unwrap_or((0, 0));
+    let mut wh = w.to_be_bytes().to_vec();
+    wh.extend(h.to_be_bytes());
+    let mut out = Vec::with_capacity(img.len() + 32);
+    if png {
+        // The signature (8) and IHDR (25) come first.
+        if img.len() < 33 || &img[12..16] != b"IHDR" {
+            return None;
+        }
+        out.extend(&img[..33]);
+        out.extend(8u32.to_be_bytes());
+        let mut typed = SIZE_CHUNK.to_vec();
+        typed.extend(&wh);
+        out.extend(&typed);
+        out.extend(crc32(&typed).to_be_bytes());
+        out.extend(&img[33..]);
+    } else {
+        if !img.starts_with(&[0xFF, 0xD8]) {
+            return None;
+        }
+        out.extend([0xFF, 0xD8, 0xFF, 0xEF]);
+        out.extend(((2 + SIZE_TAG.len() + wh.len()) as u16).to_be_bytes());
+        out.extend(SIZE_TAG);
+        out.extend(&wh);
+        out.extend(&img[2..]);
+    }
+    Some(out)
+}
+
+/// The size `with_size` put in `data`: `None` if it has none, `Some(None)` if it was unknown.
+fn stored_size(data: &[u8]) -> Option<Option<(u32, u32)>> {
+    let wh = |b: &[u8]| -> Option<Option<(u32, u32)>> {
+        let w = u32::from_be_bytes(b.get(..4)?.try_into().ok()?);
+        let h = u32::from_be_bytes(b.get(4..8)?.try_into().ok()?);
+        Some((w > 0 && h > 0).then_some((w, h)))
+    };
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut at = 8;
+        while at + 8 <= data.len() {
+            let len = u32::from_be_bytes(data[at..at + 4].try_into().ok()?) as usize;
+            let kind = &data[at + 4..at + 8];
+            if kind == SIZE_CHUNK && len == 8 {
+                return wh(data.get(at + 8..at + 16)?);
+            }
+            if kind == b"IDAT" {
+                return None;
+            }
+            at = at.checked_add(12 + len)?;
+        }
+    } else if data.starts_with(&[0xFF, 0xD8]) {
+        let mut at = 2;
+        while at + 4 <= data.len() && data[at] == 0xFF {
+            let marker = data[at + 1];
+            // Start of scan: the picture follows, and no more segments before it.
+            if marker == 0xDA {
+                return None;
+            }
+            let len = u16::from_be_bytes([data[at + 2], data[at + 3]]) as usize;
+            let body = data.get(at + 4..at + 2 + len)?;
+            if marker == 0xEF && body.starts_with(SIZE_TAG) {
+                return wh(&body[SIZE_TAG.len()..]);
+            }
+            at += 2 + len;
+        }
+    }
+    None
+}
+
+/// PNG's CRC-32 (ISO 3309), for the one small chunk `with_size` adds.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in bytes {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
 }
 
 /// A photo's bytes for the preview as `fitted` gives them, kept nowhere (one in a ZIP).
@@ -689,12 +790,41 @@ mod tests {
         }
         std::fs::remove_file(&file).unwrap();
         let again = fitted(&src, &dev, &p, size, 1);
-        for ext in ["png", "jpg", "dims"] {
+        for ext in ["png", "jpg"] {
             let _ = std::fs::remove_file(base.with_extension(ext));
         }
         let (fit, dims) = again.unwrap();
         assert!(matches!(fit, Fit::Pixels(_)));
         assert_eq!(dims, Some((FIT + 40, 30)));
+    }
+
+    /// The original's size goes into a cached JPEG and PNG and comes back out, the picture
+    /// still read as before; an unknown size comes back unknown, and a file without it is
+    /// not taken as one of ours.
+    #[test]
+    fn a_cached_preview_carries_the_size() {
+        for png in [false, true] {
+            let img = if png {
+                DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                    5,
+                    4,
+                    image::Rgba([1, 2, 3, 4]),
+                ))
+            } else {
+                DynamicImage::ImageRgb8(image::RgbImage::from_pixel(5, 4, image::Rgb([1, 2, 3])))
+            };
+            let (plain, mime) = to_bytes(img, 85).unwrap();
+            assert_eq!(mime == "image/png", png);
+            assert_eq!(stored_size(&plain), None);
+            let out = with_size(plain.clone(), png, Some((4000, 3000))).unwrap();
+            assert_eq!(stored_size(&out), Some(Some((4000, 3000))));
+            let back = image::load_from_memory(&out).unwrap();
+            assert_eq!((back.width(), back.height()), (5, 4));
+            let out = with_size(plain, png, None).unwrap();
+            assert_eq!(stored_size(&out), Some(None));
+        }
+        assert_eq!(with_size(b"nope".to_vec(), false, None), None);
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
     }
 
     /// A JPEG's start: an EXIF block (orientation `o`, photo size `size`) holding `thumb`.

@@ -2,7 +2,7 @@
 //! changes: turned and saved (a JPEG without compressing it again, by its EXIF orientation), and
 //! cropped or resized into a new file.
 
-use super::thumbs::{orientation, shrunk, upright};
+use super::thumbs::{orientation, resized, shrunk, upright};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
 use std::io::Cursor;
 
@@ -473,13 +473,25 @@ fn with_tiff_orientation(tiff: &[u8], o: u8) -> Option<Vec<u8>> {
 }
 
 /// What to make of a picture for Save a copy: turned, cut to `crop` (left, top, width, height,
-/// as shares of the turned picture) and scaled by `scale` (at most 1).
+/// as shares of the turned picture) and resized.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edit {
     pub turns: u8,
     pub crop: Option<[f32; 4]>,
-    pub scale: f32,
+    pub size: Resize,
 }
+
+/// The size of a copy, after its crop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Resize {
+    /// A share of the cropped picture's size (at most 1), its sides in the same ratio.
+    Share(f32),
+    /// Exactly so many pixels across and down, larger or smaller.
+    To(u32, u32),
+}
+
+/// The most pixels a copy may have on a side: as many as a picture is shown at.
+pub const COPY_SIDE_MAX: u32 = super::thumbs::SIDE_MAX;
 
 /// The picture `data` changed as `edit` says, upright, in its own type (JPEG, PNG, WebP or BMP;
 /// others as PNG), with its extension. A JPEG keeps its EXIF block, its orientation set upright.
@@ -504,11 +516,20 @@ pub fn edited(data: &[u8], edit: Edit) -> Result<(Vec<u8>, &'static str), String
         }
         None => img,
     };
-    let img = if edit.scale < 0.999 {
-        let side = ((img.width().max(img.height()) as f32 * edit.scale).round() as u32).max(1);
-        shrunk(&img, side)
-    } else {
-        img
+    let img = match edit.size {
+        Resize::Share(s) if s < 0.999 => {
+            let side = ((img.width().max(img.height()) as f32 * s).round() as u32).max(1);
+            shrunk(&img, side)
+        }
+        Resize::Share(_) => img,
+        Resize::To(w, h) => {
+            if w.max(h) > COPY_SIDE_MAX {
+                return Err(format!(
+                    "A copy can be at most {COPY_SIDE_MAX} pixels on a side."
+                ));
+            }
+            resized(&img, w, h)
+        }
     };
     let (format, ext) = match format {
         image::ImageFormat::Jpeg => (format, "jpg"),
@@ -698,13 +719,33 @@ mod tests {
             Edit {
                 turns: 1,
                 crop: Some([0., 0., 1., 0.5]),
-                scale: 0.5,
+                size: Resize::Share(0.5),
             },
         )
         .unwrap();
         assert_eq!(ext, "jpg");
         let img = image::load_from_memory(&out).unwrap();
         assert_eq!((img.width(), img.height()), (25, 25));
+        // Typed sizes: larger, and in another ratio.
+        for (w, h) in [(300, 150), (40, 90)] {
+            let (out, _) = edited(
+                &jpeg(100, 50),
+                Edit {
+                    turns: 0,
+                    crop: None,
+                    size: Resize::To(w, h),
+                },
+            )
+            .unwrap();
+            let img = image::load_from_memory(&out).unwrap();
+            assert_eq!((img.width(), img.height()), (w, h));
+        }
+        let too_big = Edit {
+            turns: 0,
+            crop: None,
+            size: Resize::To(COPY_SIDE_MAX + 1, 10),
+        };
+        assert!(edited(&jpeg(100, 50), too_big).is_err());
         assert_eq!(edited_name("a.b.JPG", "jpg", 1), "a.b (edited).jpg");
         assert_eq!(edited_name("a", "png", 3), "a (edited 3).png");
     }

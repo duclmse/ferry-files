@@ -379,8 +379,24 @@ impl Preview {
         if m.control || m.alt || m.platform {
             return;
         }
+        // Typed in the crop's width or height: the field's own.
+        if self.typing_size(window, cx) {
+            return;
+        }
         let (back, on) = self.can_step();
         match k.key.as_str() {
+            "escape"
+                if self
+                    .tools
+                    .crop
+                    .as_ref()
+                    .is_some_and(|c| c.sizes_menu.is_some()) =>
+            {
+                if let Some(c) = self.tools.crop.as_mut() {
+                    c.sizes_menu = None;
+                }
+                cx.notify();
+            }
             "escape" if self.tools.crop.is_some() => {
                 self.tools.crop = None;
                 cx.notify();

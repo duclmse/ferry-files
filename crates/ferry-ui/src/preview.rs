@@ -1150,16 +1150,16 @@ impl Render for Preview {
                     .on_mouse_move(cx.listener(|this, ev, _, cx| this.drag_to(ev, cx)))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, _| {
+                        cx.listener(|this, _, _, cx| {
                             this.drag = None;
-                            this.crop_up();
+                            this.crop_up(cx);
                         }),
                     )
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, _| {
+                        cx.listener(|this, _, _, cx| {
                             this.drag = None;
-                            this.crop_up();
+                            this.crop_up(cx);
                         }),
                     )
                     .on_hover(cx.listener(|this, over: &bool, _, cx| {
@@ -1199,7 +1199,8 @@ impl Render for Preview {
                     .children(self.loupe_view(source, t, cx))
                     .children(self.details_panel(t, cx))
                     .children(self.note_view(t));
-                let crop_bar = self.crop_bar(t, cx);
+                let crop_bar = self.crop_bar(t, window, cx);
+                let sizes_menu = self.crop_sizes_menu(t, cx);
                 let more = self.more_menu(t, cx);
                 let bar = self.picture_bar(t, cx);
                 let fit_menu = self.fit_menu_view(t, cx);
@@ -1299,6 +1300,7 @@ impl Render for Preview {
                         )
                         .children(fit_menu)
                         .children(more)
+                        .children(sizes_menu)
                         .into_any_element()
                 } else {
                     div()
@@ -1311,6 +1313,7 @@ impl Render for Preview {
                         .child(bar.flex_none().h(px(40.)).px_2())
                         .children(fit_menu)
                         .children(more)
+                        .children(sizes_menu)
                         .into_any_element()
                 }
             }

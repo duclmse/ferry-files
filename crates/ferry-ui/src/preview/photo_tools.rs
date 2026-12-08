@@ -6,13 +6,19 @@
 
 use super::pictures::{bgra_render, turn};
 use super::*;
-use ferry_core::preview::photo;
+use crate::text_field::{FieldEvent, TextField};
+use ferry_core::preview::photo::{self, Resize, COPY_SIDE_MAX};
+use gpui::Entity;
 use std::time::Duration;
 
 /// The slideshow's choices of seconds a picture.
 pub const SLIDE_SECS: [u32; 4] = [2, 4, 7, 10];
-/// The shares a copy can be resized to.
+/// The shares a copy can be resized to, in the size's menu.
 pub const SCALES: [f32; 4] = [1.0, 0.75, 0.5, 0.25];
+/// How near a crop's side or corner (in points) a press takes hold of it.
+const REACH: f32 = 8.;
+/// The side of the knobs on a crop's corners and sides.
+const KNOB: f32 = 9.;
 /// The magnifier's side, and how much more it zooms than the picture.
 const LOUPE: f32 = 200.;
 const LOUPE_ZOOM: f32 = 3.;
@@ -120,11 +126,97 @@ pub fn copy_size(nat: (f32, f32), crop: Option<[f32; 4]>, scale: f32) -> (u32, u
     )
 }
 
+/// The size a copy will be.
+pub fn out_size(nat: (f32, f32), crop: Option<[f32; 4]>, size: Resize) -> (u32, u32) {
+    match size {
+        Resize::Share(s) => copy_size(nat, crop, s),
+        Resize::To(w, h) => (w, h),
+    }
+}
+
+/// The side that goes with `n` to keep the ratio of `from` to `to`.
+pub fn side_for(n: u32, from: u32, to: u32) -> u32 {
+    ((n as f64 * to as f64 / from.max(1) as f64).round() as u32).clamp(1, COPY_SIDE_MAX)
+}
+
+/// A side typed for the copy, when it's one it can have.
+pub fn typed_side(text: &str) -> Option<u32> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=COPY_SIDE_MAX).contains(n))
+}
+
 /// The crop dragged from `a` to `b` (shares of the picture), as left, top, width and height.
 pub fn crop_between(a: (f32, f32), b: (f32, f32)) -> [f32; 4] {
     let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
     let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
     [x0, y0, x1 - x0, y1 - y0]
+}
+
+/// Which sides of a crop a knob moves, across and down: -1 the left (top), 1 the right
+/// (bottom), 0 neither.
+pub type Sides = (i8, i8);
+
+/// What a press on a crop drawn at left, top, right, bottom takes hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hold {
+    Sides(Sides),
+    Inside,
+    Outside,
+}
+
+/// What a press at `p` takes hold of on the crop drawn at `r` (left, top, right, bottom, in
+/// points): a side or corner within `REACH` of it, else the crop to move it, else nothing.
+pub fn hold_at(r: [f32; 4], p: (f32, f32)) -> Hold {
+    let [x0, y0, x1, y1] = r;
+    let within = p.0 >= x0 - REACH && p.0 <= x1 + REACH && p.1 >= y0 - REACH && p.1 <= y1 + REACH;
+    if !within {
+        return Hold::Outside;
+    }
+    // On a small crop both sides are near: the nearer one.
+    let side = |v: f32, a: f32, b: f32| -> i8 {
+        let (da, db) = ((v - a).abs(), (v - b).abs());
+        match (da <= REACH, db <= REACH) {
+            (true, true) if da <= db => -1,
+            (true, true) => 1,
+            (true, false) => -1,
+            (false, true) => 1,
+            _ => 0,
+        }
+    };
+    match (side(p.0, x0, x1), side(p.1, y0, y1)) {
+        (0, 0) => Hold::Inside,
+        s => Hold::Sides(s),
+    }
+}
+
+/// The crop `r` (shares: left, top, width, height) with the `sides` held moved to `p`; dragged
+/// past the other side, it turns over.
+pub fn reshaped(r: [f32; 4], sides: Sides, p: (f32, f32)) -> [f32; 4] {
+    let (mut x0, mut y0, mut x1, mut y1) = (r[0], r[1], r[0] + r[2], r[1] + r[3]);
+    let p = (p.0.clamp(0., 1.), p.1.clamp(0., 1.));
+    match sides.0 {
+        -1 => x0 = p.0,
+        1 => x1 = p.0,
+        _ => {}
+    }
+    match sides.1 {
+        -1 => y0 = p.1,
+        1 => y1 = p.1,
+        _ => {}
+    }
+    crop_between((x0, y0), (x1, y1))
+}
+
+/// The crop `r` moved by `d` (shares), kept on the picture.
+pub fn moved(r: [f32; 4], d: (f32, f32)) -> [f32; 4] {
+    [
+        (r[0] + d.0).clamp(0., (1. - r[2]).max(0.)),
+        (r[1] + d.1).clamp(0., (1. - r[3]).max(0.)),
+        r[2],
+        r[3],
+    ]
 }
 
 /// The folder an app path is in, and the path of `name` beside it.
@@ -135,12 +227,29 @@ fn beside(path: &str, name: &str) -> String {
     }
 }
 
-/// Cropping: the part kept (shares of the picture as drawn: left, top, width, height), where a
-/// drag began, and the share the copy is resized to.
+/// What a drag while cropping does: a new crop from where it began, the sides held of the crop
+/// as it was, or the crop as it was moved with the pointer from where it began.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Grab {
+    New((f32, f32)),
+    Sides(Sides, [f32; 4]),
+    Move((f32, f32), [f32; 4]),
+}
+
+/// Cropping: the part kept (shares of the picture as drawn: left, top, width, height), what a
+/// drag holds, and the size the copy is made: from its menu, or typed (keeping the crop's
+/// ratio, or not) in the width and height fields; which of them can't be used; and where the
+/// sizes' menu is open.
 pub(super) struct Crop {
     pub rect: Option<[f32; 4]>,
-    pub from: Option<(f32, f32)>,
-    pub scale: f32,
+    pub grab: Option<Grab>,
+    pub size: Resize,
+    pub keep: bool,
+    pub bad: (bool, bool),
+    pub sizes_menu: Option<gpui::Point<gpui::Pixels>>,
+    pub w: Entity<TextField>,
+    pub h: Entity<TextField>,
+    _subs: [gpui::Subscription; 2],
 }
 
 /// A picture too big for one texture, in tiles: the turns they're made at, the whole size, and
@@ -312,7 +421,7 @@ impl Preview {
                 p.pic_bg = Backdrop::from_pref(&p.pic_bg).next().pref().into();
                 self.set_prefs(p, cx);
             }
-            "c" => self.start_crop(cx),
+            "c" => self.start_crop(window, cx),
             "enter" if self.tools.crop.is_some() => self.save_copy(cx),
             "space" if self.animated().is_some() => self.toggle_gif(cx),
             "," if self.tools.frame.is_some() => self.step_frame(-1, cx),
@@ -896,19 +1005,68 @@ impl Preview {
     }
 
     /// Starts cropping: a drag on the picture marks what's kept.
-    pub(super) fn start_crop(&mut self, cx: &mut Context<Self>) {
-        if !self.can_edit_copy() {
+    pub(super) fn start_crop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_edit_copy() || self.tools.crop.is_some() {
             return;
         }
+        let (w, h) = self.nat.map_or((String::new(), String::new()), |n| {
+            let (w, h) = copy_size(n, None, 1.0);
+            (w.to_string(), h.to_string())
+        });
+        let field = |text: String, hint: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut f = TextField::new(&text, 0..0, cx);
+                f.set_hint(hint);
+                f.set_bare();
+                f
+            })
+        };
+        let (wf, hf) = (field(w, "Width", cx), field(h, "Height", cx));
+        let sub =
+            |f: &Entity<TextField>, across: bool, window: &mut Window, cx: &mut Context<Self>| {
+                cx.subscribe_in(
+                    f,
+                    window,
+                    move |this, _, ev: &FieldEvent, window, cx| match ev {
+                        FieldEvent::Changed(text) => this.typed_size(across, text, cx),
+                        FieldEvent::Submit(_) => this.save_copy(cx),
+                        FieldEvent::Cancel => window.focus(&this.focus),
+                    },
+                )
+            };
+        let subs = [sub(&wf, true, window, cx), sub(&hf, false, window, cx)];
         self.tools.crop = Some(Crop {
             rect: None,
-            from: None,
-            scale: 1.0,
+            grab: None,
+            size: Resize::Share(1.0),
+            keep: true,
+            bad: (false, false),
+            sizes_menu: None,
+            w: wf,
+            h: hf,
+            _subs: subs,
         });
         cx.notify();
     }
 
-    /// A press while cropping: a new crop starts there.
+    /// Whether a size field of the crop has the keyboard: keys typed there are its own.
+    pub(super) fn typing_size(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.tools
+            .crop
+            .as_ref()
+            .is_some_and(|c| c.w.read(cx).focused(window) || c.h.read(cx).focused(window))
+    }
+
+    /// The crop as drawn on the stage: left, top, right, bottom.
+    fn crop_drawn(&self, cx: &gpui::App) -> Option<[f32; 4]> {
+        let [x, y, w, h] = self.tools.crop.as_ref()?.rect?;
+        let (left, top, cw, ch) = self.pic_rect(cx)?;
+        let (x0, y0) = (left + x * cw, top + y * ch);
+        Some([x0, y0, x0 + w * cw, y0 + h * ch])
+    }
+
+    /// A press while cropping: on a knob or side it reshapes the crop, inside it moves it, and
+    /// elsewhere a new crop starts.
     pub(super) fn crop_press(
         &mut self,
         at: gpui::Point<gpui::Pixels>,
@@ -917,11 +1075,23 @@ impl Preview {
         if self.tools.crop.is_none() {
             return false;
         }
-        let share = self.share_at((f32::from(at.x), f32::from(at.y)), cx);
+        let p = (f32::from(at.x), f32::from(at.y));
+        let (ox, oy) = self.stage_at.get();
+        let hold = self
+            .crop_drawn(cx)
+            .map_or(Hold::Outside, |r| hold_at(r, (p.0 - ox, p.1 - oy)));
+        let share = self.share_at(p, cx);
         if let (Some(c), Some((x, y))) = (self.tools.crop.as_mut(), share) {
-            let p = (x.clamp(0., 1.), y.clamp(0., 1.));
-            c.from = Some(p);
-            c.rect = Some([p.0, p.1, 0., 0.]);
+            c.sizes_menu = None;
+            c.grab = Some(match (c.rect, hold) {
+                (Some(r), Hold::Sides(s)) => Grab::Sides(s, r),
+                (Some(r), Hold::Inside) => Grab::Move((x, y), r),
+                _ => {
+                    let p = (x.clamp(0., 1.), y.clamp(0., 1.));
+                    c.rect = Some([p.0, p.1, 0., 0.]);
+                    Grab::New(p)
+                }
+            });
             cx.notify();
         }
         true
@@ -933,37 +1103,116 @@ impl Preview {
         at: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(from) = self.tools.crop.as_ref().and_then(|c| c.from) else {
+        let Some(grab) = self.tools.crop.as_ref().and_then(|c| c.grab) else {
             return self.tools.crop.is_some();
         };
         let share = self.share_at((f32::from(at.x), f32::from(at.y)), cx);
         if let (Some(c), Some((x, y))) = (self.tools.crop.as_mut(), share) {
-            c.rect = Some(crop_between(from, (x.clamp(0., 1.), y.clamp(0., 1.))));
-            cx.notify();
+            c.rect = Some(match grab {
+                Grab::New(from) => crop_between(from, (x.clamp(0., 1.), y.clamp(0., 1.))),
+                Grab::Sides(sides, r) => reshaped(r, sides, (x, y)),
+                Grab::Move(from, r) => moved(r, (x - from.0, y - from.1)),
+            });
+            self.crop_changed(cx);
         }
         true
     }
 
     /// The button let go while cropping: a crop too small to see is none.
-    pub(super) fn crop_up(&mut self) {
-        if let Some(c) = self.tools.crop.as_mut() {
-            c.from = None;
-            if c.rect.is_some_and(|r| r[2] < 0.005 || r[3] < 0.005) {
-                c.rect = None;
-            }
+    pub(super) fn crop_up(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.tools.crop.as_mut() else {
+            return;
+        };
+        if c.grab.take().is_some() && c.rect.is_some_and(|r| r[2] < 0.005 || r[3] < 0.005) {
+            c.rect = None;
+            self.crop_changed(cx);
         }
     }
 
-    /// While cropping, the parts left out are darkened and the crop outlined.
+    /// The crop changed: a typed size keeping the ratio follows the crop's, and the fields
+    /// show the size.
+    fn crop_changed(&mut self, cx: &mut Context<Self>) {
+        let (Some(nat), Some(c)) = (self.nat, self.tools.crop.as_mut()) else {
+            return;
+        };
+        if let (true, Resize::To(w, _)) = (c.keep, c.size) {
+            let (cw, ch) = copy_size(nat, c.rect, 1.0);
+            c.size = Resize::To(w, side_for(w, cw, ch));
+        }
+        let (w, h) = out_size(nat, c.rect, c.size);
+        c.bad = (false, false);
+        for (f, v) in [(c.w.clone(), w), (c.h.clone(), h)] {
+            let v = v.to_string();
+            f.update(cx, |f, cx| {
+                if f.text() != v {
+                    f.set_text(&v, cx)
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// A width (`across`) or height typed: the copy is made that size, the other side following
+    /// the crop's ratio when it's kept.
+    fn typed_size(&mut self, across: bool, text: &str, cx: &mut Context<Self>) {
+        let (Some(nat), Some(c)) = (self.nat, self.tools.crop.as_mut()) else {
+            return;
+        };
+        let n = typed_side(text);
+        if across {
+            c.bad.0 = n.is_none();
+        } else {
+            c.bad.1 = n.is_none();
+        }
+        let Some(n) = n else {
+            cx.notify();
+            return;
+        };
+        let (cw, ch) = copy_size(nat, c.rect, 1.0);
+        let (w, h) = out_size(nat, c.rect, c.size);
+        c.size = match (across, c.keep) {
+            (true, true) => Resize::To(n, side_for(n, cw, ch)),
+            (true, false) => Resize::To(n, h),
+            (false, true) => Resize::To(side_for(n, ch, cw), n),
+            (false, false) => Resize::To(w, n),
+        };
+        if c.keep {
+            let (other, v) = match c.size {
+                Resize::To(_, h) if across => (c.h.clone(), h),
+                Resize::To(w, _) => (c.w.clone(), w),
+                Resize::Share(_) => return,
+            };
+            c.bad = (false, false);
+            other.update(cx, |f, cx| f.set_text(&v.to_string(), cx));
+        }
+        cx.notify();
+    }
+
+    /// The copy made at a share of the crop's size, from the sizes' menu.
+    fn pick_share(&mut self, s: f32, cx: &mut Context<Self>) {
+        if let Some(c) = self.tools.crop.as_mut() {
+            c.size = Resize::Share(s);
+            self.crop_changed(cx);
+        }
+    }
+
+    /// Keeps the crop's ratio for typed sizes, or stops.
+    fn toggle_keep(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.tools.crop.as_mut() {
+            c.keep = !c.keep;
+            self.crop_changed(cx);
+        }
+    }
+
+    /// While cropping, the parts left out are darkened and the crop outlined, with knobs on its
+    /// corners and sides; the pointer shows what a press there does.
     pub(super) fn crop_overlay(&self, t: Theme, cx: &gpui::App) -> Vec<AnyElement> {
-        let (Some(c), Some((left, top, cw, ch))) = (&self.tools.crop, self.pic_rect(cx)) else {
+        let (Some(_), Some((left, top, cw, ch))) = (&self.tools.crop, self.pic_rect(cx)) else {
             return vec![];
         };
-        let Some([x, y, w, h]) = c.rect else {
+        let Some([x0, y0, x1, y1]) = self.crop_drawn(cx) else {
             return vec![];
         };
-        let (x0, y0) = (left + x * cw, top + y * ch);
-        let (x1, y1) = (x0 + w * cw, y0 + h * ch);
         let shade = |l: f32, t_: f32, w: f32, h: f32| {
             div()
                 .absolute()
@@ -974,48 +1223,92 @@ impl Preview {
                 .bg(gpui::hsla(0., 0., 0., 0.5))
                 .into_any_element()
         };
-        vec![
+        let zone = |l: f32, t_: f32, w: f32, h: f32, cursor: gpui::CursorStyle| {
+            div()
+                .absolute()
+                .left(px(l))
+                .top(px(t_))
+                .w(px(w.max(0.)))
+                .h(px(h.max(0.)))
+                .cursor(cursor)
+                .into_any_element()
+        };
+        let (mx, my, w, h) = ((x0 + x1) / 2., (y0 + y1) / 2., x1 - x0, y1 - y0);
+        let r2 = REACH * 2.;
+        use gpui::CursorStyle as C;
+        let mut v = vec![
             shade(left, top, cw, y0 - top),
             shade(left, y1, cw, top + ch - y1),
-            shade(left, y0, x0 - left, y1 - y0),
-            shade(x1, y0, left + cw - x1, y1 - y0),
+            shade(left, y0, x0 - left, h),
+            shade(x1, y0, left + cw - x1, h),
             div()
                 .absolute()
                 .left(px(x0))
                 .top(px(y0))
-                .w(px(x1 - x0))
-                .h(px(y1 - y0))
+                .w(px(w))
+                .h(px(h))
                 .border_2()
                 .border_color(t.accent)
                 .into_any_element(),
-        ]
+            // Where a press holds the crop, its sides, then its corners over them.
+            zone(x0, y0, w, h, C::OpenHand),
+            zone(x0 - REACH, y0, r2, h, C::ResizeLeftRight),
+            zone(x1 - REACH, y0, r2, h, C::ResizeLeftRight),
+            zone(x0, y0 - REACH, w, r2, C::ResizeUpDown),
+            zone(x0, y1 - REACH, w, r2, C::ResizeUpDown),
+            zone(x0 - REACH, y0 - REACH, r2, r2, C::ResizeUpLeftDownRight),
+            zone(x1 - REACH, y1 - REACH, r2, r2, C::ResizeUpLeftDownRight),
+            zone(x1 - REACH, y0 - REACH, r2, r2, C::ResizeUpRightDownLeft),
+            zone(x0 - REACH, y1 - REACH, r2, r2, C::ResizeUpRightDownLeft),
+        ];
+        // The knobs, white edged in the accent, so they show on any picture.
+        for (kx, ky) in [
+            (x0, y0),
+            (mx, y0),
+            (x1, y0),
+            (x1, my),
+            (x1, y1),
+            (mx, y1),
+            (x0, y1),
+            (x0, my),
+        ] {
+            v.push(
+                div()
+                    .absolute()
+                    .left(px(kx - KNOB / 2.))
+                    .top(px(ky - KNOB / 2.))
+                    .size(px(KNOB))
+                    .rounded(px(2.))
+                    .bg(gpui::white())
+                    .border_1()
+                    .border_color(t.accent)
+                    .into_any_element(),
+            );
+        }
+        v
     }
 
-    /// While cropping: what to do, the size the copy will be, and Save a copy or Cancel.
+    /// While cropping: what to do, the copy's width and height (typed, or from the sizes'
+    /// menu), whether typing one keeps the ratio, and Save a copy or Cancel.
     pub(super) fn crop_bar(
         &self,
         t: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let c = self.tools.crop.as_ref()?;
-        let size = self.nat.map(|n| copy_size(n, c.rect, c.scale));
-        let scales = SCALES.iter().enumerate().map(|(k, s)| {
-            let s = *s;
-            crate::widgets::word_button(
-                ("pic-crop-scale", k),
-                None,
-                format!("{:.0}%", s * 100.),
-                (c.scale - s).abs() < 0.001,
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(c) = this.tools.crop.as_mut() {
-                        c.scale = s;
-                        cx.notify();
-                    }
-                }),
-            )
-        });
-        Some(
+        let share = match c.size {
+            Resize::Share(s) => Some(s),
+            Resize::To(..) => None,
+        };
+        let sized = |f: &Entity<TextField>, bad: bool| {
+            crate::widgets::field_box(f, window, cx)
+                .w(px(76.))
+                .when(bad, |d| d.border_color(t.danger))
+        };
+        let keep = c.keep;
+        let can_save = c.bad == (false, false);
+        Some(crate::text_field::tab_between(
             div()
                 .id("pic-crop-bar")
                 .occlude()
@@ -1030,18 +1323,67 @@ impl Preview {
                 .bg(t.overlay)
                 .shadow(t.floating())
                 .text_sm()
-                .child(div().text_color(t.muted).child(if c.rect.is_none() {
-                    "Drag across the picture to crop it."
-                } else {
-                    "Drag again to change the crop."
-                }))
-                .children(scales)
-                .children(size.map(|(w, h)| div().text_color(t.subtle).child(format!("{w} × {h}"))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(sized(&c.w, c.bad.0))
+                        .child(div().text_color(t.subtle).child("×"))
+                        .child(sized(&c.h, c.bad.1))
+                        .child(div().text_color(t.subtle).child("px")),
+                )
+                .child(
+                    div()
+                        .id("pic-crop-keep")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .px_1()
+                        .rounded(crate::theme::size::r6())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.hover))
+                        .child(crate::widgets::check_box(keep, t))
+                        .child(div().text_color(t.text).child("Keep ratio"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_keep(cx))),
+                )
+                .child(
+                    div()
+                        .id("pic-crop-sizes")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .h(px(crate::theme::size::CTL_SM))
+                        .px_2()
+                        .rounded(crate::theme::size::r8())
+                        .border_1()
+                        .border_color(t.line_strong)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.hover))
+                        .text_color(t.text)
+                        .child(match share {
+                            Some(s) => format!("{:.0}%", s * 100.),
+                            None => "Custom".into(),
+                        })
+                        .child(crate::widgets::icon(Icon::ChevDown, t.muted))
+                        .tooltip(|_, cx| {
+                            crate::widgets::Tip::view("A share of the crop's size".into(), cx)
+                        })
+                        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                            if let Some(c) = this.tools.crop.as_mut() {
+                                c.sizes_menu = Some(ev.position());
+                                cx.notify();
+                            }
+                        })),
+                )
                 .child(crate::widgets::word_button(
                     "pic-crop-save",
                     Some(Icon::Save),
                     "Save a copy",
-                    true,
+                    can_save,
                     t,
                     cx.listener(|this, _, _, cx| this.save_copy(cx)),
                 ))
@@ -1056,7 +1398,45 @@ impl Preview {
                         cx.notify();
                     }),
                 )),
-        )
+            vec![c.w.clone(), c.h.clone()],
+        ))
+    }
+
+    /// The crop's sizes menu, under the button that asked for it.
+    pub(super) fn crop_sizes_menu(
+        &self,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let c = self.tools.crop.as_ref()?;
+        let at = c.sizes_menu?;
+        let current = match c.size {
+            Resize::Share(s) => SCALES.iter().position(|x| (x - s).abs() < 0.001),
+            Resize::To(..) => None,
+        };
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "pic-crop-sizes-menu",
+            at,
+            SCALES
+                .iter()
+                .map(|s| SharedString::from(format!("{:.0}%", s * 100.)))
+                .collect(),
+            current.unwrap_or(SCALES.len()),
+            t,
+            3,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| this.pick_share(SCALES[i], cx));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    if let Some(c) = this.tools.crop.as_mut() {
+                        c.sizes_menu = None;
+                    }
+                    cx.notify();
+                });
+            },
+        ))
     }
 
     /// Saves the picture, turned, cropped and resized as set, as a new file beside it: never
@@ -1065,7 +1445,7 @@ impl Preview {
         let Some(c) = self.tools.crop.as_ref() else {
             return;
         };
-        if !self.can_edit_copy() {
+        if !self.can_edit_copy() || c.bad != (false, false) {
             return;
         }
         let Some((_, dev, e)) = self.own_file() else {
@@ -1074,7 +1454,7 @@ impl Preview {
         let edit = photo::Edit {
             turns: self.turns,
             crop: c.rect,
-            scale: c.scale,
+            size: c.size,
         };
         self.tools.busy = true;
         cx.spawn(async move |this, cx| {
@@ -1378,9 +1758,9 @@ impl Preview {
                 "C",
                 self.can_edit_copy(),
                 t,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     close(this);
-                    this.start_crop(cx);
+                    this.start_crop(window, cx);
                 }),
             ))
             .child(menu_item(
@@ -1522,6 +1902,57 @@ mod tests {
             (1000, 750)
         );
         assert_eq!(copy_size((10., 10.), None, 1.0), (10, 10));
+    }
+
+    #[test]
+    fn a_press_holds_the_side_or_corner_it_is_near() {
+        let r = [100., 100., 300., 200.];
+        assert_eq!(hold_at(r, (102., 98.)), Hold::Sides((-1, -1)));
+        assert_eq!(hold_at(r, (200., 205.)), Hold::Sides((0, 1)));
+        assert_eq!(hold_at(r, (296., 150.)), Hold::Sides((1, 0)));
+        assert_eq!(hold_at(r, (200., 150.)), Hold::Inside);
+        assert_eq!(hold_at(r, (50., 150.)), Hold::Outside);
+        // A crop narrower than the reach: the nearer side.
+        assert_eq!(
+            hold_at([100., 100., 104., 200.], (101., 150.)),
+            Hold::Sides((-1, 0))
+        );
+        assert_eq!(
+            hold_at([100., 100., 104., 200.], (104., 150.)),
+            Hold::Sides((1, 0))
+        );
+    }
+
+    #[test]
+    fn a_knob_moves_its_sides_and_a_crop_stays_on_the_picture() {
+        let near = |a: [f32; 4], b: [f32; 4]| {
+            assert!(
+                a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5),
+                "{a:?} {b:?}"
+            )
+        };
+        let r = [0.2, 0.2, 0.4, 0.4];
+        near(reshaped(r, (1, 1), (0.8, 0.9)), [0.2, 0.2, 0.6, 0.7]);
+        near(reshaped(r, (0, -1), (0.5, 0.1)), [0.2, 0.1, 0.4, 0.5]);
+        // Past the other side, it turns over; off the picture, it stops at its edge.
+        near(reshaped(r, (-1, 0), (0.7, 0.)), [0.6, 0.2, 0.1, 0.4]);
+        near(reshaped(r, (1, 0), (1.5, 0.)), [0.2, 0.2, 0.8, 0.4]);
+        near(moved(r, (0.5, -0.5)), [0.6, 0., 0.4, 0.4]);
+    }
+
+    #[test]
+    fn a_typed_size_keeps_the_ratio_and_its_bounds() {
+        assert_eq!(side_for(1000, 4000, 3000), 750);
+        assert_eq!(side_for(1, 4000, 10), 1);
+        assert_eq!(typed_side(" 640 "), Some(640));
+        assert_eq!(typed_side("0"), None);
+        assert_eq!(typed_side("12a"), None);
+        assert_eq!(typed_side(&(COPY_SIDE_MAX + 1).to_string()), None);
+        assert_eq!(
+            out_size((4000., 3000.), Some([0., 0., 0.5, 0.5]), Resize::Share(0.5)),
+            (1000, 750)
+        );
+        assert_eq!(out_size((4000., 3000.), None, Resize::To(7, 9)), (7, 9));
     }
 
     #[test]
