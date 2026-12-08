@@ -10,7 +10,7 @@ use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon_button, toggle_button};
-use ferry_core::books::epub::{match_ranges, Book, ChapterRef, Found, Query};
+use ferry_core::books::epub::{match_ranges, Book, ChapterRef, Found, Meta, Query};
 use ferry_core::books::rich::{self, Block, Link, Para};
 use ferry_core::device::Device;
 use ferry_core::preview::peek;
@@ -109,6 +109,8 @@ pub struct EpubPeek {
     path: String,
     size: u64,
     title: String,
+    /// The package document's details, for the Info panel.
+    meta: Meta,
     chapters: Vec<ChapterRef>,
     cover: Option<Picture>,
     /// Reading the contents, or why they couldn't be.
@@ -149,6 +151,8 @@ pub struct EpubPeek {
     /// until asked for, as the PDF's outline is.
     chapters_open: bool,
     chapters_scroll: ScrollHandle,
+    /// The Info panel (the book's details) is showing, in the chapters' place.
+    info_open: bool,
     /// The chapters' menu, open under the chapter's name (`chapter_spot`).
     chapter_menu: Option<Point<Pixels>>,
     chapter_menu_scroll: ScrollHandle,
@@ -411,6 +415,7 @@ impl EpubPeek {
                 match got {
                     Ok((c, cover)) => {
                         this.title = c.title;
+                        this.meta = c.meta;
                         this.chapters = c.chapters;
                         this.retired
                             .extend(std::mem::replace(&mut this.cover, cover));
@@ -456,6 +461,7 @@ impl EpubPeek {
             path,
             size,
             title: String::new(),
+            meta: Meta::default(),
             chapters: vec![],
             cover: None,
             opening: true,
@@ -474,6 +480,7 @@ impl EpubPeek {
             extra: HashMap::new(),
             chapters_open: false,
             chapters_scroll: ScrollHandle::new(),
+            info_open: false,
             chapter_menu: None,
             chapter_menu_scroll: ScrollHandle::new(),
             chapter_spot: Default::default(),
@@ -504,6 +511,7 @@ impl EpubPeek {
 
     fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finding = true;
+        self.info_open = false;
         window.focus(&self.find.focus_handle(cx));
         cx.notify();
     }
@@ -513,6 +521,19 @@ impl EpubPeek {
         self.finding = false;
         self.hit = None;
         cx.notify();
+    }
+
+    /// The side panel showing: Find, else Info, else the chapters (when there are any).
+    fn side_part(&self) -> Option<crate::split::Part> {
+        if self.finding {
+            Some(FIND)
+        } else if self.info_open && !self.opening && self.error.is_none() {
+            Some(INFO)
+        } else if self.chapters_open && !self.chapters.is_empty() {
+            Some(CHAPTERS)
+        } else {
+            None
+        }
     }
 
     /// Searches the book for `text`. A search still running when another starts is let go:
@@ -977,6 +998,53 @@ impl EpubPeek {
         )
     }
 
+    /// The Info panel: the book's details, as its package document gives them, and the file's.
+    fn info_panel(&self, t: Theme) -> impl IntoElement {
+        let m = &self.meta;
+        let rows: Vec<(&str, String)> = [
+            ("Title", m.title.clone()),
+            (
+                if m.creators.len() > 1 {
+                    "Authors"
+                } else {
+                    "Author"
+                },
+                m.creators.join(", "),
+            ),
+            ("Language", m.language.clone()),
+            ("Publisher", m.publisher.clone()),
+            ("Date", m.date.clone()),
+            ("Identifier", m.identifier.clone()),
+            ("Subjects", m.subjects.join(", ")),
+            ("Description", m.description.clone()),
+            ("Chapters", self.chapters.len().to_string()),
+            ("Size", crate::folder::human_size(self.size)),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .collect();
+        div()
+            .id("epub-info")
+            .size_full()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(t.line)
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .children(rows.into_iter().map(|(k, v)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_color(t.muted).child(k))
+                    .child(div().text_color(t.text).child(v))
+            }))
+            .scrollbars()
+    }
+
     /// The chapters' menu, from a click on the chapter's name: the cover and contents, then
     /// the chapters indented as the contents are, the one shown marked.
     fn chapter_menu_view(&self, t: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -1201,6 +1269,7 @@ impl EpubPeek {
                     .items_center()
                     .gap_1()
                     .px_2()
+                    .pt_2()
                     .pb_1()
                     .child(
                         crate::widgets::search_box(&self.find, bad, window, cx)
@@ -1281,6 +1350,8 @@ impl Render for EpubPeek {
             None => format!("{n} chapters"),
         };
         let reset = cx.listener(|this, _, _, cx| this.set_zoom(100, cx));
+        // The side panel showing, by its key: its button is marked.
+        let showing = self.side_part().map(|p| p.key);
         let bar = div()
             .flex_none()
             .flex()
@@ -1291,16 +1362,18 @@ impl Render for EpubPeek {
             .pb_2()
             .border_b_1()
             .border_color(t.line)
-            .child(icon_button(
+            .child(panel_button(
                 "epub-chapters-toggle",
                 Icon::Sidebar,
-                "Chapters list",
+                "Chapter list",
+                showing == Some(CHAPTERS.key),
                 n > 0,
                 t,
                 cx.listener(|this, _, _, cx| {
-                    if this.finding {
+                    if this.finding || this.info_open {
                         this.finding = false;
                         this.hit = None;
+                        this.info_open = false;
                         this.chapters_open = true;
                     } else {
                         this.chapters_open = !this.chapters_open;
@@ -1308,14 +1381,11 @@ impl Render for EpubPeek {
                     cx.notify();
                 }),
             ))
-            .child(icon_button(
+            .child(panel_button(
                 "epub-find",
                 Icon::Search,
-                if self.finding {
-                    "Close Find"
-                } else {
-                    "Find in the book"
-                },
+                "Find",
+                showing == Some(FIND.key),
                 !self.opening && self.error.is_none(),
                 t,
                 cx.listener(|this, _, window, cx| {
@@ -1324,6 +1394,24 @@ impl Render for EpubPeek {
                     } else {
                         this.open_find(window, cx)
                     }
+                }),
+            ))
+            .child(panel_button(
+                "epub-info-toggle",
+                Icon::Info,
+                "Info",
+                showing == Some(INFO.key),
+                !self.opening && self.error.is_none(),
+                t,
+                cx.listener(|this, _, _, cx| {
+                    if this.info_open && !this.finding {
+                        this.info_open = false;
+                    } else {
+                        this.finding = false;
+                        this.hit = None;
+                        this.info_open = true;
+                    }
+                    cx.notify();
                 }),
             ))
             .child(icon_button(
@@ -1536,13 +1624,16 @@ impl Render for EpubPeek {
         };
         // The page's bar; a chapter's list has its own, and this one never shows beside it.
         let body = crate::scrollbar::div_with(body, &self.scroll);
-        let side = if self.finding {
-            Some((FIND, self.find_panel(t, window, cx).into_any_element()))
-        } else if self.chapters_open && !self.chapters.is_empty() {
-            Some((CHAPTERS, self.chapters_panel(t, cx).into_any_element()))
-        } else {
-            None
-        };
+        let side = self.side_part().map(|part| {
+            let el = if part.key == FIND.key {
+                self.find_panel(t, window, cx).into_any_element()
+            } else if part.key == INFO.key {
+                self.info_panel(t).into_any_element()
+            } else {
+                self.chapters_panel(t, cx).into_any_element()
+            };
+            (part, el)
+        });
         let part = side.as_ref().map_or(FIND, |s| s.0);
         let side = side.map(|(part, el)| {
             crate::split::column(&part, if self.finding { 260. } else { 220. }, el, cx)
@@ -1835,6 +1926,46 @@ const CHAPTERS: crate::split::Part = crate::split::Part {
 };
 
 /// Find in the book, down the left of its page.
+/// The Info panel's width, as its right edge was dragged.
+const INFO: crate::split::Part = crate::split::Part {
+    key: "epub-info",
+    from: crate::split::From::Left,
+    min: 160.,
+    rest: 280.,
+};
+
+/// A toolbar button for a side panel: its icon in the accent while the panel shows.
+fn panel_button(
+    id: &'static str,
+    i: Icon,
+    label: &'static str,
+    on: bool,
+    enabled: bool,
+    t: Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let color = match (enabled, on) {
+        (false, _) => t.disabled,
+        (true, true) => t.accent,
+        (true, false) => t.muted,
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(crate::theme::size::CTL_SM))
+        .rounded(crate::theme::size::r8())
+        .child(crate::widgets::icon(i, color))
+        .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
+        .when(enabled, |d| {
+            d.hover(|s| s.bg(t.hover_strong))
+                .active(|s| s.bg(t.line_strong))
+                .on_click(on_click)
+        })
+}
+
 const FIND: crate::split::Part = crate::split::Part {
     key: "epub-find",
     from: crate::split::From::Left,

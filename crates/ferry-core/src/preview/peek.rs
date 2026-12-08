@@ -2,7 +2,7 @@
 //! cover, then one chapter at a time. Only those files are unpacked, read by range from the ZIP,
 //! not the whole book.
 
-use crate::books::epub::{Book, ChapterRef, Found, Query};
+use crate::books::epub::{Book, ChapterRef, Found, Meta, Query};
 use crate::device::Device;
 use crate::preview::archive;
 use crate::preview::media::Read;
@@ -12,6 +12,8 @@ pub const UNPACK_MAX: u64 = 64 * 1024 * 1024;
 
 pub struct Contents {
     pub title: String,
+    /// The package document's details (authors, publisher…); empty when it has none.
+    pub meta: Meta,
     pub chapters: Vec<ChapterRef>,
     /// The cover's bytes and type, when asked for and the book names one.
     pub cover: Option<(Vec<u8>, String)>,
@@ -32,8 +34,10 @@ pub fn contents_in(size: u64, read: &mut Read, cover: bool) -> Result<Contents, 
             .then(|| book.cover_named())
             .flatten()
             .and_then(|at| get(&at).ok().map(|d| (d, book.media_type(&at))));
+        let meta = book.meta().unwrap_or_default();
         Ok(Contents {
-            title: book.meta().map(|m| m.title).unwrap_or_default(),
+            title: meta.title.clone(),
+            meta,
             chapters: book.chapters()?,
             cover,
         })

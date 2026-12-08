@@ -714,15 +714,14 @@ impl Render for PdfView {
                 )
                 .into_any_element()
             };
-            let row = div().flex().flex_row().items_center().gap_1().child(
+            let count = self.query.is_some().then(|| {
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .px_1()
                     .text_xs()
                     .text_color(t.muted)
                     .truncate()
-                    .when(self.query.is_some(), |d| d.child(self.count_text())),
-            );
+                    .child(self.count_text())
+            });
             div()
                 .flex()
                 .flex_col()
@@ -730,55 +729,62 @@ impl Render for PdfView {
                 .px_1()
                 .pb_1()
                 .child(
-                    crate::widgets::search_box(&self.find, false, window, cx)
-                        .w_full()
-                        .child(opt(
-                            "pdf-case",
-                            "Aa",
-                            "Match case",
-                            o.case,
-                            |o| o.case = !o.case,
-                            cx,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            crate::widgets::search_box(&self.find, false, window, cx)
+                                .flex_1()
+                                .min_w_0()
+                                .child(opt(
+                                    "pdf-case",
+                                    "Aa",
+                                    "Match case",
+                                    o.case,
+                                    |o| o.case = !o.case,
+                                    cx,
+                                ))
+                                .child(opt(
+                                    "pdf-word",
+                                    "ab",
+                                    "Match whole word",
+                                    o.word,
+                                    |o| o.word = !o.word,
+                                    cx,
+                                ))
+                                .child(opt(
+                                    "pdf-regex",
+                                    ".*",
+                                    "Use regular expression",
+                                    o.regex,
+                                    |o| o.regex = !o.regex,
+                                    cx,
+                                )),
+                        )
+                        .child(crate::widgets::prev_next_stacked(
+                            "pdf-hits",
+                            (Icon::PrevMatch, Icon::NextMatch),
+                            (
+                                mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
+                                "Next match (Enter)",
+                            ),
+                            (self.total > 0, self.total > 0),
+                            t,
+                            cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
+                            cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
                         ))
-                        .child(opt(
-                            "pdf-word",
-                            "ab",
-                            "Match whole word",
-                            o.word,
-                            |o| o.word = !o.word,
-                            cx,
-                        ))
-                        .child(opt(
-                            "pdf-regex",
-                            ".*",
-                            "Use regular expression",
-                            o.regex,
-                            |o| o.regex = !o.regex,
-                            cx,
+                        .child(icon_button(
+                            "pdf-find-close",
+                            Icon::Close,
+                            "Clear the matches (Esc)",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.close_find(cx)),
                         )),
                 )
-                .child(
-                    row.child(crate::widgets::prev_next_stacked(
-                        "pdf-hits",
-                        (Icon::PrevMatch, Icon::NextMatch),
-                        (
-                            mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
-                            "Next match (Enter)",
-                        ),
-                        (self.total > 0, self.total > 0),
-                        t,
-                        cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
-                        cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
-                    ))
-                    .child(icon_button(
-                        "pdf-find-close",
-                        Icon::Close,
-                        "Clear the matches (Esc)",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| this.close_find(cx)),
-                    )),
-                )
+                .children(count)
                 .into_any_element()
         });
         let pages = div()
@@ -900,7 +906,7 @@ impl Render for PdfView {
 
 /// The toolbar's widths from which the page box (with its arrows) and the zoom are shown: below
 /// them the chapter's name would be squeezed to nothing.
-const PAGES_FROM: f32 = 460.;
+const PAGES_FROM: f32 = 480.;
 const ZOOM_FROM: f32 = 360.;
 
 /// The PDF's contents and info, down the left of its pages.
