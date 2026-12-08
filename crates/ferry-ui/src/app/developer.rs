@@ -64,10 +64,7 @@ impl Ferry {
         ));
         if !dbs_folded {
             if conns.is_empty() && self.dbs.is_empty() {
-                v = v.child(hint(
-                    "No connections yet: point at Databases and click +.",
-                    t,
-                ));
+                v = v.child(hint("No connections yet", t));
             }
             let kept = prefs(cx).db_conns;
             for (i, (title, driver)) in conns.into_iter().enumerate() {
