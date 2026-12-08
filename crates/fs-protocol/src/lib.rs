@@ -6,6 +6,7 @@ pub mod attrib;
 pub mod efu;
 pub mod ipc_client;
 pub mod ipc_protocol;
+pub mod query_paths;
 
 pub fn default_ipc_path() -> PathBuf {
     #[cfg(windows)]

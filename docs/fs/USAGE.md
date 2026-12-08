@@ -310,9 +310,11 @@ reference is [reference/query-language.md](reference/query-language.md).
 | `size:>10mb`, `size:1kb..500kb`, `size:large`      | sizes                                                            |
 | `dm:today`, `dm:2024`, `dc:>=lastweek`             | dates modified and created (local time)                          |
 | `parent:C:\Windows`                                | directly in that folder, not in its subfolders                   |
+| `parent:~/Documents`, `%APPDATA%\Code\*.json`      | home folder and environment variables in paths (`fs`, Ferry)     |
 | `path:src`, `case:Foo`, `wfn:`, `ww:`              | modifiers                                                        |
 | `file:`, `folder:`                                 | files only, folders only                                         |
 | `audio:`, `video:`, `pic:`, `doc:`, `zip:`, `exe:` | type macros                                                      |
+| `source:`, `font:`                                 | type macros (addition)                                           |
 | `dupe:`, `dupe:size`, `sizedupe: *.mp4`            | duplicates                                                       |
 | `sort:size-desc`, `count:20`                       | result order and count                                           |
 | `content:"fix this"`                               | full text, for extensions listed in `[content.extension_limits]` |

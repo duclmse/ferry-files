@@ -366,6 +366,8 @@ async fn run_search(
         (false, true) => query,
         (false, false) => format!("{query} {}", clauses.join(" ")),
     };
+    // A quoted `~` or variable reaches us unexpanded by the shell; fsd's account isn't ours.
+    let query = fs_protocol::query_paths::expand(&query);
 
     let mut client = ipc_client_for(config_path).await?;
     if let Output::Efu(file) = output {

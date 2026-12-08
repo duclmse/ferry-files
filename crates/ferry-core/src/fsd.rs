@@ -172,7 +172,9 @@ async fn find_in(text: &str, offset: u32, max: u32) -> Result<Found, String> {
         Response::Roots(_) => {}
         _ => return Err("Ferry Service answered something else.".into()),
     }
-    let query = text.trim();
+    // `~` and environment variables are the user's, not those of the account fsd runs as.
+    let query = fs_protocol::query_paths::expand(text.trim());
+    let query = query.as_str();
     if query.is_empty() {
         return Ok(Found {
             entries: vec![],

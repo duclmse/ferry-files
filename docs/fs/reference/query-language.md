@@ -50,6 +50,18 @@ Quotes inside a word do the same and are dropped, as in Everything:
 A term containing `/` or `\` searches full paths, as if `path:` were given
 (`nopath:` turns this off).
 
+The clients (`fs`, its TUI and Ferry) fill in path shorthand before sending a
+search, from the user's own environment rather than that of the account fsd runs
+as (`fs_protocol::query_paths`): `~` at the start of a path is the home folder,
+and environment variables are written as the system writes them, `%NAME%` on
+Windows and `$NAME` or `${NAME}` elsewhere. Only paths are touched: the value of
+`parent:` (`dir:`, `infolder:`, `nosubfolders:`) and `archiveof:`, and a term
+containing `/` or `\`, so `parent:~/Documents`, `~/src/*.rs` and
+`%APPDATA%\Code` work, while `~notes`, `$HOME` alone, `regex:` patterns and
+`content:` text stay as typed. Variables that aren't set stay as typed too. A
+home folder with a space in it is quoted for fsd. fsd itself expands nothing,
+so other IPC, REST or gRPC clients send whole paths.
+
 Wildcards match the **whole filename** by default (controlled by `wfn:`
 modifier). With `path:` they match the whole path, so `path: */src/*.rs` finds
 `.rs` files anywhere under a `src` directory (`*` also matches `/`).
@@ -57,8 +69,9 @@ modifier). With `path:` they match the whole path, so `path: */src/*.rs` finds
 ### 1.3 Modifiers
 
 A modifier applies to the term after it (`case: Foo`) or to a value attached to
-it (`case:Foo`). `path:`, `dir:`, `regex:` and `archive:` with an attached value
-are functions instead, and a single letter with a value (`i:\data`) is a drive.
+it (`case:Foo`, `archive:*.rs`). `dir:` and `regex:` with an attached value are
+functions instead (`dir:` is then `parent:`), and a single letter with a value
+(`i:\data`) is a drive.
 
 | Modifier       | Aliases                    | Effect                                                                                                 |
 | -------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -67,7 +80,7 @@ are functions instead, and a single letter with a value (`i:\data`) is a drive.
 | `path:`        |                            | Match against full path + filename. `path:src` is `path: src`: the path contains `src`                 |
 | `nopath:`      |                            | Match filename only (default)                                                                          |
 | `file:`        | `files:`                   | Files only                                                                                             |
-| `folder:`      | `folders:`                 | Folders only                                                                                           |
+| `folder:`      | `folders:`, `dir:`         | Folders only                                                                                           |
 | `regex:`       |                            | Treat term as regex (`regex: a.b` or `regex:a.b`); matches the filename, or the full path with `path:` |
 | `noregex:`     |                            | Disable regex                                                                                          |
 | `wildcards:`   |                            | Enable wildcard matching                                                                               |
@@ -78,7 +91,7 @@ are functions instead, and a single letter with a value (`i:\data`) is a drive.
 | `nowholeword:` | `noww:`, `nowholewords:`   | Match anywhere (default)                                                                               |
 | `ascii:`       | `utf8:`, `noascii:`        | Accepted for compatibility; no effect                                                                  |
 | `diacritics:`  | `nodiacritics:`            | Accepted for compatibility; accents always match exactly                                               |
-| `archive:`     |                            | Inner archive entries only (`archive_path IS NOT NULL`)                                                |
+| `archive:`     |                            | Inner archive entries only (`archive_path IS NOT NULL`); `archive:*.rs` is `archive: *.rs`             |
 | `noarchive:`   |                            | Real filesystem files only (`archive_path IS NULL`)                                                    |
 
 ### 1.4 Functions
@@ -150,7 +163,8 @@ are functions instead, and a single letter with a value (`i:\data`) is a drive.
 
 Only `dupe:` takes a value, the property to compare; any other value is an
 error. The other dupe functions take none. Narrow them with separate terms, as
-in `sizedupe: *.mp4`.
+in `sizedupe: *.mp4`. Each `...dupe:` may also be written without the `e`
+(`namedup:`, `sizedup:`, `dmdup:`, `dcdup:`).
 
 #### Result Control
 
@@ -158,6 +172,10 @@ in `sizedupe: *.mp4`.
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `count:<n>`                 | Limit results to N                                                                                                          |
 | `sort:<field>[-asc\|-desc]` | Order results by `name`, `size`, `dm` or `dc`. Without a direction, names run A-Z, sizes and dates largest and newest first |
+
+`sort:` also takes `date`, `datemodified` or `date-modified` for `dm`,
+`datecreated` or `date-created` for `dc`, and `-ascending` or `-descending` as
+the direction (`sort:date-created-ascending`).
 
 #### Archive Functions (fs extension)
 
@@ -173,18 +191,22 @@ in `sizedupe: *.mp4`.
 
 ### 1.5 Type Macros
 
-| Macro    | Expands to                                                                                                                                                                                                                                                                                                                     |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `audio:` | `ext:aac;ac3;aif;aifc;aiff;au;cda;dts;fla;flac;it;m1a;m2a;m3u;m4a;mid;midi;mka;mod;mp2;mp3;mpa;ogg;opus;ra;rmi;s3m;snd;umx;voc;wav;wma;xm`                                                                                                                                                                                     |
-| `zip:`   | `ext:7z;ace;arj;bz2;cab;gz;gzip;jar;r00;r01;r02;r03;r04;r05;r06;r07;r08;r09;rar;tar;taz;tgz;xz;z;zip`                                                                                                                                                                                                                          |
-| `doc:`   | `ext:c;chm;cpp;csv;cxx;doc;docm;docx;dot;dotm;dotx;h;hpp;htm;html;hxx;ini;java;lua;mht;mhtml;nfo;odp;ods;odt;pdf;potm;potx;ppam;pps;ppsm;ppsx;ppt;pptm;pptx;ps;py;rb;rc;rs;rtf;sldm;sldx;sql;svg;tex;toml;txt;vb;xlam;xls;xlsb;xlsm;xlsx;xltm;xltx;xml;yaml;yml`                                                               |
-| `exe:`   | `ext:bat;cmd;exe;msi;ps1;sh`                                                                                                                                                                                                                                                                                                   |
-| `pic:`   | `ext:ani;arw;avif;bmp;cr2;cr3;dng;gif;heic;heif;ico;jfif;jpeg;jpg;jxl;nef;orf;pcx;png;psd;raf;raw;rw2;svg;tga;tif;tiff;webp`                                                                                                                                                                                                   |
-| `video:` | `ext:3g2;3gp;3gp2;3gpp;amr;amv;asf;avi;bdmv;bik;d2v;divx;drc;dsa;dsm;dss;dsv;evo;f4v;flc;fli;flic;flv;hdmov;ifo;ivf;m1v;m2p;m2t;m2ts;m2v;m4b;m4p;m4v;mkv;mov;mp2v;mp4;mp4v;mpe;mpeg;mpg;mpls;mpv2;mpv4;mqv;ogm;ogv;pss;pva;qt;ram;ratdvd;rm;rmm;rmvb;roq;rp;rpm;rsf;rts;smk;srt;swf;tp;tpr;ts;vob;vp6;webm;wm;wmp;wmv;wmx;wvx` |
+| Macro     | Aliases                                      | Expands to                                                                                                                                                                                                                                                                                                                     |
+| --------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audio:`  |                                              | `ext:aac;ac3;aif;aifc;aiff;au;cda;dts;fla;flac;it;m1a;m2a;m3u;m4a;mid;midi;mka;mod;mp2;mp3;mpa;ogg;opus;ra;rmi;s3m;snd;umx;voc;wav;wma;xm`                                                                                                                                                                                     |
+| `zip:`    | `archives:`                                  | `ext:7z;ace;arj;bz2;cab;gz;gzip;jar;r00;r01;r02;r03;r04;r05;r06;r07;r08;r09;rar;tar;taz;tgz;xz;z;zip`                                                                                                                                                                                                                          |
+| `doc:`    | `document:`, `documents:`                    | `ext:c;chm;cpp;csv;cxx;doc;docm;docx;dot;dotm;dotx;h;hpp;htm;html;hxx;ini;java;lua;mht;mhtml;nfo;odp;ods;odt;pdf;potm;potx;ppam;pps;ppsm;ppsx;ppt;pptm;pptx;ps;py;rb;rc;rs;rtf;sldm;sldx;sql;svg;tex;toml;txt;vb;xlam;xls;xlsb;xlsm;xlsx;xltm;xltx;xml;yaml;yml`                                                               |
+| `exe:`    | `executable:`, `executables:`                | `ext:bat;cmd;exe;msi;ps1;sh`                                                                                                                                                                                                                                                                                                   |
+| `pic:`    | `picture:`, `pictures:`, `image:`, `images:` | `ext:ani;arw;avif;bmp;cr2;cr3;dng;gif;heic;heif;ico;jfif;jpeg;jpg;jxl;nef;orf;pcx;png;psd;raf;raw;rw2;svg;tga;tif;tiff;webp`                                                                                                                                                                                                   |
+| `video:`  |                                              | `ext:3g2;3gp;3gp2;3gpp;amr;amv;asf;avi;bdmv;bik;d2v;divx;drc;dsa;dsm;dss;dsv;evo;f4v;flc;fli;flic;flv;hdmov;ifo;ivf;m1v;m2p;m2t;m2ts;m2v;m4b;m4p;m4v;mkv;mov;mp2v;mp4;mp4v;mpe;mpeg;mpg;mpls;mpv2;mpv4;mqv;ogm;ogv;pss;pva;qt;ram;ratdvd;rm;rmm;rmvb;roq;rp;rpm;rsf;rts;smk;srt;swf;tp;tpr;ts;vob;vp6;webm;wm;wmp;wmv;wmx;wvx` |
+| `source:` | `src:`                                       | `ext:ahk;asm;c;cc;cpp;cs;css;go;h;hpp;hs;html;java;js;json;lua;m;pas;php;pl;py;rb;rs;sql;swift;toml;ts;vb;xml;yaml;yml`                                                                                                                                                                                                        |
+| `font:`   | `fonts:`                                     | `ext:fon;otf;ttc;ttf;woff;woff2`                                                                                                                                                                                                                                                                                               |
 
-These are Everything's built-in filters, except that `pic:` also has what phones
-and cameras save now (HEIC, AVIF, JPEG XL, camera raw) and SVG, which
-Everything's list predates. `svg` is in `doc:` as well, as in Everything.
+The first six are Everything's built-in filters, except that `pic:` also has
+what phones and cameras save now (HEIC, AVIF, JPEG XL, camera raw) and SVG,
+which Everything's list predates. `svg` is in `doc:` as well, as in Everything.
+`source:` and `font:` are fs additions. `archive:` is not an alias of `zip:`:
+it is the modifier for files inside archives (§1.3).
 
 ### 1.6 Function Value Syntax
 

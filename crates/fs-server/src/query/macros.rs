@@ -68,7 +68,8 @@ pub fn keyword_to_type_macro(kw: &str) -> Option<TypeMacro> {
         "video" => Some(TypeMacro::Video),
         "pic" | "picture" | "pictures" | "image" | "images" => Some(TypeMacro::Picture),
         "doc" | "document" | "documents" => Some(TypeMacro::Document),
-        "zip" | "archive" | "archives" => Some(TypeMacro::Archive),
+        // Not `archive`: `archive:` is the modifier for files inside archives.
+        "zip" | "archives" => Some(TypeMacro::Archive),
         "exe" | "executable" | "executables" => Some(TypeMacro::Executable),
         "source" | "src" => Some(TypeMacro::Source),
         "font" | "fonts" => Some(TypeMacro::Font),

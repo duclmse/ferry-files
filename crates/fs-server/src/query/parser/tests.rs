@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::MacroConfig;
-use crate::query::ast::{DateExpr, TypeMacro};
+use crate::query::ast::{DateExpr, Predicate, TypeMacro};
 
 fn empty_macros() -> MacroConfig {
     MacroConfig::default()
@@ -143,6 +143,34 @@ fn noarchive_modifier() {
     assert!(
         !matches!(e, Expr::Predicate(ref p) if matches!(p.kind, PredicateKind::Term(ref s) if s.is_empty()))
     );
+}
+
+#[test]
+fn archive_modifier_attached() {
+    // Written without the space, as `path:src` is, the modifier still applies to the value
+    // rather than `archive` being read as a type macro that drops it.
+    for (q, only, term) in [
+        ("archive:*.rs", true, "*.rs"),
+        ("noarchive:*.log", false, "*.log"),
+    ] {
+        match parse_ok(q) {
+            Expr::Predicate(Predicate {
+                kind: PredicateKind::Term(t),
+                modifiers,
+            }) => {
+                assert_eq!(t, term, "{q}");
+                assert_eq!(modifiers.archive_only, Some(only), "{q}");
+            }
+            other => panic!("{q}: {other:?}"),
+        }
+    }
+    assert!(matches!(
+        parse_ok("archives:"),
+        Expr::Predicate(Predicate {
+            kind: PredicateKind::TypeMacro(TypeMacro::Archive),
+            ..
+        })
+    ));
 }
 
 #[test]

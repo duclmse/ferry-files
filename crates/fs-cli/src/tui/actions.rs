@@ -130,7 +130,7 @@ async fn search(app: &mut App, query: String) {
     let t0 = Instant::now();
     match app
         .send(IpcRequest::Search {
-            query,
+            query: fs_protocol::query_paths::expand(&query),
             limit: app.limit,
             offset: 0,
         })
