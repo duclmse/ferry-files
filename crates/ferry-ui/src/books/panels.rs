@@ -1,5 +1,5 @@
-//! The panel for the mode picked (Read, Source, Info), the side panel beside it (Chapters,
-//! Contents, Find and replace), and the Save button's menu.
+//! The panel for the mode picked (Read, Source, Info), the side panel beside it
+//! (Contents, Find and replace), and the Save button's menu.
 
 use super::*;
 use crate::scrollbar::Scrollbars;
@@ -231,7 +231,6 @@ impl BookView {
                     .gap_1()
                     .px_1()
                     .py_1()
-                    .child(tab("book-pane-chapters", "Chapters", Pane::Chapters, cx))
                     .child(tab("book-pane-contents", "Contents", Pane::Contents, cx))
                     .child(tab("book-pane-find", "Find and replace", Pane::Find, cx)),
             )
@@ -241,60 +240,9 @@ impl BookView {
                 self.remove_view(t, cx)
             })
             .child(div().flex_1().min_h_0().child(match self.pane {
-                Pane::Chapters => self.chapters_view(t, cx),
                 Pane::Contents => self.contents_view(cx),
                 Pane::Find => self.find_view(window, cx),
             }))
-            .into_any_element()
-    }
-
-    /// The Chapters tab: the chapters in reading order, the one shown marked.
-    fn chapters_view(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let n = self.chapters.len();
-        div()
-            .id("book-chapters")
-            .size_full()
-            .overflow_y_scroll()
-            .children(self.chapters.iter().enumerate().map(|(i, c)| {
-                let on = i == self.at;
-                div()
-                    .id(("chapter", i))
-                    .group("book-chapter")
-                    .relative()
-                    .flex_none()
-                    .pl(px(8. + 12. * c.depth.saturating_sub(1) as f32))
-                    .pr_2()
-                    .py_1()
-                    .truncate()
-                    .when(on, |d| d.bg(t.selected))
-                    .hover(|s| s.bg(t.hover))
-                    .child(if c.label.is_empty() {
-                        c.path.clone()
-                    } else {
-                        c.label.clone()
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(i, cx)))
-                    .when(n > 1, |d| {
-                        d.child(crate::widgets::hover_over(
-                            "book-chapter",
-                            if on { t.selected } else { t.bg },
-                            (!on).then_some(t.hover),
-                            icon_button(
-                                ("book-chapter-remove", i),
-                                Icon::Trash,
-                                "Remove the chapter from the book…",
-                                true,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.removing = Some(i);
-                                    cx.notify();
-                                }),
-                            ),
-                        ))
-                    })
-            }))
-            .scrollbars()
             .into_any_element()
     }
 

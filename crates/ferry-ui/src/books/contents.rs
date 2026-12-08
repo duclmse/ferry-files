@@ -1,14 +1,15 @@
 //! A book's Contents (the Tauri app's `src/epub/contents.rs`): the chapters in reading order,
 //! each with the entries of the table of contents that point into it, indented by their level.
-//! A click picks a row and the bar above acts on it: move a chapter up or down, move a row a
-//! level in or out, take an entry out of the contents, rename; a double click reads it.
+//! A click picks a row and shows its chapter; a double click reads it. A right-click opens the
+//! row's menu: read it, rename it (in its place), move a chapter up or down, move an entry a
+//! level in or out, take an entry out of the contents, remove a chapter from the book.
 
 use super::{BookView, Mode};
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::icon_button;
+use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::books::epub::{contents_rows, ContentsRow};
 use gpui::{div, prelude::*, px, Context, Focusable, Window};
 
@@ -253,16 +254,20 @@ impl BookView {
         }
     }
 
-    /// Reads the row: its chapter.
-    fn open_row(&mut self, row: &ContentsRow, cx: &mut Context<Self>) {
-        let at = match row {
+    /// The chapter the row is or points into.
+    fn row_chapter(&self, row: &ContentsRow) -> Option<usize> {
+        match row {
             ContentsRow::Chapter { at, .. } => Some(*at),
             ContentsRow::Entry(k) => self
                 .toc
                 .get(*k)
                 .and_then(|e| self.chapters.iter().position(|c| c.path == e.path)),
-        };
-        if let Some(at) = at {
+        }
+    }
+
+    /// Reads the row: its chapter.
+    fn open_row(&mut self, row: &ContentsRow, cx: &mut Context<Self>) {
+        if let Some(at) = self.row_chapter(row) {
             self.set_mode(Mode::Read, cx);
             self.show(at, cx);
         }
@@ -272,131 +277,7 @@ impl BookView {
         let t = theme(cx);
         let rows = contents_rows(&self.chapters, &self.toc);
         let picked = self.row.clone();
-        let n = self.chapters.len();
-        let (chapter, entry) = match &picked {
-            Some(r @ ContentsRow::Chapter { at, .. }) => (Some(*at), self.row_entry(r)),
-            Some(r) => (None, self.row_entry(r)),
-            None => (None, None),
-        };
-        let removable = matches!(picked, Some(ContentsRow::Entry(_)));
-        let bar = div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(t.line)
-            .child(icon_button(
-                "toc-up",
-                Icon::Up,
-                "Move the chapter up",
-                chapter.is_some_and(|a| a > 0),
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(a) = chapter {
-                        this.move_chapter(a, false, cx)
-                    }
-                }),
-            ))
-            .child(icon_button(
-                "toc-down",
-                Icon::Down,
-                "Move the chapter down",
-                chapter.is_some_and(|a| a + 1 < n),
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(a) = chapter {
-                        this.move_chapter(a, true, cx)
-                    }
-                }),
-            ))
-            .child(icon_button(
-                "toc-delete",
-                Icon::Trash,
-                "Remove the chapter from the book…",
-                chapter.is_some() && n > 1,
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    this.removing = chapter;
-                    cx.notify();
-                }),
-            ))
-            .child(icon_button(
-                "toc-out",
-                Icon::Back,
-                "Move a level out",
-                entry.is_some_and(|(_, d)| d > 1),
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some((k, _)) = entry {
-                        this.shift_entry(k, false, cx)
-                    }
-                }),
-            ))
-            .child(icon_button(
-                "toc-in",
-                Icon::Forward,
-                "Move a level in",
-                entry.is_some_and(|(k, _)| k > 0),
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some((k, _)) = entry {
-                        this.shift_entry(k, true, cx)
-                    }
-                }),
-            ))
-            .child(icon_button(
-                "toc-remove",
-                Icon::Close,
-                "Take out of the contents",
-                removable,
-                t,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some((k, _)) = entry {
-                        this.remove_entry(k, cx)
-                    }
-                }),
-            ))
-            .child(icon_button(
-                "toc-rename",
-                Icon::Rename,
-                "Rename",
-                picked.is_some(),
-                t,
-                cx.listener(|this, _, window, cx| this.start_rename(window, cx)),
-            ))
-            .child(icon_button(
-                "toc-read",
-                Icon::Eye,
-                "Read it",
-                picked.is_some(),
-                t,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(r) = this.row.clone() {
-                        this.open_row(&r, cx)
-                    }
-                }),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(self.renaming.as_ref().map(|r| r.0.clone()), |d, f| {
-                        d.min_w(px(140.)).flex().flex_col().child(f)
-                    }),
-            )
-            .when(picked.is_none(), |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("Click a chapter or entry to change it."),
-                )
-            });
+        let renaming = self.renaming.as_ref().map(|r| r.0.clone());
         let list = div()
             .id("book-contents")
             .flex_1()
@@ -415,6 +296,9 @@ impl BookView {
                 let is_chapter = matches!(row, ContentsRow::Chapter { .. });
                 let in_contents = self.row_entry(&row).is_some();
                 let label = self.row_label(&row);
+                // The new name is typed where the old one is.
+                let field = renaming.clone().filter(|_| on);
+                let menu_row = row.clone();
                 div()
                     .id(("toc-row", i))
                     .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
@@ -434,29 +318,53 @@ impl BookView {
                         },
                         t.muted,
                     ))
-                    .child(
-                        div()
+                    .child(match field {
+                        Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
+                        None => div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .when(is_chapter, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                            .child(label),
-                    )
-                    .when(is_chapter && !in_contents, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(t.muted)
-                                .child("not in the contents"),
-                        )
+                            .child(label)
+                            .into_any_element(),
                     })
+                    .when(
+                        is_chapter && !in_contents && !(on && renaming.is_some()),
+                        |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .child("not in the contents"),
+                            )
+                        },
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            if this.row.as_ref() != Some(&menu_row) {
+                                this.row = Some(menu_row.clone());
+                                this.renaming = None;
+                            }
+                            this.toc_menu = Some(ev.position);
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if this.renaming.is_some() && this.row.as_ref() == Some(&row) {
+                            return;
+                        }
                         if ev.click_count() >= 2 {
                             this.open_row(&row, cx);
                         } else {
+                            // Picked, and its chapter shown as it's shown now (read, or its raw
+                            // content).
                             this.row = Some(row.clone());
                             this.renaming = None;
-                            cx.notify();
+                            match this.row_chapter(&row) {
+                                Some(at) if at != this.at => this.show(at, cx),
+                                _ => cx.notify(),
+                            }
                         }
                     }))
             }))
@@ -465,8 +373,156 @@ impl BookView {
             .size_full()
             .flex()
             .flex_col()
-            .child(bar)
             .child(list)
+            .children(self.toc_menu_view(cx))
             .into_any_element()
+    }
+
+    /// A row's menu (a right-click on it): what can be done to it.
+    fn toc_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.toc_menu?;
+        let row = self.row.clone()?;
+        let t = theme(cx);
+        let n = self.chapters.len();
+        let chapter = match &row {
+            ContentsRow::Chapter { at, .. } => Some(*at),
+            ContentsRow::Entry(_) => None,
+        };
+        let entry = self.row_entry(&row);
+        let item = |id: &'static str,
+                    i: Icon,
+                    label: &'static str,
+                    enabled: bool,
+                    f: fn(&mut BookView, &mut Window, &mut Context<BookView>),
+                    cx: &mut Context<Self>| {
+            menu_item(
+                id,
+                i,
+                label,
+                "",
+                enabled,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.toc_menu = None;
+                    f(this, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let menu = menu_box(t)
+            .id("toc-menu")
+            .occlude()
+            .child(item(
+                "toc-read",
+                Icon::Eye,
+                "Read it",
+                true,
+                |this, _, cx| {
+                    if let Some(r) = this.row.clone() {
+                        this.open_row(&r, cx)
+                    }
+                },
+                cx,
+            ))
+            .child(item(
+                "toc-rename",
+                Icon::Rename,
+                "Rename",
+                true,
+                |this, window, cx| this.start_rename(window, cx),
+                cx,
+            ))
+            .child(separator(t))
+            .when(chapter.is_some(), |d| {
+                d.child(item(
+                    "toc-up",
+                    Icon::Up,
+                    "Move the chapter up",
+                    chapter.is_some_and(|a| a > 0),
+                    |this, _, cx| {
+                        if let Some(a) = this.picked_chapter() {
+                            this.move_chapter(a, false, cx)
+                        }
+                    },
+                    cx,
+                ))
+                .child(item(
+                    "toc-down",
+                    Icon::Down,
+                    "Move the chapter down",
+                    chapter.is_some_and(|a| a + 1 < n),
+                    |this, _, cx| {
+                        if let Some(a) = this.picked_chapter() {
+                            this.move_chapter(a, true, cx)
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .when(entry.is_some(), |d| {
+                d.child(item(
+                    "toc-out",
+                    Icon::Back,
+                    "Move a level out",
+                    entry.is_some_and(|(_, d)| d > 1),
+                    |this, _, cx| {
+                        if let Some((k, _)) = this.row.clone().and_then(|r| this.row_entry(&r)) {
+                            this.shift_entry(k, false, cx)
+                        }
+                    },
+                    cx,
+                ))
+                .child(item(
+                    "toc-in",
+                    Icon::Forward,
+                    "Move a level in",
+                    entry.is_some_and(|(k, _)| k > 0),
+                    |this, _, cx| {
+                        if let Some((k, _)) = this.row.clone().and_then(|r| this.row_entry(&r)) {
+                            this.shift_entry(k, true, cx)
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .when(chapter.is_none(), |d| {
+                d.child(item(
+                    "toc-remove",
+                    Icon::Close,
+                    "Take out of the contents",
+                    true,
+                    |this, _, cx| {
+                        if let Some(ContentsRow::Entry(k)) = this.row.clone() {
+                            this.remove_entry(k, cx)
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .when(chapter.is_some(), |d| {
+                d.child(separator(t)).child(item(
+                    "toc-delete",
+                    Icon::Trash,
+                    "Remove from the book…",
+                    n > 1,
+                    |this, _, _| this.removing = this.picked_chapter(),
+                    cx,
+                ))
+            })
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.toc_menu = None;
+                cx.notify();
+            }));
+        Some(gpui::deferred(
+            gpui::anchored().position(at).snap_to_window().child(menu),
+        ))
+    }
+
+    /// The chapter picked in Contents, when a chapter's row is picked.
+    fn picked_chapter(&self) -> Option<usize> {
+        match self.row {
+            Some(ContentsRow::Chapter { at, .. }) => Some(at),
+            _ => None,
+        }
     }
 }

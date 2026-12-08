@@ -94,7 +94,6 @@ enum Mode {
 /// The side panel's tabs, on the left of the page.
 #[derive(Clone, Copy, PartialEq)]
 enum Pane {
-    Chapters,
     Contents,
     Find,
 }
@@ -120,6 +119,8 @@ pub struct BookView {
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
     renaming: Option<(Entity<TextField>, Subscription)>,
+    /// Where a Contents row's menu is open (it acts on `row`).
+    toc_menu: Option<gpui::Point<gpui::Pixels>>,
     /// The chapter as text: (heading level, 0 for a paragraph; its words), and its pictures by
     /// path (`PICTURE` blocks).
     /// Shared with the list that draws it, so drawing a block doesn't copy its words.
@@ -203,6 +204,7 @@ impl BookView {
                     Ok(book) => {
                         this.chapters = book.chapters().unwrap_or_default();
                         this.book = Some(Rc::new(RefCell::new(book)));
+                        this.reload_contents();
                         this.show(0, cx);
                         if this.check_first {
                             this.set_mode(Mode::Info, cx);
@@ -223,13 +225,14 @@ impl BookView {
             chapters: vec![],
             at: 0,
             mode: Mode::Read,
-            pane: Pane::Chapters,
+            pane: Pane::Contents,
             side: true,
             save_menu: None,
             save_spot: Default::default(),
             removing: None,
             toc: vec![],
             row: None,
+            toc_menu: None,
             renaming: None,
             text: Rc::new(vec![]),
             pictures: Rc::new(HashMap::new()),
@@ -492,7 +495,6 @@ impl BookView {
         match p {
             Pane::Find => self.open_find(cx),
             Pane::Contents => self.reload_contents(),
-            Pane::Chapters => {}
         }
         cx.notify();
     }
