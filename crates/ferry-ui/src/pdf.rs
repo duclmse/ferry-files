@@ -4,9 +4,9 @@
 //! once the reader stops, and for a page zoomed far in only the piece in view); zoom (as wide as
 //! the preview, a whole page, actual size, in and out, panning across when wider than the
 //! preview); the outline; finding text (match case, whole word, regex), going from match to
-//! match, with the matches marked on the pages and listed in the Search tab; links, to their page
+//! match, with the matches marked on the pages and listed in the Search panel; links, to their page
 //! or (web and mail addresses only) the browser; going to a page; turning the pages; night
-//! (light pages on dark, for every PDF); the Info tab; selecting the pages' text with the pointer
+//! (light pages on dark, for every PDF); the Info panel; selecting the pages' text with the pointer
 //! (a word, a line, everything), to copy (⌘C); and where each PDF was left, found again when it's
 //! opened.
 
@@ -120,7 +120,7 @@ const ROUGH_PX: u32 = 360;
 const ROUGH_NEAR: usize = 24;
 /// How long the view must keep still before the pages in view are drawn sharp.
 const SETTLE_MS: u64 = 120;
-/// Matches listed in the Search tab at a time.
+/// Matches listed in the Search panel at a time.
 const MATCHES_AT_ONCE: usize = 100;
 /// How long typing in the find field waits before it searches.
 const TYPING_MS: u64 = 300;
@@ -172,7 +172,7 @@ impl Source {
     }
 }
 
-/// The side panel's tabs.
+/// What the side panel shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
     Contents,
@@ -300,7 +300,7 @@ pub struct PdfView {
     cur: Option<usize>,
     /// The page's marks come in before the view goes to the match.
     pending: bool,
-    /// How many matches the Search tab lists.
+    /// How many matches the Search panel lists.
     listed: usize,
     /// Each page's matches, each as a box a line (fractions of the page).
     marks: HashMap<usize, Vec<Vec<[f32; 4]>>>,
@@ -334,7 +334,7 @@ impl PdfView {
             f
         });
         let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
-            // Typed in the Search tab's box after find was ended: it's on again.
+            // Typed in the Search panel's box after find was ended: it's on again.
             FieldEvent::Submit(text) => {
                 this.find_on = true;
                 let same = this.query.as_ref().is_some_and(|q| q.find == *text);
@@ -564,36 +564,43 @@ impl Render for PdfView {
                 .absolute()
                 .size_full(),
             )
-            .child(icon_button(
-                "pdf-outline",
-                Icon::Contents,
-                "Contents, search and info",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| {
-                    this.outline_on = !this.outline_on;
-                    if this.outline_on && this.side == Side::Info {
-                        this.want_info(cx);
-                    }
-                    cx.notify();
-                }),
-            ))
-            .child(
-                div()
-                    .rounded(crate::theme::size::r6())
-                    .when(
-                        self.find_on && self.outline_on && self.side == Side::Search,
-                        |d| d.bg(t.selected),
-                    )
-                    .child(icon_button(
-                        "pdf-find",
-                        Icon::Search,
-                        mac("Find in the PDF (⌘F)", "Find in the PDF (Ctrl+F)"),
-                        true,
-                        t,
-                        cx.listener(|this, _, window, cx| this.open_find(window, cx)),
-                    )),
-            )
+            .child({
+                // The side panel showing, by what it shows: its button is marked.
+                let showing = self.outline_on.then_some(self.side);
+                crate::widgets::button_group(
+                    "pdf-panels",
+                    vec![
+                        crate::widgets::group_button(
+                            Icon::Contents,
+                            "Contents",
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.show_side(Side::Contents, window, cx)
+                            }),
+                        )
+                        .on(showing == Some(Side::Contents)),
+                        crate::widgets::group_button(
+                            Icon::Search,
+                            mac("Find in the PDF (⌘F)", "Find in the PDF (Ctrl+F)"),
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.show_side(Side::Search, window, cx)
+                            }),
+                        )
+                        .on(showing == Some(Side::Search)),
+                        crate::widgets::group_button(
+                            Icon::Info,
+                            "Info",
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.show_side(Side::Info, window, cx)
+                            }),
+                        )
+                        .on(showing == Some(Side::Info)),
+                    ],
+                    t,
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -694,7 +701,7 @@ impl Render for PdfView {
                 t,
                 cx.listener(|this, _, _, cx| this.turn(1, cx)),
             ));
-        // Find, at the top of the side panel's Search tab, over the matches it lists.
+        // Find, at the top of the side panel's Search panel, over the matches it lists.
         let find_head = (self.outline_on && self.side == Side::Search).then(|| {
             let o = self.opts;
             let opt = |id: &'static str,

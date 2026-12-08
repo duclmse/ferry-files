@@ -906,7 +906,7 @@ impl Pane {
 }
 
 /// Under this width the filter line's kind, size and date choices are one button.
-const NARROW_ROOM: f32 = 640.;
+const NARROW_ROOM: f32 = 600.;
 
 /// What the kind (0), size (1) and time (2) choices are.
 const NARROW_TITLES: [&str; 3] = ["Kind of item", "Size", "Date modified"];

@@ -1352,6 +1352,8 @@ impl Render for EpubPeek {
         let reset = cx.listener(|this, _, _, cx| this.set_zoom(100, cx));
         // The side panel showing, by its key: its button is marked.
         let showing = self.side_part().map(|p| p.key);
+        let ready = !self.opening && self.error.is_none();
+        use crate::widgets::group_button;
         let bar = div()
             .flex_none()
             .flex()
@@ -1362,65 +1364,65 @@ impl Render for EpubPeek {
             .pb_2()
             .border_b_1()
             .border_color(t.line)
-            .child(panel_button(
-                "epub-chapters-toggle",
-                Icon::Sidebar,
-                "Chapter list",
-                showing == Some(CHAPTERS.key),
-                n > 0,
+            .child(crate::widgets::button_group(
+                "epub-panels",
+                vec![
+                    group_button(
+                        Icon::Contents,
+                        "Contents",
+                        n > 0,
+                        cx.listener(|this, _, _, cx| {
+                            if this.finding || this.info_open {
+                                this.finding = false;
+                                this.hit = None;
+                                this.info_open = false;
+                                this.chapters_open = true;
+                            } else {
+                                this.chapters_open = !this.chapters_open;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on(showing == Some(CHAPTERS.key)),
+                    group_button(
+                        Icon::Search,
+                        "Find",
+                        ready,
+                        cx.listener(|this, _, window, cx| {
+                            if this.finding {
+                                this.close_find(cx)
+                            } else {
+                                this.open_find(window, cx)
+                            }
+                        }),
+                    )
+                    .on(showing == Some(FIND.key)),
+                    group_button(
+                        Icon::Info,
+                        "Info",
+                        ready,
+                        cx.listener(|this, _, _, cx| {
+                            if this.info_open && !this.finding {
+                                this.info_open = false;
+                            } else {
+                                this.finding = false;
+                                this.hit = None;
+                                this.info_open = true;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on(showing == Some(INFO.key)),
+                    group_button(
+                        Icon::Edit,
+                        "Edit the book",
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            cx.emit(EpubPeekEvent::Edit(this.path.clone()))
+                        }),
+                    ),
+                ],
                 t,
-                cx.listener(|this, _, _, cx| {
-                    if this.finding || this.info_open {
-                        this.finding = false;
-                        this.hit = None;
-                        this.info_open = false;
-                        this.chapters_open = true;
-                    } else {
-                        this.chapters_open = !this.chapters_open;
-                    }
-                    cx.notify();
-                }),
-            ))
-            .child(panel_button(
-                "epub-find",
-                Icon::Search,
-                "Find",
-                showing == Some(FIND.key),
-                !self.opening && self.error.is_none(),
-                t,
-                cx.listener(|this, _, window, cx| {
-                    if this.finding {
-                        this.close_find(cx)
-                    } else {
-                        this.open_find(window, cx)
-                    }
-                }),
-            ))
-            .child(panel_button(
-                "epub-info-toggle",
-                Icon::Info,
-                "Info",
-                showing == Some(INFO.key),
-                !self.opening && self.error.is_none(),
-                t,
-                cx.listener(|this, _, _, cx| {
-                    if this.info_open && !this.finding {
-                        this.info_open = false;
-                    } else {
-                        this.finding = false;
-                        this.hit = None;
-                        this.info_open = true;
-                    }
-                    cx.notify();
-                }),
-            ))
-            .child(icon_button(
-                "epub-edit",
-                Icon::Edit,
-                "Edit the book",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| cx.emit(EpubPeekEvent::Edit(this.path.clone()))),
             ))
             .child(
                 div().flex_1().min_w_0().flex().child(
@@ -1436,6 +1438,7 @@ impl Render for EpubPeek {
                         .gap_1()
                         .px_1p5()
                         .py_0p5()
+                        .border_b_1()
                         .rounded(crate::theme::size::r6())
                         .text_xs()
                         .text_color(t.muted)
@@ -1933,38 +1936,6 @@ const INFO: crate::split::Part = crate::split::Part {
     min: 160.,
     rest: 280.,
 };
-
-/// A toolbar button for a side panel: its icon in the accent while the panel shows.
-fn panel_button(
-    id: &'static str,
-    i: Icon,
-    label: &'static str,
-    on: bool,
-    enabled: bool,
-    t: Theme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let color = match (enabled, on) {
-        (false, _) => t.disabled,
-        (true, true) => t.accent,
-        (true, false) => t.muted,
-    };
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(crate::theme::size::CTL_SM))
-        .rounded(crate::theme::size::r8())
-        .child(crate::widgets::icon(i, color))
-        .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
-        .when(enabled, |d| {
-            d.hover(|s| s.bg(t.hover_strong))
-                .active(|s| s.bg(t.line_strong))
-                .on_click(on_click)
-        })
-}
 
 const FIND: crate::split::Part = crate::split::Part {
     key: "epub-find",

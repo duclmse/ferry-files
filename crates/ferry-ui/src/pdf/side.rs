@@ -4,7 +4,24 @@ use super::*;
 use crate::scrollbar::Scrollbars;
 
 impl PdfView {
-    /// The Info tab's rows, read when it's first shown.
+    /// A click on a side panel's button: on the one showing, closes the panel; on another, shows
+    /// that in it.
+    pub(super) fn show_side(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        if self.outline_on && self.side == side {
+            self.outline_on = false;
+        } else if side == Side::Search {
+            self.open_find(window, cx);
+        } else {
+            self.outline_on = true;
+            self.side = side;
+            if side == Side::Info {
+                self.want_info(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The Info panel's rows, read when it's first shown.
     pub(super) fn want_info(&mut self, cx: &mut Context<Self>) {
         if self.info.is_some() {
             return;
@@ -24,7 +41,7 @@ impl PdfView {
         .detach();
     }
 
-    /// The Info tab: what the PDF says about itself.
+    /// The Info panel: what the PDF says about itself.
     pub(super) fn info_list(&self, t: crate::theme::Theme) -> gpui::AnyElement {
         let note = |s: String| {
             div()
@@ -71,42 +88,13 @@ impl PdfView {
         }
     }
 
-    /// The side panel: the tabs, and what the chosen one lists.
+    /// The side panel: what its button in the bar (Contents, Search or Info) lists.
     pub(super) fn side_panel(
         &self,
         t: crate::theme::Theme,
         find: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let tab = |id: &'static str, label: &'static str, side: Side, cx: &mut Context<Self>| {
-            let on = self.side == side;
-            div()
-                .id(id)
-                .px_2()
-                .py_0p5()
-                .rounded(crate::theme::size::r6())
-                .text_xs()
-                .text_color(if on { t.text } else { t.muted })
-                .when(on, |d| d.bg(t.selected))
-                .hover(|s| s.bg(t.hover))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.side = side;
-                    if side == Side::Info {
-                        this.want_info(cx);
-                    }
-                    cx.notify();
-                }))
-        };
-        let tabs = div()
-            .flex()
-            .flex_row()
-            .gap_1()
-            .px_1()
-            .pb_1()
-            .child(tab("pdf-tab-contents", "Contents", Side::Contents, cx))
-            .child(tab("pdf-tab-search", "Search", Side::Search, cx))
-            .child(tab("pdf-tab-info", "Info", Side::Info, cx));
         let col = div()
             .id("pdf-contents")
             .w_full()
@@ -116,8 +104,7 @@ impl PdfView {
             .flex_col()
             .border_r_1()
             .border_color(t.line)
-            .py_1()
-            .child(tabs);
+            .py_1();
         match self.side {
             Side::Info => col.child(
                 div()
@@ -141,7 +128,7 @@ impl PdfView {
         }
     }
 
-    /// The Contents tab: the headings, each with its page. Only those in view are made.
+    /// The Contents panel: the headings, each with its page. Only those in view are made.
     fn contents_list(
         &self,
         mut col: gpui::Stateful<gpui::Div>,
@@ -206,7 +193,7 @@ impl PdfView {
         )
     }
 
-    /// The Search tab: the matches page by page, each with the text round it, `listed` at a time.
+    /// The Search panel: the matches page by page, each with the text round it, `listed` at a time.
     fn search_list(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let note = |s: &str| {
             div()

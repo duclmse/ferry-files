@@ -113,7 +113,16 @@ pub struct GroupButton {
     icon: Icon,
     tip: SharedString,
     enabled: bool,
+    on: bool,
     on_click: Box<OnClick>,
+}
+
+impl GroupButton {
+    /// Marked as on (its panel is open): the icon in the accent colour.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
 }
 
 type OnClick = dyn Fn(&ClickEvent, &mut Window, &mut App);
@@ -128,6 +137,7 @@ pub fn group_button(
         icon,
         tip: tip.into(),
         enabled,
+        on: false,
         on_click: Box::new(on_click),
     }
 }
@@ -167,9 +177,14 @@ fn group_part(
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let (tip, on) = (b.tip, b.enabled);
+    let color = match (on, b.on) {
+        (false, _) => t.disabled,
+        (true, true) => t.accent,
+        (true, false) => t.muted,
+    };
     segment(id, first, last, t)
         .w(px(size::CTL_SM - 4.))
-        .child(icon(b.icon, if on { t.muted } else { t.disabled }))
+        .child(icon(b.icon, color))
         .tooltip(move |_, cx| Tip::view(tip.clone(), cx))
         .when(on, |d| {
             d.hover(|s| s.bg(t.hover_strong).text_color(t.text))

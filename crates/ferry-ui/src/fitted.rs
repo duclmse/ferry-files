@@ -82,26 +82,31 @@ impl Element for Fitted {
         let line_height = style
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
-        let basis = if self.hug {
+        // Hugging, its width is the text's: a width, not only a flex basis, as a row sized to
+        // its content (the list's icon and name) asks its children for theirs, and a leaf
+        // with an auto width has none, so the name got no room at all. It still shrinks (its
+        // least width is 0) and is cut where it's placed.
+        let (basis, width) = if self.hug {
             let runs = [style.to_run(self.text.len())];
-            window
+            let w = window
                 .text_system()
                 .shape_line(self.text.clone(), font_size, &runs, None)
                 .width
-                .ceil()
+                .ceil();
+            (gpui::Length::Auto, gpui::Length::Definite(w.into()))
         } else {
-            px(0.)
+            (gpui::Length::Definite(px(0.).into()), gpui::Length::Auto)
         };
         let layout = Style {
             flex_grow: if self.hug { 0. } else { 1. },
             flex_shrink: 1.,
-            flex_basis: gpui::Length::Definite(basis.into()),
+            flex_basis: basis,
             min_size: gpui::Size {
                 width: px(0.).into(),
                 height: gpui::Length::Auto,
             },
             size: gpui::Size {
-                width: gpui::Length::Auto,
+                width,
                 height: line_height.into(),
             },
             ..Default::default()

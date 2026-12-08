@@ -59,7 +59,7 @@ impl PdfView {
         (self.hits[h].page == i + 1).then_some(j)
     }
 
-    /// Opens find, in the side panel's Search tab, and gives it the keys.
+    /// Opens find, in the side panel's Search panel, and gives it the keys.
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_on = true;
         self.outline_on = true;
