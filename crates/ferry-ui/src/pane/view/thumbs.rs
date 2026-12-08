@@ -261,7 +261,7 @@ impl Pane {
                     .justify_center()
                     .child(picture),
             )
-            // A long name takes two lines, the second ending in an ellipsis when the rest doesn't
+            // A long name takes two lines, the second cut with an ellipsis when the rest doesn't
             // fit; its kind and size below.
             .child(
                 div()
@@ -305,20 +305,62 @@ impl Pane {
 }
 
 /// `name` as the tile's two lines: the first as much as fits in `width` (broken after a word
-/// when it can be), the rest for the second, which is cut with an ellipsis when drawn.
+/// when it can be), the rest for the second. A second line that doesn't fit is cut to what
+/// fits with an ellipsis, so neither line runs past the tile's edges.
 fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Option<String>) {
     // As drawn: the window's font at text_xs (0.75 rem).
     let size = window.rem_size() * 0.75;
     let mut wrapper = cx
         .text_system()
         .line_wrapper(window.text_style().font(), size);
-    let parts = [gpui::LineFragment::text(name)];
-    let first = wrapper.wrap_line(&parts, px(width)).next().map(|b| b.ix);
+    // Where `s` first breaks in `width`, if it does.
+    let mut breaks = |s: &str| {
+        let parts = [gpui::LineFragment::text(s)];
+        let ix = wrapper.wrap_line(&parts, px(width)).next().map(|b| b.ix);
+        ix
+    };
+    let first = breaks(name);
     match first {
-        Some(ix) if ix > 0 && ix < name.len() && name.is_char_boundary(ix) => (
-            name[..ix].trim_end().to_string(),
-            Some(name[ix..].trim_start().to_string()),
-        ),
+        Some(ix) if ix > 0 && ix < name.len() && name.is_char_boundary(ix) => {
+            let rest = name[ix..].trim_start();
+            let second = if breaks(rest).is_none() {
+                rest.to_string()
+            } else {
+                let chars: Vec<char> = rest.chars().collect();
+                (1..chars.len())
+                    .rev()
+                    .map(|keep| format!("{}…", chars[..keep].iter().collect::<String>()))
+                    .find(|s| breaks(s).is_none())
+                    .unwrap_or_else(|| "…".to_string())
+            };
+            (name[..ix].trim_end().to_string(), Some(second))
+        }
         _ => (name.to_string(), None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_long_name_ends_in_an_ellipsis(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let name = "holiday_photos_from_the_long_summer_trip_to_the_coast.zip";
+            let (one, two) = two_lines(name, TILE_W - 8., window, cx);
+            let two = two.expect("two lines");
+            assert!(name.starts_with(&one), "{one}");
+            let head = two.strip_suffix('…').expect("an ellipsis");
+            assert!(
+                name[one.len()..].starts_with(head) && !head.is_empty(),
+                "{two}"
+            );
+            let (one, two) = two_lines("holiday_photos_2024.zip", TILE_W - 8., window, cx);
+            assert_eq!(
+                format!("{one}{}", two.unwrap_or_default()),
+                "holiday_photos_2024.zip"
+            );
+        });
     }
 }
