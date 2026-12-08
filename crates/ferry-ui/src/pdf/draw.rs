@@ -55,14 +55,19 @@ impl PdfView {
     pub(super) fn draw_next(&mut self, cx: &mut Context<Self>) {
         while self.drawing.len() < AT_ONCE && !self.wanted.is_empty() {
             let now = self.top;
-            let at = (0..self.wanted.len())
+            // A page being drawn the same way waits for it: its newer wish is drawn after.
+            let Some(at) = (0..self.wanted.len())
+                .filter(|&k| {
+                    let (i, kind) = self.wanted[k];
+                    !self.drawing.contains_key(&(i, kind.sharp()))
+                })
                 .min_by_key(|&k| (self.wanted[k].1.sharp(), self.wanted[k].0.abs_diff(now)))
-                .unwrap_or(0);
+            else {
+                break;
+            };
             let (i, kind) = self.wanted.remove(at);
             let slot = (i, kind.sharp());
-            if self.drawing.insert(slot, kind).is_some() {
-                continue;
-            }
+            self.drawing.insert(slot, kind);
             let src = self.src.clone();
             let (turns, night, redraws) = (self.turns, self.night, self.redraws);
             cx.spawn(async move |this, cx| {

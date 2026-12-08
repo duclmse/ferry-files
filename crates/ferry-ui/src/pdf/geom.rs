@@ -201,7 +201,9 @@ impl Shot {
 
     /// Whether this drawing is as sharp as `want` asks for and covers what `view` shows.
     pub fn serves(&self, w: u32, view: [f32; 4]) -> bool {
-        if (self.w as f32 - w as f32).abs() > w as f32 * 0.05 {
+        // Drawn at the width shown, give or take the rounding: a drawing stretched even a few
+        // percent wider is blurred all over (the pages drawn in a narrower reader stayed so).
+        if self.w.abs_diff(w) > 1 {
             return false;
         }
         let Some([rx, ry, rw, rh]) = self.rect else {
@@ -335,6 +337,9 @@ mod tests {
         // Moved off the piece: not served; the width changed much: not served.
         assert!(!shot.serves(20_000, [0.8, 0.8, 0.1, 0.05]));
         assert!(!shot.serves(10_000, [0.4, 0.4, 0.1, 0.05]));
+        // Shown a little wider than drawn: blurred, so not served either.
+        assert!(!whole.serves(1040, [0.0, 0.0, 1.0, 0.3]));
+        assert!(whole.serves(1001, [0.0, 0.0, 1.0, 0.3]));
         // Everything showing at once is drawn as small as what shows allows.
         let all = Shot::of(20_000, 28_000, [0.0, 0.0, 1.0, 1.0]);
         let [_, _, w, h] = all.rect.unwrap();

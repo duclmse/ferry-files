@@ -131,3 +131,102 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
     }
     assert!(missed.is_empty(), "missed at {missed:?}");
 }
+
+/// A reader beside the files, as wide as the pane gives it: the pane is drawn again only when it
+/// changed, as the app's are.
+struct Beside {
+    pdf: gpui::Entity<PdfView>,
+    w: f32,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .child(div().w(px(self.w)).h_full().child(self.pdf.clone()))
+    }
+}
+
+struct Panes(gpui::Entity<Beside>);
+
+impl Render for Panes {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            gpui::AnyView::from(self.0.clone())
+                .cached(gpui::StyleRefinement::default().size_full()),
+        )
+    }
+}
+
+#[gpui::test]
+fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
+    if ferry_core::preview::pdfium::pdfium().is_none() {
+        return;
+    }
+    let file = std::env::temp_dir().join(format!("ferry-wider-{}.pdf", std::process::id()));
+    std::fs::write(&file, linked_pdf(5, 2)).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let meta = std::fs::metadata(&file).unwrap();
+    let dev = Arc::new(ferry_core::device::Device::new(Box::new(
+        ferry_core::local::Local,
+    )));
+    let opened = PdfView::open("mac", dev, &path, meta.len(), 0);
+    let _ = std::fs::remove_file(&file);
+    let (o, sizes, outline) = opened.expect("a PDF").expect("opened");
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ))
+    });
+    let (panes, cx) = cx.add_window_view(|_, cx| {
+        let pdf = cx.new(|cx| PdfView::with(o, sizes, outline, cx));
+        Panes(cx.new(|_| Beside { pdf, w: 400. }))
+    });
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    let beside = panes.read_with(cx, |p, _| p.0.clone());
+    let view = beside.read_with(cx, |b, _| b.pdf.clone());
+    // Drawn until the reader keeps still and its pages are drawn.
+    let settle = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..6 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(SETTLE_MS * 2));
+        }
+    };
+    // The pages in view, as wide as they're drawn and as they're shown, in pixels.
+    let widths = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let s = v.scale();
+            let mut shown: Vec<usize> = v.page_bounds.borrow().keys().copied().collect();
+            shown.sort();
+            shown
+                .into_iter()
+                .map(|i| {
+                    let want = (v.sizes[i][0] * s * 2.0).round() as u32;
+                    (i, v.pages.get(&i).map(|d| d.shot.w), want)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    settle(cx);
+    // A little wider, and much wider: drawn again each time, not stretched.
+    for w in [418., 1200.] {
+        beside.update(cx, |b, cx| {
+            b.w = w;
+            cx.notify();
+        });
+        settle(cx);
+        let drawn = widths(cx);
+        assert!(!drawn.is_empty());
+        for (i, got, want) in drawn {
+            let got = got.expect("drawn sharp");
+            assert!(
+                got.abs_diff(want) <= 1,
+                "page {i} drawn {got} px, shown {want} px, at {w}"
+            );
+        }
+    }
+}
