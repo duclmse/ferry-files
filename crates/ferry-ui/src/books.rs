@@ -580,18 +580,46 @@ impl Render for BookView {
                     .child(icon_toggle(
                         "book-side",
                         Icon::Sidebar,
-                        "Chapters, contents and find",
+                        "Contents and Find",
                         self.side,
                         t,
                         cx.listener(|this, _, _, cx| this.toggle_side(cx)),
                     ))
-                    .child(icon(Icon::Book, t.muted))
+                    // Raw content's own find (⌘F), in the chapter being edited.
+                    .when_some(
+                        self.editor
+                            .as_ref()
+                            .filter(|_| self.mode == Mode::Source)
+                            .map(|(ed, _)| ed.clone()),
+                        |d, ed| {
+                            d.child(icon_button(
+                                "book-source-find",
+                                Icon::Search,
+                                crate::pane::keys(
+                                    "Find in the chapter (⌘F)",
+                                    "Find in the chapter (Ctrl+F)",
+                                ),
+                                true,
+                                t,
+                                move |_, window, cx| {
+                                    ed.update(cx, |ed, cx| ed.toggle_find(window, cx))
+                                },
+                            ))
+                        },
+                    )
                     .child(div().truncate().child(format!(
                         "{}{}",
                         self.name,
                         if dirty { " (changed)" } else { "" }
                     )))
                     .child(div().flex_1())
+                    .when(!self.chapters.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(t.muted).child(format!(
+                            "{} of {}",
+                            self.at + 1,
+                            self.chapters.len()
+                        )))
+                    })
                     .child(crate::widgets::prev_next(
                         "book-chapters",
                         (Icon::Prev, Icon::Next),
@@ -601,13 +629,6 @@ impl Render for BookView {
                         cx.listener(|this, _, _, cx| this.go(-1, cx)),
                         cx.listener(|this, _, _, cx| this.go(1, cx)),
                     ))
-                    .when(!self.chapters.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(t.muted).child(format!(
-                            "{} of {}",
-                            self.at + 1,
-                            self.chapters.len()
-                        )))
-                    })
                     .when(
                         reading && self.marker.is_some() && !self.hits.is_empty(),
                         |d| {

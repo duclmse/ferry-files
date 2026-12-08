@@ -18,6 +18,15 @@ impl Editor {
         self.start_find(false, window, cx);
     }
 
+    /// A Find button outside the editor: opens the find widget, or closes it (as Esc does).
+    pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_some() {
+            self.close(&Close, window, cx);
+        } else {
+            self.start_find(false, window, cx);
+        }
+    }
+
     /// ⌥⌘F (Ctrl+H): the find widget with its replace row.
     pub(super) fn open_replace(
         &mut self,
