@@ -1326,6 +1326,14 @@ impl Render for EpubPeek {
                     }
                 }),
             ))
+            .child(icon_button(
+                "epub-edit",
+                Icon::Edit,
+                "Edit the book",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| cx.emit(EpubPeekEvent::Edit(this.path.clone()))),
+            ))
             .child(
                 div().flex_1().min_w_0().flex().child(
                     // The chapter's name opens the chapters' menu, to go to another.
@@ -1382,14 +1390,6 @@ impl Render for EpubPeek {
                 t,
                 cx.listener(|this, _, _, cx| this.go(-1, cx)),
                 cx.listener(|this, _, _, cx| this.go(1, cx)),
-            ))
-            .child(icon_button(
-                "epub-edit",
-                Icon::Edit,
-                "Edit the book",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| cx.emit(EpubPeekEvent::Edit(this.path.clone()))),
             ))
             .child(crate::widgets::zoom_control(
                 "epub-zoom",
