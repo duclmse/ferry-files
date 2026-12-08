@@ -31,6 +31,12 @@ pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
 /// Rows read at a time.
 const PAGE: usize = 200;
 const COL_W: f32 = 160.;
+/// The narrowest and widest a column of the grid is dragged to.
+const COL_MIN: f32 = 48.;
+const COL_MAX: f32 = 1200.;
+
+/// A grid column's right edge being dragged (`DbView::resizing` says which).
+struct ColResize;
 
 pub fn opens(name: &str) -> bool {
     let x = name
@@ -42,6 +48,9 @@ pub fn opens(name: &str) -> bool {
 
 pub enum DbEvent {
     Close,
+    /// The scripts were moved to this folder (its menu's Change the folder): for the kept
+    /// connection to keep.
+    SqlDir(String),
 }
 
 pub struct DbView {
@@ -95,6 +104,12 @@ pub struct DbView {
     naming: Option<(scripts::Naming, Entity<TextField>, Subscription)>,
     /// The script or folder asked to be deleted, once more to delete it.
     script_deleting: Option<String>,
+    /// The scripts tree's menu, when asked for.
+    script_menu: Option<scripts::ScriptMenu>,
+    /// The columns' widths in the grid, as dragged (else `COL_W`), and the column whose edge is
+    /// being dragged: where the drag started and its width then.
+    col_w: Vec<f32>,
+    resizing: Option<(usize, f32, f32)>,
     /// The script open in the Script tab, and whether to focus it when next drawn.
     script: Option<scripts::Script>,
     focus_script: bool,
@@ -104,6 +119,11 @@ pub struct DbView {
 impl EventEmitter<DbEvent> for DbView {}
 
 impl DbView {
+    /// Column `i`'s width in the grid.
+    fn col_width(&self, i: usize) -> f32 {
+        self.col_w.get(i).copied().unwrap_or(COL_W)
+    }
+
     /// What it's called in the Developer view: the file's name, or the connection's.
     pub fn name(&self) -> String {
         if self.name.is_empty() {
@@ -148,13 +168,20 @@ impl DbView {
         on_computer: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::blank(dev, mac, path, cx);
+        let mut this = Self::blank(dev, mac, path, None, cx);
         this.on_computer = on_computer;
         this.connect(false, cx);
         this
     }
 
-    fn blank(dev: Arc<Device>, mac: Arc<Device>, path: String, cx: &mut Context<Self>) -> Self {
+    /// `sql_dir`: the scripts' folder, else the app's for the name.
+    fn blank(
+        dev: Arc<Device>,
+        mac: Arc<Device>,
+        path: String,
+        sql_dir: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let sql = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("SQL to run, then Enter");
@@ -167,7 +194,7 @@ impl DbView {
             }
         });
         let name = ferry_core::device::basename(&path).to_string();
-        let sql_dir = ferry_core::db::script::dir_for(&name);
+        let sql_dir = sql_dir.unwrap_or_else(|| ferry_core::db::script::dir_for(&name));
         let mut this = DbView {
             name,
             dev,
@@ -205,6 +232,9 @@ impl DbView {
             script_items: HashMap::new(),
             naming: None,
             script_deleting: None,
+            script_menu: None,
+            col_w: vec![],
+            resizing: None,
             script: None,
             focus_script: false,
             _sub: sub,
@@ -220,9 +250,10 @@ impl DbView {
         allow: bool,
         title: String,
         driver: String,
+        sql_dir: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::blank(mac.clone(), mac, title, cx);
+        let mut this = Self::blank(mac.clone(), mac, title, Some(sql_dir), cx);
         this.server = true;
         this.driver = driver;
         this.allow = allow;
@@ -344,7 +375,13 @@ impl DbView {
                 this.busy = false;
                 match got {
                     Ok((o, new_tables)) => {
-                        this.columns = o.columns.iter().map(|c| c.name.clone()).collect();
+                        let columns: Vec<String> =
+                            o.columns.iter().map(|c| c.name.clone()).collect();
+                        // Other columns start at the usual width; the same ones keep theirs.
+                        if columns != this.columns {
+                            this.col_w.clear();
+                        }
+                        this.columns = columns;
                         this.rows = o
                             .page
                             .rows
@@ -464,22 +501,83 @@ impl Render for DbView {
         let ncols = self.columns.len();
         let n = self.rows.len();
         let header = div()
+            .id("db-head")
             .flex()
             .flex_row()
             .h(px(26.))
             .bg(t.side)
             .border_b_1()
             .border_color(t.line)
-            .children(self.columns.iter().map(|c| {
+            .children(self.columns.iter().enumerate().map(|(i, c)| {
+                let w = self.col_width(i);
                 div()
-                    .w(px(COL_W))
+                    .relative()
+                    .w(px(w))
+                    .h_full()
                     .flex_none()
-                    .px_2()
-                    .truncate()
-                    .text_color(t.muted)
-                    .child(c.clone())
-            }));
-        let grid_w = (ncols as f32 * COL_W + 40.).max(200.);
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .truncate()
+                            .text_color(t.muted)
+                            .child(c.clone()),
+                    )
+                    // Its right edge, dragged, makes it wider or narrower.
+                    .child(
+                        div()
+                            .id(("db-grip", i))
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .h_full()
+                            .w(px(6.))
+                            .cursor(gpui::CursorStyle::ResizeColumn)
+                            .hover(|s| s.bg(t.line_strong))
+                            .when(self.resizing.is_some_and(|r| r.0 == i), |d| {
+                                d.bg(t.line_strong)
+                            })
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, _| {
+                                    this.resizing = Some((i, f32::from(ev.position.x), w));
+                                }),
+                            )
+                            .on_drag(ColResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                    )
+            }))
+            .on_drag_move(
+                cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
+                    if let Some((i, x0, w0)) = this.resizing {
+                        let w = (w0 + f32::from(ev.event.position.x) - x0).clamp(COL_MIN, COL_MAX);
+                        if this.col_w.len() <= i {
+                            this.col_w.resize(i + 1, COL_W);
+                        }
+                        this.col_w[i] = w;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.resizing.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.resizing.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            );
+        let grid_w = ((0..ncols).map(|i| self.col_width(i)).sum::<f32>() + 40.).max(200.);
         // Over the table: the SQL to run, and the question before running what changes much.
         let sql_row = div()
             .flex()
@@ -563,89 +661,6 @@ impl Render for DbView {
             .bg(t.bg)
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .h(px(36.))
-                    .bg(t.side)
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(icon(Icon::Database, t.muted))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(px(240.))
-                            .truncate()
-                            .child(self.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child(crate::fitted::fitted(
-                                match (self.allow, self.on_computer, self.server) {
-                                    (true, _, true) => "Changes allowed",
-                                    (true, _, false) => {
-                                        "Changes allowed; backed up before the first"
-                                    }
-                                    (false, true, _) | (false, _, true) => "Read-only",
-                                    (false, false, false) => "A copy, read-only",
-                                },
-                                0,
-                            )),
-                    )
-                    .when(self.on_computer && !self.server, |d| {
-                        let allow = self.allow;
-                        d.child(
-                            div().id("db-allow-tip").child(word_button(
-                                "db-allow",
-                                Some(if allow { Icon::Unlock } else { Icon::Lock }),
-                                if allow { "Make read-only" } else { "Allow changes" },
-                                false,
-                                t,
-                                cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
-                            ))
-                            .tooltip(move |_, cx| {
-                                crate::widgets::Tip::view(
-                                    if allow {
-                                        "Open it again read-only, so nothing in it can be changed"
-                                    } else {
-                                        "Open it again for changes: the file is backed up before \
-                                         the first"
-                                    }
-                                    .into(),
-                                    cx,
-                                )
-                            }),
-                        )
-                    })
-                    .child(icon_button(
-                        "db-close",
-                        Icon::Close,
-                        "Close the database",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            if this.unsaved(cx) {
-                                this.show_unsaved(cx);
-                                this.note = Some((
-                                    "The script has changes not saved: ⌘S saves them.".into(),
-                                    true,
-                                ));
-                                cx.notify();
-                            } else {
-                                cx.emit(DbEvent::Close)
-                            }
-                        }),
-                    )),
-            )
-            .child(
-                div()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -692,7 +707,7 @@ impl Render for DbView {
                                                                     .map(|e| e.2.clone());
                                                                 div()
                                                                     .id(("cell", i * 10_000 + c))
-                                                                    .w(px(COL_W))
+                                                                    .w(px(this.col_width(c)))
                                                                     .flex_none()
                                                                     .px_2()
                                                                     .truncate()
@@ -794,6 +809,17 @@ impl DbView {
             .border_color(t.line)
             .text_xs()
             .text_color(t.muted)
+            .child(
+                div()
+                    .flex_none()
+                    .child(match (self.allow, self.on_computer, self.server) {
+                        (true, _, true) => "Changes allowed",
+                        (true, _, false) => "Changes allowed; backed up before the first",
+                        (false, true, _) | (false, _, true) => "Read-only",
+                        (false, false, false) => "A copy, read-only",
+                    }),
+            )
+            .child(div().flex_none().child("·"))
             .child(div().flex_1().min_w_0().truncate().child(if self.busy {
                 "Working…".to_string()
             } else {
@@ -970,6 +996,41 @@ impl DbView {
                         }),
                 )
             })
+            .when(self.on_computer && !self.server, |d| {
+                let allow = self.allow;
+                d.child(icon_button(
+                    "db-allow",
+                    if allow { Icon::Unlock } else { Icon::Lock },
+                    if allow {
+                        "Make read-only: open it again so nothing in it can be changed"
+                    } else {
+                        "Allow changes: open it again for changes; the file is backed up \
+                         before the first"
+                    },
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
+                ))
+            })
+            .child(icon_button(
+                "db-close",
+                Icon::Close,
+                "Close the database",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    if this.unsaved(cx) {
+                        this.show_unsaved(cx);
+                        this.note = Some((
+                            "The script has changes not saved: ⌘S saves them.".into(),
+                            true,
+                        ));
+                        cx.notify();
+                    } else {
+                        cx.emit(DbEvent::Close)
+                    }
+                }),
+            ))
     }
 }
 

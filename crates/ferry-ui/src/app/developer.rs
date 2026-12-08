@@ -324,6 +324,11 @@ impl Ferry {
                 this.dbs.retain(|d| d.view.entity_id() != id);
                 cx.notify();
             }),
+            cx.subscribe(&view, move |this, _, ev: &crate::db::DbEvent, cx| {
+                if let crate::db::DbEvent::SqlDir(dir) = ev {
+                    this.keep_sql_dir(id, dir.clone(), cx);
+                }
+            }),
         ];
         self.dbs.push(OpenDb {
             from,
@@ -444,6 +449,28 @@ impl Ferry {
         self.remember(cx);
     }
 
+    /// Keeps `dir` as the scripts' folder of the connection database view `id` is from, when
+    /// it's from a kept one.
+    fn keep_sql_dir(&mut self, id: gpui::EntityId, dir: String, cx: &mut Context<Self>) {
+        let Some(d) = self.dbs.iter_mut().find(|d| d.view.entity_id() == id) else {
+            return;
+        };
+        let Some(from) = d.from.clone() else {
+            return;
+        };
+        let mut list = prefs(cx).db_conns;
+        let Some(kept) = list.iter_mut().find(|s| **s == from) else {
+            return;
+        };
+        kept.sql_dir = dir;
+        d.from = Some(kept.clone());
+        if self.db_pick.as_ref() == Some(&from) {
+            self.db_pick = Some(kept.clone());
+        }
+        self.keep_dbs(list, cx);
+        cx.notify();
+    }
+
     /// A copy of kept connection `i`, after it, shown in the database panel to change.
     fn duplicate_db(&mut self, i: usize, cx: &mut Context<Self>) {
         let mut list = prefs(cx).db_conns;
@@ -537,7 +564,7 @@ pub(super) struct OpenDb {
     pub(super) view: gpui::WeakEntity<crate::db::DbView>,
     /// Its tree is shown under it.
     unfolded: bool,
-    _subs: [Subscription; 2],
+    _subs: [Subscription; 3],
 }
 
 fn prefs_ref_conns(cx: &gpui::App) -> &[crate::db::connect::Saved] {

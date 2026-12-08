@@ -74,7 +74,10 @@ impl Pane {
             let v = cx.new(|cx| {
                 crate::db::DbView::new(dev, self.st.mac.clone(), e.path.clone(), mac, cx)
             });
-            let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
+            let sub = cx.subscribe(&v, |this, _, ev: &crate::db::DbEvent, cx| {
+                if !matches!(ev, crate::db::DbEvent::Close) {
+                    return;
+                }
                 this.dbv = None;
                 this.focus_next = true;
                 cx.notify();

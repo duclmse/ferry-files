@@ -14,7 +14,8 @@ use gpui::{App, SharedString};
 use std::collections::HashMap;
 
 /// A connection kept to use again: its name, the driver, its fields (no password: that's in
-/// the keychain under `secret`), an SSH server to go through and whether it may change things.
+/// the keychain under `secret`), an SSH server to go through, whether it may change things and
+/// the folder of its SQL scripts.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Saved {
     #[serde(default)]
@@ -26,6 +27,10 @@ pub struct Saved {
     pub secret: String,
     #[serde(default)]
     pub allow: bool,
+    /// The folder of its SQL scripts (an app path on the computer); empty for the one made for
+    /// it in the app's data. Two connections can share one.
+    #[serde(default)]
+    pub sql_dir: String,
 }
 
 impl Saved {
@@ -35,6 +40,15 @@ impl Saved {
             self.target()
         } else {
             self.name.trim().to_string()
+        }
+    }
+
+    /// The folder its SQL scripts are kept in: the one picked, else the app's for its title.
+    pub fn scripts_dir(&self) -> String {
+        if self.sql_dir.trim().is_empty() {
+            ferry_core::db::script::dir_for(ferry_core::device::basename(&self.title()))
+        } else {
+            self.sql_dir.trim().to_string()
         }
     }
 
@@ -228,6 +242,8 @@ pub struct ConnectView {
     /// Each field: key, kind, label, and where it's typed.
     fields: Vec<(String, String, String, Entity<TextField>)>,
     ssh: Entity<TextField>,
+    /// The SQL scripts' folder typed or chosen; empty for the app's.
+    sql_dir: Entity<TextField>,
     allow: bool,
     saved: Vec<Saved>,
     /// The kept connection the form shows, to change: None for a new one.
@@ -253,6 +269,12 @@ impl ConnectView {
             f.set_hint("Optional; else it's listed by what it connects to");
             f
         });
+        let sql_dir = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("Empty for one made for it in the app's data");
+            f
+        });
+        cx.observe(&sql_dir, |_, _, cx| cx.notify()).detach();
         let mut this = ConnectView {
             mac,
             drivers: vec![],
@@ -260,6 +282,7 @@ impl ConnectView {
             name,
             fields: vec![],
             ssh,
+            sql_dir,
             allow: false,
             saved,
             editing: None,
@@ -354,9 +377,10 @@ impl ConnectView {
             })
             .collect();
         if let Some(s) = from {
-            let (ssh, name) = (s.ssh.clone(), s.name.clone());
+            let (ssh, name, dir) = (s.ssh.clone(), s.name.clone(), s.sql_dir.clone());
             self.ssh.update(cx, |f, cx| f.set_text(&ssh, cx));
             self.name.update(cx, |f, cx| f.set_text(&name, cx));
+            self.sql_dir.update(cx, |f, cx| f.set_text(&dir, cx));
             self.allow = s.allow;
         }
         cx.notify();
@@ -443,6 +467,7 @@ impl ConnectView {
             ssh: self.ssh.read(cx).text().trim().to_string(),
             secret,
             allow: self.allow,
+            sql_dir: self.sql_dir.read(cx).text().trim().to_string(),
         };
         Some(Filled {
             info,
@@ -570,6 +595,46 @@ impl ConnectView {
         .detach();
     }
 
+    /// Asks for the SQL scripts' folder.
+    fn choose_sql_dir(&mut self, cx: &mut Context<Self>) {
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Use".into()),
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(got))) = picked.await else {
+                return;
+            };
+            let Some(dir) = got.first().map(|p| ferry_core::platform::app_path(p)) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.sql_dir.update(cx, |f, cx| f.set_text(&dir, cx));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The other kept connections whose SQL scripts are in the folder the form's would use.
+    fn sharing_scripts(&self, cx: &App) -> Vec<String> {
+        let Some(f) = self.filled(cx) else {
+            return vec![];
+        };
+        let dir = f.saved.scripts_dir();
+        self.saved
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| Some(*i) != self.editing && s.scripts_dir() == dir)
+            .map(|(_, s)| s.title())
+            .collect()
+    }
+
     fn turn(&mut self, name: String, on: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let r = cx
@@ -624,6 +689,8 @@ impl Render for ConnectView {
         let mut order = vec![self.name.clone()];
         order.extend(self.fields.iter().map(|f| f.3.clone()));
         order.push(self.ssh.clone());
+        order.push(self.sql_dir.clone());
+        let sharing = self.sharing_scripts(cx);
         let form = div()
             .id("dbc-body")
             .flex_1()
@@ -652,6 +719,39 @@ impl Render for ConnectView {
                             .map(|(_, _, label, f)| labelled(label.clone().into(), f.clone())),
                     )
                     .child(labelled("SSH server".into(), self.ssh.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(t.muted).child("SQL scripts folder"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().flex_1().min_w_0().child(self.sql_dir.clone()))
+                                    .child(crate::widgets::word_button(
+                                        "dbc-sql-dir",
+                                        Some(Icon::Folder),
+                                        "Choose…",
+                                        false,
+                                        t,
+                                        cx.listener(|this, _, _, cx| this.choose_sql_dir(cx)),
+                                    )),
+                            )
+                            .when(!sharing.is_empty(), |d| {
+                                d.child(div().text_xs().text_color(t.muted).child(format!(
+                                    "Shared with {}.",
+                                    sharing
+                                        .iter()
+                                        .map(|s| format!("“{s}”"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )))
+                            }),
+                    )
                     .child(
                         div()
                             .id("dbc-allow")
@@ -782,6 +882,7 @@ mod tests {
             ssh: String::new(),
             secret: format!("db:postgres:host={host}"),
             allow: false,
+            sql_dir: String::new(),
         }
     }
 
@@ -832,6 +933,19 @@ mod tests {
                 .unwrap();
         assert_eq!(old.title(), "sqlite · /x.db");
         assert!(!old.allow);
+    }
+
+    #[test]
+    fn the_scripts_are_in_the_folder_picked_else_the_apps_for_the_title() {
+        let mut c = conn("Work", "a");
+        assert_eq!(c.scripts_dir(), ferry_core::db::script::dir_for("Work"));
+        c.sql_dir = " /Users/me/sql ".into();
+        assert_eq!(c.scripts_dir(), "/Users/me/sql");
+        // Kept before the folder: the app's, as before.
+        let old: Saved =
+            serde_json::from_str(r#"{"driver":"sqlite","fields":[["file","/x.db"]],"secret":"s"}"#)
+                .unwrap();
+        assert_eq!(old.scripts_dir(), ferry_core::db::script::dir_for("x.db"));
     }
 
     #[test]

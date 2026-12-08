@@ -299,6 +299,7 @@ mod tests {
             ssh: String::new(),
             secret: "db:postgres:host=db.local".into(),
             allow: false,
+            sql_dir: String::new(),
         };
         let db = SavedPane {
             db: Some(conn.clone()),

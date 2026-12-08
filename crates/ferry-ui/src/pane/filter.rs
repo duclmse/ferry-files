@@ -100,7 +100,8 @@ impl Pane {
                         match got {
                             Ok((session, allow)) => {
                                 let driver = saved.driver.clone();
-                                this.open_db_session(session, allow, title, driver, cx);
+                                let dir = saved.scripts_dir();
+                                this.open_db_session(session, allow, title, driver, dir, cx);
                                 if let Some(v) = this.db_view().cloned() {
                                     cx.emit(PaneEvent::DbOpened(v, Some(saved)));
                                 }

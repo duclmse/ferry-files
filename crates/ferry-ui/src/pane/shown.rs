@@ -11,12 +11,17 @@ impl Pane {
         allow: bool,
         title: String,
         driver: String,
+        sql_dir: String,
         cx: &mut Context<Self>,
     ) {
         let mac = self.st.mac.clone();
-        let v =
-            cx.new(|cx| crate::db::DbView::from_session(mac, session, allow, title, driver, cx));
-        let sub = cx.subscribe(&v, |this, _, _: &crate::db::DbEvent, cx| {
+        let v = cx.new(|cx| {
+            crate::db::DbView::from_session(mac, session, allow, title, driver, sql_dir, cx)
+        });
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::db::DbEvent, cx| {
+            if !matches!(ev, crate::db::DbEvent::Close) {
+                return;
+            }
             this.dbv = None;
             this.focus_next = true;
             cx.notify();

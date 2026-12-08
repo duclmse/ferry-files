@@ -111,7 +111,8 @@ impl Ferry {
                         .and_then(|(side, tab)| this.tabs.get(side)?.get(tab).cloned())
                         .unwrap_or_else(|| this.active_pane());
                     let (s, a, t, d) = (session.clone(), *allow, title.clone(), driver.clone());
-                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, cx));
+                    let dir = saved.scripts_dir();
+                    pane.update(cx, |p, cx| p.open_db_session(s, a, t, d, dir, cx));
                     if let Some(v) = pane.read(cx).db_view().cloned() {
                         this.track_db(Some(saved.clone()), v, cx);
                     }

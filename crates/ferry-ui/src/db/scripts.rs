@@ -6,6 +6,7 @@
 use super::tree::{note_row, tree_row};
 use super::*;
 use crate::editor::{Editor, EditorEvent};
+use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::db::script;
 use ferry_core::device::{basename, dirname, Entry};
 use gpui::Focusable;
@@ -18,6 +19,13 @@ pub(super) enum Naming {
     /// A new name for this script (false) or folder (true).
     Rename(String, bool),
 }
+
+/// The scripts tree's menu, where it was asked for: on their folder (None), or on an item (its
+/// path, and whether it's a folder).
+pub(super) type ScriptMenu = (gpui::Point<gpui::Pixels>, Option<(String, bool)>);
+
+/// What one of that menu's items does.
+type MenuAction = Box<dyn Fn(&mut DbView, &mut Window, &mut Context<DbView>)>;
 
 /// The script open in the view's Script tab.
 pub(super) struct Script {
@@ -352,6 +360,14 @@ impl DbView {
         .group("db-scripts")
         .relative()
         .on_click(cx.listener(|this, _, _, cx| this.toggle_branch("scripts".into(), cx)))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.script_menu = Some((ev.position, None));
+                cx.notify();
+            }),
+        )
         .child(crate::widgets::hover_over(
             "db-scripts",
             t.side,
@@ -399,7 +415,189 @@ impl DbView {
             let mut n = 0;
             self.script_dir_rows(&root, base + 1, &mut n, &mut rows, cx);
         }
+        if let Some(menu) = self.script_menu_view(cx) {
+            rows.push(menu.into_any_element());
+        }
         rows
+    }
+
+    /// The scripts tree's menu (a right-click): on their folder, what its buttons do and
+    /// changing the folder; on an item, what its buttons do.
+    fn script_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, on) = self.script_menu.clone()?;
+        let t = theme(cx);
+        let item = |id: &'static str,
+                    i: Icon,
+                    label: SharedString,
+                    f: MenuAction,
+                    cx: &mut Context<Self>| {
+            menu_item(
+                id,
+                i,
+                label,
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.script_menu = None;
+                    f(this, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let (dir, path) = match &on {
+            None => (Some(self.sql_dir.clone()), self.sql_dir.clone()),
+            Some((p, true)) => (Some(p.clone()), p.clone()),
+            Some((p, false)) => (None, p.clone()),
+        };
+        let mut m = menu_box(t).id("db-script-menu").occlude();
+        if let Some((p, false)) = &on {
+            let p = p.clone();
+            m = m.child(item(
+                "db-script-m-open",
+                Icon::FileText,
+                "Open".into(),
+                Box::new(move |this, _, cx| this.open_script(p.clone(), cx)),
+                cx,
+            ));
+        }
+        if let Some(d) = dir {
+            let (d1, d2) = (d.clone(), d);
+            let inside = on.is_some();
+            m = m
+                .child(item(
+                    "db-script-m-new",
+                    Icon::FilePlus,
+                    if inside {
+                        "New SQL script in this folder"
+                    } else {
+                        "New SQL script"
+                    }
+                    .into(),
+                    Box::new(move |this, window, cx| {
+                        this.start_naming(Naming::NewScript(d1.clone()), window, cx)
+                    }),
+                    cx,
+                ))
+                .child(item(
+                    "db-script-m-folder",
+                    Icon::FolderPlus,
+                    if inside {
+                        "New folder in this folder"
+                    } else {
+                        "New folder"
+                    }
+                    .into(),
+                    Box::new(move |this, window, cx| {
+                        this.start_naming(Naming::NewFolder(d2.clone()), window, cx)
+                    }),
+                    cx,
+                ));
+        }
+        m = m.child(separator(t));
+        match &on {
+            None => {
+                m = m
+                    .child(item(
+                        "db-script-m-move",
+                        Icon::Folder,
+                        "Change the folder…".into(),
+                        Box::new(|this, _, cx| this.choose_sql_dir(cx)),
+                        cx,
+                    ))
+                    .child(item(
+                        "db-script-m-relist",
+                        Icon::Refresh,
+                        "List the scripts again".into(),
+                        Box::new(|this, _, cx| this.relist_scripts(cx)),
+                        cx,
+                    ));
+            }
+            Some((p, is_dir)) => {
+                let (p1, is_dir) = (p.clone(), *is_dir);
+                m = m.child(item(
+                    "db-script-m-rename",
+                    Icon::Rename,
+                    "Rename".into(),
+                    Box::new(move |this, window, cx| {
+                        this.start_naming(Naming::Rename(p1.clone(), is_dir), window, cx)
+                    }),
+                    cx,
+                ));
+            }
+        }
+        m = m.child(item(
+            "db-script-m-reveal",
+            Icon::OpenOut,
+            format!("Show in {}", ferry_core::platform::FILE_MANAGER).into(),
+            Box::new(move |_, _, cx| cx.reveal_path(&ferry_core::platform::native(&path))),
+            cx,
+        ));
+        if let Some((p, is_dir)) = &on {
+            let p = p.clone();
+            m = m.child(separator(t)).child(item(
+                "db-script-m-delete",
+                Icon::Trash,
+                if *is_dir {
+                    "Delete the folder…"
+                } else {
+                    "Delete the script…"
+                }
+                .into(),
+                // Asked twice: this arms the row's Delete, which deletes.
+                Box::new(move |this, _, _| this.script_deleting = Some(p.clone())),
+                cx,
+            ));
+        }
+        let m = m.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.script_menu = None;
+            cx.notify();
+        }));
+        Some(
+            gpui::deferred(gpui::anchored().position(at).snap_to_window().child(m))
+                .with_priority(1),
+        )
+    }
+
+    /// Asks for another folder for the scripts, and lists that one in the tree.
+    fn choose_sql_dir(&mut self, cx: &mut Context<Self>) {
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Use".into()),
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(got))) = picked.await else {
+                return;
+            };
+            let Some(dir) = got.first().map(|p| ferry_core::platform::app_path(p)) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.set_sql_dir(dir, cx));
+        })
+        .detach();
+    }
+
+    /// Lists the scripts in folder `dir` from now on, for the kept connection to keep too.
+    fn set_sql_dir(&mut self, dir: String, cx: &mut Context<Self>) {
+        if dir == self.sql_dir {
+            return;
+        }
+        self.sql_dir = dir.clone();
+        self.script_items.clear();
+        self.scripts_open = HashSet::from([dir.clone()]);
+        self.naming = None;
+        self.script_deleting = None;
+        self.closed.remove("scripts");
+        self.note = Some((format!("The SQL scripts are in {dir} now."), false));
+        self.relist_scripts(cx);
+        cx.emit(DbEvent::SqlDir(dir));
+        cx.notify();
     }
 
     /// The rows of scripts folder `dir`, at `depth`, and of its folders that are open.
@@ -555,6 +753,14 @@ impl DbView {
                 .group(group.clone())
                 .relative()
                 .when(shown, |d| d.bg(t.selected))
+                .on_mouse_down(gpui::MouseButton::Right, {
+                    let p = path.clone();
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.script_menu = Some((ev.position, Some((p.clone(), dir_))));
+                        cx.notify();
+                    })
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.script_deleting = None;
                     if dir_ {
