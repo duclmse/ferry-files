@@ -75,6 +75,7 @@ impl PdfView {
     pub(super) fn side_panel(
         &self,
         t: crate::theme::Theme,
+        find: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let tab = |id: &'static str, label: &'static str, side: Side, cx: &mut Context<Self>| {
@@ -127,7 +128,7 @@ impl PdfView {
                     .child(self.info_list(t))
                     .scrollbars(),
             ),
-            Side::Search => col.child(
+            Side::Search => col.children(find).child(
                 div()
                     .id("pdf-search")
                     .flex_1()
@@ -172,6 +173,7 @@ impl PdfView {
                             Some(
                                 div()
                                     .id(("heading", k))
+                                    .w_full()
                                     .h(px(HEADING_H))
                                     .flex()
                                     .items_center()

@@ -334,7 +334,9 @@ impl PdfView {
             f
         });
         let sub = cx.subscribe(&find, |this, _, ev: &FieldEvent, cx| match ev {
+            // Typed in the Search tab's box after find was ended: it's on again.
             FieldEvent::Submit(text) => {
+                this.find_on = true;
                 let same = this.query.as_ref().is_some_and(|q| q.find == *text);
                 if same {
                     this.step_hit(1, cx);
@@ -343,7 +345,10 @@ impl PdfView {
                 }
             }
             FieldEvent::Cancel => this.close_find(cx),
-            FieldEvent::Changed(text) => this.typed(text.clone(), cx),
+            FieldEvent::Changed(text) => {
+                this.find_on = true;
+                this.typed(text.clone(), cx)
+            }
         });
         let page_field = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
@@ -576,7 +581,10 @@ impl Render for PdfView {
             .child(
                 div()
                     .rounded(crate::theme::size::r6())
-                    .when(self.find_on, |d| d.bg(t.selected))
+                    .when(
+                        self.find_on && self.outline_on && self.side == Side::Search,
+                        |d| d.bg(t.selected),
+                    )
                     .child(icon_button(
                         "pdf-find",
                         Icon::Search,
@@ -686,7 +694,8 @@ impl Render for PdfView {
                 t,
                 cx.listener(|this, _, _, cx| this.turn(1, cx)),
             ));
-        let find_bar = self.find_on.then(|| {
+        // Find, at the top of the side panel's Search tab, over the matches it lists.
+        let find_head = (self.outline_on && self.side == Side::Search).then(|| {
             let o = self.opts;
             let opt = |id: &'static str,
                        glyph: &'static str,
@@ -705,20 +714,24 @@ impl Render for PdfView {
                 )
                 .into_any_element()
             };
+            let row = div().flex().flex_row().items_center().gap_1().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .truncate()
+                    .when(self.query.is_some(), |d| d.child(self.count_text())),
+            );
             div()
                 .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
+                .flex_col()
                 .gap_1()
                 .px_1()
-                .py_1()
-                .border_b_1()
-                .border_color(t.line)
+                .pb_1()
                 .child(
                     crate::widgets::search_box(&self.find, false, window, cx)
-                        .flex_1()
-                        .min_w(px(160.))
+                        .w_full()
                         .child(opt(
                             "pdf-case",
                             "Aa",
@@ -744,35 +757,29 @@ impl Render for PdfView {
                             cx,
                         )),
                 )
-                .when(self.query.is_some(), |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .flex_none()
-                            .child(self.count_text()),
-                    )
-                })
-                .child(crate::widgets::prev_next_stacked(
-                    "pdf-hits",
-                    (Icon::PrevMatch, Icon::NextMatch),
-                    (
-                        mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
-                        "Next match (Enter)",
-                    ),
-                    (self.total > 0, self.total > 0),
-                    t,
-                    cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
-                    cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
-                ))
-                .child(icon_button(
-                    "pdf-find-close",
-                    Icon::Close,
-                    "Close find (Esc)",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.close_find(cx)),
-                ))
+                .child(
+                    row.child(crate::widgets::prev_next_stacked(
+                        "pdf-hits",
+                        (Icon::PrevMatch, Icon::NextMatch),
+                        (
+                            mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
+                            "Next match (Enter)",
+                        ),
+                        (self.total > 0, self.total > 0),
+                        t,
+                        cx.listener(|this, _, _, cx| this.step_hit(-1, cx)),
+                        cx.listener(|this, _, _, cx| this.step_hit(1, cx)),
+                    ))
+                    .child(icon_button(
+                        "pdf-find-close",
+                        Icon::Close,
+                        "Clear the matches (Esc)",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.close_find(cx)),
+                    )),
+                )
+                .into_any_element()
         });
         let pages = div()
             .flex_1()
@@ -839,7 +846,7 @@ impl Render for PdfView {
                 )
                 .with_priority(2)
             }));
-        let outline = self.outline_on.then(|| self.side_panel(t, cx));
+        let outline = self.outline_on.then(|| self.side_panel(t, find_head, cx));
         div()
             .size_full()
             .flex()
@@ -872,7 +879,6 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &ToStart, _, cx| this.scroll_to_end(false, cx)))
             .on_action(cx.listener(|this, _: &ToEnd, _, cx| this.scroll_to_end(true, cx)))
             .child(bar)
-            .children(find_bar)
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().px_2().text_xs().text_color(t.danger).child(e))
             })

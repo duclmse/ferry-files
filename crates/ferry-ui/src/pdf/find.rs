@@ -59,9 +59,11 @@ impl PdfView {
         (self.hits[h].page == i + 1).then_some(j)
     }
 
-    /// Opens the find bar and gives it the keys.
+    /// Opens find, in the side panel's Search tab, and gives it the keys.
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_on = true;
+        self.outline_on = true;
+        self.side = Side::Search;
         window.focus(&self.find.focus_handle(cx));
         let text = self.find.read(cx).text().to_string();
         if self.query.is_none() && !text.trim().is_empty() {
@@ -70,7 +72,7 @@ impl PdfView {
         cx.notify();
     }
 
-    /// Closes the find bar, with its marks, and gives the keys back to the pages.
+    /// Ends find, with its marks and matches, and gives the keys back to the pages.
     pub(super) fn close_find(&mut self, cx: &mut Context<Self>) {
         self.find_on = false;
         self.clear_found();
