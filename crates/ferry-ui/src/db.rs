@@ -673,6 +673,11 @@ impl Render for DbView {
                             .min_w_0()
                             .h_full()
                             .overflow_x_scroll()
+                            // Only a sideways wheel or swipe moves the columns: up and down is the rows'.
+                            .map(|mut d| {
+                                d.style().restrict_scroll_to_axis = Some(true);
+                                d
+                            })
                             .child(
                                 div()
                                     .w(px(grid_w))
@@ -737,6 +742,11 @@ impl Render for DbView {
                                             }),
                                         )
                                         .flex_1()
+                                        // A sideways wheel or swipe moves the columns, not the rows.
+                                        .map(|mut l| {
+                                            l.style().restrict_scroll_to_axis = Some(true);
+                                            l
+                                        })
                                         .scrollbars(),
                                     ),
                             )
