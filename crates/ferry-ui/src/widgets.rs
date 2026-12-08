@@ -408,9 +408,10 @@ pub fn toggle_button(
         .items_center()
         .justify_center()
         .h(px(size::CTL_SM))
-        .min_w(px(size::CTL_SM))
-        .px_1()
-        .rounded(size::r8())
+        // Narrow: three of them sit in a search box beside the words.
+        .min_w(px(20.))
+        .px_0p5()
+        .rounded(size::r6())
         .text_xs()
         .font_weight(if on {
             FontWeight::BOLD

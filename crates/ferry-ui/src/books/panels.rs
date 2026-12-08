@@ -316,6 +316,7 @@ impl BookView {
             .flex()
             .flex_col()
             .px_3()
+            .pt_2()
             .pb_3()
             .gap_2()
             .child(
