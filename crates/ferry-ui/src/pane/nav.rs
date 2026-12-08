@@ -206,7 +206,7 @@ impl Pane {
     /// thumbnails, the tile before or after; in columns, up a folder or into the one picked.
     pub(super) fn arrow(&mut self, by: isize, cx: &mut Context<Self>) {
         match self.view {
-            View::List if self.preview_on && self.preview.read(cx).showing_picture() => {
+            View::List if self.preview_shown() && self.preview.read(cx).showing_picture() => {
                 self.step_picture(by, cx)
             }
             View::List if self.tree_on() => self.tree_key(by > 0, cx),

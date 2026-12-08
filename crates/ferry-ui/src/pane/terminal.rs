@@ -4,6 +4,8 @@ use super::*;
 
 /// The least the files are given beside the preview, as `settings::preview_width` leaves them.
 const FILES_MIN: f32 = 240.;
+/// The least the preview is given: in a narrower room it isn't shown.
+const PREVIEW_MIN: f32 = 240.;
 
 /// The terminal under the files: its height, as its top edge was dragged.
 pub(super) const TERM: crate::split::Part = crate::split::Part {
@@ -55,28 +57,58 @@ impl Pane {
         Some(strip.child(crate::split::edge(&TERM)).into_any_element())
     }
 
+    /// The least the files are given: in columns, the shown folder's column, whole.
+    fn files_min(&self) -> f32 {
+        if self.view == View::Columns {
+            super::strip::SHOWN_W
+        } else {
+            FILES_MIN
+        }
+    }
+
+    /// The preview is on and drawn: it's left out, rather than squeezed, while the pane is too
+    /// narrow for both it and the files.
+    pub(super) fn preview_shown(&self) -> bool {
+        self.preview_on && self.row_w.get() >= self.files_min() + PREVIEW_MIN
+    }
+
     /// The files (in columns, the strip of them), with the preview on their right.
     pub(super) fn files_row(
         &self,
         files: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let files_min = self.files_min();
+        let preview_shown = self.preview_shown();
+        let row_w = self.row_w.clone();
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_row()
+            .child(
+                gpui::canvas(
+                    move |b, window, _| {
+                        let now: f32 = b.size.width.into();
+                        if (now - row_w.get()).abs() > 1.0 {
+                            row_w.set(now);
+                            // Drawn again next frame: `refresh` while drawing does nothing.
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             // The files keep the room `preview_width` leaves them: the preview's width is shared
-            // by the panes, so in a narrower pane (split) it gives way rather than hiding them.
+            // by the panes, so in a narrower pane (split) it gives way down to `PREVIEW_MIN`,
+            // and is left out below that, rather than hiding them.
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(if self.view == View::Columns {
-                        // The shown folder's column, whole.
-                        super::strip::SHOWN_W
-                    } else {
-                        FILES_MIN
-                    }))
+                    .min_w(px(files_min))
                     .flex()
                     .flex_row()
                     .child(files),
@@ -92,7 +124,7 @@ impl Pane {
                 }),
             )
             .on_drop(cx.listener(|_, _: &PreviewEdge, _, cx| cx.emit(PaneEvent::Moved)))
-            .when(self.preview_on, |d| {
+            .when(preview_shown, |d| {
                 let wide = self.preview.read(cx).wide;
                 let w = crate::settings::prefs(cx).preview_w;
                 d.child(
@@ -100,7 +132,7 @@ impl Pane {
                         .relative()
                         .when(wide, |d| d.flex_1())
                         .when(!wide, |d| d.w(px(w)).flex_shrink())
-                        .min_w_0()
+                        .min_w(px(PREVIEW_MIN))
                         .overflow_hidden()
                         .child(self.preview.clone())
                         // Its left edge, dragged to make it wider or narrower.

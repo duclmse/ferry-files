@@ -459,6 +459,9 @@ pub struct Pane {
     resizing: Option<(&'static str, f32, f32)>,
     pub active: bool,
     pub preview_on: bool,
+    /// The width of the row of files and preview, as last drawn: the preview is left out while
+    /// it's too narrow for both.
+    row_w: Rc<Cell<f32>>,
     preview: Entity<Preview>,
     scroll: UniformListScrollHandle,
     /// Where the mouse went down in the list (its own coordinates), and the keys held.
@@ -634,6 +637,7 @@ impl Pane {
             resizing: None,
             active: false,
             preview_on: false,
+            row_w: Rc::new(Cell::new(f32::MAX)),
             preview,
             scroll: UniformListScrollHandle::new(),
             pressed: None,
