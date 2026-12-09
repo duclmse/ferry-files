@@ -85,6 +85,11 @@ pub const ADB_INSTALL: &str = if cfg!(target_os = "macos") {
 /// too, so backups from both are in one place. Elsewhere it's with the app's data rather than
 /// its cache, since a cache may be cleared by the system.
 pub fn backup_dir() -> PathBuf {
+    // The tests' replaced and deleted scratch files are backed up too: in a folder of their
+    // own, not among the user's backups (which Settings > Files and Restore list).
+    if cfg!(test) {
+        return std::env::temp_dir().join("ferry-test-backups");
+    }
     if cfg!(target_os = "macos") {
         dirs::home_dir()
             .unwrap_or_else(std::env::temp_dir)
