@@ -413,6 +413,8 @@ impl Preview {
             }
             "left" if back => cx.emit(PreviewEvent::Step(-1)),
             "right" if on => cx.emit(PreviewEvent::Step(1)),
+            // Past the first or last, nothing: the pane's own arrow would pick a file that
+            // isn't a picture, and full screen would end.
             "left" | "right" => {}
             "+" | "=" => self.zoom_button(ZOOM_STEP, cx),
             "-" => self.zoom_button(1. / ZOOM_STEP, cx),

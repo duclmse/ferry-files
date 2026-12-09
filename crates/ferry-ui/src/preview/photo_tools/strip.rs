@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How many pictures the full screen strip shows at a time, and how many its arrows move it.
+const STRIP_SHOWN: usize = 10;
+const STRIP_STEP: usize = 3;
+
 impl Preview {
     /// Starts the slideshow (full screen), or stops it.
     pub(in crate::preview) fn toggle_slideshow(
@@ -59,11 +63,50 @@ impl Preview {
         cx.notify();
     }
 
-    /// The pictures around this one, for the full screen strip; their thumbnails no longer in it
-    /// are freed.
+    /// The pictures around this one, for the full screen strip; their thumbnails no longer shown
+    /// are freed. The one shown out of the strip's view brings it back around it.
     pub(in crate::preview) fn set_strip(&mut self, strip: (usize, Vec<Entry>)) {
-        let keep: std::collections::HashSet<&str> =
-            strip.1.iter().map(|e| e.path.as_str()).collect();
+        self.tools.strip = strip;
+        if let (Some(at), Some((i, _))) = (self.tools.strip_at, self.place) {
+            if i < at || i >= at + STRIP_SHOWN {
+                self.tools.strip_at = None;
+            }
+        }
+        self.free_strip_thumbs();
+    }
+
+    /// The strip's pictures shown, as indexes into `tools.strip.1`: 10 at most, the one shown
+    /// near the middle until the arrows move them.
+    pub(in crate::preview) fn strip_window(&self) -> std::ops::Range<usize> {
+        let (first, entries) = &self.tools.strip;
+        let n = entries.len();
+        let current = self.place.map_or(0, |p| p.0.saturating_sub(*first));
+        let start = match self.tools.strip_at {
+            Some(at) => at.saturating_sub(*first),
+            None => current.saturating_sub(STRIP_SHOWN / 2 - 1),
+        }
+        .min(n.saturating_sub(STRIP_SHOWN));
+        start..(start + STRIP_SHOWN).min(n)
+    }
+
+    /// The strip moved `by` pictures along (its arrows), the picture shown staying.
+    pub(in crate::preview) fn move_strip(&mut self, by: isize, cx: &mut Context<Self>) {
+        let w = self.strip_window();
+        let n = self.tools.strip.1.len();
+        let start = (w.start as isize + by).clamp(0, n.saturating_sub(STRIP_SHOWN) as isize);
+        self.tools.strip_at = Some(self.tools.strip.0 + start as usize);
+        self.free_strip_thumbs();
+        self.want_strip(cx);
+        cx.notify();
+    }
+
+    /// Frees the thumbnails of the strip's pictures no longer shown.
+    fn free_strip_thumbs(&mut self) {
+        let w = self.strip_window();
+        let keep: std::collections::HashSet<&str> = self.tools.strip.1[w]
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect();
         let gone: Vec<String> = self
             .tools
             .strip_thumbs
@@ -76,7 +119,6 @@ impl Preview {
                 self.doomed.push(r);
             }
         }
-        self.tools.strip = strip;
     }
 
     /// Full screen, the strip's thumbnails are read, one after the other.
@@ -88,10 +130,7 @@ impl Preview {
             return;
         };
         let allowed = key == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
-        let wanted: Vec<Entry> = self
-            .tools
-            .strip
-            .1
+        let wanted: Vec<Entry> = self.tools.strip.1[self.strip_window()]
             .iter()
             .filter(|e| !self.tools.strip_thumbs.contains_key(&e.path))
             .cloned()
@@ -118,7 +157,9 @@ impl Preview {
                     .await;
                 let go = this
                     .update(cx, |this, cx| {
-                        let wanted = this.tools.strip.1.iter().any(|x| x.path == e.path);
+                        let wanted = this.tools.strip.1[this.strip_window()]
+                            .iter()
+                            .any(|x| x.path == e.path);
                         if wanted {
                             this.tools.strip_thumbs.insert(e.path.clone(), made);
                             cx.notify();
@@ -151,7 +192,10 @@ impl Preview {
         if entries.len() < 2 || self.context.is_some() {
             return None;
         }
-        let cells = entries.iter().enumerate().map(|(k, e)| {
+        let w = self.strip_window();
+        let (can_back, can_on) = (w.start > 0, w.end < entries.len());
+        let cells = entries[w.clone()].iter().enumerate().map(|(j, e)| {
+            let k = w.start + j;
             let place = first + k;
             let thumb = self.tools.strip_thumbs.get(&e.path).cloned().flatten();
             let tip = SharedString::from(e.name.clone());
@@ -194,7 +238,33 @@ impl Preview {
                 .rounded(crate::theme::size::r12())
                 .bg(t.overlay)
                 .shadow(t.floating())
-                .children(cells),
+                .items_center()
+                // Shown at the ends too, dimmed, so the strip doesn't shift under the pointer.
+                .child(crate::widgets::icon_button(
+                    "pic-strip-back",
+                    Icon::Back,
+                    "Earlier pictures",
+                    can_back,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        if can_back {
+                            this.move_strip(-(STRIP_STEP as isize), cx)
+                        }
+                    }),
+                ))
+                .children(cells)
+                .child(crate::widgets::icon_button(
+                    "pic-strip-on",
+                    Icon::Forward,
+                    "Later pictures",
+                    can_on,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        if can_on {
+                            this.move_strip(STRIP_STEP as isize, cx)
+                        }
+                    }),
+                )),
         )
     }
 

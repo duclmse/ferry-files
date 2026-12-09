@@ -425,5 +425,6 @@ impl Pane {
     }
 }
 
-/// How many pictures the full screen strip shows on each side of the one shown.
-const STRIP_EACH_SIDE: usize = 12;
+/// How many pictures the full screen strip is given on each side of the one shown: it shows 10
+/// of them at a time, and its arrows move along these.
+const STRIP_EACH_SIDE: usize = 200;

@@ -283,6 +283,9 @@ pub(super) struct Tools {
     /// The pictures around this one (the first's place, from 1), and their thumbnails as read
     /// (None: none to show).
     pub strip: (usize, Vec<Entry>),
+    /// The place (from 1) of the first picture the strip shows, once its arrows moved it; None
+    /// keeps the one shown near the middle.
+    pub strip_at: Option<usize>,
     pub strip_thumbs: std::collections::HashMap<String, Option<Arc<gpui::RenderImage>>>,
     pub strip_reading: bool,
     /// An animated GIF paused: the frame shown, the turns it's drawn at, and its pixels.

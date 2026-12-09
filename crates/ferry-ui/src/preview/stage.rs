@@ -63,7 +63,9 @@ impl Preview {
         // The picture on a card, so its edges show on any background; full screen, on
         // black. It is dragged, and the wheel moves or zooms it.
         let cropping = self.tools.crop.is_some();
-        let edge = |id: &'static str, left: bool| {
+        // Full screen, both sides stay at the first and last picture, dimmed and doing nothing,
+        // so the buttons don't come and go (and nothing past the ends is reached).
+        let edge = |id: &'static str, left: bool, enabled: bool| {
             div()
                 .id(id)
                 .group(id)
@@ -76,17 +78,20 @@ impl Preview {
                 .flex()
                 .items_center()
                 .px_3()
-                .cursor_pointer()
-                .child(div().opacity(0.).group_hover(id, |s| s.opacity(1.)).child(
-                    crate::widgets::icon(
-                        if left { Icon::Back } else { Icon::Forward },
-                        if full { gpui::white().into() } else { t.muted },
-                    ),
-                ))
+                .when(enabled, |d| d.cursor_pointer())
+                .child(
+                    div()
+                        .opacity(0.)
+                        .group_hover(id, move |s| s.opacity(if enabled { 1. } else { 0.3 }))
+                        .child(crate::widgets::icon(
+                            if left { Icon::Back } else { Icon::Forward },
+                            if full { gpui::white().into() } else { t.muted },
+                        )),
+                )
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     // Every click steps, quick ones too: a double click here is two
                     // steps, not a zoom (`press`).
-                    if !this.was_dragged() {
+                    if enabled && !this.was_dragged() {
                         cx.emit(PreviewEvent::Step(if left { -1 } else { 1 }));
                     }
                 }))
@@ -153,11 +158,11 @@ impl Preview {
             })
             .child(picture)
             .children(self.crop_overlay(t, cx))
-            .when(can_back && !cropping, |d| {
-                d.child(edge("pic-edge-left", true))
+            .when((can_back || full) && !cropping, |d| {
+                d.child(edge("pic-edge-left", true, can_back))
             })
-            .when(can_on && !cropping, |d| {
-                d.child(edge("pic-edge-right", false))
+            .when((can_on || full) && !cropping, |d| {
+                d.child(edge("pic-edge-right", false, can_on))
             })
             .children(self.loupe_view(source, t, cx))
             .children(self.details_panel(t, cx))
