@@ -159,6 +159,8 @@ pub enum PaneEvent {
     OpenTab(String),
     /// Open this database file (on the same device) in a new tab, at its folder.
     OpenDbTab(Entry),
+    /// Show or hide the list of notifications (the status bar's device was clicked).
+    ToggleNotifications,
     /// An action that can be undone was done: what it was, and how.
     Did(String, Undo),
     /// Compare the panes (again); with whether by content, when that changed.
@@ -218,6 +220,19 @@ enum Notice {
 }
 
 impl Notice {
+    /// What it says, changing as it does (a count going up too), and, for one that's kept in
+    /// the list of notifications (done, an error, one with Retry), its words and whether it's
+    /// an error.
+    fn state(&self) -> (String, Option<(String, bool)>) {
+        match self {
+            Notice::Working(w) => (format!("working {w}"), None),
+            Notice::Counting(w, m) => (format!("counting {w} {} {}", m.done(), m.stopped()), None),
+            Notice::Done(m) => (format!("done {m}"), Some((m.clone(), false))),
+            Notice::Error(e) => (format!("error {e}"), Some((e.clone(), true))),
+            Notice::Again(m, e, _) => (format!("again {e} {m}"), Some((m.clone(), *e))),
+        }
+    }
+
     /// What says this one is still on show, for a notice that goes by itself after
     /// `NOTICE_FADES`: done, an error or one with Retry. Work going on and questions stay.
     fn fades(&self) -> Option<String> {
@@ -918,6 +933,11 @@ impl Pane {
             });
         })
         .detach();
+    }
+
+    /// The notice's state, as `Notice::state` gives it; None without one.
+    pub(crate) fn notice_state(&self) -> Option<(String, Option<(String, bool)>)> {
+        self.notice.as_ref().map(Notice::state)
     }
 
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {

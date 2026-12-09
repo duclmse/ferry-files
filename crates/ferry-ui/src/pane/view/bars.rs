@@ -355,14 +355,25 @@ impl Pane {
             .when_some(self.free_text(), |d, f| {
                 d.child(div().flex_none().whitespace_nowrap().pr_3().child(f))
             })
-            .child(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .pr_2()
-                    .child(self.label.clone()),
-            )
+            .child(self.device_label(cx))
             .child(self.view_seg(cx))
+    }
+
+    /// The device's name, at the status bar's end: a click shows the notifications so far.
+    fn device_label(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .id("device-label")
+            .flex_none()
+            .whitespace_nowrap()
+            .mr_2()
+            .px_1p5()
+            .rounded(crate::theme::size::r4())
+            .cursor_pointer()
+            .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+            .child(self.label.clone())
+            .tooltip(|_, cx| crate::widgets::Tip::view("Notifications".into(), cx))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ToggleNotifications)))
     }
 
     /// The Editor's status bar with no text file shown (an empty one, or a preview tab): the
@@ -382,7 +393,7 @@ impl Pane {
             .border_t_1()
             .border_color(t.line)
             .child(div().flex_1())
-            .child(div().pr_2().child(self.label.clone()))
+            .child(self.device_label(cx))
             .child(self.view_seg(cx))
     }
 

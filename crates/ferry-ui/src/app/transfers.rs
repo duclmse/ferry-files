@@ -306,12 +306,148 @@ impl Ferry {
         .detach();
     }
 
+    /// Pane `pane` drew itself again: when its notice changed, the notifications are drawn
+    /// again, and one that's done, an error or has Retry goes in the list of them.
+    pub(super) fn notice_changed(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
+        let id = pane.entity_id();
+        let state = pane.read(cx).notice_state();
+        let key = state.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+        if self.notices_seen.get(&id) == Some(&key) {
+            return;
+        }
+        if let Some((_, Some((words, error)))) = state {
+            let place = pane.read(cx).label.clone();
+            self.log(words, error, place);
+        }
+        if key.is_empty() {
+            self.notices_seen.remove(&id);
+        } else {
+            self.notices_seen.insert(id, key);
+        }
+        cx.notify();
+    }
+
+    /// Adds a notification to the list.
+    fn log(&mut self, words: String, error: bool, place: String) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        self.history.push_back(Logged {
+            at,
+            words,
+            error,
+            place,
+        });
+        while self.history.len() > HISTORY_MAX {
+            self.history.pop_front();
+        }
+    }
+
+    /// The list of notifications so far, newest first, with Clear and Close.
+    fn history_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::scrollbar::Scrollbars;
+        let t = theme(cx);
+        let rows: Vec<gpui::AnyElement> = self
+            .history
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, l)| {
+                div()
+                    .id(("logged", i))
+                    .flex()
+                    .flex_col()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(t.subtle)
+                            .child(crate::folder::date(l.at))
+                            .child(div().min_w_0().truncate().child(l.place.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_color(if l.error { t.danger } else { t.text })
+                            .child(l.words.clone()),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let empty = rows.is_empty();
+        card(t)
+            .id("history")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Notifications"),
+                    )
+                    .child(icon_button(
+                        "history-clear",
+                        Icon::Clear,
+                        "Clear the list",
+                        !empty,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.history.clear();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_button(
+                        "history-close",
+                        Icon::Close,
+                        "Close",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.history_open = false;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(if empty {
+                div()
+                    .py_2()
+                    .text_color(t.muted)
+                    .child("No notifications yet.")
+                    .into_any_element()
+            } else {
+                div()
+                    .id("history-rows")
+                    .max_h(px(260.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(rows)
+                    .scrollbars()
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
     /// The notifications, a stack at the window's bottom right, newest at the bottom, scrolled
     /// when there are more than fit: the copies left unfinished at the last quit, each transfer
     /// running, and each tab's notice (a tab not shown's too, so its work isn't lost from view).
     pub(super) fn notifications(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::scrollbar::Scrollbars;
         let mut cards: Vec<gpui::AnyElement> = vec![];
+        if self.history_open {
+            cards.push(self.history_card(cx));
+        }
         cards.extend(
             self.paused_rows(cx)
                 .into_iter()
@@ -576,6 +712,18 @@ impl Ferry {
             Self::tick(cx);
         }
     }
+}
+
+/// The notifications kept in the list, the oldest going first.
+pub(super) const HISTORY_MAX: usize = 200;
+
+/// A notification kept in the list: when (Unix seconds), what it said, whether it was an error,
+/// and the device it was on.
+pub(super) struct Logged {
+    at: i64,
+    words: String,
+    error: bool,
+    place: String,
 }
 
 /// A notification's card in the stack at the window's bottom right.

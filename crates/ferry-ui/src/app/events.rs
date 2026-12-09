@@ -136,6 +136,10 @@ impl Ferry {
                     });
                 });
             }
+            PaneEvent::ToggleNotifications => {
+                self.history_open = !self.history_open;
+                cx.notify();
+            }
             PaneEvent::OpenTab(path) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, path.clone()));

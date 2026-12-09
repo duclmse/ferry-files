@@ -403,6 +403,11 @@ pub struct Ferry {
     /// Said under the sidebar's devices: a connection that failed, a device gone.
     note: Option<(String, bool)>,
     jobs: Vec<Job>,
+    /// The notifications so far, newest last (`transfers::HISTORY_MAX` at most), what each
+    /// pane's notice said when last seen, and whether the list of them is open.
+    history: std::collections::VecDeque<transfers::Logged>,
+    notices_seen: std::collections::HashMap<gpui::EntityId, String>,
+    history_open: bool,
     next_job: u32,
     /// Copies and moves not finished when Ferry last quit, offered under the panes to resume.
     paused: Vec<crate::pane::Again>,
@@ -659,6 +664,9 @@ impl Ferry {
             tried: HashSet::new(),
             note,
             jobs: vec![],
+            history: Default::default(),
+            notices_seen: Default::default(),
+            history_open: false,
             next_job: 1,
             paused: saved.unfinished.clone(),
             quitting: false,

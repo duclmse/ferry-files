@@ -9,6 +9,9 @@ impl Ferry {
             this.pane_event(pane, ev, cx)
         });
         self.watches.push(sub);
+        // Its notice is drawn with the window's notifications: drawn again when it changes.
+        let sub = cx.observe(pane, |this, pane, cx| this.notice_changed(&pane, cx));
+        self.watches.push(sub);
     }
 
     /// A new side, showing `pane`.
