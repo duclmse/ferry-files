@@ -76,6 +76,37 @@ fn tab_close(
         )
 }
 
+/// A tab of the Editor view: as wide as its name, up to 200 (a longer one is cut short), in
+/// italics while it's the preview tab, and lit while shown.
+fn doc_tab(
+    id: gpui::ElementId,
+    group: SharedString,
+    name: String,
+    on: bool,
+    loose: bool,
+    t: crate::theme::Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .group(group)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .pl_3()
+        .pr_1()
+        .h(px(32.))
+        .flex_none()
+        .max_w(px(200.))
+        .border_r_1()
+        .border_color(t.line)
+        .text_sm()
+        .when(loose, |d| d.italic())
+        .when(on, |d| d.bg(t.bg))
+        .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
+        .child(div().min_w_0().truncate().child(name))
+}
+
 /// Folders first, then by name.
 fn tree_order(es: &[Entry]) -> Vec<Entry> {
     let mut es = es.to_vec();
@@ -296,14 +327,7 @@ impl Pane {
         };
         listed
             .into_iter()
-            .filter(|f| {
-                !f.dir
-                    && if media {
-                        crate::player::plays(&f.name)
-                    } else {
-                        crate::preview::is_picture(&f.name)
-                    }
-            })
+            .filter(|f| super::helpers::steps_to(f, media))
             .collect()
     }
 
@@ -1042,55 +1066,43 @@ impl Pane {
                     self.shown_path(path).into()
                 };
                 let group: SharedString = format!("code-tab-{i}").into();
-                div()
-                    .id(("code-tab", i))
-                    .group(group.clone())
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .pl_3()
-                    .pr_1()
-                    .h(px(32.))
-                    // As wide as its name, up to 200: a longer one is cut short.
-                    .flex_none()
-                    .max_w(px(200.))
-                    .border_r_1()
-                    .border_color(t.line)
-                    .text_sm()
-                    .when(loose, |d| d.italic())
-                    .when(on, |d| d.bg(t.bg))
-                    .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-                    .child(div().min_w_0().truncate().child(name.clone()))
-                    .children(where_.map(|w| div().text_xs().text_color(t.subtle).child(w)))
-                    .child(tab_close(
-                        group,
-                        ("code-tab-close", i).into(),
-                        if dirty {
-                            "Unsaved changes. Close…".to_string()
-                        } else {
-                            format!("Close {name}")
-                        },
-                        on,
-                        dirty,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_doc(i, cx)
-                        }),
-                    ))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                        if ev.click_count() >= 2 {
-                            this.keep_doc(i, cx);
-                        }
-                        this.show_doc(i, cx)
-                    }))
-                    // A middle click closes it.
-                    .on_mouse_up(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, _, cx| this.close_doc(i, cx)),
-                    )
+                doc_tab(
+                    ("code-tab", i).into(),
+                    group.clone(),
+                    name.clone(),
+                    on,
+                    loose,
+                    t,
+                )
+                .children(where_.map(|w| div().text_xs().text_color(t.subtle).child(w)))
+                .child(tab_close(
+                    group,
+                    ("code-tab-close", i).into(),
+                    if dirty {
+                        "Unsaved changes. Close…".to_string()
+                    } else {
+                        format!("Close {name}")
+                    },
+                    on,
+                    dirty,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_doc(i, cx)
+                    }),
+                ))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                    if ev.click_count() >= 2 {
+                        this.keep_doc(i, cx);
+                    }
+                    this.show_doc(i, cx)
+                }))
+                // A middle click closes it.
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| this.close_doc(i, cx)),
+                )
             }))
             // The preview tab, for a file that isn't text: its name in italics. Double-clicked,
             // it's kept open in a tab of its own.
@@ -1098,51 +1110,39 @@ impl Pane {
                 let on = self.peek_on;
                 let tip: SharedString =
                     format!("{}\nDouble-click to keep it open", self.shown_path(&e.path)).into();
-                div()
-                    .id("code-peek")
-                    .group("code-peek")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .pl_3()
-                    .pr_1()
-                    .h(px(32.))
-                    // As wide as its name, up to 200: a longer one is cut short.
-                    .flex_none()
-                    .max_w(px(200.))
-                    .border_r_1()
-                    .border_color(t.line)
-                    .text_sm()
-                    .italic()
-                    .when(on, |d| d.bg(t.bg))
-                    .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-                    .child(div().min_w_0().truncate().child(e.name.clone()))
-                    .child(tab_close(
-                        "code-peek".into(),
-                        "code-peek-close".into(),
-                        format!("Close {}", e.name),
-                        on,
-                        false,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_peek(cx)
-                        }),
-                    ))
-                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
-                        if ev.click_count() >= 2 {
-                            this.keep_peek(cx);
-                        } else {
-                            this.peek_on = true;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Middle,
-                        cx.listener(|this, _, _, cx| this.close_peek(cx)),
-                    )
+                doc_tab(
+                    "code-peek".into(),
+                    "code-peek".into(),
+                    e.name.clone(),
+                    on,
+                    true,
+                    t,
+                )
+                .child(tab_close(
+                    "code-peek".into(),
+                    "code-peek-close".into(),
+                    format!("Close {}", e.name),
+                    on,
+                    false,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_peek(cx)
+                    }),
+                ))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                    if ev.click_count() >= 2 {
+                        this.keep_peek(cx);
+                    } else {
+                        this.peek_on = true;
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(|this, _, _, cx| this.close_peek(cx)),
+                )
             }))
             .scrollbars();
         let main: Option<gpui::AnyView> = match &self.peek {

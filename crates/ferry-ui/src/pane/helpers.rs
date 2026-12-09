@@ -109,6 +109,17 @@ pub(super) fn stepped(cursor: Option<usize>, by: isize, len: usize) -> Option<us
     })
 }
 
+/// Whether `e` is stepped to with ← and → beside a picture, or (`media`) beside a video or
+/// sound.
+pub fn steps_to(e: &Entry, media: bool) -> bool {
+    !e.dir
+        && if media {
+            crate::player::plays(&e.name)
+        } else {
+            crate::preview::is_picture(&e.name)
+        }
+}
+
 /// The index of the picture `by` pictures on from `from` in a folder (`pics`: whether each item
 /// is a picture), or None past either end.
 pub fn next_picture(pics: &[bool], from: Option<usize>, by: isize) -> Option<usize> {

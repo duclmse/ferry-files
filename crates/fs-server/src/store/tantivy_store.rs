@@ -13,6 +13,25 @@ use crate::error::{AppError, Result};
 
 const PATH_LOCKS: usize = 64;
 
+/// Paths added to the index that its reader does not show yet.
+#[derive(Default)]
+struct Unseen {
+    /// Since the last commit.
+    added: std::collections::HashSet<String>,
+    /// Committed, before the reader reloads.
+    committed: std::collections::HashSet<String>,
+}
+
+impl Unseen {
+    fn holds(&self, path: &str) -> bool {
+        self.added.contains(path) || self.committed.contains(path)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.committed.is_empty()
+    }
+}
+
 pub struct TantivyStore {
     index: Index,
     reader: IndexReader,
@@ -24,6 +43,13 @@ pub struct TantivyStore {
     path_locks: [Mutex<()>; PATH_LOCKS],
     /// Set by every add or delete since the last commit.
     dirty: std::sync::atomic::AtomicBool,
+    /// Paths added that the reader cannot see yet. A delete is queued only
+    /// for a path the index may hold: tantivy keeps every queued delete
+    /// until an indexing thread or a segment reads past it, and an index
+    /// with no segments and no new documents never does. Deletes for every
+    /// file removed under a watch path then piled up for the daemon's life
+    /// (9 GB in a day for `/`).
+    unseen: Mutex<Unseen>,
     f_path: Field,
     f_name: Field,
     f_content: Field,
@@ -70,6 +96,7 @@ impl TantivyStore {
             writer: RwLock::new(writer),
             path_locks: std::array::from_fn(|_| Mutex::new(())),
             dirty: std::sync::atomic::AtomicBool::new(false),
+            unseen: Mutex::new(Unseen::default()),
             f_path,
             f_name,
             f_content,
@@ -88,7 +115,14 @@ impl TantivyStore {
             .read()
             .map_err(|e| AppError::Index(e.to_string()))?;
 
-        w.delete_term(term);
+        if self.may_hold(&record.path, &term)? {
+            w.delete_term(term);
+        }
+        self.unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?
+            .added
+            .insert(record.path.clone());
 
         let mut doc = TantivyDocument::new();
         doc.add_text(self.f_path, &record.path);
@@ -111,6 +145,9 @@ impl TantivyStore {
     pub fn remove(&self, path: &str) -> Result<()> {
         let term = tantivy::Term::from_field_text(self.f_path, path);
         let _path = self.lock_path(path)?;
+        if !self.may_hold(path, &term)? {
+            return Ok(());
+        }
         let w = self
             .writer
             .read()
@@ -118,6 +155,26 @@ impl TantivyStore {
         w.delete_term(term);
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// Whether a document for `path` may be in the index: added since the
+    /// reader last reloaded, or found by it. A deleted document still
+    /// counts, which only costs a delete.
+    fn may_hold(&self, path: &str, term: &tantivy::Term) -> Result<bool> {
+        if self
+            .unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?
+            .holds(path)
+        {
+            return Ok(true);
+        }
+        let found = self
+            .reader
+            .searcher()
+            .doc_freq(term)
+            .map_err(AppError::Tantivy)?;
+        Ok(found > 0)
     }
 
     /// Delete the documents of `dir` and everything under it. Does NOT
@@ -130,6 +187,15 @@ impl TantivyStore {
             .writer
             .read()
             .map_err(|e| AppError::Index(e.to_string()))?;
+        let empty = self
+            .unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?
+            .is_empty()
+            && self.reader.searcher().num_docs() == 0;
+        if empty {
+            return Ok(());
+        }
         w.delete_query(Box::new(query)).map_err(AppError::Tantivy)?;
         self.dirty.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
@@ -164,12 +230,31 @@ impl TantivyStore {
             .write()
             .map_err(|e| AppError::Index(e.to_string()))?;
         w.commit().map_err(AppError::Tantivy)?;
+        // Upserts wait for the writer, so nothing was added meanwhile.
+        let mut unseen = self
+            .unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?;
+        let added = std::mem::take(&mut unseen.added);
+        unseen.committed.extend(added);
         Ok(())
     }
 
     /// Reload the reader so searches see the latest committed data.
     pub fn reload_reader(&self) -> Result<()> {
-        self.reader.reload().map_err(AppError::Tantivy)
+        // Holding the writer keeps a commit from landing between the reload
+        // and forgetting what it made visible.
+        let _w = self
+            .writer
+            .read()
+            .map_err(|e| AppError::Index(e.to_string()))?;
+        self.reader.reload().map_err(AppError::Tantivy)?;
+        self.unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?
+            .committed
+            .clear();
+        Ok(())
     }
 
     /// Full-text search. Returns results ordered by relevance.
@@ -339,6 +424,47 @@ mod tests {
         assert!(!store.commit_if_changed().unwrap());
         store.remove("/a.rs").unwrap();
         assert!(store.commit_if_changed().unwrap());
+    }
+
+    #[test]
+    fn a_path_the_index_cannot_hold_queues_no_delete() {
+        let store = make_store();
+        store.remove("/never/indexed.rs").unwrap();
+        store.remove_under("/never").unwrap();
+        assert!(!store.commit_if_changed().unwrap());
+    }
+
+    #[test]
+    fn a_path_added_and_not_yet_visible_is_still_removed() {
+        let store = make_store();
+        // Not committed.
+        store
+            .upsert(&sample_record("/a.rs"), Some("plumquartz"))
+            .unwrap();
+        store.remove("/a.rs").unwrap();
+        // Committed, the reader not reloaded.
+        store
+            .upsert(&sample_record("/b.rs"), Some("plumquartz"))
+            .unwrap();
+        store.commit().unwrap();
+        store.remove("/b.rs").unwrap();
+        // Visible.
+        store
+            .upsert(&sample_record("/c.rs"), Some("plumquartz"))
+            .unwrap();
+        store.commit().unwrap();
+        store.reload_reader().unwrap();
+        store.remove("/c.rs").unwrap();
+        store.commit().unwrap();
+        store.reload_reader().unwrap();
+        let hits = store
+            .search_fulltext("plumquartz", 10, &MetaFilters::default())
+            .unwrap();
+        assert!(
+            hits.is_empty(),
+            "{:?}",
+            hits.iter().map(|h| &h.path).collect::<Vec<_>>()
+        );
     }
 
     #[test]

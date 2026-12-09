@@ -227,14 +227,7 @@ impl Pane {
         let pics: Vec<bool> = self
             .entries
             .iter()
-            .map(|e| {
-                !e.dir
-                    && if media {
-                        crate::player::plays(&e.name)
-                    } else {
-                        crate::preview::is_picture(&e.name)
-                    }
-            })
+            .map(|e| super::helpers::steps_to(e, media))
             .collect();
         if let Some(i) = next_picture(&pics, self.cursor, by) {
             self.select_only(i, cx);
@@ -249,7 +242,7 @@ impl Pane {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| !e.dir && crate::preview::is_picture(&e.name))
+            .filter(|(_, e)| super::helpers::steps_to(e, false))
             .nth(place.saturating_sub(1))
             .map(|(i, _)| i);
         if let Some(i) = at {
