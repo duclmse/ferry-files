@@ -735,11 +735,10 @@ impl Render for BookView {
                                 cx.notify();
                             }),
                         ))
-                        .child(word_button(
+                        .child(crate::widgets::danger_word_button(
                             "book-discard",
                             None,
                             "Close without saving",
-                            false,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 this.leaving = false;

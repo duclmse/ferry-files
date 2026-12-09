@@ -45,8 +45,6 @@ pub struct BackupsView {
     filter: Entity<TextField>,
     note: Option<(String, bool)>,
     loading: bool,
-    /// Clearing them all was asked for: asked again before it's done.
-    clearing: bool,
     _sub: Subscription,
 }
 
@@ -71,7 +69,6 @@ impl BackupsView {
             filter,
             note: None,
             loading: true,
-            clearing: false,
             _sub: sub,
         };
         this.load(cx);
@@ -192,12 +189,24 @@ impl BackupsView {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        if !self.clearing {
-            self.clearing = true;
-            cx.notify();
-            return;
-        }
-        self.clearing = false;
+        let n = self.all.len();
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!(
+                "Move {n} backup{} to the {TRASH}?",
+                if n == 1 { "" } else { "s" }
+            ),
+            format!("They can be got back from the {TRASH}."),
+            format!("Move to the {TRASH}"),
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.clear_now(cx));
+            },
+        )
+        .icon(Icon::Trash)
+        .show(cx);
+    }
+
+    fn clear_now(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
@@ -267,34 +276,12 @@ impl Render for BackupsView {
                         t,
                         cx.listener(move |_, _, _, cx| cx.emit(BackupsEvent::Show(dir.clone()))),
                     ))
-                    .when(self.clearing, |d| {
-                        d.child(word_button(
-                            "backups-cancel",
-                            None,
-                            "Cancel",
-                            false,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                this.clearing = false;
-                                cx.notify();
-                            }),
-                        ))
-                    })
                     .when(!self.all.is_empty(), |d| {
-                        let n = self.all.len();
                         d.child(word_button(
                             "backups-clear",
                             Some(Icon::Trash),
-                            if self.clearing {
-                                format!(
-                                    "Move {n} backup{} to the {}?",
-                                    if n == 1 { "" } else { "s" },
-                                    TRASH
-                                )
-                            } else {
-                                "Clear…".to_string()
-                            },
-                            self.clearing,
+                            "Clear…",
+                            false,
                             t,
                             cx.listener(|this, _, _, cx| this.clear(cx)),
                         ))

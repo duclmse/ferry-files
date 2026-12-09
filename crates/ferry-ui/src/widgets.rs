@@ -63,6 +63,30 @@ pub fn icon_button(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    icon_button_in(id, i, label, enabled, t.muted, t, on_click)
+}
+
+/// [`icon_button`] for something that can't be taken back (deleting, losing changes): red.
+pub fn danger_icon_button(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    icon_button_in(id, i, label, enabled, t.danger, t, on_click)
+}
+
+fn icon_button_in(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    fg: gpui::Rgba,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let label: SharedString = label.into();
     div()
         .id(id)
@@ -72,7 +96,7 @@ pub fn icon_button(
         .justify_center()
         .size(px(size::CTL_SM))
         .rounded(size::r8())
-        .child(icon(i, if enabled { t.muted } else { t.disabled }))
+        .child(icon(i, if enabled { fg } else { t.disabled }))
         .tooltip(move |_, cx| Tip::view(label.clone(), cx))
         .when(enabled, |d| {
             d.hover(|s| s.bg(t.hover_strong).text_color(t.text))
@@ -377,7 +401,31 @@ pub fn word_button(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let fg = if strong { t.on_accent } else { t.text };
+    word_button_in(id, i, label, strong, t.text, t, on_click)
+}
+
+/// [`word_button`] for something that can't be taken back (deleting, losing changes): its words
+/// and icon red.
+pub fn danger_word_button(
+    id: impl Into<ElementId>,
+    i: Option<Icon>,
+    label: impl Into<SharedString>,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    word_button_in(id, i, label, false, t.danger, t, on_click)
+}
+
+fn word_button_in(
+    id: impl Into<ElementId>,
+    i: Option<Icon>,
+    label: impl Into<SharedString>,
+    strong: bool,
+    weak_fg: gpui::Rgba,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = if strong { t.on_accent } else { weak_fg };
     div()
         .id(id)
         .flex()
@@ -539,7 +587,36 @@ pub fn menu_item(
     t: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let (color, ic) = if enabled {
+    menu_item_in(id, i, label, keys, enabled, false, t, on_click)
+}
+
+/// [`menu_item`] for something that can't be taken back (deleting, losing changes): red.
+pub fn danger_menu_item(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    keys: &'static str,
+    enabled: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    menu_item_in(id, i, label, keys, enabled, true, t, on_click)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_item_in(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    keys: &'static str,
+    enabled: bool,
+    danger: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let (color, ic) = if enabled && danger {
+        (t.danger, t.danger)
+    } else if enabled {
         (t.text, t.muted)
     } else {
         (t.disabled, t.disabled)

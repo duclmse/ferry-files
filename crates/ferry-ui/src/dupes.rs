@@ -495,11 +495,10 @@ impl DupesView {
                     } else {
                         format!("Delete {n}…")
                     };
-                    b.child(word_button(
+                    b.child(crate::widgets::danger_word_button(
                         "dupes-delete",
                         Some(Icon::Trash),
                         label,
-                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             if !this.deleting {

@@ -328,6 +328,22 @@ impl Pane {
             .into_any_element()
     }
 
+    pub(super) fn view_list(&mut self, _: &ViewList, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(View::List, cx);
+    }
+
+    pub(super) fn view_thumbs(&mut self, _: &ViewThumbs, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(View::Thumbs, cx);
+    }
+
+    pub(super) fn view_columns(&mut self, _: &ViewColumns, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(View::Columns, cx);
+    }
+
+    pub(super) fn view_code(&mut self, _: &ViewCode, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(View::Code, cx);
+    }
+
     pub(super) fn toggle_view(&mut self, _: &ToggleView, _: &mut Window, cx: &mut Context<Self>) {
         let next = match self.view {
             View::List => View::Thumbs,

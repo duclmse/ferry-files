@@ -55,7 +55,7 @@ and the computer's own files and disks, with tools for EPUB books.
   table of contents, find and replace, the chapter's XHTML, and moving text between chapters.
   Unedited parts keep their exact bytes.
 
-Press ? for the keyboard shortcuts. ⌘K opens the commands (`>` for actions only, `:` to find
+Press ? for the keyboard shortcuts. ⇧⌘P opens the command palette (`>` for actions only, `:` to find
 files with fsd, in its search syntax).
 
 ## Connecting a phone

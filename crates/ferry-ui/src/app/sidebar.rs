@@ -91,8 +91,8 @@ impl Ferry {
                 id,
                 Icon::Search,
                 format!(
-                    "Commands and places ({})",
-                    crate::pane::keys("⌘K", "Ctrl+K")
+                    "Command palette ({})",
+                    crate::pane::keys("⇧⌘P", "Ctrl+Shift+P")
                 ),
                 true,
                 t,

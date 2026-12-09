@@ -120,9 +120,27 @@ impl Ferry {
             ),
             act(
                 "Here",
-                "Next view (list, thumbnails, columns)",
+                "Show as a list",
+                k("⌘1", "Ctrl+1"),
+                Box::new(p::ViewList),
+            ),
+            act(
+                "Here",
+                "Show as thumbnails",
                 k("⌘2", "Ctrl+2"),
-                Box::new(p::ToggleView),
+                Box::new(p::ViewThumbs),
+            ),
+            act(
+                "Here",
+                "Show as columns",
+                k("⌘3", "Ctrl+3"),
+                Box::new(p::ViewColumns),
+            ),
+            act(
+                "Here",
+                "Show as code (the Editor)",
+                k("⌘4", "Ctrl+4"),
+                Box::new(p::ViewCode),
             ),
             act("Here", "Terminal", "Ctrl+`", Box::new(p::ToggleTerminal)),
             act("Here", "Go up a folder", k("⌘↑", "Alt+Up"), Box::new(p::Up)),
@@ -167,9 +185,15 @@ impl Ferry {
             act("App", "The other pane", "Tab", Box::new(OtherPane)),
             act(
                 "App",
-                "Show or hide the sidebar",
-                k("⌥⌘S", "Ctrl+Alt+S"),
+                "File browser",
+                k("⇧⌘1", "Ctrl+Shift+1"),
                 Box::new(ToggleSidebar),
+            ),
+            act(
+                "App",
+                "Developer: databases and scripts",
+                k("⇧⌘2", "Ctrl+Shift+2"),
+                Box::new(OpenDeveloper),
             ),
         ];
         // What works on the other pane only when there is one.
@@ -273,7 +297,7 @@ impl Ferry {
         out
     }
 
-    /// ⌘K: the command palette, over the window.
+    /// ⇧⌘P: the command palette, over the window.
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.choices(cx);
         let v = cx.new(|cx| PaletteView::new(all, window, cx));

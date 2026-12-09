@@ -712,19 +712,30 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            parts.push(Some(item_s(
-                "m-delete",
-                Icon::Trash,
-                if many {
-                    format!("Delete {n} items…").into()
-                } else {
-                    "Delete…".into()
-                },
-                keys("⌘⌫", "Delete"),
-                true,
-                Box::new(Delete),
-                cx,
-            )));
+            parts.push(Some(
+                act_item_in(
+                    "m-delete",
+                    Icon::Trash,
+                    if many {
+                        format!("Delete {n} items…")
+                    } else {
+                        "Delete…".into()
+                    },
+                    keys("⌘⌫", "Delete"),
+                    true,
+                    true,
+                    Box::new(Delete),
+                    t,
+                    cx,
+                )
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if *on && this.sub.is_some() {
+                        this.sub = None;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+            ));
             m = m.children(tidy(parts, || separator(t).into_any_element()));
         } else {
             m = m
@@ -940,20 +951,33 @@ fn act_item(
     t: crate::theme::Theme,
     cx: &mut Context<Pane>,
 ) -> gpui::Stateful<gpui::Div> {
-    menu_item(
-        id,
-        i,
-        label,
-        keys,
-        enabled,
-        t,
-        cx.listener(move |this, _, window, cx| {
-            this.menu = None;
-            this.focus(window);
-            window.dispatch_action(act.boxed_clone(), cx);
-            cx.notify();
-        }),
-    )
+    act_item_in(id, i, label, keys, enabled, false, act, t, cx)
+}
+
+/// [`act_item`], red when what it does can't be taken back (`danger`).
+#[allow(clippy::too_many_arguments)]
+fn act_item_in(
+    id: &'static str,
+    i: Icon,
+    label: impl Into<SharedString>,
+    keys: &'static str,
+    enabled: bool,
+    danger: bool,
+    act: Box<dyn gpui::Action>,
+    t: crate::theme::Theme,
+    cx: &mut Context<Pane>,
+) -> gpui::Stateful<gpui::Div> {
+    let on_click = cx.listener(move |this, _, window, cx| {
+        this.menu = None;
+        this.focus(window);
+        window.dispatch_action(act.boxed_clone(), cx);
+        cx.notify();
+    });
+    if danger {
+        crate::widgets::danger_menu_item(id, i, label, keys, enabled, t, on_click)
+    } else {
+        menu_item(id, i, label, keys, enabled, t, on_click)
+    }
 }
 
 /// What Paste pastes, for its label: files copied in Finder since the app's last Copy, else the

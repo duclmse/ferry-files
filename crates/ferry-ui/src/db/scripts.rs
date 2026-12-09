@@ -548,18 +548,26 @@ impl DbView {
         ));
         if let Some((p, is_dir)) = &on {
             let (p, is_dir) = (p.clone(), *is_dir);
-            m = m.child(separator(t)).child(item(
-                "db-script-m-delete",
-                Icon::Trash,
-                if is_dir {
-                    "Delete the folder…"
-                } else {
-                    "Delete the script…"
-                }
-                .into(),
-                Box::new(move |this, _, cx| this.delete_script(p.clone(), is_dir, cx)),
-                cx,
-            ));
+            m = m
+                .child(separator(t))
+                .child(crate::widgets::danger_menu_item(
+                    "db-script-m-delete",
+                    Icon::Trash,
+                    if is_dir {
+                        "Delete the folder…"
+                    } else {
+                        "Delete the script…"
+                    },
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.script_menu = None;
+                        this.delete_script(p.clone(), is_dir, cx);
+                        cx.notify();
+                    }),
+                ));
         }
         let m = m.on_mouse_down_out(cx.listener(|this, _, _, cx| {
             this.script_menu = None;
@@ -720,7 +728,7 @@ impl DbView {
                     this.start_naming(Naming::Rename(p1.clone(), dir_), window, cx)
                 }),
             ));
-            buttons = buttons.child(icon_button(
+            buttons = buttons.child(crate::widgets::danger_icon_button(
                 ("db-script-delete", id),
                 Icon::Trash,
                 if e.dir {

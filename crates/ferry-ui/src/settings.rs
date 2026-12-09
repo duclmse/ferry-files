@@ -307,8 +307,17 @@ const KEYS: &[(&str, &str, &str)] = &[
     ("New tab, Close tab", "⌘T ⌘W", "Ctrl+T, Ctrl+W"),
     ("Next, previous tab", "⇧⌘] ⇧⌘[", "Ctrl+Tab, Ctrl+Shift+Tab"),
     ("Show or hide hidden files", "⌘.", "Ctrl+."),
-    ("Show or hide the sidebar", "⌥⌘S", "Alt+Ctrl+S"),
-    ("List, thumbnails, columns", "⌘2", "Ctrl+2"),
+    (
+        "File browser, Developer",
+        "⇧⌘1 ⇧⌘2",
+        "Ctrl+Shift+1, Ctrl+Shift+2",
+    ),
+    ("Command palette", "⇧⌘P", "Ctrl+Shift+P"),
+    (
+        "List, thumbnails, columns, code",
+        "⌘1 ⌘2 ⌘3 ⌘4",
+        "Ctrl+1 to Ctrl+4",
+    ),
     ("Save (the editor)", "⌘S", "Ctrl+S"),
 ];
 

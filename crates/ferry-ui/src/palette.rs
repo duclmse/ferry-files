@@ -1,4 +1,4 @@
-//! The command palette (⌘K; the Tauri app's `src/app/palette.rs`): every action for the active
+//! The command palette (⇧⌘P; the Tauri app's `src/app/palette.rs`): every action for the active
 //! pane and the window, and the places to go (favourites, the computer's folders and disks,
 //! devices and servers, recent folders, sync pairs), found by typing a few letters. Typing `>`
 //! first keeps to the actions. When nothing matches what's typed (or it starts with `:`), it finds

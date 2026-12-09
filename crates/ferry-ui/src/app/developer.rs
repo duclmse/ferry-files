@@ -265,12 +265,18 @@ impl Ferry {
                 |this, i, _, cx| this.duplicate_db(i, cx),
             ))
             .child(crate::widgets::separator(t))
-            .child(item(
+            .child(crate::widgets::danger_menu_item(
                 "dev-db-forget",
                 Icon::Trash,
                 "Forget…",
-                cx,
-                |this, i, _, cx| this.ask_forget_db(i, cx),
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.db_menu = None;
+                    this.ask_forget_db(i, cx);
+                    cx.notify();
+                }),
             ));
         Some(
             gpui::deferred(

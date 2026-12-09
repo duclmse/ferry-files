@@ -106,11 +106,32 @@ pub const COMMANDS: &[Command] = &[
         "space",
     ),
     c(
-        "view",
-        "List, thumbnails, columns",
-        "pane::ToggleView",
+        "view_list",
+        "Show as a list",
+        "pane::ViewList",
+        "Pane",
+        "secondary-1",
+    ),
+    c(
+        "view_thumbs",
+        "Show as thumbnails",
+        "pane::ViewThumbs",
         "Pane",
         "secondary-2",
+    ),
+    c(
+        "view_columns",
+        "Show as columns",
+        "pane::ViewColumns",
+        "Pane",
+        "secondary-3",
+    ),
+    c(
+        "view_code",
+        "Show as code (the Editor)",
+        "pane::ViewCode",
+        "Pane",
+        "secondary-4",
     ),
     c(
         "terminal",
@@ -174,10 +195,10 @@ pub const COMMANDS: &[Command] = &[
     c("undo", "Undo", "ferry::UndoLast", "Ferry", "secondary-z"),
     c(
         "palette",
-        "Commands and places",
+        "Command palette",
         "ferry::OpenPalette",
         "Ferry",
-        "secondary-k",
+        "secondary-shift-p",
     ),
     c(
         "help",
@@ -223,10 +244,17 @@ pub const COMMANDS: &[Command] = &[
     ),
     c(
         "sidebar",
-        "Show or hide the sidebar",
+        "File browser",
         "ferry::ToggleSidebar",
         "Ferry",
-        "alt-secondary-s",
+        "secondary-shift-1",
+    ),
+    c(
+        "developer",
+        "Developer",
+        "ferry::OpenDeveloper",
+        "Ferry",
+        "secondary-shift-2",
     ),
 ];
 

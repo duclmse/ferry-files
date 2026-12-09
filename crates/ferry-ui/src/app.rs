@@ -80,7 +80,8 @@ actions!(
         LookAgain,
         SaveWorkspace,
         OpenLibrary,
-        OpenDatabases
+        OpenDatabases,
+        OpenDeveloper
     ]
 );
 
@@ -110,9 +111,9 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("ctrl-shift-tab", PrevTab, c),
         KeyBinding::new("tab", OtherPane, c),
         KeyBinding::new("secondary-\\", Split, c),
-        KeyBinding::new("alt-secondary-s", ToggleSidebar, c),
+        KeyBinding::new("secondary-shift-1", ToggleSidebar, c),
+        KeyBinding::new("secondary-shift-2", OpenDeveloper, c),
         KeyBinding::new("secondary-z", UndoLast, c),
-        KeyBinding::new("secondary-k", OpenPalette, c),
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
@@ -418,7 +419,7 @@ pub struct Ferry {
     form: Option<(Entity<ServerForm>, Option<String>, Subscription)>,
     /// Favourite folders on the computer, as app paths.
     favs: Vec<String>,
-    /// The sidebar is shown (⌥⌘S hides it).
+    /// The sidebar is shown (File browser, ⇧⌘1, hides it).
     sidebar_on: bool,
     /// The panel shown in place of the panes, when one is open.
     panel: Option<Panel>,
@@ -898,6 +899,7 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
             .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
             .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(None, cx)))
+            .on_action(cx.listener(|this, _: &OpenDeveloper, _, cx| this.open_developer(cx)))
             .on_action(cx.listener(|this, a: &ConnectDb, _, cx| {
                 if a.0 < prefs(cx).db_conns.len() {
                     this.open_databases(Some((a.0, true)), cx)

@@ -68,33 +68,22 @@ impl Ferry {
             .child(button(
                 "act-files",
                 Icon::Folder,
-                if on == "files" {
-                    format!(
-                        "{} the sidebar ({})",
-                        if self.sidebar_on { "Hide" } else { "Show" },
-                        k("⌥⌘S", "Ctrl+Alt+S")
-                    )
+                if on == "files" && self.sidebar_on {
+                    format!("Hide the file browser ({})", k("⇧⌘1", "Ctrl+Shift+1"))
                 } else {
-                    "Files".into()
+                    format!("File browser ({})", k("⇧⌘1", "Ctrl+Shift+1"))
                 },
                 on == "files",
-                Box::new(|this, _, cx| {
-                    if this.tool_on() == "files" {
-                        this.sidebar_on = !this.sidebar_on;
-                    } else {
-                        this.sidebar_on = true;
-                    }
-                    this.dev_on = false;
-                    this.panel = None;
-                    this.history_on = false;
-                    cx.notify();
-                }),
+                Box::new(|this, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
                 cx,
             ))
             .child(button(
                 "act-dev",
                 Icon::Code,
-                "Developer: databases and scripts".into(),
+                format!(
+                    "Developer: databases and scripts ({})",
+                    k("⇧⌘2", "Ctrl+Shift+2")
+                ),
                 on == "developer",
                 Box::new(|this, _, cx| this.open_developer(cx)),
                 cx,
@@ -102,7 +91,7 @@ impl Ferry {
             .child(button(
                 "act-palette",
                 Icon::Search,
-                format!("Commands and places ({})", k("⌘K", "Ctrl+K")),
+                format!("Command palette ({})", k("⇧⌘P", "Ctrl+Shift+P")),
                 false,
                 Box::new(|this, window, cx| this.open_palette(window, cx)),
                 cx,

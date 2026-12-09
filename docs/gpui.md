@@ -71,7 +71,7 @@ feature. The root `AGENTS.md` applies here too.
   not finished at a quit is offered under the panes at the next launch, with
   Resume and Dismiss: `unfinished` in `gpui.json`); Quick Look, Open in default app, Copy name, Copy path and Get Info.
   Undo, and the list of what can be undone. From the context menu, the palette
-  (⌘K) and keys, which can be changed in Settings > Keyboard, where + gives a
+  (⇧⌘P) and keys, which can be changed in Settings > Keyboard, where + gives a
   command more keys (`more_keys` in `gpui.json`).
 - **Preview** beside the list, its width dragged at its left edge and
   remembered: pictures (big photos shrunk) with zoom, turns
@@ -273,7 +273,7 @@ it back to the workspace.
 | `settings.rs`, `settings/`       | Settings, the dialog (`Prefs`, a global kept in `gpui.json`): General (look, accent colour), Files, Search (fsd), Keyboard.                                                                                       |
 | `keys.rs`                        | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                       |
 | `search.rs`                      | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                    |
-| `palette.rs`                     | The command palette (⌘K): actions, places, and fsd's search.                                                                                                                    |
+| `palette.rs`                     | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                    |
 | `ask.rs`                         | A question in a dialog over the window (`Ask`), before deleting.                                                                                                                              |
 | `servers.rs`                     | The form that adds or changes a server connection.                                                                                                                              |
 | `text_field.rs`                  | A one-line text field with the system's text input. GPUI has none.                                                                                                              |
@@ -470,6 +470,8 @@ made with the crate's source and examples
   folder's files and their lines in `index.tsv`).
 - **Buttons show icons**, and say what they do in a tooltip (`icon_button`).
   Words only where no picture is clear or the label is a value.
+- **What can't be taken back is red**: deleting, forgetting, discarding changes
+  (`danger_icon_button`, `danger_word_button`, `danger_menu_item`).
 - **UI text** is plain, short and specific: what happened, what to do next. A
   computer is `platform::COMPUTER`, and keys are written as each system does
   (`pane::keys`, `keys::shown`).

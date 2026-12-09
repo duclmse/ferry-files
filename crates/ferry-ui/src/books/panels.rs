@@ -95,11 +95,10 @@ impl BookView {
                         t,
                         cx.listener(|this, _, _, cx| this.apply_meta(cx)),
                     ))
-                    .child(word_button(
+                    .child(crate::widgets::danger_word_button(
                         "meta-discard",
                         None,
                         "Discard",
-                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             this.note = None;

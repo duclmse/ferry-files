@@ -489,14 +489,20 @@ impl BookView {
                 ))
             })
             .when(chapter.is_some(), |d| {
-                d.child(separator(t)).child(item(
-                    "toc-delete",
-                    Icon::Trash,
-                    "Remove from the book…",
-                    n > 1,
-                    |this, _, cx| this.ask_remove_chapter(cx),
-                    cx,
-                ))
+                d.child(separator(t))
+                    .child(crate::widgets::danger_menu_item(
+                        "toc-delete",
+                        Icon::Trash,
+                        "Remove from the book…",
+                        "",
+                        n > 1,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.toc_menu = None;
+                            this.ask_remove_chapter(cx);
+                            cx.notify();
+                        }),
+                    ))
             })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.toc_menu = None;

@@ -397,7 +397,7 @@ impl Ferry {
                 }),
             ));
             let (s, p) = (src.clone(), path.clone());
-            m = m.child(crate::widgets::menu_item(
+            m = m.child(crate::widgets::danger_menu_item(
                 "place-delete",
                 Icon::Trash,
                 delete,

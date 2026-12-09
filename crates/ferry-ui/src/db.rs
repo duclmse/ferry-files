@@ -694,7 +694,7 @@ impl Render for DbView {
                                                                     }))
                                                             }))
                                                             .when(this.can_edit(), |d| {
-                                                                d.child(icon_button(
+                                                                d.child(crate::widgets::danger_icon_button(
                                                                     ("del-row", i),
                                                                     Icon::Trash,
                                                                     "Delete this row",
