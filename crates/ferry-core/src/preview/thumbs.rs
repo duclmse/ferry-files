@@ -19,8 +19,11 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Longest side of a thumbnail, in pixels (2× the largest size the UI shows).
-const SIZE: u32 = 320;
+/// Longest side of a thumbnail, in pixels: the largest the UI shows one at is 140 points (a
+/// tile's is 112), so this is sharp up to about 2× (1.8× for the biggest). It's also the size
+/// Windows keeps thumbnails at (thumbcache_256.db): asked for more, it reads or makes its
+/// bigger ones, which is slower.
+const SIZE: u32 = 256;
 /// Files bigger than this aren't read for a thumbnail.
 pub const MAX_SOURCE: u64 = 60 * 1024 * 1024;
 /// Files bigger than this aren't read to be shown in the preview: one is read whole into
@@ -918,7 +921,7 @@ mod tests {
         let (data, mime) = encode(rgb).unwrap();
         assert_eq!(mime, "image/jpeg");
         let back = image::load_from_memory(&data).unwrap();
-        assert_eq!((back.width(), back.height()), (320, 213));
+        assert_eq!((back.width(), back.height()), (SIZE, 171));
         let (_, mime) = encode(DynamicImage::new_rgba8(10, 10)).unwrap();
         assert_eq!(mime, "image/png");
         assert!(supported("/a/B.JPG") && supported("/a/b.epub") && !supported("/a/b.txt"));
