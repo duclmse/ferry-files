@@ -502,7 +502,10 @@ pub fn dropdown(
     }
     gpui::deferred(
         gpui::anchored().position(at).snap_to_window().child(
+            // A long list (the languages) scrolls rather than running off the window.
             m.id(id)
+                .max_h(px(420.))
+                .overflow_y_scroll()
                 .occlude()
                 .on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
         ),

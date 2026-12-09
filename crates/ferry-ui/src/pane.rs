@@ -547,6 +547,7 @@ impl Pane {
                 crate::preview::PreviewEvent::Prefs => cx.emit(PaneEvent::Moved),
                 crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
                 crate::preview::PreviewEvent::OpenOutside(e) => this.open_outside(e.clone(), cx),
+                crate::preview::PreviewEvent::PlayAsVideo(e) => this.play(e.clone(), cx),
                 crate::preview::PreviewEvent::OpenDb(e) => this.open_file(e.clone(), cx),
             },
         )
@@ -703,6 +704,31 @@ impl Pane {
         if self.switch(src, path, cx) {
             self.back.push(was);
             self.forward.clear();
+        }
+    }
+
+    /// The folder the column view's first column lists, on the computer.
+    pub fn col_root(&self) -> Option<String> {
+        self.col_root
+            .as_ref()
+            .filter(|(s, _)| s == "mac" && self.src == "mac")
+            .map(|r| r.1.clone())
+    }
+
+    /// Put back as it was (`p.view` set): in columns, starting at `root` when the folder shown is
+    /// there or in it, else at the folder shown, and listed again with the folders on the way
+    /// (the listing begun as the pane was made had none: it wasn't in columns yet).
+    pub fn restore_columns(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        if self.view != View::Columns {
+            return;
+        }
+        let root = root
+            .filter(|r| *r == self.path || crate::app::inside(r, &self.path))
+            .unwrap_or_else(|| self.path.clone());
+        self.col_root = Some((self.src.clone(), root));
+        // A tab not shown yet lists its folder when it is, in columns then.
+        if !self.stale {
+            self.load(cx);
         }
     }
 

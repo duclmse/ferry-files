@@ -874,6 +874,7 @@ impl DbView {
                 );
                 d.child(
                     div()
+                        .group("db-script")
                         .flex()
                         .flex_row()
                         .items_center()
@@ -896,28 +897,36 @@ impl DbView {
                             t,
                             cx.listener(|this, _, _, cx| this.format_script(cx)),
                         ))
-                        .child(icon_button(
-                            "db-script-close",
-                            Icon::Close,
-                            "Close the script",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                let dirty = this
-                                    .script
-                                    .as_ref()
-                                    .is_some_and(|s| s.ed.read(cx).is_dirty());
-                                if dirty {
-                                    this.note = Some((
-                                        "The script has changes not saved: ⌘S saves them.".into(),
-                                        true,
-                                    ));
-                                    cx.notify();
-                                } else {
-                                    this.close_script(cx)
-                                }
-                            }),
-                        )),
+                        // Shown while the pointer is over the script's tab, as the files' tabs'
+                        // close buttons are; its place is kept, so nothing moves.
+                        .child(
+                            div()
+                                .opacity(0.)
+                                .group_hover("db-script", |s| s.opacity(1.))
+                                .child(icon_button(
+                                    "db-script-close",
+                                    Icon::Close,
+                                    "Close the script",
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        let dirty = this
+                                            .script
+                                            .as_ref()
+                                            .is_some_and(|s| s.ed.read(cx).is_dirty());
+                                        if dirty {
+                                            this.note = Some((
+                                                "The script has changes not saved: ⌘S saves them."
+                                                    .into(),
+                                                true,
+                                            ));
+                                            cx.notify();
+                                        } else {
+                                            this.close_script(cx)
+                                        }
+                                    }),
+                                )),
+                        ),
                 )
             })
             .child(div().flex_1())

@@ -63,6 +63,20 @@ fn which(name: &str) -> Option<Which> {
     })
 }
 
+/// The extension in `LANGUAGES` of the language tree-sitter colours the file `name` as.
+pub(super) fn language(name: &str) -> Option<&'static str> {
+    Some(match which(name)? {
+        Which::Java => "java",
+        Which::Go => "go",
+        Which::Rust => "rs",
+        Which::Js => "js",
+        Which::Ts => "ts",
+        Which::Tsx => "tsx",
+        Which::Python => "py",
+        Which::Json => "json",
+    })
+}
+
 /// The grammar for the file `name`, made the first time it's asked for; None when tree-sitter
 /// doesn't colour it (syntect does).
 pub fn grammar(name: &str) -> Option<&'static Grammar> {

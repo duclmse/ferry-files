@@ -302,16 +302,18 @@ impl Preview {
             _ => false,
         };
         let asked = self.asked;
+        let (lang, name) = (self.lang, highlight::named_as(&e.name, self.lang));
         self.colouring = Some(asked);
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    let file = format!("{key}\n{}", e.path);
+                    // The language picked is part of what the parser's state is kept by.
+                    let file = format!("{key}\n{}\n{lang:?}", e.path);
                     let c = if log {
                         highlight::colour_log(job.start, &job.text)
                     } else {
-                        highlight::colour(&file, &e.name, job.start, &job.text, job.next)
+                        highlight::colour(&file, &name, job.start, &job.text, job.next)
                     };
                     let coloured = c.runs.as_deref().map(|runs| lines(&job.text, Some(runs)));
                     (job.line, job.offset, coloured, c.stopped)

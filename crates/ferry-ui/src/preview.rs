@@ -249,6 +249,8 @@ pub enum PreviewEvent {
     OpenDb(Entry),
     /// Open this file in the computer's app for it.
     OpenOutside(Entry),
+    /// Play this file in the pane's player, whatever its name says it is (Open as > As a video).
+    PlayAsVideo(Entry),
     /// Show the picture at this place among the folder's pictures (from 1).
     GoTo(usize),
     /// A file in the folder was changed or added here: the listing is read again.
@@ -298,6 +300,11 @@ pub struct Preview {
     stage_at: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// The menus (open as, fit modes) and where they were asked for.
     open_as: Option<gpui::Point<gpui::Pixels>>,
+    /// Text coloured as this language (its extension in `highlight::LANGUAGES`), not as its
+    /// name says; forgotten with the next file.
+    lang: Option<&'static str>,
+    /// The list of languages, open under the button that asked for it.
+    lang_menu: Option<gpui::Point<gpui::Pixels>>,
     fit_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Full screen, whether the pointer is near the bottom or the top, where the bar and the
     /// picture's details then show.
@@ -412,6 +419,8 @@ impl Preview {
             room: (0., 0.),
             stage_at: Default::default(),
             open_as: None,
+            lang: None,
+            lang_menu: None,
             fit_menu: None,
             bar_near: false,
             place: None,
@@ -556,6 +565,7 @@ impl Preview {
         self.zip_from = None;
         if self.last.as_ref().map(|l| &l.2.path) != Some(&e.path) {
             self.forced = None;
+            self.lang = None;
         }
         self.hold_ok = true;
         self.last = Some((key, dev, e));
@@ -649,7 +659,7 @@ impl Preview {
         if !is_log(&name) {
             v.push((Some(As::Log), "As a log".into()));
         }
-        // "As video" goes here when the preview can play one (the player is its own view now).
+        // As a video is added by the menu: it plays in the pane's player, not here.
         v
     }
 
@@ -659,15 +669,32 @@ impl Preview {
         let ways = self.ways();
         let current = ways.iter().position(|w| w.0 == self.forced).unwrap_or(0);
         let hows: Vec<Option<As>> = ways.iter().map(|w| w.0).collect();
+        let mut labels: Vec<SharedString> = ways.into_iter().map(|w| w.1.into()).collect();
+        // A video or sound whose name doesn't say so (no extension, a download's `.part`): played
+        // in the pane anyway, as the files' menu's Preview as > A video does.
+        let video = self
+            .last
+            .as_ref()
+            .map(|l| l.2.clone())
+            .filter(|e| !crate::player::plays(&e.name));
+        if video.is_some() {
+            labels.push("As a video".into());
+        }
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         Some(crate::widgets::dropdown(
             "preview-open-as-menu",
             at,
-            ways.into_iter().map(|w| w.1.into()).collect(),
+            labels,
             current,
             t,
             3,
             move |i, _, cx| {
+                if i == hows.len() {
+                    if let Some(e) = video.clone() {
+                        let _ = me.update(cx, |_, cx| cx.emit(PreviewEvent::PlayAsVideo(e)));
+                    }
+                    return;
+                }
                 let how = hows.get(i).copied().flatten();
                 let _ = me.update(cx, |this, cx| {
                     if how != this.forced {
@@ -678,6 +705,66 @@ impl Preview {
             move |_, cx| {
                 let _ = me2.update(cx, |this, cx| {
                     this.open_as = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
+    /// Colours the text as the language with extension `lang` (`None`: as its name says): it's
+    /// read and coloured again.
+    fn set_language(&mut self, lang: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.show_as(self.forced, cx);
+        }
+    }
+
+    /// The language the text is coloured as: picked, else as its name says.
+    fn language_label(&self) -> &'static str {
+        let ext = self.lang.unwrap_or_else(|| {
+            let name = self.last.as_ref().map_or("", |l| l.2.name.as_str());
+            highlight::language_of(name, "")
+        });
+        highlight::LANGUAGES
+            .iter()
+            .find(|(_, e)| *e == ext)
+            .map_or("Plain text", |(l, _)| *l)
+    }
+
+    /// The list of languages: as its name says, then each there is.
+    fn language_menu(&self, t: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.lang_menu?;
+        let name = self.last.as_ref().map_or("", |l| l.2.name.as_str());
+        let own = highlight::LANGUAGES
+            .iter()
+            .find(|(_, e)| *e == highlight::language_of(name, ""))
+            .map_or("Plain text", |(l, _)| *l);
+        let mut options: Vec<SharedString> = vec![format!("As its name says ({own})").into()];
+        options.extend(
+            highlight::LANGUAGES
+                .iter()
+                .map(|(l, _)| SharedString::from(*l)),
+        );
+        let current = self
+            .lang
+            .and_then(|x| highlight::LANGUAGES.iter().position(|(_, e)| *e == x))
+            .map_or(0, |i| i + 1);
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "preview-language-menu",
+            at,
+            options,
+            current,
+            t,
+            3,
+            move |i, _, cx| {
+                let lang = i.checked_sub(1).map(|i| highlight::LANGUAGES[i].1);
+                let _ = me.update(cx, |this, cx| this.set_language(lang, cx));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.lang_menu = None;
                     cx.notify();
                 });
             },
@@ -1576,6 +1663,7 @@ impl Render for Preview {
         };
         let wide = self.wide;
         let open_as = self.open_as_menu(t, cx);
+        let lang_menu = self.language_menu(t, cx);
         let is_text = matches!(self.shown, Shown::Text { .. });
         base.when_some(title, |d, title| {
             d.child(
@@ -1676,6 +1764,20 @@ impl Render for Preview {
                             }),
                         ))
                         .child(crate::widgets::icon_button(
+                            "preview-language",
+                            Icon::Code,
+                            format!(
+                                "Coloured as {}: pick another language",
+                                self.language_label()
+                            ),
+                            true,
+                            t,
+                            cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                this.lang_menu = Some(ev.position());
+                                cx.notify();
+                            }),
+                        ))
+                        .child(crate::widgets::icon_button(
                             "preview-numbers",
                             Icon::LineNumbers,
                             if p.line_numbers {
@@ -1722,6 +1824,7 @@ impl Render for Preview {
         })
         .child(body)
         .children(open_as)
+        .children(lang_menu)
     }
 }
 

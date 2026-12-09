@@ -280,7 +280,6 @@ impl Pane {
                     )
                     .track_scroll(scroll.clone())
                     .flex_1()
-                    .py_1()
                     .px_1p5()
                     // A sideways swipe scrolls the strip, not this column.
                     .map(|mut l| {
@@ -352,7 +351,6 @@ impl Pane {
                 }),
             )
             .flex_1()
-            .py_1()
             .px_1p5()
             .map(|mut l| {
                 l.style().restrict_scroll_to_axis = Some(true);
@@ -493,7 +491,6 @@ impl Pane {
                     )
                     .track_scroll(z.scroll(n))
                     .flex_1()
-                    .py_1()
                     .px_1p5()
                     .map(|mut l| {
                         l.style().restrict_scroll_to_axis = Some(true);
@@ -502,14 +499,19 @@ impl Pane {
                     .scrollbars()
                     .into_any_element()
                 };
-                let body = div().flex_1().min_h_0().flex().flex_col().child(body).when(
-                    n == 0 && total > count,
-                    |d| {
+                // Inset as the other columns are (`drop_into`).
+                let body = div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .child(body)
+                    .when(n == 0 && total > count, |d| {
                         d.child(note(format!(
                             "Only the first {count} of {total} items are shown."
                         )))
-                    },
-                );
+                    });
                 self.col_frame(format!("zip:{n}"), COLUMN_W, body, cx)
             })
             .collect()
@@ -839,6 +841,10 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
         .min_h_0()
         .flex()
         .flex_col()
+        // Inset here, as the shown folder's column is (`Pane::render`): a uniform list's own top
+        // padding counts twice (GPUI 0.2.2 adds it to its bounds and to each row), so its rows
+        // would start lower than the shown column's.
+        .py_1()
         .child(body)
         .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
         .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {

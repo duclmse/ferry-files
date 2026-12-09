@@ -67,6 +67,9 @@ pub struct SavedPane {
     pub thumbs: bool,
     #[serde(default)]
     pub columns: bool,
+    /// In columns, the folder the first column lists (the folder shown, or one it's in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col_root: Option<String>,
     /// Shown as the Editor.
     #[serde(default)]
     pub code: bool,
@@ -271,6 +274,21 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("gpui.json.bak")).unwrap(), b"{");
         assert_eq!(std::fs::read(dir.join("gpui.json.bak2")).unwrap(), b"[");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_columns_first_folder_is_kept() {
+        let p = SavedPane {
+            path: "/Users/me/a/b".into(),
+            columns: true,
+            col_root: Some("/Users/me".into()),
+            ..Default::default()
+        };
+        let back: SavedPane = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.col_root.as_deref(), Some("/Users/me"));
+        // Saved before it was kept: none, so the columns start at the folder shown.
+        let old: SavedPane = serde_json::from_str(r#"{"path":"/x","columns":true}"#).unwrap();
+        assert_eq!(old.col_root, None);
     }
 
     #[test]

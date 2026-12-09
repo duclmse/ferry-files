@@ -150,7 +150,7 @@ impl Pane {
     }
 
     /// Plays file `e` in the pane, or says why it can't (no ffmpeg) and shows its preview.
-    fn play(&mut self, e: Entry, cx: &mut Context<Self>) {
+    pub(super) fn play(&mut self, e: Entry, cx: &mut Context<Self>) {
         if !ferry_core::preview::ffmpeg::available() {
             // Said plainly rather than opened elsewhere unasked: the preview has the button.
             self.notice = Some(Notice::Error(

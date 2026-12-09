@@ -292,6 +292,10 @@ pub struct Editor {
     bare: bool,
     /// Text to read, select and copy, not change: a log.
     read_only: bool,
+    /// Coloured as this language (its extension in `highlight::LANGUAGES`), not as its name says.
+    lang: Option<&'static str>,
+    /// The status bar's list of languages, open where it was clicked.
+    lang_menu: Option<gpui::Point<gpui::Pixels>>,
 }
 
 /// Something the editor's owner puts at the end of its status bar.
@@ -394,6 +398,8 @@ impl Editor {
             trailer: None,
             bare: false,
             read_only: false,
+            lang: None,
+            lang_menu: None,
         };
         this.recolour(cx);
         this

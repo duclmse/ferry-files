@@ -175,6 +175,78 @@ fn syntax_for<'a>(ss: &'a SyntaxSet, name: &str, first_line: &str) -> Option<&'a
         .filter(|s| s.name != "Plain Text")
 }
 
+/// The languages a file can be shown as, whatever its name says: each one's name, and an
+/// extension that picks its grammar. Plain text first.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("Plain text", "txt"),
+    ("Bash", "sh"),
+    ("Batch", "bat"),
+    ("C", "c"),
+    ("C#", "cs"),
+    ("C++", "cpp"),
+    ("Clojure", "clj"),
+    ("CSS", "css"),
+    ("D", "d"),
+    ("Diff", "diff"),
+    ("Erlang", "erl"),
+    ("Go", "go"),
+    ("Groovy", "groovy"),
+    ("Haskell", "hs"),
+    ("HTML", "html"),
+    ("Java", "java"),
+    ("JavaScript", "js"),
+    ("JSON", "json"),
+    ("LaTeX", "tex"),
+    ("Lisp", "lisp"),
+    ("Lua", "lua"),
+    ("Makefile", "mk"),
+    ("Markdown", "md"),
+    ("Objective-C", "m"),
+    ("OCaml", "ml"),
+    ("Pascal", "pas"),
+    ("Perl", "pl"),
+    ("PHP", "php"),
+    ("Properties, TOML, INI", "properties"),
+    ("Python", "py"),
+    ("R", "r"),
+    ("Ruby", "rb"),
+    ("Rust", "rs"),
+    ("Scala", "scala"),
+    ("SQL", "sql"),
+    ("TypeScript", "ts"),
+    ("TSX", "tsx"),
+    ("XML", "xml"),
+    ("YAML", "yaml"),
+];
+
+/// The name to colour a file named `name` by when it's shown as the language with extension
+/// `lang` (from `LANGUAGES`): a name with that extension alone. None: its own.
+pub fn named_as(name: &str, lang: Option<&str>) -> String {
+    match lang {
+        Some(ext) => format!("as-language.{ext}"),
+        None => name.to_string(),
+    }
+}
+
+/// Which of `LANGUAGES` a file named `name` is coloured as, by its name, then its first line
+/// (its extension in `LANGUAGES`); "txt" when it's plain, or its language isn't listed.
+pub fn language_of(name: &str, first_line: &str) -> &'static str {
+    if let Some(ext) = tree::language(name) {
+        return ext;
+    }
+    let ss = syntaxes();
+    let Some(found) = syntax_for(&ss, name, first_line) else {
+        return "txt";
+    };
+    LANGUAGES
+        .iter()
+        .find(|(_, ext)| {
+            ss.find_syntax_by_extension(ext)
+                .is_some_and(|s| s.name == found.name)
+        })
+        .map_or("txt", |(_, ext)| ext)
+}
+
 /// A file's parser where its last piece stopped.
 struct Carry {
     key: String,
@@ -494,6 +566,19 @@ fn kind_of(stack: &ScopeStack, cache: &mut std::collections::HashMap<Scope, Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_language_listed_has_its_colours() {
+        for (label, ext) in LANGUAGES.iter().skip(1) {
+            let name = named_as("whatever.txt", Some(ext));
+            let coloured = tree::grammar(&name).is_some() || first_state(&name, "").is_some();
+            assert!(coloured, "{label} (.{ext}) has no grammar");
+            assert_eq!(language_of(&name, ""), *ext, "{label}");
+        }
+        assert_eq!(language_of("notes.txt", ""), "txt");
+        assert_eq!(language_of("run", "#!/bin/sh"), "sh");
+        assert_eq!(named_as("a.rs", None), "a.rs");
+    }
+
     use super::*;
 
     /// The text of each run of a kind.

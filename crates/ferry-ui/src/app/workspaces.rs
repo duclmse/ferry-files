@@ -38,6 +38,9 @@ impl Ferry {
             },
             thumbs: p.view == crate::pane::View::Thumbs,
             columns: p.view == crate::pane::View::Columns,
+            col_root: (p.view == crate::pane::View::Columns)
+                .then(|| p.col_root())
+                .flatten(),
             code: p.view == crate::pane::View::Code,
             preview: p.preview_on,
             tree: p.tree,
@@ -113,6 +116,7 @@ impl Ferry {
                         p.preview_on = sp.preview;
                         (p.tree, p.group) = (sp.tree, sp.group);
                         p.reopen = sp.reopen();
+                        p.restore_columns(sp.col_root.clone(), cx);
                         p
                     })
                 })

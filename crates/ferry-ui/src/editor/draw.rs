@@ -6,6 +6,61 @@ impl Editor {
     /// Colours the text again, in the background, a moment after the last edit: from the first
     /// line that may have changed, a piece at a time (each shown as it's done), and only until a
     /// line past the edits is parsed as it was before.
+    /// The name it's coloured by: its own, or one saying the language picked.
+    fn hl_name(&self) -> String {
+        highlight::named_as(&self.name, self.lang)
+    }
+
+    /// Colours it as the language with extension `lang` (`None`: as its name says).
+    fn set_language(&mut self, lang: Option<&'static str>, cx: &mut Context<Self>) {
+        self.lang = lang;
+        self.colours.clear();
+        self.states.clear();
+        self.tree = None;
+        self.stale = Some((0, usize::MAX));
+        self.recolour(cx);
+        cx.notify();
+    }
+
+    /// The status bar's list of languages: as its name says, then each there is.
+    fn language_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let at = self.lang_menu?;
+        let t = theme(cx);
+        let own = format!(
+            "As its name says ({})",
+            language(&self.name).unwrap_or("Text")
+        );
+        let mut options: Vec<gpui::SharedString> = vec![own.into()];
+        options.extend(
+            highlight::LANGUAGES
+                .iter()
+                .map(|(l, _)| gpui::SharedString::from(*l)),
+        );
+        let current = self
+            .lang
+            .and_then(|x| highlight::LANGUAGES.iter().position(|(_, e)| *e == x))
+            .map_or(0, |i| i + 1);
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "ed-language-menu",
+            at,
+            options,
+            current,
+            t,
+            3,
+            move |i, _, cx| {
+                let lang = i.checked_sub(1).map(|i| highlight::LANGUAGES[i].1);
+                let _ = me.update(cx, |this, cx| this.set_language(lang, cx));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.lang_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
     pub(super) fn recolour(&mut self, cx: &mut Context<Self>) {
         if self.size > COLOUR_MAX || !crate::settings::prefs(cx).colour {
             // All of it is coloured when colours are on again.
@@ -15,7 +70,7 @@ impl Editor {
             self.stale = Some((0, usize::MAX));
             return;
         }
-        if let Some(g) = highlight::grammar(&self.name) {
+        if let Some(g) = highlight::grammar(&self.hl_name()) {
             self.recolour_tree(g, cx);
             return;
         }
@@ -153,7 +208,7 @@ impl Editor {
             .unwrap_or(0);
         let start = match self.states[from].clone() {
             Some(s) => s,
-            None => match highlight::first_state(&self.name, &self.lines[0]) {
+            None => match highlight::first_state(&self.hl_name(), &self.lines[0]) {
                 Some(s) => s,
                 None => {
                     // Plain text.
@@ -468,11 +523,32 @@ impl Editor {
                 None,
                 "ed-encoding",
             ))
-            .child(seg(
-                language(&self.name).unwrap_or("Text").into(),
-                None,
-                "ed-language",
-            ))
+            // The language it's coloured as: a click picks another.
+            .child(
+                seg(
+                    match self.lang {
+                        Some(x) => highlight::LANGUAGES
+                            .iter()
+                            .find(|(_, e)| *e == x)
+                            .map_or(x, |(l, _)| *l)
+                            .to_string(),
+                        None => language(&self.name).unwrap_or("Text").to_string(),
+                    },
+                    Some("Colour it as another language"),
+                    "ed-language",
+                )
+                .cursor_pointer()
+                .hover(|s| s.text_color(t.text))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.lang_menu = Some(ev.position);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .children(self.language_menu(cx))
             .children(trailer)
     }
 }
