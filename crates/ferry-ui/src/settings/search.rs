@@ -14,6 +14,8 @@ pub(super) struct Search {
     settings: Option<FsdSettings>,
     busy: bool,
     pub(super) field: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+    /// The field for a folder to add is shown: + was clicked.
+    adding: bool,
     /// What fsd leaves out, a pattern a line, saved with ⌘S or Save.
     skip_box: Option<(gpui::Entity<Editor>, [gpui::Subscription; 2])>,
 }
@@ -27,12 +29,20 @@ impl SettingsView {
                 f.set_hint("A folder to index, as a full path");
                 f
             });
-            let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| {
-                if let FieldEvent::Submit(t) = ev {
+            let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(t) => {
                     let t = t.trim().to_string();
                     f.update(cx, |f, cx| f.set_text("", cx));
+                    this.search.adding = false;
                     this.add_folder(t, cx);
+                    cx.notify();
                 }
+                FieldEvent::Cancel => {
+                    f.update(cx, |f, cx| f.set_text("", cx));
+                    this.search.adding = false;
+                    cx.notify();
+                }
+                FieldEvent::Changed(_) => {}
             });
             self.search.field = Some((f, sub));
         }
@@ -471,33 +481,87 @@ impl SettingsView {
             .when_some(
                 self.search.settings.clone().filter(|_| can_change),
                 |d, s| {
-                    d.child(div().pt_2().text_color(t.muted).child("Folders it indexes"))
-                        .children(s.folders.iter().enumerate().map(|(i, f)| {
-                            let gone = f.clone();
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(div().flex_1().truncate().child(f.clone()))
-                                .child(icon_button(
-                                    ("fsd-folder", i),
-                                    Icon::Close,
-                                    "Don't index this folder",
-                                    true,
-                                    t,
-                                    cx.listener(move |this, _, _, cx| {
-                                        let gone = gone.clone();
-                                        this.change(move |s| s.folders.retain(|x| *x != gone), cx)
-                                    }),
-                                ))
-                        }))
-                        .children(
-                            self.search
-                                .field
-                                .as_ref()
-                                .map(|f| div().flex().flex_col().child(f.0.clone())),
-                        )
+                    let adding = self.search.adding;
+                    let field = self.search.field.as_ref().map(|f| f.0.clone());
+                    let to_focus = field.clone();
+                    let rows = s.folders.len();
+                    d.child(
+                        div()
+                            .pt_2()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().text_color(t.muted).child("Folders it indexes"))
+                            .child(icon_button(
+                                "fsd-add-folder",
+                                if adding { Icon::Close } else { Icon::Plus },
+                                if adding {
+                                    "Don't add a folder"
+                                } else {
+                                    "Add a folder to index…"
+                                },
+                                true,
+                                t,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.search.adding = !this.search.adding;
+                                    if let Some(f) = &to_focus {
+                                        if this.search.adding {
+                                            window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                                        } else {
+                                            f.update(cx, |f, cx| f.set_text("", cx));
+                                        }
+                                    }
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .children(field.filter(|_| adding).map(|f| div().flex().flex_col().child(f)))
+                    // The folders in a table, a row each.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .border_1()
+                            .border_color(t.line)
+                            .rounded(crate::theme::size::r6())
+                            .overflow_hidden()
+                            .when(rows == 0, |d| {
+                                d.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .text_color(t.muted)
+                                        .child("No folders: add one with +."),
+                                )
+                            })
+                            .children(s.folders.iter().enumerate().map(|(i, f)| {
+                                let gone = f.clone();
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_0p5()
+                                    .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
+                                    .child(div().flex_1().min_w_0().truncate().child(f.clone()))
+                                    .child(icon_button(
+                                        ("fsd-folder", i),
+                                        Icon::Close,
+                                        "Don't index this folder",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            let gone = gone.clone();
+                                            this.change(
+                                                move |s| s.folders.retain(|x| *x != gone),
+                                                cx,
+                                            )
+                                        }),
+                                    ))
+                            })),
+                    )
                         .child(
                             div()
                                 .pt_2()

@@ -29,6 +29,7 @@ mod pdf;
 mod places;
 mod player;
 mod preview;
+mod script_run;
 mod scripts;
 mod scrollbar;
 mod servers;

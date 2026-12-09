@@ -290,6 +290,8 @@ pub struct Editor {
     pub trailer: Option<Trailer>,
     /// A text box in a form: no status bar.
     bare: bool,
+    /// Text to read, select and copy, not change: a log.
+    read_only: bool,
 }
 
 /// Something the editor's owner puts at the end of its status bar.
@@ -391,6 +393,7 @@ impl Editor {
             save_to: None,
             trailer: None,
             bare: false,
+            read_only: false,
         };
         this.recolour(cx);
         this
@@ -451,6 +454,50 @@ impl Editor {
         e.bare = true;
         e.save_to(|_| Ok(()));
         e
+    }
+
+    /// A box of text to read, select and copy (⌘C), which nothing typed changes: a log, its
+    /// lines added with `append_lines`.
+    pub fn log_box(cx: &mut Context<Self>) -> Self {
+        let mut e = Self::text_box(String::new(), cx);
+        e.read_only = true;
+        e
+    }
+
+    /// Adds `more` lines at the end (each may hold line breaks). The cursor follows them while
+    /// it's on the last line with nothing selected, so the newest stay in view; else it's left
+    /// where it is, with what's selected.
+    pub fn append_lines(&mut self, more: &[String], cx: &mut Context<Self>) {
+        if more.is_empty() {
+            return;
+        }
+        let follow = self.anchor.is_none() && self.cursor.0 + 1 >= self.lines.len();
+        if self.lines.len() == 1 && self.lines[0].is_empty() {
+            self.lines.clear();
+        }
+        for l in more {
+            self.lines
+                .extend(l.split('\n').map(|s| s.trim_end_matches('\r').to_string()));
+        }
+        self.size = history::bytes_of(&self.lines);
+        self.colours.clear();
+        self.states.clear();
+        self.tree = None;
+        self.stale = Some((0, usize::MAX));
+        if follow {
+            self.cursor = (self.lines.len() - 1, 0);
+            self.reveal();
+        }
+        self.recolour(cx);
+        cx.notify();
+    }
+
+    /// Puts `lines` in place of all the text, as `append_lines` adds them.
+    pub fn set_lines(&mut self, lines: &[String], cx: &mut Context<Self>) {
+        self.lines = vec![String::new()];
+        self.cursor = (0, 0);
+        self.anchor = None;
+        self.append_lines(lines, cx);
     }
 
     /// All of the text, lines joined with LF.
@@ -738,29 +785,36 @@ impl Render for Editor {
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::newline))
-            .on_action(cx.listener(Self::indent))
-            .on_action(cx.listener(Self::outdent))
             .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::undo))
-            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_doc_start))
-            .on_action(cx.listener(Self::select_doc_end))
-            .on_action(cx.listener(Self::delete_word_left))
-            .on_action(cx.listener(Self::delete_word_right))
-            .on_action(cx.listener(Self::delete_line_left));
+            .on_action(cx.listener(Self::select_doc_end));
+        // What changes the text, left out of a log.
+        let body = if self.read_only {
+            body
+        } else {
+            body.on_action(cx.listener(Self::backspace))
+                .on_action(cx.listener(Self::delete))
+                .on_action(cx.listener(Self::newline))
+                .on_action(cx.listener(Self::indent))
+                .on_action(cx.listener(Self::outdent))
+                .on_action(cx.listener(Self::cut))
+                .on_action(cx.listener(Self::paste))
+                .on_action(cx.listener(Self::undo))
+                .on_action(cx.listener(Self::redo))
+                .on_action(cx.listener(Self::delete_word_left))
+                .on_action(cx.listener(Self::delete_word_right))
+                .on_action(cx.listener(Self::delete_line_left))
+        };
         // The editing actions are on the text alone (above); these work from the find widget too.
         div()
-            .on_action(cx.listener(Self::save))
+            .when(!self.read_only, |d| {
+                d.on_action(cx.listener(Self::save))
+                    .on_action(cx.listener(Self::open_replace))
+                    .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace_all(cx)))
+            })
             .on_action(cx.listener(Self::open_find))
-            .on_action(cx.listener(Self::open_replace))
-            .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace_all(cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.prev_hit(cx)))
             .on_action(cx.listener(|this, _: &FindCase, _, cx| {
                 this.set_find_opt(|o, _| o.case = !o.case, cx)

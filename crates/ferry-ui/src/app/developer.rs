@@ -135,7 +135,8 @@ impl Ferry {
             }
         }
 
-        // Scripts: run on what's picked in the active pane, or tried (changing nothing).
+        // Scripts: a click shows one; right-clicked, it's run on what's picked in the active
+        // pane, or tried (changing nothing).
         let scripts_folded = folded.contains(SCRIPTS);
         v = v.child(self.dev_head(
             SCRIPTS,
@@ -157,30 +158,111 @@ impl Ferry {
                 v = v.child(hint("No scripts yet.", t));
             }
             for (n, (name, path, key)) in scripts.into_iter().enumerate() {
-                let (run, try_) = (path.clone(), path);
+                let (show, menu) = (path.clone(), path);
                 let r = row(("dev-script", n), Icon::FileText, name, key, t)
-                    .tooltip(|_, cx| crate::widgets::Tip::view("Run on what's picked".into(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_scripts_running(Some((run.clone(), false)), cx)
-                    }));
-                v = v.child(super::sidebar::row_buttons(
-                    r,
-                    format!("dev-script-{n}"),
-                    icon_button(
-                        ("dev-try", n),
-                        Icon::Eye,
-                        "Try script: say what it would do, changing nothing",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_scripts_running(Some((try_.clone(), true)), cx)
+                    .tooltip(|_, cx| {
+                        crate::widgets::Tip::view("Show it; right-click to run it".into(), cx)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_script(show.clone(), window, cx)
+                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.db_menu = None;
+                            this.script_menu = Some((ev.position, menu.clone()));
+                            cx.notify();
                         }),
-                    ),
-                    t,
-                ));
+                    );
+                v = v.child(r);
             }
         }
-        crate::scrollbar::div(v.children(self.db_menu(cx))).into_any_element()
+        crate::scrollbar::div(v.children(self.db_menu(cx)).children(self.script_menu(cx)))
+            .into_any_element()
+    }
+
+    /// Shows the script at `path` in the editor, in a tab on its folder: the one there is,
+    /// else a new one. It isn't run.
+    fn show_script(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
+            tabs.iter()
+                .position(|p| {
+                    let p = p.read(cx);
+                    p.src == "mac" && p.path == dir
+                })
+                .map(|i| (side, i))
+        });
+        let pane = match at {
+            Some((side, i)) => {
+                self.show_tab(side, i, window, cx);
+                self.tabs[side][i].clone()
+            }
+            None => self.open_tab(Some(("mac".into(), dir)), window, cx),
+        };
+        pane.update(cx, |p, cx| p.edit_file(path, cx));
+    }
+
+    /// A script's menu: show it, run it on what's picked in the active pane, or try it.
+    fn script_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, path) = self.script_menu.clone()?;
+        let t = theme(cx);
+        let (p1, p2, p3) = (path.clone(), path.clone(), path);
+        let m = crate::widgets::menu_box(t)
+            .child(crate::widgets::menu_item(
+                "dev-script-show",
+                Icon::FileText,
+                "Show",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.script_menu = None;
+                    this.show_script(p1.clone(), window, cx);
+                    cx.notify();
+                }),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "dev-script-run",
+                Icon::Play,
+                "Run on what's picked",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.script_menu = None;
+                    this.open_scripts_running(Some((p2.clone(), false)), cx);
+                    cx.notify();
+                }),
+            ))
+            .child(crate::widgets::menu_item(
+                "dev-script-try",
+                Icon::Eye,
+                "Try: say what it would do, changing nothing",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.script_menu = None;
+                    this.open_scripts_running(Some((p3.clone(), true)), cx);
+                    cx.notify();
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("dev-script-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.script_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// A section's heading, as the folders' sidebar has them: its name folds it away, and its

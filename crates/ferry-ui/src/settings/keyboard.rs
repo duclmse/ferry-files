@@ -14,6 +14,8 @@ pub(super) struct Keyboard {
     listening: Option<gpui::Subscription>,
     /// The box that finds commands or keys, made when the tab is first drawn.
     query: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+    /// A command's menu, right-clicked: where, and the command.
+    menu: Option<(gpui::Point<gpui::Pixels>, &'static str)>,
 }
 
 impl SettingsView {
@@ -58,21 +60,22 @@ impl SettingsView {
         if let Some(key) = key {
             let p = prefs(cx);
             let ctx = COMMANDS.iter().find(|c| c.id == id).map(|c| c.context);
-            // Another command already has it, where this one works.
+            // Another command has it, where this one works: it's taken from that one, its own
+            // key or one given it, which is left without it.
             let taken = COMMANDS
                 .iter()
                 .find(|c| c.id != id && Some(c.context) == ctx && keys_of(&p, c.id).contains(&key));
             if let Some(other) = taken {
+                let (oid, k) = (other.id, key.clone());
+                self.set(move |p| take_key(p, oid, &k), cx);
                 self.note = Some((
                     format!(
-                        "{} is {}'s key. Give that one another key first.",
+                        "{} was {}'s key: it's this one's now.",
                         keys::shown(&key),
                         other.what
                     ),
-                    true,
+                    false,
                 ));
-                cx.notify();
-                return;
             }
             if !self.keyboard.adding {
                 self.set_key(id, Some(key), cx);
@@ -172,11 +175,7 @@ impl SettingsView {
                 shows(c.what, &shown.join(" "))
             })
             .collect();
-        let also: Vec<_> = KEYS
-            .iter()
-            .filter(|(what, m, o)| shows(what, if cfg!(target_os = "macos") { m } else { o }))
-            .collect();
-        let none = commands.is_empty() && also.is_empty();
+        let none = commands.is_empty();
         div()
             .p_4()
             .flex()
@@ -199,7 +198,7 @@ impl SettingsView {
                     )),
             )
             .child(div().pb_2().text_color(t.muted).child(
-                "Change a key by pressing Change, then the new key; + gives a command another key. Escape leaves it as it was.",
+                "Change a key by pressing the pen, then the new key; right-click a command to give it another key or put its own back. A key another command has is taken from it. Escape leaves it as it was.",
             ))
             .when(none, |d| {
                 d.child(
@@ -210,9 +209,8 @@ impl SettingsView {
                 )
             })
             .children(commands.into_iter().map(|(i, c)| {
-                let key = current(&p, c.id);
+                let own = own_keys(&p, c.id);
                 let more = p.more_keys.get(c.id).cloned().unwrap_or_default();
-                let changed = p.keys.contains_key(c.id) || !more.is_empty();
                 let waiting = self.keyboard.waiting == Some(c.id);
                 let (changing, adding) = (
                     waiting && !self.keyboard.adding,
@@ -220,6 +218,15 @@ impl SettingsView {
                 );
                 let id = c.id;
                 div()
+                    .id(("key-row", i))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.keyboard.menu = Some((ev.position, id));
+                            cx.notify();
+                        }),
+                    )
                     .flex()
                     .flex_row()
                     .items_center()
@@ -227,24 +234,21 @@ impl SettingsView {
                     .py_1()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(div().flex_1().child(c.what))
-                    .child(
-                        div()
-                            .text_color(if changed { t.accent } else { t.muted })
-                            .child(if changing {
-                                "Press a key…".to_string()
-                            } else {
-                                keys::shown(&key)
-                            }),
-                    )
+                    .child(div().flex_1().min_w_0().child(c.what))
+                    .map(|d| {
+                        if changing {
+                            d.child(div().text_color(t.accent).child("Press a key…"))
+                        } else if own.is_empty() {
+                            d.child(key_cap("None", t.muted, t))
+                        } else {
+                            let fg = if p.keys.contains_key(id) { t.accent } else { t.text };
+                            d.children(own.iter().map(|k| key_cap(keys::shown(k), fg, t)))
+                        }
+                    })
                     .children(more.into_iter().enumerate().map(|(j, k)| {
                         let shown = keys::shown(&k);
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .text_color(t.accent)
-                            .child(shown)
+                        key_cap(shown, t.accent, t)
+                            .pr_0()
                             .child(icon_button(
                                 SharedString::from(format!("key-drop-{i}-{j}")),
                                 Icon::Close,
@@ -259,77 +263,174 @@ impl SettingsView {
                     .when(adding, |d| {
                         d.child(div().text_color(t.accent).child("Press a key…"))
                     })
-                    .child(icon_button(
-                        ("key-add", i),
-                        Icon::Plus,
-                        "Add another key for this command",
-                        !waiting,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.listen(id, true, cx)),
-                    ))
-                    .child(word_button(
-                        ("key-change", i),
-                        None,
-                        "Change",
-                        changing,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.listen(id, false, cx)),
-                    ))
-                    .when(changed, |d| {
-                        d.child(icon_button(
-                            ("key-reset", i),
-                            Icon::Restore,
-                            "Put its own key back, and only that",
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.set_key(id, None, cx)),
-                        ))
-                    })
-            }))
-            .when(!also.is_empty(), |d| {
-                d.child(div().pt_4().pb_2().text_color(t.muted).child("Also"))
-            })
-            .children(also.into_iter().map(|(what, m, o)| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(div().flex_1().child(*what))
                     .child(
                         div()
-                            .text_color(t.muted)
-                            .child(if cfg!(target_os = "macos") { *m } else { *o }),
+                            .flex_none()
+                            .rounded(crate::theme::size::r8())
+                            .when(changing, |d| d.bg(t.hover_strong))
+                            .child(icon_button(
+                                ("key-change", i),
+                                Icon::Edit,
+                                "Change the key: press this, then the new key (right-click for more)",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.listen(id, false, cx)),
+                            )),
                     )
             }))
+            .children(self.key_menu(cx))
             .into_any_element()
+    }
+
+    /// A command's menu: change its key, add another, or put its own back.
+    fn key_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, id) = self.keyboard.menu?;
+        let t = theme(cx);
+        let p = prefs(cx);
+        let changed = p.keys.contains_key(id) || p.more_keys.contains_key(id);
+        let item = |eid: &'static str,
+                    ic: Icon,
+                    label: &'static str,
+                    on: bool,
+                    cx: &mut Context<Self>,
+                    f: fn(&mut Self, &'static str, &mut Context<Self>)| {
+            crate::widgets::menu_item(
+                eid,
+                ic,
+                label,
+                "",
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.keyboard.menu = None;
+                    f(this, id, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let m = crate::widgets::menu_box(t)
+            .child(item(
+                "key-m-change",
+                Icon::Edit,
+                "Change the key…",
+                true,
+                cx,
+                |this, id, cx| this.listen(id, false, cx),
+            ))
+            .child(item(
+                "key-m-add",
+                Icon::Plus,
+                "Add another key…",
+                true,
+                cx,
+                |this, id, cx| this.listen(id, true, cx),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(item(
+                "key-m-reset",
+                Icon::Restore,
+                "Put its own key back, and only that",
+                changed,
+                cx,
+                |this, id, cx| this.set_key(id, None, cx),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("key-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.keyboard.menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 }
 
-/// Every key command `id` has now: its key, then any more given it.
+/// Takes `key` off command `id`: its own (or given) key left empty, or one of the more given it.
+fn take_key(p: &mut Prefs, id: &str, key: &str) {
+    let own = own_keys(p, id);
+    if own.iter().any(|k| k == key) {
+        // Its own keys but that one: the first as its key, the rest as more.
+        let mut rest = own.into_iter().filter(|k| k != key);
+        p.keys
+            .insert(id.to_string(), rest.next().unwrap_or_default());
+        let rest: Vec<String> = rest.collect();
+        if !rest.is_empty() {
+            let more = p.more_keys.entry(id.to_string()).or_default();
+            for (i, k) in rest.into_iter().enumerate() {
+                more.insert(i, k);
+            }
+        }
+    }
+    if let Some(v) = p.more_keys.get_mut(id) {
+        v.retain(|k| k != key);
+        if v.is_empty() {
+            p.more_keys.remove(id);
+        }
+    }
+}
+
+/// A key, as on a keycap: its words in a box, in `fg`.
+fn key_cap(words: impl Into<SharedString>, fg: gpui::Rgba, t: crate::theme::Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .px_1p5()
+        .rounded(crate::theme::size::r4())
+        .border_1()
+        .border_color(t.line_strong)
+        .bg(t.side)
+        .text_color(fg)
+        .child(words.into())
+}
+
+/// Every key command `id` has now: its own, then any more given it.
 pub(super) fn keys_of(p: &Prefs, id: &str) -> Vec<String> {
-    let mut v: Vec<String> = Some(current(p, id))
-        .filter(|k| !k.is_empty())
-        .into_iter()
-        .collect();
+    let mut v = own_keys(p, id);
     v.extend(p.more_keys.get(id).into_iter().flatten().cloned());
     v
 }
 
-/// Command `id`'s key now: the one given in Settings, else its own.
-pub(super) fn current(p: &Prefs, id: &str) -> String {
-    p.keys.get(id).cloned().unwrap_or_else(|| {
-        COMMANDS
+/// Command `id`'s own keys now: the one given in Settings (none, if that's empty), else the
+/// keys it comes with.
+pub(super) fn own_keys(p: &Prefs, id: &str) -> Vec<String> {
+    match p.keys.get(id) {
+        Some(k) if k.is_empty() => vec![],
+        Some(k) => vec![k.clone()],
+        None => COMMANDS
             .iter()
             .find(|c| c.id == id)
-            .map_or(String::new(), |c| c.key.to_string())
-    })
+            .map_or(vec![], |c| c.defaults()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_taken_goes_from_the_command_that_had_it() {
+        let mut p = Prefs::default();
+        take_key(&mut p, "to_other", "f5");
+        assert!(keys_of(&p, "to_other").is_empty());
+        p.more_keys.insert("to_other".into(), vec!["f9".into()]);
+        take_key(&mut p, "to_other", "f9");
+        assert!(!p.more_keys.contains_key("to_other"));
+    }
+
+    #[test]
+    fn a_key_taken_from_those_a_command_comes_with_leaves_it_the_others() {
+        let mut p = Prefs::default();
+        assert_eq!(keys_of(&p, "up"), ["secondary-up", "alt-up", "backspace"]);
+        take_key(&mut p, "up", "secondary-up");
+        assert_eq!(keys_of(&p, "up"), ["alt-up", "backspace"]);
+    }
 
     #[test]
     fn a_command_has_its_key_then_the_more_given_it() {

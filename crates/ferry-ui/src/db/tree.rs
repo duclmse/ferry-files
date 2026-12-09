@@ -49,14 +49,6 @@ pub(super) fn tables(s: &dyn Session) -> Result<Vec<Listed>, String> {
     Ok(out)
 }
 
-/// The table opened first: the first table, else the first view.
-pub(super) fn first(list: &[Listed]) -> Option<TableRef> {
-    list.iter()
-        .find(|l| !l.view)
-        .or(list.first())
-        .map(|l| l.t.clone())
-}
-
 /// The schemas in the order first listed, each with its tables and its views. A schema is shown
 /// as a branch of its own only when there's more than one, or it isn't SQLite's "main".
 pub(super) fn grouped(list: &[Listed]) -> Vec<(String, Vec<&Listed>, Vec<&Listed>)> {
@@ -379,10 +371,5 @@ mod tests {
         assert_eq!(names(&g[0].2), ["v"]);
         assert_eq!(g[1].0, "sales");
         assert!(g[1].2.is_empty());
-        assert_eq!(
-            first(&[l("", "v", true), l("", "t", false)]).unwrap().name,
-            "t"
-        );
-        assert_eq!(first(&[l("", "v", true)]).unwrap().name, "v");
     }
 }

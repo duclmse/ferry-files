@@ -9,14 +9,16 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// A command that can be given another key: its id (as kept), what it does, the action's name,
-/// the key context it works in, and its key (the same on every system; `secondary` is ⌘ on the
-/// Mac and Ctrl elsewhere).
+/// the key context it works in, its key (the same on every system; `secondary` is ⌘ on the
+/// Mac and Ctrl elsewhere), and the other keys it has as it comes, each with the context it's
+/// bound in.
 pub struct Command {
     pub id: &'static str,
     pub what: &'static str,
     pub action: &'static str,
     pub context: &'static str,
     pub key: &'static str,
+    pub extra: &'static [(&'static str, &'static str)],
 }
 
 const fn c(
@@ -32,11 +34,51 @@ const fn c(
         action,
         context,
         key,
+        extra: &[],
     }
 }
 
+/// [`c`] for a command with more keys as it comes: `extra`, each key with its context.
+const fn ce(
+    id: &'static str,
+    what: &'static str,
+    action: &'static str,
+    context: &'static str,
+    key: &'static str,
+    extra: &'static [(&'static str, &'static str)],
+) -> Command {
+    Command {
+        id,
+        what,
+        action,
+        context,
+        key,
+        extra,
+    }
+}
+
+impl Command {
+    /// The keys it has as it comes: its key, then the others.
+    pub fn defaults(&self) -> Vec<String> {
+        std::iter::once(self.key)
+            .chain(self.extra.iter().map(|(k, _)| *k))
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// Where the keys that type a letter work in a pane (`pane::KEYS_CONTEXT`).
+const TYPING: &str = "Pane && !TextField";
+
 pub const COMMANDS: &[Command] = &[
-    c("open", "Open", "pane::Open", "Pane", "enter"),
+    ce(
+        "open",
+        "Open",
+        "pane::Open",
+        "Pane",
+        "enter",
+        &[("secondary-down", "Pane")],
+    ),
     c("rename", "Rename", "pane::Rename", "Pane", "f2"),
     c(
         "new_folder",
@@ -45,13 +87,21 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-shift-n",
     ),
-    c("delete", "Delete", "pane::Delete", "Pane", "delete"),
-    c(
+    ce(
+        "delete",
+        "Delete (on the computer: to the Trash)",
+        "pane::Delete",
+        "Pane",
+        "delete",
+        &[("secondary-backspace", "Pane")],
+    ),
+    ce(
         "forever",
         "Delete permanently",
         "pane::DeleteForever",
         "Pane",
         "shift-delete",
+        &[("shift-backspace", "Pane")],
     ),
     c("copy", "Copy", "pane::Copy", "Pane", "secondary-c"),
     c("cut", "Cut", "pane::Cut", "Pane", "secondary-x"),
@@ -77,12 +127,13 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-a",
     ),
-    c(
+    ce(
         "find",
-        "Filter or search",
+        "Filter this folder; Enter searches the subfolders",
         "pane::Find",
         "Pane",
         "secondary-f",
+        &[("/", TYPING)],
     ),
     c(
         "path",
@@ -98,12 +149,13 @@ pub const COMMANDS: &[Command] = &[
         "Pane",
         "secondary-.",
     ),
-    c(
+    ce(
         "preview",
         "Show or hide the preview",
         "pane::TogglePreview",
         "Pane",
         "secondary-p",
+        &[("space", TYPING)],
     ),
     c(
         "view_list",
@@ -189,9 +241,30 @@ pub const COMMANDS: &[Command] = &[
         "Player",
         "m",
     ),
-    c("up", "Go up a folder", "pane::Up", "Pane", "alt-up"),
-    c("back", "Back", "pane::Back", "Pane", "alt-left"),
-    c("forward", "Forward", "pane::Forward", "Pane", "alt-right"),
+    ce(
+        "up",
+        "Go up a folder",
+        "pane::Up",
+        "Pane",
+        "secondary-up",
+        &[("alt-up", "Pane"), ("backspace", "Pane")],
+    ),
+    ce(
+        "back",
+        "Back",
+        "pane::Back",
+        "Pane",
+        "secondary-[",
+        &[("alt-left", "Pane")],
+    ),
+    ce(
+        "forward",
+        "Forward",
+        "pane::Forward",
+        "Pane",
+        "secondary-]",
+        &[("alt-right", "Pane")],
+    ),
     c("undo", "Undo", "ferry::UndoLast", "Ferry", "secondary-z"),
     c(
         "palette",
@@ -242,6 +315,22 @@ pub const COMMANDS: &[Command] = &[
         "Ferry",
         "secondary-w",
     ),
+    ce(
+        "next_tab",
+        "Next tab",
+        "ferry::NextTab",
+        "Ferry",
+        "secondary-shift-]",
+        &[("ctrl-tab", "Ferry")],
+    ),
+    ce(
+        "prev_tab",
+        "Previous tab",
+        "ferry::PrevTab",
+        "Ferry",
+        "secondary-shift-[",
+        &[("ctrl-shift-tab", "Ferry")],
+    ),
     c(
         "sidebar",
         "File browser",
@@ -255,6 +344,13 @@ pub const COMMANDS: &[Command] = &[
         "ferry::OpenDeveloper",
         "Ferry",
         "secondary-shift-2",
+    ),
+    c(
+        "save",
+        "Save (the editor)",
+        "editor::Save",
+        "Editor || EditorFind",
+        "secondary-s",
     ),
 ];
 
@@ -289,9 +385,17 @@ pub fn bind_all(
         };
         let predicate: Rc<KeyBindingContextPredicate> = predicate.into();
         if key.is_some() {
-            // The command's own key does nothing there now.
+            // The command's own keys do nothing where each was bound now.
             if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
                 extra.push(off);
+            }
+            for (k, ctx) in cmd.extra {
+                let Ok(p) = KeyBindingContextPredicate::parse(ctx) else {
+                    continue;
+                };
+                if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(p)) {
+                    extra.push(off);
+                }
             }
         }
         // Bound after that, so its own key put back as another of its keys works again.

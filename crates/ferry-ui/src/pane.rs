@@ -380,6 +380,8 @@ pub struct Pane {
     player: Option<(Entity<crate::player::PlayerView>, Subscription)>,
     /// The terminal under the files, and the device it runs on; kept running while hidden.
     term: Option<(Entity<TermView>, String, Subscription)>,
+    /// A script running or run, in a sheet at the bottom as the terminal is.
+    script_run: Option<(Entity<crate::script_run::ScriptRun>, Subscription)>,
     term_on: bool,
     /// Thumbnails by path, made as their tiles come into view.
     thumbs: thumbcache::Cache<Arc<gpui::RenderImage>>,
@@ -600,6 +602,7 @@ impl Pane {
             code_rows: None,
             tree_menu: None,
             term: None,
+            script_run: None,
             term_on: false,
             player: None,
             book: None,
@@ -1049,9 +1052,11 @@ impl Render for Pane {
                         .flex()
                         .flex_col()
                         .on_drag_move(crate::split::follow(TERM))
+                        .on_drag_move(crate::split::follow(SCRIPT_LOG))
                         .on_drop(crate::split::done)
                         .child(self.code_view(cx))
-                        .children(self.term_strip(cx)),
+                        .children(self.term_strip(cx))
+                        .children(self.script_strip(cx)),
                 )
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
@@ -1182,9 +1187,11 @@ impl Render for Pane {
                     .flex()
                     .flex_col()
                     .on_drag_move(crate::split::follow(TERM))
+                    .on_drag_move(crate::split::follow(SCRIPT_LOG))
                     .on_drop(crate::split::done)
                     .child(self.files_row(files, cx))
-                    .children(self.term_strip(cx)),
+                    .children(self.term_strip(cx))
+                    .children(self.script_strip(cx)),
             )
             .child(self.status(cx))
             .children(self.context_menu(cx))

@@ -261,9 +261,6 @@ impl DbView {
                 match got {
                     Ok(t) => {
                         this.tables = t;
-                        if let Some(t) = tree::first(&this.tables) {
-                            this.open_table(t, cx);
-                        }
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -319,9 +316,6 @@ impl DbView {
                         this.session = Some(s);
                         this.allow = allow && this.on_computer;
                         this.tables = tables;
-                        if let Some(t) = tree::first(&this.tables) {
-                            this.open_table(t, cx);
-                        }
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -764,6 +758,15 @@ impl DbView {
                             .child(grid),
                     ),
             ),
+            // Connected with nothing opened yet: nothing is queried until a table is picked.
+            _ if self.table.is_none() && self.columns.is_empty() && self.session.is_some() => d
+                .child(
+                    wrap().flex().items_center().justify_center().child(
+                        div()
+                            .text_color(t.muted)
+                            .child("Pick a table in the tree, or write a query."),
+                    ),
+                ),
             _ => d.child(wrap().flex().child(grid)),
         }
     }

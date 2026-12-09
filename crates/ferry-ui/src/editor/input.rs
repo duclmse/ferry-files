@@ -48,6 +48,9 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let composing = self.marked.is_some();
         self.pick_for_input(range);
         self.marked = None;
@@ -68,6 +71,9 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         self.pick_for_input(range);
         let text = lf(text);
         let start = self.selection().map_or(self.cursor, |(a, _)| a);

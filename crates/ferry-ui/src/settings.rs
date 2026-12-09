@@ -268,59 +268,6 @@ pub fn prefs_ref(cx: &App) -> &Prefs {
         .unwrap_or_else(|| NONE.get_or_init(Prefs::default))
 }
 
-/// The shortcuts, as the Keyboard tab lists them: the Tauri app's (`src/app/keymap.rs`), those
-/// this app has.
-const KEYS: &[(&str, &str, &str)] = &[
-    ("Open", "↩, ⌘↓", "Enter, Ctrl+Down"),
-    ("Up a folder", "⌘↑, ⌫", "Ctrl+Up, Backspace"),
-    ("Back, Forward", "⌘[ ⌘]", "Alt+Left, Alt+Right"),
-    ("Show or hide the preview", "⌘P, Space", "Ctrl+P, Space"),
-    (
-        "Filter this folder; Enter searches the subfolders",
-        "⌘F, /",
-        "Ctrl+F, /",
-    ),
-    ("Type a path", "⌘L", "Ctrl+L"),
-    ("Rename", "F2", "F2"),
-    ("New folder", "⇧⌘N", "Ctrl+Shift+N"),
-    (
-        "Delete (on the computer: to the Trash)",
-        "⌘⌫, Delete",
-        "Delete",
-    ),
-    (
-        "Delete permanently (the computer's and phones' files)",
-        "⇧⌫",
-        "Shift+Delete",
-    ),
-    ("Copy to the other pane", "F5", "F5"),
-    ("Move to the other pane", "F6", "F6"),
-    ("Copy, Cut, Paste", "⌘C ⌘X ⌘V", "Ctrl+C, Ctrl+X, Ctrl+V"),
-    ("Pick everything", "⌘A", "Ctrl+A"),
-    (
-        "Undo the last rename, new folder, delete, copy or move",
-        "⌘Z",
-        "Ctrl+Z",
-    ),
-    ("The other pane", "Tab", "Tab"),
-    ("Show or hide the second pane", "⌘\\", "Ctrl+\\"),
-    ("New tab, Close tab", "⌘T ⌘W", "Ctrl+T, Ctrl+W"),
-    ("Next, previous tab", "⇧⌘] ⇧⌘[", "Ctrl+Tab, Ctrl+Shift+Tab"),
-    ("Show or hide hidden files", "⌘.", "Ctrl+."),
-    (
-        "File browser, Developer",
-        "⇧⌘1 ⇧⌘2",
-        "Ctrl+Shift+1, Ctrl+Shift+2",
-    ),
-    ("Command palette", "⇧⌘P", "Ctrl+Shift+P"),
-    (
-        "List, thumbnails, columns, code",
-        "⌘1 ⌘2 ⌘3 ⌘4",
-        "Ctrl+1 to Ctrl+4",
-    ),
-    ("Save (the editor)", "⌘S", "Ctrl+S"),
-];
-
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     General,
@@ -641,15 +588,20 @@ impl SettingsView {
                         t,
                         cx.listener(move |this, _, _, cx| this.show_folder(&open_w, cx)),
                     ))
-                    .when(matches!(which, "thumbs" | "opened"), |d| {
-                        d.child(icon_button(
-                            SharedString::from(format!("clear-{which}")),
-                            Icon::Clear,
-                            "Clear",
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.clear(clear_w.clone(), cx)),
-                        ))
+                    // Clear's place is kept where there's none, so Show in Ferry lines up.
+                    .map(|d| {
+                        if matches!(which, "thumbs" | "opened") {
+                            d.child(icon_button(
+                                SharedString::from(format!("clear-{which}")),
+                                Icon::Clear,
+                                "Clear",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.clear(clear_w.clone(), cx)),
+                            ))
+                        } else {
+                            d.child(div().flex_none().size(px(crate::theme::size::CTL_SM)))
+                        }
                     }),
             );
         }

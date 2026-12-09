@@ -117,9 +117,11 @@ impl SettingsView {
                                 div()
                                     .flex()
                                     .flex_row()
+                                    .items_center()
                                     .gap_2()
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_xs()
                                             .text_color(t.muted)
                                             .child(r.conn.kind.label()),

@@ -336,8 +336,8 @@ impl SettingsView {
                     .py_2()
                     .child(icon_button(
                         "scripts-add-files",
-                        Icon::Plus,
-                        "Add script files…",
+                        Icon::File,
+                        "Add existing script files…",
                         true,
                         t,
                         cx.listener(|this, _, _, cx| this.pick_scripts(false, false, cx)),
@@ -367,23 +367,33 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.guide(cx)),
                     )),
             )
-            .children(self.scripts.name.as_ref().map(|(f, _)| {
+            // The heading, with a new script's name and Make on its right.
+            .child(
                 div()
+                    .pt_4()
+                    .pb_2()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(260.)).child(f.clone()))
-                    .child(icon_button(
-                        "scripts-new",
-                        Icon::Plus,
-                        "Make a script in the scripts folder and open it in the editor",
-                        !f.read(cx).text().trim().is_empty(),
-                        t,
-                        cx.listener(|this, _, _, cx| this.new_script(cx)),
-                    ))
-            }))
-            .child(div().pt_4().pb_2().text_color(t.muted).child("Scripts"));
+                    .child(div().flex_1().text_color(t.muted).child("Scripts"))
+                    .children(self.scripts.name.as_ref().map(|(f, _)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(240.)).child(f.clone()))
+                            .child(icon_button(
+                                "scripts-new",
+                                Icon::Plus,
+                                "Make a script in the scripts folder and open it in the editor",
+                                !f.read(cx).text().trim().is_empty(),
+                                t,
+                                cx.listener(|this, _, _, cx| this.new_script(cx)),
+                            ))
+                    })),
+            );
         let body = match &self.scripts.found {
             None => div().text_color(t.muted).child("Looking for scripts…"),
             Some(Err(e)) => div().text_color(t.danger).child(e.clone()),

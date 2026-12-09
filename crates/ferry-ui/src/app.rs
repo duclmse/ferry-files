@@ -442,6 +442,8 @@ pub struct Ferry {
     dev_on: bool,
     /// The Developer view's menu for a kept database connection: where, and which.
     db_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
+    /// The Developer view's script menu: where, and the script's path.
+    script_menu: Option<(gpui::Point<gpui::Pixels>, String)>,
     /// The databases open in the panes, as the Developer view lists them, and the kept
     /// connection picked there (as kept, so it stays picked when others come or go).
     dbs: Vec<developer::OpenDb>,
@@ -686,6 +688,7 @@ impl Ferry {
             pairs: saved.pairs.clone(),
             dev_on: false,
             db_menu: None,
+            script_menu: None,
             dbs: vec![],
             db_pick: None,
             wifi: saved.wifi.clone(),

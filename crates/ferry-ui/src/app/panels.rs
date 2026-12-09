@@ -201,7 +201,18 @@ impl Ferry {
                 return;
             }
         };
-        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, run, cx));
+        // A script asked for runs straight away, in the pane; else the panel picks one.
+        if let Some((path, trial)) = run {
+            let on = crate::script_run::RunOn {
+                src,
+                dev,
+                dir,
+                items,
+            };
+            self.run_script(path, trial, on, cx);
+            return;
+        }
+        let v = cx.new(|cx| ScriptsView::new(src, dev, dir, items, cx));
         let sub = cx.subscribe(&v, |this, _, ev: &ScriptsEvent, cx| match ev {
             ScriptsEvent::Close => {
                 this.panel = None;
@@ -213,17 +224,10 @@ impl Ferry {
                 pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
                 cx.notify();
             }
-            ScriptsEvent::Changed { src, dir } => {
-                for p in this.every() {
-                    p.update(cx, |p, cx| {
-                        let root = dir.trim_end_matches('/');
-                        if p.src == *src
-                            && (p.path == *dir || p.path.starts_with(&format!("{root}/")))
-                        {
-                            p.load(cx);
-                        }
-                    });
-                }
+            ScriptsEvent::Run { path, trial, on } => {
+                this.panel = None;
+                this.run_script(path.clone(), *trial, on.clone(), cx);
+                cx.notify();
             }
             ScriptsEvent::Places(places) => {
                 let mut p = prefs(cx);
@@ -233,6 +237,20 @@ impl Ferry {
             }
         });
         self.show_panel(v.into(), sub, cx);
+    }
+
+    /// Runs (with `trial`, tries) the script at `path` on `on`, its log in a sheet at the bottom
+    /// of the active pane.
+    pub(super) fn run_script(
+        &mut self,
+        path: String,
+        trial: bool,
+        on: crate::script_run::RunOn,
+        cx: &mut Context<Self>,
+    ) {
+        let run = cx.new(|cx| crate::script_run::ScriptRun::start(on, path, trial, cx));
+        self.active_pane()
+            .update(cx, |p, cx| p.show_script_run(run, cx));
     }
 
     /// Find duplicates, in the active pane's folder and the other pane's.

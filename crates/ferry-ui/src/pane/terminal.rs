@@ -15,7 +15,63 @@ pub(super) const TERM: crate::split::Part = crate::split::Part {
     rest: 120.,
 };
 
+/// The sheet a script's log is in, under the files (and the terminal).
+pub(super) const SCRIPT_LOG: crate::split::Part = crate::split::Part {
+    key: "script-log",
+    from: crate::split::From::Bottom,
+    min: 80.,
+    rest: 120.,
+};
+
 impl Pane {
+    /// Shows `run`, a script running, in a sheet at the bottom, in place of the one there.
+    pub fn show_script_run(
+        &mut self,
+        run: Entity<crate::script_run::ScriptRun>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::script_run::ScriptRunEvent;
+        let sub = cx.subscribe(&run, |this, _, ev: &ScriptRunEvent, cx| match ev {
+            ScriptRunEvent::Close => {
+                this.script_run = None;
+                this.focus_next = true;
+                cx.notify();
+            }
+            ScriptRunEvent::Changed { src, dir } => {
+                // This pane lists its folder again when it's there or in a folder under it;
+                // the others showing it, as after any change here.
+                let root = dir.trim_end_matches('/');
+                if this.src == *src
+                    && (this.path == *dir || this.path.starts_with(&format!("{root}/")))
+                {
+                    this.load(cx);
+                }
+                cx.emit(PaneEvent::Changed {
+                    src: src.clone(),
+                    dir: dir.clone(),
+                })
+            }
+        });
+        self.script_run = Some((run, sub));
+        cx.notify();
+    }
+
+    /// The script's log, when there's one: a third of the pane's height until its top edge is
+    /// dragged.
+    pub(super) fn script_strip(&self, cx: &App) -> Option<gpui::AnyElement> {
+        let run = self.script_run.as_ref()?.0.clone();
+        let strip = div().relative().flex_none().px_1p5().pb_1p5().child(run);
+        let strip = match crate::split::dragged(SCRIPT_LOG.key, cx) {
+            Some(h) => strip.h(px(h)),
+            None => strip.h(gpui::relative(0.33)),
+        };
+        Some(
+            strip
+                .child(crate::split::edge(&SCRIPT_LOG))
+                .into_any_element(),
+        )
+    }
+
     /// Shows the terminal in the folder `path` on `src`, going there first when it's on another
     /// device: a sidebar folder's Open in terminal.
     pub fn terminal_at(
