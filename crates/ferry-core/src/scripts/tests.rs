@@ -373,7 +373,7 @@ fn scripts_read_whats_in_a_tar_as_in_a_zip() {
         print(pcall(ferry.unzip, t, "nope.txt"))
     "#;
     let stop = Box::leak(Box::new(AtomicBool::new(false)));
-    let r = run(dev, &dir, &[a.clone()], "tar", code, stop);
+    let r = run(dev, &dir, std::slice::from_ref(&a), "tar", code, stop);
     assert_eq!(r.error, None);
     assert_eq!(
         r.output[..5],
