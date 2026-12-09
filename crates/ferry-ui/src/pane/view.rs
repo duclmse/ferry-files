@@ -300,6 +300,14 @@ impl Pane {
                 d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
+            // A middle click opens a folder in a new tab.
+            .when(e_dir, |d| {
+                let path = e_path.clone();
+                d.on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenTab(path.clone()))),
+                )
+            })
             .when(!hug, |d| {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
                     cx.new(|_| d.clone())

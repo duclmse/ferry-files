@@ -17,6 +17,8 @@ impl Pane {
             .px_2()
             .h(px(44.))
             .flex_none()
+            .border_b_1()
+            .border_color(t.line)
             .child(crate::widgets::prev_next(
                 "history",
                 (Icon::Back, Icon::Forward),

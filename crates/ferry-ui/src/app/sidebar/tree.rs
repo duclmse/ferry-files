@@ -113,6 +113,13 @@ impl Ferry {
                     this.side_drop(d, src.clone(), path.clone(), window, cx)
                 })
             })
+            // A middle click opens the folder in a new tab.
+            .on_mouse_up(gpui::MouseButton::Middle, {
+                let (src, path) = (src.clone(), path.clone());
+                cx.listener(move |this, _, window, cx| {
+                    this.open_tab(Some((src.clone(), path.clone())), window, cx)
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // A phone or server: where this side was last in it.
                 if depth == 0 && src != "mac" {

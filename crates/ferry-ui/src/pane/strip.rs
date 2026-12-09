@@ -800,7 +800,7 @@ pub(super) fn step_media(names: &[&str], dirs: &[bool], here: usize, by: isize) 
 /// A row of a column, as the shown folder's rows are drawn in the column view: across the
 /// column, its icon, name (`col_name`) and › for a folder; marked when on the way.
 /// A row of a column other than the shown folder's: it can be dragged (alone), and a folder
-/// takes what's dropped on it.
+/// takes what's dropped on it, or opens in a new tab on a middle click.
 fn col_drag(
     row: gpui::Stateful<gpui::Div>,
     src: &str,
@@ -813,14 +813,22 @@ fn col_drag(
         paths: vec![path.to_string()],
     };
     let target = path.to_string();
-    row.on_drag(d, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
-        .when(dir, |r| {
-            r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
-                .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
-                    cx.stop_propagation();
-                    this.dropped(d, target.clone(), window, cx)
-                }))
-        })
+    let tab = path.to_string();
+    // A middle click opens a folder in a new tab.
+    row.when(dir, |r| {
+        r.on_mouse_up(
+            MouseButton::Middle,
+            cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenTab(tab.clone()))),
+        )
+    })
+    .on_drag(d, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+    .when(dir, |r| {
+        r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+            .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                cx.stop_propagation();
+                this.dropped(d, target.clone(), window, cx)
+            }))
+    })
 }
 
 /// A column's body that takes what's dropped on its empty space into its folder `dir`.
