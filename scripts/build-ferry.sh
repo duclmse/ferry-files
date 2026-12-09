@@ -3,7 +3,11 @@
 # - fsd, the search daemon, as ferry-fsd beside the program (where fsd_service.rs looks first).
 #   It's built from the workspace's fs-server into libs/fsd, so it speaks the app's protocol
 #   version, and built again only when it's missing or its crates have changed since.
-#   FERRY_FSD=/path/to/fsd bundles that one instead.
+#   FERRY_FSD=/path/to/fsd bundles that one instead. The build has fs-server's ipc feature
+#   alone (the local socket Ferry asks on); --fsd-features rest,grpc adds others (fsd's HTTP and
+#   gRPC servers), and libs/fsd's is built again when it has other features. Ferry's
+#   settings for its service still turn those servers off: set rest_enabled = true (or
+#   grpc_enabled) under [api] in its config.toml (Settings > Search's folder) to use them.
 # - PDFium (scripts/fetch-libs.sh), fetched when missing.
 # - On macOS, libmtp and libusb from Homebrew (scripts/bundle-libmtp.sh), when installed.
 # - An LGPL ffmpeg (scripts/fetch-libs.sh), when missing: fetched on Linux and Windows, its
@@ -16,7 +20,7 @@
 # With --zip, the bundle is also packed beside it, as scripts/build-ferry.ps1 -Zip does:
 # Ferry-<version>-<os>-<arch>.zip (a .tar.gz on Linux, which keeps the execute bits).
 #
-# usage: scripts/build-ferry.sh [--debug] [--rebuild-fsd] [--zip]
+# usage: scripts/build-ferry.sh [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 app_dir="$root/crates/ferry-ui"
@@ -24,16 +28,25 @@ libs="$root/libs"
 
 profile=release
 rebuild_fsd=0
+fsd_features=""
 zip=0
-for a in "$@"; do
-  case "$a" in
+while [ $# -gt 0 ]; do
+  case "$1" in
     --debug) profile=debug ;;
     --rebuild-fsd) rebuild_fsd=1 ;;
+    --fsd-features)
+      [ $# -ge 2 ] || { echo "--fsd-features needs a list, as --fsd-features rest,grpc" >&2; exit 2; }
+      fsd_features="$2"; shift ;;
+    --fsd-features=*) fsd_features="${1#*=}" ;;
     --zip) zip=1 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "unknown option: $a" >&2; exit 2 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
+  shift
 done
+# ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
+fsd_features="$(printf 'ipc,%s' "$fsd_features" | tr ' ' ',' | tr ',' '\n' | sed '/^$/d' |
+  awk '!seen[$0]++' | paste -sd, -)"
 
 # A folder with something in it (a fetch that failed can leave an empty one).
 has() { [ -n "$(ls -A "$1" 2>/dev/null)" ]; }
@@ -46,6 +59,8 @@ case "$os" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 fsd_stale() {
   local built="$1"
   [ -x "$built" ] || return 0
+  # Built with other features (libs/fsd/features says which; none: ipc alone, as before).
+  [ "$(cat "$libs/fsd/features" 2>/dev/null || echo ipc)" = "$fsd_features" ] || return 0
   [ -n "$(find "$root/crates/fs-server" "$root/crates/fs-common" "$root/crates/fs-protocol" \
     "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
 }
@@ -53,14 +68,17 @@ if [ -n "${FERRY_FSD:-}" ]; then
   fsd="$FERRY_FSD"
   [ -x "$fsd" ] || { echo "FERRY_FSD ($fsd) isn't a program." >&2; exit 1; }
   echo "fsd: using $fsd"
+  [ "$fsd_features" = ipc ] || echo "fsd: --fsd-features is for a build of fsd, not FERRY_FSD's: left out" >&2
 else
   fsd="$libs/fsd/bin/fsd$ext"
   if [ "$rebuild_fsd" = 1 ] || fsd_stale "$fsd"; then
-    echo "fsd: building it into libs/fsd..."
+    echo "fsd: building it into libs/fsd (features $fsd_features)..."
     (cd "$root" && cargo install --locked --quiet --force --path crates/fs-server --bin fsd \
-      --no-default-features --features ipc --root "$libs/fsd" --target-dir target/ferry-fsd)
+      --no-default-features --features "$fsd_features" --root "$libs/fsd" \
+      --target-dir target/ferry-fsd)
+    echo "$fsd_features" > "$libs/fsd/features"
   else
-    echo "fsd: libs/fsd is up to date"
+    echo "fsd: libs/fsd is up to date (features $fsd_features)"
   fi
 fi
 

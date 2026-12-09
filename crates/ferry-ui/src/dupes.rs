@@ -374,21 +374,29 @@ impl DupesView {
             .py_2()
             .border_b_1()
             .border_color(t.line)
-            .children(self.folders.iter().enumerate().map(|(i, (_, dir, label))| {
-                let on = self.use_folder[i];
-                div()
-                    .id(("dupe-folder", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(check_box(on, t))
-                    .child(format!("{dir} on {label}"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.use_folder[i] = !this.use_folder[i];
-                        cx.notify();
-                    }))
-            }))
+            .children(
+                self.folders
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (src, dir, label))| {
+                        let on = self.use_folder[i];
+                        div()
+                            .id(("dupe-folder", i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(check_box(on, t))
+                            .child(format!(
+                                "{} on {label}",
+                                ferry_core::platform::shown_on(src, dir)
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.use_folder[i] = !this.use_folder[i];
+                                cx.notify();
+                            }))
+                    }),
+            )
             .child(div().w_full())
             .children(MIN_SIZES.iter().enumerate().map(|(i, (label, _))| {
                 let on = self.min == i;
@@ -604,8 +612,8 @@ impl Render for DupesView {
                                         .path
                                         .strip_prefix(top.trim_end_matches('/'))
                                         .and_then(|p| p.strip_prefix('/'))
-                                        .unwrap_or(&f.path)
-                                        .to_string();
+                                        .unwrap_or(&f.path);
+                                    let shown = ferry_core::platform::shown_on(src, shown);
                                     let (src, path) = (src.clone(), f.path.clone());
                                     div()
                                         .id(("dupe-row", i))

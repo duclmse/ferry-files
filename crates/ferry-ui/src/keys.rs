@@ -274,6 +274,13 @@ pub const COMMANDS: &[Command] = &[
         "secondary-shift-p",
     ),
     c(
+        "palette_tab",
+        "Open what the palette found in a new tab",
+        "palette::PalOpenTab",
+        "Palette",
+        "secondary-enter",
+    ),
+    c(
         "help",
         "Keyboard shortcuts",
         "ferry::ShowShortcuts",

@@ -9,7 +9,11 @@ The bundle is a Ferry folder in crates/ferry-ui/target/<profile>/bundle, holding
 - ferry-fsd.exe, the search daemon, where fsd_service.rs looks first. It's built from the
   workspace's fs-server into libs/fsd, so it speaks the app's protocol version, and built again
   only when it's missing or its crates have changed since. -Fsd C:\path\fsd.exe (or FERRY_FSD)
-  bundles that one instead.
+  bundles that one instead. The build has fs-server's ipc feature alone (the named pipe Ferry
+  asks on); -FsdFeatures rest,grpc adds others (fsd's HTTP and gRPC servers), and libs/fsd's is
+  built again when it has other features. Ferry's settings for its service still turn those
+  servers off: set rest_enabled = true (or grpc_enabled) under [api] in its config.toml
+  (%LOCALAPPDATA%\ferry-files\fsd) to use them.
 - pdfium.dll, a prebuilt PDFium (bblanchon/pdfium-binaries), and ffmpeg, an LGPL build
   (BtbN/FFmpeg-Builds), fetched into libs/pdfium and libs/ffmpeg by fetch-libs.ps1 when missing.
 - licenses, PDFium's, ffmpeg's and UnRAR's.
@@ -26,20 +30,33 @@ param(
     [switch]$RebuildFsd,
     # Bundle this fsd.exe instead of building one.
     [string]$Fsd = $env:FERRY_FSD,
+    # fs-server's features for the fsd built, besides ipc: rest, grpc (comma-separated).
+    [string]$FsdFeatures = '',
     # Zip the bundle too.
     [switch]$Zip,
-    # build-ferry.sh's spellings (--debug, --rebuild-fsd, --zip), read as the switches above.
+    # build-ferry.sh's spellings (--debug, --rebuild-fsd, --fsd-features LIST, --zip), read as
+    # the parameters above.
     [Parameter(ValueFromRemainingArguments)]
     [string[]]$Rest
 )
-foreach ($arg in $Rest) {
+for ($i = 0; $i -lt $Rest.Count; $i++) {
+    $arg = $Rest[$i]
     switch -Regex ($arg) {
         '^--?debug(build)?$' { $DebugBuild = $true }
         '^--?rebuild-?fsd$' { $RebuildFsd = $true }
         '^--?zip$' { $Zip = $true }
-        default { throw "Unknown option $arg. The options are -Debug, -RebuildFsd, -Fsd C:\path\fsd.exe and -Zip." }
+        '^--?fsd-?features=(.*)$' { $FsdFeatures = $Matches[1] }
+        '^--?fsd-?features$' {
+            $i++
+            if ($i -ge $Rest.Count) { throw "--fsd-features needs a list, as --fsd-features rest,grpc." }
+            $FsdFeatures = $Rest[$i]
+        }
+        default { throw "Unknown option $arg. The options are -Debug, -RebuildFsd, -Fsd C:\path\fsd.exe, -FsdFeatures rest,grpc and -Zip." }
     }
 }
+# ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
+$FsdFeatures = ((@('ipc') + ($FsdFeatures -split '[,\s]+')) |
+    Where-Object { $_ } | Select-Object -Unique) -join ','
 # -Debug is PowerShell's own switch (it asks before every step), so it's read as the build's.
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugBuild = $true; $DebugPreference = 'SilentlyContinue' }
 
@@ -66,6 +83,10 @@ function Test-Filled([string]$dir) {
 # fsd: the given one, else the workspace's build when it's newer than every file it's built from.
 function Test-FsdStale([string]$built) {
     if (-not (Test-Path $built)) { return $true }
+    # Built with other features (libs/fsd/features says which; none: ipc alone, as before).
+    $stamp = Join-Path $libs 'fsd\features'
+    $had = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { 'ipc' }
+    if ($had -ne $FsdFeatures) { return $true }
     $at = (Get-Item $built).LastWriteTimeUtc
     $sources = @('crates\fs-server', 'crates\fs-common', 'crates\fs-protocol') |
         ForEach-Object { Get-ChildItem -Recurse -File (Join-Path $root $_) }
@@ -76,19 +97,21 @@ function Test-FsdStale([string]$built) {
 if ($Fsd) {
     if (-not (Test-Path $Fsd -PathType Leaf)) { throw "The fsd given ($Fsd) isn't a file." }
     Write-Host "fsd: using $Fsd"
+    if ($FsdFeatures -ne 'ipc') { Write-Warning "fsd: -FsdFeatures is for a build of fsd, not the one given: left out" }
 } else {
     $Fsd = Join-Path $libs 'fsd\bin\fsd.exe'
     if ($RebuildFsd -or (Test-FsdStale $Fsd)) {
-        Write-Host 'fsd: building it into libs/fsd...'
+        Write-Host "fsd: building it into libs/fsd (features $FsdFeatures)..."
         Push-Location $root
         try {
             Invoke-Checked 'Building fsd' {
                 cargo install --locked --quiet --force --path crates/fs-server --bin fsd `
-                    --no-default-features --features ipc --root "$libs\fsd" --target-dir target/ferry-fsd
+                    --no-default-features --features $FsdFeatures --root "$libs\fsd" --target-dir target/ferry-fsd
             }
         } finally { Pop-Location }
+        Set-Content -Path (Join-Path $libs 'fsd\features') -Value $FsdFeatures
     } else {
-        Write-Host 'fsd: libs/fsd is up to date'
+        Write-Host "fsd: libs/fsd is up to date (features $FsdFeatures)"
     }
 }
 

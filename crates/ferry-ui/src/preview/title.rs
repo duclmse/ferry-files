@@ -59,7 +59,11 @@ impl Preview {
                     folder::date(e.mtime),
                     parent_name(&e.path)
                 ),
-                e.path.clone(),
+                if self.last.as_ref().is_some_and(|l| l.0 == "mac") {
+                    ferry_core::platform::shown(&e.path)
+                } else {
+                    e.path.clone()
+                },
             ),
             _ => (String::new(), String::new()),
         };

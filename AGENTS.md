@@ -39,14 +39,16 @@ ways building without warnings.
 
 `scripts/build-ferry.sh` bundles fsd as `ferry-fsd`: it builds it from
 `crates/fs-server` into `libs/fsd` only when missing or older than its crates
-(`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build; `fsd --version` names the commit it was built
-from, "-dirty" when fsd's crates had changes: `build/version.rs`, which `fs` and
-`fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then puts it
-in `Ferry.app/Contents/MacOS` on macOS or beside the program in the `Ferry/`
-folder elsewhere. The bundle is kept between builds: only a file that changed is
-copied into it (another size or time; on macOS, a source newer than its signed
-copy, and the app is signed again only then), and what it no longer gets is
-removed. `scripts/build-ferry.ps1` does the same for Windows from
+(`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build;
+`--fsd-features rest,grpc` builds it with fsd's HTTP or gRPC server besides
+`ipc`, rebuilding when the features differ; `fsd --version` names the commit it
+was built from, "-dirty" when fsd's crates had changes: `build/version.rs`,
+which `fs` and `fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then
+puts it in `Ferry.app/Contents/MacOS` on macOS or beside the program in the
+`Ferry/` folder elsewhere. The bundle is kept between builds: only a file that
+changed is copied into it (another size or time; on macOS, a source newer than
+its signed copy, and the app is signed again only then), and what it no longer
+gets is removed. `scripts/build-ferry.ps1` does the same for Windows from
 PowerShell (with its own copies of the PDFium and ffmpeg fetches): change the
 two scripts together. A debug build of ferry-core looks for fsd in
 `libs/fsd/bin`. Plain `cargo build` needs no fsd. Settings > Search
@@ -117,14 +119,15 @@ isn't the user's own session.
   `stop_copies`, `MTP_HINT`).
 - **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
   `pdfium_8125` bindings), from the bundle or `libs/pdfium`
-  (`scripts/fetch-libs.sh`, `.ps1` on Windows). Keep the scripts' version and the cargo feature
-  in step. It is the only PDF reader in the app (lopdf is a dev-dependency, for
-  building test PDFs), so the rest of the app must not require it: without it
-  there is no PDF preview. The last two PDFs opened stay open (`pdfium::doc`),
-  so a page doesn't parse the file again. Searching, marking and selecting text
-  read the same PDFium text, so the matches listed are the ones marked and the
-  text selected is the text searched. Page links go to their page, and only
-  http, https and mailto addresses are opened (`pdfium::openable`).
+  (`scripts/fetch-libs.sh`, `.ps1` on Windows). Keep the scripts' version and
+  the cargo feature in step. It is the only PDF reader in the app (lopdf is a
+  dev-dependency, for building test PDFs), so the rest of the app must not
+  require it: without it there is no PDF preview. The last two PDFs opened stay
+  open (`pdfium::doc`), so a page doesn't parse the file again. Searching,
+  marking and selecting text read the same PDFium text, so the matches listed
+  are the ones marked and the text selected is the text searched. Page links go
+  to their page, and only http, https and mailto addresses are opened
+  (`pdfium::openable`).
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
   `crates/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a C++
   compiler is needed) and whose licence the build scripts put in the bundle.
@@ -138,8 +141,8 @@ isn't the user's own session.
   never over a file there. Archives with a password aren't opened. UnRAR's
   licence allows reading RAR, never making it.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
-  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`: BtbN's for
-  Linux and Windows, its libraries built from source for macOS, carried in
+  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`: BtbN's
+  for Linux and Windows, its libraries built from source for macOS, carried in
   `Contents/Frameworks`), else one on the PATH; never link it in or bundle a GPL
   build. A phone's or server's file reaches ffmpeg through a small server on
   127.0.0.1 (`ffmpeg/serve.rs`): each file gets a random token, and the bytes

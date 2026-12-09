@@ -305,6 +305,16 @@ pub fn shown(path: &str) -> String {
     }
 }
 
+/// A path on device `src` for showing: the computer's as it writes them (`shown`), another
+/// device's as it is.
+pub fn shown_on(src: &str, path: &str) -> String {
+    if src == "mac" {
+        shown(path)
+    } else {
+        path.to_string()
+    }
+}
+
 /// The app path for a path on the computer (an absolute one).
 pub fn app_path(path: &Path) -> String {
     #[cfg(windows)]

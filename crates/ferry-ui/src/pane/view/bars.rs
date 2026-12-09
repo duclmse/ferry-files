@@ -52,18 +52,25 @@ impl Pane {
                     cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
                 ))
             })
-            .child(icon_button(
-                "new-folder",
-                Icon::FolderPlus,
-                "New folder",
-                true,
-                t,
-                cx.listener(|this, _, w, cx| this.new_folder(&NewFolder, w, cx)),
-            ))
+            // A Search tab's results aren't a folder to make one in.
+            .when(self.global.is_none(), |d| {
+                d.child(icon_button(
+                    "new-folder",
+                    Icon::FolderPlus,
+                    "New folder",
+                    true,
+                    t,
+                    cx.listener(|this, _, w, cx| this.new_folder(&NewFolder, w, cx)),
+                ))
+            })
             .child(icon_button(
                 "refresh",
                 Icon::Refresh,
-                "List this folder again",
+                if self.global.is_some() {
+                    "Search again"
+                } else {
+                    "List this folder again"
+                },
                 true,
                 t,
                 cx.listener(|this, _, w, cx| this.refresh(&Refresh, w, cx)),

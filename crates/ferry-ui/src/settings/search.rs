@@ -6,6 +6,7 @@ use super::*;
 use crate::editor::{Editor, EditorEvent};
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
+use ferry_core::platform::shown;
 
 /// What the Search tab holds.
 #[derive(Default)]
@@ -711,7 +712,7 @@ impl SettingsView {
                                     .py_0p5()
                                     .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
                                     .child(
-                                        path_link(("fsd-folder-path", i), f.clone(), f, false, cx)
+                                        path_link(("fsd-folder-path", i), shown(f), f, false, cx)
                                             .flex_1(),
                                     )
                                     .child(icon_button(
@@ -764,7 +765,7 @@ impl SettingsView {
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    path_link(("fsd-list-path", i), f.clone(), f, true, cx)
+                                    path_link(("fsd-list-path", i), shown(f), f, true, cx)
                                         .flex_1(),
                                 )
                                 .child(icon_button(

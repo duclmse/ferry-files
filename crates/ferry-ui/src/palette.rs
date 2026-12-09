@@ -33,13 +33,14 @@ static OPTS: Mutex<(FindOpts, bool)> = Mutex::new((
     false,
 ));
 
-actions!(palette, [PalUp, PalDown]);
+actions!(palette, [PalUp, PalDown, PalOpenTab]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("up", PalUp, c),
         KeyBinding::new("down", PalDown, c),
+        KeyBinding::new("secondary-enter", PalOpenTab, c),
     ]);
 }
 
@@ -474,6 +475,7 @@ impl Render for PaletteView {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(|this, _: &PalOpenTab, _, cx| this.open_tab(cx)))
             .w(px(620.))
             .max_w_full()
             .h(px(440.))

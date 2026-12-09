@@ -206,6 +206,54 @@ impl Pane {
         self.beside(trigger, sub)
     }
 
+    /// Copy ▸: clicked, what's picked is copied (⌘C); beside it, its names or paths as text.
+    fn copy_menu(&self, label: SharedString, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
+        let trigger = act_item(
+            "m-copy",
+            Icon::Copy,
+            label,
+            keys("⌘C  ›", "Ctrl+C  ›"),
+            true,
+            Box::new(Copy),
+            t,
+            cx,
+        )
+        .when(self.sub == Some("copy"), |d| d.bg(t.hover_strong))
+        .on_hover(cx.listener(|this, on: &bool, _, cx| {
+            if *on && this.sub != Some("copy") {
+                this.sub = Some("copy");
+                cx.notify();
+            }
+        }));
+        if self.sub != Some("copy") {
+            return trigger.into_any_element();
+        }
+        let sub = menu_box(t)
+            .id("copy-sub")
+            .child(act_item(
+                "m-copy-name",
+                Icon::FileText,
+                "Copy name",
+                "",
+                true,
+                Box::new(CopyName),
+                t,
+                cx,
+            ))
+            .child(act_item(
+                "m-copy-path",
+                Icon::Path,
+                "Copy path",
+                "",
+                true,
+                Box::new(CopyPath),
+                t,
+                cx,
+            ));
+        self.beside(trigger, sub)
+    }
+
     /// Preview as ▸, for one file: the ways the preview can show it, and its insides as more
     /// columns in the column view.
     fn preview_as_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -503,15 +551,7 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            parts.push(Some(item_s(
-                "m-copy",
-                Icon::Copy,
-                counted("Copy"),
-                keys("⌘C", "Ctrl+C"),
-                true,
-                Box::new(Copy),
-                cx,
-            )));
+            parts.push(Some(self.copy_menu(counted("Copy"), cx)));
             parts.push(Some(item_s(
                 "m-cut",
                 Icon::Cut,
@@ -633,7 +673,10 @@ impl Pane {
                     cx,
                 )));
             }
-            if one_file {
+            // Open already opens in the default app what Ferry doesn't open itself: then the
+            // default app isn't offered again (on Windows and Linux, it's Quick Look's place).
+            let inside = one_file && self.chosen().first().is_some_and(|e| self.opens_inside(e));
+            if one_file && (mac || inside) {
                 parts.push(Some(item(
                     "m-look",
                     Icon::Preview,
@@ -645,7 +688,7 @@ impl Pane {
                 )));
             }
             // Elsewhere, Quick Look already opens the file in its default app.
-            if mac && one_file {
+            if mac && inside {
                 parts.push(Some(item(
                     "m-in-app",
                     Icon::OpenOut,
@@ -679,24 +722,6 @@ impl Pane {
                 }
             }
             parts.push(None);
-            parts.push(Some(item(
-                "m-copy-name",
-                Icon::Copy,
-                "Copy name",
-                "",
-                true,
-                Box::new(CopyName),
-                cx,
-            )));
-            parts.push(Some(item(
-                "m-copy-path",
-                Icon::Path,
-                "Copy path",
-                "",
-                true,
-                Box::new(CopyPath),
-                cx,
-            )));
             if self.src == "mac" && one {
                 parts.push(Some(item(
                     "m-info",

@@ -659,7 +659,12 @@ impl Editor {
     }
 
     /// Lines move sideways with the wheel or trackpad, as far as the widest line in view goes.
+    /// A text box in a page (`bare`) keeps the wheel: at its end, or with little in it, the page
+    /// around it would scroll instead while the pointer is over the box.
     fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bare {
+            cx.stop_propagation();
+        }
         let dx: f32 = ev.delta.pixel_delta(window.line_height()).x.into();
         if dx == 0.0 || self.wrapping() {
             return;

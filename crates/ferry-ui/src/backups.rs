@@ -325,7 +325,7 @@ impl Render for BackupsView {
                                             } else {
                                                 "Replaced at"
                                             },
-                                            n.path
+                                            ferry_core::platform::shown_on(&n.place, &n.path)
                                         ) + &if n.place == "mac" {
                                             String::new()
                                         } else {

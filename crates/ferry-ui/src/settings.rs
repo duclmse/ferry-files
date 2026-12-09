@@ -576,7 +576,9 @@ impl SettingsView {
             let size = f
                 .map(|f| format!("{} files, {}", f.files, crate::folder::human_size(f.bytes)))
                 .unwrap_or_else(|| "…".into());
-            let path = f.map(|f| f.path.clone()).unwrap_or_default();
+            let path = f
+                .map(|f| ferry_core::platform::shown(&f.path))
+                .unwrap_or_default();
             let (row_w, open_w, clear_w) =
                 (which.to_string(), which.to_string(), which.to_string());
             let group = SharedString::from(format!("folder-row-{which}"));

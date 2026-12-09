@@ -91,6 +91,15 @@ impl Pane {
 
     /// Opens file `e`: as text in the Editor view, a database, a book or something to play in
     /// the pane, else in the computer's app for it.
+    /// Whether Open shows file `e` in Ferry (the Editor, a database, a book, the player) rather
+    /// than in the computer's app for it.
+    pub(super) fn opens_inside(&self, e: &Entry) -> bool {
+        (Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX)
+            || crate::db::opens(&e.name)
+            || e.name.to_lowercase().ends_with(".epub")
+            || crate::player::plays(&e.name)
+    }
+
     pub(super) fn open_file(&mut self, e: Entry, cx: &mut Context<Self>) {
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
             self.preview_text(e.path, cx);

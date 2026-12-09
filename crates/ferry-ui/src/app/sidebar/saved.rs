@@ -88,7 +88,8 @@ impl Ferry {
                 .map_or("Copy missing", |m| m.1);
             let tip: SharedString = format!(
                 "{how}: {} into {}. Click to see what it would do.",
-                pair.from_dir, pair.to_dir
+                ferry_core::platform::shown_on(&pair.from, &pair.from_dir),
+                ferry_core::platform::shown_on(&pair.to, &pair.to_dir)
             )
             .into();
             pairs = pairs.child(

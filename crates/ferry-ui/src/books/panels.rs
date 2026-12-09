@@ -188,7 +188,10 @@ impl BookView {
                     .child(row("Images", s.images.to_string()))
                     .child(row("Stylesheets", s.styles.to_string()))
                     .child(row("Fonts", s.fonts.to_string()))
-                    .child(row("Where", self.path.clone()))
+                    .child(row(
+                        "Where",
+                        ferry_core::platform::shown_on(self.dev.kind(), &self.path),
+                    ))
             }))
             .scrollbars()
             .into_any_element(),
