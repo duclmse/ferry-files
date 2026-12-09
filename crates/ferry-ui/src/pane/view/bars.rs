@@ -149,6 +149,7 @@ impl Pane {
                     ),
             );
         for (key, w) in self.shown_cols(cx) {
+            let dragging = self.resizing.is_some_and(|r| r.0 == key);
             let (sort, label) = match key {
                 "folder" => (None, "Folder"),
                 "kind" => (Some(SortKey::Kind), "Kind"),
@@ -171,7 +172,21 @@ impl Pane {
                             .h_full()
                             .w(px(6.))
                             .cursor(gpui::CursorStyle::ResizeColumn)
-                            .hover(|s| s.bg(t.line_strong))
+                            .group(SharedString::from(format!("grip-{key}")))
+                            // A slim line shows where to grab; the accent under the pointer
+                            // and while dragged.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(2.5))
+                                    .top(px(5.))
+                                    .bottom(px(5.))
+                                    .w(px(1.))
+                                    .bg(if dragging { t.accent } else { t.line })
+                                    .group_hover(SharedString::from(format!("grip-{key}")), |s| {
+                                        s.bg(t.accent)
+                                    }),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 // The grip's drag starts before the header's (it's on top).
