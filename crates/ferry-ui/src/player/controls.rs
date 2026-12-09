@@ -575,7 +575,8 @@ impl PlayerView {
                     let _ = me.update(cx, |this, cx| this.bar_leave(cx));
                 }
             })
-            .children(tip)
+            // Painted last, past the controls' clipping and over the picture beside them.
+            .children(tip.map(|tip| gpui::deferred(tip).with_priority(2)))
     }
 
     /// The time (and the picture) over the bar at `pos`, on the picture's side of it.

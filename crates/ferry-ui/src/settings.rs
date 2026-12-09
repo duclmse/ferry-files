@@ -274,6 +274,14 @@ pub fn prefs_ref(cx: &App) -> &Prefs {
         .unwrap_or_else(|| NONE.get_or_init(Prefs::default))
 }
 
+/// A tab Settings is opened at from elsewhere: the keyboard shortcuts (?), or Scripts (the
+/// gear by the developer panel's Scripts).
+#[derive(Clone, Copy, PartialEq)]
+pub enum SettingsAt {
+    Keys,
+    Scripts,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     General,
@@ -376,9 +384,16 @@ impl SettingsView {
         self.servers = f;
     }
 
-    /// Opens at the Keyboard tab (?).
-    pub fn show_keys(&mut self) {
-        self.tab = Tab::Keys;
+    /// Opens at `at`'s tab.
+    pub fn show_at(&mut self, at: SettingsAt, cx: &mut Context<Self>) {
+        self.note = None;
+        match at {
+            SettingsAt::Keys => self.tab = Tab::Keys,
+            SettingsAt::Scripts => {
+                self.tab = Tab::Scripts;
+                self.load_scripts(cx);
+            }
+        }
     }
 
     fn load_folders(&mut self, cx: &mut Context<Self>) {

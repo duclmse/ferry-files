@@ -135,7 +135,7 @@ impl Ferry {
             }
         }
 
-        // Scripts: a click shows one; right-clicked, it's run on what's picked in the active
+        // Scripts: a click shows one in the Editor's preview tab; right-clicked, it's run on what's picked in the active
         // pane, or tried (changing nothing).
         let scripts_folded = folded.contains(SCRIPTS);
         v = v.child(self.dev_head(
@@ -146,10 +146,12 @@ impl Ferry {
             icon_button(
                 "dev-scripts",
                 Icon::Settings,
-                "Scripts…: write, change and run scripts",
+                "Script settings: the scripts folder, places and shortcuts",
                 true,
                 t,
-                cx.listener(|this, _, _, cx| this.open_scripts_running(None, cx)),
+                cx.listener(|this, _, window, cx| {
+                    this.open_settings_at(Some(crate::settings::SettingsAt::Scripts), window, cx)
+                }),
             ),
             cx,
         ));
@@ -161,7 +163,10 @@ impl Ferry {
                 let (show, menu) = (path.clone(), path);
                 let r = row(("dev-script", n), Icon::FileText, name, key, t)
                     .tooltip(|_, cx| {
-                        crate::widgets::Tip::view("Show it; right-click to run it".into(), cx)
+                        crate::widgets::Tip::view(
+                            "Show it in the preview tab; right-click to run it".into(),
+                            cx,
+                        )
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_script(show.clone(), window, cx)
@@ -182,8 +187,8 @@ impl Ferry {
             .into_any_element()
     }
 
-    /// Shows the script at `path` in the editor, in a tab on its folder: the one there is,
-    /// else a new one. It isn't run.
+    /// Shows the script at `path` in the Editor's preview tab (in place of the file previewed
+    /// there), in a tab on its folder: the one there is, else a new one. It isn't run.
     fn show_script(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         let at = self.tabs.iter().enumerate().find_map(|(side, tabs)| {
@@ -201,7 +206,7 @@ impl Ferry {
             }
             None => self.open_tab(Some(("mac".into(), dir)), window, cx),
         };
-        pane.update(cx, |p, cx| p.edit_file(path, cx));
+        pane.update(cx, |p, cx| p.preview_file(path, cx));
     }
 
     /// A script's menu: show it, run it on what's picked in the active pane, or try it.

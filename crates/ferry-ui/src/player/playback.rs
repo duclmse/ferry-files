@@ -449,6 +449,19 @@ impl PlayerView {
         }
     }
 
+    /// Whether it's playing now (the sound on, when there is some).
+    pub fn playing(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Pauses it, as Space does when it plays: the preview it's in was hidden.
+    pub fn pause_now(&mut self, cx: &mut Context<Self>) {
+        if self.since.is_some() {
+            self.pause();
+            cx.notify();
+        }
+    }
+
     pub(super) fn pause(&mut self) {
         if self.since.is_none() {
             return;

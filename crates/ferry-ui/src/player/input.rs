@@ -43,9 +43,26 @@ impl PlayerView {
     }
 
     /// A click on the picture plays or pauses; a double-click goes back on its left side and
-    /// forward on its right (its first click played or paused, so that's undone).
-    pub(super) fn picture_click(&mut self, ev: &gpui::ClickEvent, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.swallow) || self.run.is_none() {
+    /// forward on its right (its first click played or paused, so that's undone). In the
+    /// preview, a click only gives the player the keyboard (the list beside it is often clicked
+    /// back and forth), and a double-click plays or pauses.
+    pub(super) fn picture_click(
+        &mut self,
+        ev: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.swallow) {
+            return;
+        }
+        if self.inline {
+            window.focus(&self.focus);
+            if ev.click_count() == 2 {
+                self.toggle(cx);
+            }
+            return;
+        }
+        if self.run.is_none() {
             return;
         }
         self.toggle(cx);

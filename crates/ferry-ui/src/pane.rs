@@ -882,6 +882,14 @@ impl Pane {
         }
     }
 
+    /// Whether a video or sound plays in the tab: in its player or its preview.
+    pub fn playing(&self, cx: &App) -> bool {
+        self.player
+            .as_ref()
+            .is_some_and(|(p, _)| p.read(cx).playing())
+            || (self.preview_on && self.preview.read(cx).playing(cx))
+    }
+
     /// What the tab shows.
     pub fn kind(&self) -> TabKind {
         if self.dbv.is_some() {

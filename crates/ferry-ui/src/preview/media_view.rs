@@ -24,6 +24,18 @@ impl Preview {
             )
     }
 
+    /// Whether a video or sound plays in the preview now.
+    pub fn playing(&self, cx: &gpui::App) -> bool {
+        matches!(&self.shown, Shown::Player(_, v) if v.read(cx).playing())
+    }
+
+    /// Pauses what plays in the preview: it was hidden.
+    pub fn pause_media(&mut self, cx: &mut Context<Self>) {
+        if let Shown::Player(_, v) = &self.shown {
+            v.update(cx, |p, cx| p.pause_now(cx));
+        }
+    }
+
     /// The player for `e`, made on the UI thread.
     pub(super) fn open_player(&mut self, e: Entry, cx: &mut Context<Self>) -> Shown {
         let Some((key, dev, _)) = self.last.clone() else {

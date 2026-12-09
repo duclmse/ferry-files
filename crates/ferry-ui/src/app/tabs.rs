@@ -315,6 +315,7 @@ impl Ferry {
                     crate::pane::TabKind::Search => Icon::Search,
                 };
                 let shown = i == on;
+                let playing = p.playing(cx);
                 div()
                     .id(("tab", side * 1000 + i))
                     .relative()
@@ -363,6 +364,10 @@ impl Ferry {
                             .line_clamp(1)
                             .child(name.clone()),
                     )
+                    // A video or sound plays in it, as a browser marks a tab making sound.
+                    .when(playing, |d| {
+                        d.child(crate::widgets::sized_icon(Icon::Louder, 12., t.accent))
+                    })
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                     // The close button shows only on the tab under the pointer, over the
                     // name's end, so the name has the whole tab the rest of the time.

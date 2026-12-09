@@ -671,7 +671,9 @@ impl Render for PlayerView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.mouse_up(false, cx)),
             )
-            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| this.picture_click(ev, cx)))
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
+                this.picture_click(ev, window, cx)
+            }))
             .when(self.fast.is_some(), |d| {
                 d.child(
                     div()

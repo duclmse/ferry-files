@@ -56,6 +56,16 @@ impl Pane {
         self.open_editor(path, cx);
     }
 
+    /// As `edit_file`, in the Editor's preview tab: in place of the file previewed there, unless
+    /// that was changed.
+    pub fn preview_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        if self.src != "mac" || self.path != dir {
+            self.go("mac", dir, cx);
+        }
+        self.preview_text(path, cx);
+    }
+
     /// Edits the selected file as text, in the pane.
     /// ⌃`: shows the terminal (a shell on the pane's device, in its folder) or hides it.
     pub(super) fn toggle_terminal(
@@ -398,6 +408,10 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         self.preview_on = !self.preview_on;
+        // Hidden, what it plays stops: there'd be no way to see or pause it.
+        if !self.preview_on {
+            self.preview.update(cx, |p, cx| p.pause_media(cx));
+        }
         cx.emit(PaneEvent::Moved);
         self.show_preview(cx);
         cx.notify();

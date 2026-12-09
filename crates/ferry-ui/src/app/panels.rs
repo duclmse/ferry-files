@@ -355,7 +355,7 @@ impl Ferry {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_at(false, window, cx);
+        self.open_settings_at(None, window, cx);
     }
 
     /// Closes Settings, and the active pane has the keyboard again.
@@ -369,16 +369,16 @@ impl Ferry {
     /// Settings, a dialog over the window, at the Keyboard section with `keys` (?).
     pub(super) fn open_settings_at(
         &mut self,
-        keys: bool,
+        at: Option<crate::settings::SettingsAt>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some((v, _)) = &self.settings {
             // Already open: the section asked for, and the keyboard.
             let v = v.clone();
-            if keys {
+            if let Some(at) = at {
                 v.update(cx, |s, cx| {
-                    s.show_keys();
+                    s.show_at(at, cx);
                     cx.notify();
                 });
             }
@@ -393,8 +393,8 @@ impl Ferry {
                     .map(|f| f.read(cx).server_rows())
                     .unwrap_or_default()
             }));
-            if keys {
-                s.show_keys();
+            if let Some(at) = at {
+                s.show_at(at, cx);
             }
             s
         });

@@ -906,7 +906,7 @@ impl Render for Ferry {
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
-                this.open_settings_at(true, window, cx)
+                this.open_settings_at(Some(crate::settings::SettingsAt::Keys), window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenBackups, _, cx| this.open_backups(cx)))
             .on_action(cx.listener(|this, _: &OpenHistory, _, cx| {
