@@ -23,6 +23,9 @@ use std::time::{Duration, SystemTime};
 const SIZE: u32 = 320;
 /// Files bigger than this aren't read for a thumbnail.
 pub const MAX_SOURCE: u64 = 60 * 1024 * 1024;
+/// Files bigger than this aren't read to be shown in the preview: one is read whole into
+/// memory, and decoding past the image crate's own allocation limit fails with a reason.
+pub const PREVIEW_MAX: u64 = 512 * 1024 * 1024;
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp"];
 /// How much of a JPEG is read for the picture in its EXIF block (which is in the first 64 KB,
 /// after at most a short JFIF block).
@@ -553,7 +556,7 @@ pub const SIDE_MAX: u32 = 16384;
 /// more than `side` on its longest side. The file itself when it's upright and fits; else
 /// decoded, turned and shrunk. Not cached: it's wanted only while zoomed in.
 pub fn original(dev: &Device, path: &str, size: u64, side: u32) -> Result<Fit, String> {
-    if size > MAX_SOURCE {
+    if size > PREVIEW_MAX {
         return Err("Too big to show at full size".into());
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;

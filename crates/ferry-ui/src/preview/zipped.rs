@@ -158,7 +158,7 @@ impl Preview {
                         &f.zip.path,
                         f.zip.size,
                         &f.path,
-                        thumbs::MAX_SOURCE,
+                        thumbs::PREVIEW_MAX,
                     ) {
                         Ok(data) => loading::picture_bytes(name, format, data),
                         Err(why) => Shown::Failed(why),
@@ -242,7 +242,7 @@ pub struct ZipFile {
 /// The picture type of the file `name` in a ZIP, `size` bytes unpacked, when the preview reads
 /// it from the ZIP into memory.
 pub fn zipped_picture(name: &str, size: u64) -> Option<ImageFormat> {
-    picture_format(name).filter(|_| size <= thumbs::MAX_SOURCE)
+    picture_format(name).filter(|_| size <= thumbs::PREVIEW_MAX)
 }
 
 impl ZipContext {
@@ -262,7 +262,11 @@ mod tests {
     #[test]
     fn pictures_in_a_zip_are_read_in_memory_up_to_a_size() {
         assert_eq!(zipped_picture("a/b.JPG", 1000), Some(ImageFormat::Jpeg));
-        assert_eq!(zipped_picture("a/b.png", thumbs::MAX_SOURCE + 1), None);
+        assert_eq!(
+            zipped_picture("a/b.png", thumbs::MAX_SOURCE + 1),
+            Some(ImageFormat::Png)
+        );
+        assert_eq!(zipped_picture("a/b.png", thumbs::PREVIEW_MAX + 1), None);
         assert_eq!(zipped_picture("a/b.txt", 10), None);
     }
 }

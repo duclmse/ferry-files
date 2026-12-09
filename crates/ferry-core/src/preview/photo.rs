@@ -555,7 +555,7 @@ pub fn full_size(
     size: u64,
     turns: u8,
 ) -> Result<image::RgbaImage, String> {
-    if size > super::thumbs::MAX_SOURCE {
+    if size > super::thumbs::PREVIEW_MAX {
         return Err("Too big to show at full size".into());
     }
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;

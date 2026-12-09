@@ -247,6 +247,10 @@ impl Pane {
     /// ← and →: in the list, with a picture in the preview, the picture before or after it; in
     /// thumbnails, the tile before or after; in columns, up a folder or into the one picked.
     pub(super) fn arrow(&mut self, by: isize, cx: &mut Context<Self>) {
+        // A ZIP picked in the columns takes the arrows into and out of it.
+        if self.view == View::Columns && self.zip_key(by, 0, cx) {
+            return;
+        }
         match self.view {
             View::List if self.preview_shown() && self.preview.read(cx).showing_picture() => {
                 self.step_picture(by, cx)
@@ -332,11 +336,16 @@ impl Pane {
     }
 
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(self.line(), false, cx);
+        // In a ZIP's columns, the next item in its column.
+        if !(self.view == View::Columns && self.zip_key(0, 1, cx)) {
+            self.step(self.line(), false, cx);
+        }
     }
 
     pub(super) fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(-self.line(), false, cx);
+        if !(self.view == View::Columns && self.zip_key(0, -1, cx)) {
+            self.step(-self.line(), false, cx);
+        }
     }
 
     pub(super) fn extend_next(&mut self, _: &ExtendNext, _: &mut Window, cx: &mut Context<Self>) {

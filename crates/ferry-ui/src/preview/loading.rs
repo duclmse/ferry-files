@@ -233,7 +233,7 @@ impl Preview {
         let dims = *dims;
         let big = dims.is_some_and(|(w, h)| w as u64 * h as u64 > MAX_PIXELS);
         if big
-            || e.size > thumbs::MAX_SOURCE
+            || e.size > thumbs::PREVIEW_MAX
             || matches!(
                 picture_format(&e.name),
                 Some(ImageFormat::Svg | ImageFormat::Gif | ImageFormat::Tiff)
@@ -412,7 +412,7 @@ pub(super) fn read(
 
 /// A picture file as `format`: shrunk when big (cached), with its size from the header.
 pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) -> Shown {
-    if e.size > thumbs::MAX_SOURCE {
+    if e.size > thumbs::PREVIEW_MAX {
         return Shown::About(e);
     }
     // Big photos come shrunk, as the Tauri app's preview has them (and cached alike); all
@@ -484,7 +484,7 @@ pub(super) fn content_format(head: &[u8]) -> Option<ImageFormat> {
 
 /// A file shown as a picture whatever its name, by what's in it.
 fn by_content(key: &str, dev: &Device, e: Entry) -> Shown {
-    if e.size > thumbs::MAX_SOURCE {
+    if e.size > thumbs::PREVIEW_MAX {
         return Shown::Failed("Too big to show as a picture.".into());
     }
     let head = match dev.read_range(&e.path, 0, media::HEAD.min(e.size)) {
@@ -502,7 +502,7 @@ fn by_content(key: &str, dev: &Device, e: Entry) -> Shown {
 /// it to fit. The computer's is read by ffmpeg where it is; only its head is read here, for its
 /// size.
 pub(super) fn heif(key: &str, dev: &Device, e: Entry) -> Shown {
-    if e.size > thumbs::MAX_SOURCE || !ferry_core::preview::ffmpeg::available() {
+    if e.size > thumbs::PREVIEW_MAX || !ferry_core::preview::ffmpeg::available() {
         return Shown::About(e);
     }
     let local = key == "mac";

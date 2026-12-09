@@ -37,6 +37,18 @@ pub(super) struct ZipCols {
     /// The item clicked last, and what the preview shows of the file picked.
     picked: Option<String>,
     shown: Option<ZipShown>,
+    /// Each column's scroll, made as it's first drawn: the arrow keys keep their item in view.
+    scrolls: std::cell::RefCell<Vec<gpui::UniformListScrollHandle>>,
+}
+
+impl ZipCols {
+    fn scroll(&self, n: usize) -> gpui::UniformListScrollHandle {
+        let mut s = self.scrolls.borrow_mut();
+        while s.len() <= n {
+            s.push(Default::default());
+        }
+        s[n].clone()
+    }
 }
 
 /// What the preview shows of a file picked in a ZIP.
@@ -238,6 +250,7 @@ impl Pane {
                                         &e.name,
                                         e.dir,
                                         e.path == next,
+                                        None,
                                         t,
                                     );
                                     col_drag(row, &src, &e.path, e.dir, cx)
@@ -316,7 +329,7 @@ impl Pane {
                         .map(|(i, e)| {
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
                             let (menu_dir, menu_path) = (dir.clone(), path.clone());
-                            let row = col_row(("next-item", i), &e.name, e.dir, false, t);
+                            let row = col_row(("next-item", i), &e.name, e.dir, false, None, t);
                             col_drag(row, &src, &e.path, e.dir, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pending_select = Some(path.clone());
@@ -460,24 +473,25 @@ impl Pane {
                                     let tip = SharedString::from(
                                         it.path.trim_end_matches('/').to_string(),
                                     );
-                                    col_row(("zip-item", n * 100_000 + i), &it.name, it.dir, on, t)
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_xs()
-                                                .text_color(t.subtle)
-                                                .child(crate::folder::human_size(it.size)),
-                                        )
-                                        .tooltip(move |_, cx| {
-                                            crate::widgets::Tip::view(tip.clone(), cx)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.zip_click(n, item.clone(), cx)
-                                        }))
+                                    col_row(
+                                        ("zip-item", n * 100_000 + i),
+                                        &it.name,
+                                        it.dir,
+                                        on,
+                                        Some(crate::folder::human_size(it.size)),
+                                        t,
+                                    )
+                                    .tooltip(move |_, cx| {
+                                        crate::widgets::Tip::view(tip.clone(), cx)
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| this.zip_click(n, item.clone(), cx),
+                                    ))
                                 })
                                 .collect::<Vec<_>>()
                         }),
                     )
+                    .track_scroll(z.scroll(n))
                     .flex_1()
                     .py_1()
                     .px_1p5()
@@ -528,6 +542,7 @@ impl Pane {
             levels: vec![],
             picked: None,
             shown: None,
+            scrolls: Default::default(),
         });
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
@@ -656,6 +671,78 @@ impl Pane {
         cx.notify();
     }
 
+    /// The arrow keys in the ZIP's columns, `dx` across and `dy` down: → on the ZIP goes into
+    /// it, on a folder in it into that; ← goes back to the folder it's in, or from the top to
+    /// the ZIP; ↑ ↓ move in the column. False when the ZIP's columns don't take the key.
+    pub(super) fn zip_key(&mut self, dx: isize, dy: isize, cx: &mut Context<Self>) -> bool {
+        let Some(z) = &mut self.zip else {
+            return false;
+        };
+        let Some(Ok(_)) = &z.got else {
+            return false;
+        };
+        let Some(picked) = z.picked.clone() else {
+            // On the ZIP itself: → goes in, to its first item.
+            if dx > 0 {
+                if let Some(first) = z.levels.first().and_then(|l| l.1.first()).cloned() {
+                    self.zip_click(0, first, cx);
+                }
+                return true;
+            }
+            return false;
+        };
+        let Some((n, i)) = z
+            .levels
+            .iter()
+            .enumerate()
+            .find_map(|(n, l)| l.1.iter().position(|it| it.path == picked).map(|i| (n, i)))
+        else {
+            return false;
+        };
+        if dy != 0 {
+            let items = &z.levels[n].1;
+            let to = (i as isize + dy).clamp(0, items.len() as isize - 1) as usize;
+            if to != i {
+                let item = items[to].clone();
+                z.scroll(n).scroll_to_item(to, gpui::ScrollStrategy::Top);
+                self.zip_click(n, item, cx);
+            }
+            return true;
+        }
+        if dx > 0 {
+            let first = z
+                .levels
+                .get(n + 1)
+                .filter(|l| l.0 == picked)
+                .and_then(|l| l.1.first())
+                .cloned();
+            if let Some(first) = first {
+                self.zip_click(n + 1, first, cx);
+            }
+        } else if n == 0 {
+            // Back out to the ZIP, picked in its folder.
+            z.picked = None;
+            z.levels.truncate(1);
+            if matches!(z.shown.take(), Some(ZipShown::Copy(..))) {
+                let _ = std::fs::remove_dir_all(unpack_dir());
+            }
+            self.zip_asked += 1;
+            self.show_preview(cx);
+            cx.notify();
+        } else {
+            let parent = z.levels[n].0.clone();
+            if let Some(item) = z.levels[n - 1]
+                .1
+                .iter()
+                .find(|it| it.path == parent)
+                .cloned()
+            {
+                self.zip_click(n - 1, item, cx);
+            }
+        }
+        true
+    }
+
     /// What the preview shows of the file picked in the ZIP, if one is.
     pub(super) fn zip_shown(&self) -> Option<ZipShown> {
         self.zip.as_ref().and_then(|z| z.shown.clone())
@@ -765,11 +852,13 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
         .into_any_element()
 }
 
+/// `size`, when given, goes between the name and the ›.
 fn col_row(
     id: impl Into<gpui::ElementId>,
     name: &str,
     dir: bool,
     on: bool,
+    size: Option<String>,
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -789,6 +878,7 @@ fn col_row(
             if dir { t.accent } else { t.muted },
         ))
         .child(col_name(name, dir))
+        .children(size.map(|s| div().flex_none().text_xs().text_color(t.subtle).child(s)))
         .children(col_end(dir, t))
 }
 
