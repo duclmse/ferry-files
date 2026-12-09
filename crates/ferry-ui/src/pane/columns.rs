@@ -312,7 +312,8 @@ pub(super) fn link_cell(
                 .on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenLocation(path.clone()))),
                 )
-                .child(crate::fitted::fitted(text, 0)),
+                // As wide as its text: the link around it has no width of its own to fill.
+                .child(crate::fitted::fitted(text, 0).hug()),
         )
 }
 
