@@ -143,6 +143,29 @@ fn split(
     out
 }
 
+/// `group` with each of the computer's files once: a file reached by two paths (two folders
+/// searched where one is inside the other by another name, as `/Users/me` and
+/// `/System/Volumes/Data/Users/me` on macOS, a link to a folder, or a hard link) isn't a copy of
+/// itself, and deleting it "as a duplicate" would delete the only copy. The first path stays.
+fn one_path_each(
+    devs: &[(Arc<Device>, String)],
+    group: Vec<(usize, Entry)>,
+) -> Vec<(usize, Entry)> {
+    let mut seen = std::collections::HashSet::new();
+    group
+        .into_iter()
+        .filter(|(at, e)| {
+            if devs[*at].0.kind() != "mac" {
+                return true;
+            }
+            match crate::platform::file_id(&crate::platform::native(&e.path)) {
+                Some(id) => seen.insert(id),
+                None => true,
+            }
+        })
+        .collect()
+}
+
 /// The files of the same size under the one folder given, from fsd's index, when it's a folder
 /// on the computer that fsd has indexed: the first step without walking the folder. Each file is
 /// looked at again, for its size now and whether it's hidden (fsd goes by the name only). None
@@ -263,7 +286,12 @@ pub fn find_dupes(
             }
         }
     }
-    let groups: Vec<_> = by_size.into_values().filter(|g| g.len() > 1).collect();
+    let groups: Vec<_> = by_size
+        .into_values()
+        .filter(|g| g.len() > 1)
+        .map(|g| one_path_each(devs, g))
+        .filter(|g| g.len() > 1)
+        .collect();
     let n: usize = groups.iter().map(Vec::len).sum();
     let mut done = 0;
     let groups = split(
@@ -358,6 +386,33 @@ mod tests {
             ]
         );
         assert_eq!(r.groups[0][2].at, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_file_by_two_paths_is_not_a_duplicate_of_itself() {
+        let root = std::env::temp_dir().join(format!("ff-dupes-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("a/one.txt"), "the same words").unwrap();
+        // The same file in another folder: what a folder reached by two paths looks like.
+        std::fs::hard_link(root.join("a/one.txt"), root.join("b/one.txt")).unwrap();
+        let s = |p: std::path::PathBuf| crate::platform::app_path(&p);
+        let mac = || std::sync::Arc::new(crate::device::Device::new(Box::new(crate::local::Local)));
+        let devs = [(mac(), s(root.join("a"))), (mac(), s(root.join("b")))];
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let r = super::find_dupes(&devs, false, 0, &stop, |_| {});
+        assert!(r.groups.is_empty(), "{:?}", r.groups);
+        // A real copy beside it is still found, once.
+        std::fs::write(root.join("b/copy.txt"), "the same words").unwrap();
+        let r = super::find_dupes(&devs, false, 0, &stop, |_| {});
+        let names: Vec<Vec<&str>> = r
+            .groups
+            .iter()
+            .map(|g| g.iter().map(|d| d.name.as_str()).collect())
+            .collect();
+        assert_eq!(names, vec![vec!["one.txt", "copy.txt"]]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -738,6 +738,18 @@ pub fn from_text(text: &str, path: &Path) -> Result<Config> {
     };
     cfg.watch_paths.iter_mut().for_each(resolve);
     cfg.watch.iter_mut().for_each(|r| resolve(&mut r.path));
+    // `canonicalize` keeps macOS's two names for a firmlinked folder apart
+    // (`/System/Volumes/Data/Users/me` is `/Users/me`): given both, each
+    // file there would be indexed twice.
+    let links = crate::indexer::exclusions::firmlinks();
+    for p in cfg.watch_paths.iter_mut() {
+        *p = crate::indexer::exclusions::unaliased(p, links);
+    }
+    for r in cfg.watch.iter_mut() {
+        r.path = crate::indexer::exclusions::unaliased(&r.path, links);
+    }
+    let mut seen = std::collections::HashSet::new();
+    cfg.watch_paths.retain(|p| seen.insert(p.clone()));
     // A table inside another watch path is not one itself: its settings
     // apply to that part of it (`root_config`). Such a table is what a
     // watch path with settings becomes when a parent takes it in.

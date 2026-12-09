@@ -391,6 +391,56 @@ pub fn to_trash(path: &Path) -> Result<bool, String> {
     Ok(trash_context().delete(path).is_ok())
 }
 
+/// What tells a file on the computer apart whatever path reaches it: its volume and its number
+/// on that volume. Two paths with the same id are one file: a folder reached two ways (on macOS
+/// `/Users/me` is also `/System/Volumes/Data/Users/me`), a link to a folder, or a hard link.
+/// None when it can't be read.
+pub fn file_id(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING,
+        };
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // No access rights asked for: enough to read its id. Backup semantics open folders too.
+        let h = unsafe {
+            CreateFileW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                None,
+            )
+        }
+        .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        let got = unsafe { GetFileInformationByHandle(h, &mut info) };
+        let _ = unsafe { CloseHandle(h) };
+        got.ok()?;
+        Some((
+            info.dwVolumeSerialNumber as u64,
+            (info.nFileIndexHigh as u64) << 32 | info.nFileIndexLow as u64,
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Whether `path` is on a fixed disk (not a network, removable or optical drive).
 #[cfg(windows)]
 fn fixed_disk(path: &Path) -> bool {

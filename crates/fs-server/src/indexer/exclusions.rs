@@ -20,6 +20,10 @@ pub struct ExclusionEngine {
     roots: Vec<(PathBuf, GlobSet)>,
     /// Folders macOS keeps fsd out of (`kept_out`).
     kept_out: Vec<PathBuf>,
+    /// Second names of folders a watch path reaches by their first
+    /// (`aliases_under`): indexed under both, every file there would be in
+    /// the index twice.
+    aliases: Vec<PathBuf>,
 }
 
 fn glob_set(patterns: &[String]) -> Result<GlobSet> {
@@ -137,6 +141,7 @@ impl ExclusionEngine {
             own: Vec::new(),
             roots: Vec::new(),
             kept_out: Vec::new(),
+            aliases: Vec::new(),
         })
     }
 
@@ -146,6 +151,7 @@ impl ExclusionEngine {
         let mut engine = Self::new(&cfg.exclusions)?;
         engine.own = resolve_own(&own_dirs(cfg));
         engine.kept_out = kept_out().to_vec();
+        engine.aliases = aliases_under(&cfg.watch_paths, firmlinks());
         for r in cfg.watch.iter().filter(|r| !r.exclude.is_empty()) {
             engine.roots.push((r.path.clone(), glob_set(&r.exclude)?));
         }
@@ -155,7 +161,13 @@ impl ExclusionEngine {
     /// `for_config`, built once and reused until the patterns or folders
     /// change; watcher events ask for it per batch.
     pub fn shared(cfg: &Config) -> Result<Arc<Self>> {
-        type Key = (Vec<String>, bool, Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>);
+        type Key = (
+            Vec<String>,
+            bool,
+            Vec<PathBuf>,
+            Vec<(PathBuf, Vec<String>)>,
+            Vec<PathBuf>,
+        );
         static CACHE: Mutex<Option<(Key, Arc<ExclusionEngine>)>> = Mutex::new(None);
         let key = (
             cfg.exclusions.path_patterns.clone(),
@@ -165,6 +177,7 @@ impl ExclusionEngine {
                 .iter()
                 .map(|r| (r.path.clone(), r.exclude.clone()))
                 .collect(),
+            cfg.watch_paths.clone(),
         );
         let mut cache = CACHE
             .lock()
@@ -190,12 +203,72 @@ impl ExclusionEngine {
     pub fn skips(&self, path: &Path, is_hidden: bool) -> bool {
         (self.exclude_hidden && is_hidden)
             || self.own.iter().any(|d| path.starts_with(d))
+            || self.aliases.iter().any(|d| path.starts_with(d))
             || self.set.is_match(path)
             || self
                 .roots
                 .iter()
                 .any(|(root, set)| path.starts_with(root) && set.is_match(path))
     }
+}
+
+/// Where macOS's system volume shows the data volume's folders
+/// (`/usr/share/firmlinks`): `/Users` is `/System/Volumes/Data/Users`, one
+/// folder under two names that `canonicalize` leaves apart. Each is (the
+/// name shown, the same folder on the data volume). Empty elsewhere.
+pub fn firmlinks() -> &'static [(PathBuf, PathBuf)] {
+    static LINKS: OnceLock<Vec<(PathBuf, PathBuf)>> = OnceLock::new();
+    LINKS.get_or_init(|| {
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        std::fs::read_to_string("/usr/share/firmlinks")
+            .map(|t| parse_firmlinks(&t))
+            .unwrap_or_default()
+    })
+}
+
+/// `/usr/share/firmlinks`: a line each, the name shown and, after a tab,
+/// the folder's place on the data volume.
+fn parse_firmlinks(text: &str) -> Vec<(PathBuf, PathBuf)> {
+    let data = Path::new("/System/Volumes/Data");
+    text.lines()
+        .filter_map(|line| {
+            let (shown, on_data) = line.split_once('\t')?;
+            let (shown, on_data) = (shown.trim(), on_data.trim().trim_start_matches('/'));
+            (shown.starts_with('/') && !on_data.is_empty())
+                .then(|| (PathBuf::from(shown), data.join(on_data)))
+        })
+        .collect()
+}
+
+/// `path` by the name macOS shows for it: one under the data volume's
+/// name for a firmlinked folder gets the folder's other name, so a watch
+/// path given either way is the same one.
+pub fn unaliased(path: &Path, links: &[(PathBuf, PathBuf)]) -> PathBuf {
+    links
+        .iter()
+        .find_map(|(shown, on_data)| {
+            path.strip_prefix(on_data).ok().map(|rest| {
+                if rest.as_os_str().is_empty() {
+                    shown.clone()
+                } else {
+                    shown.join(rest)
+                }
+            })
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// The data volume's names of the firmlinked folders some watch path
+/// takes in by their other name: a crawl of `/` meets both, so these are
+/// left out and each file is indexed once.
+pub fn aliases_under(roots: &[PathBuf], links: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+    links
+        .iter()
+        .filter(|(shown, _)| roots.iter().any(|r| shown.starts_with(r)))
+        .map(|(_, on_data)| on_data.clone())
+        .collect()
 }
 
 /// The folders under home that macOS asks the user about before a program
@@ -375,6 +448,60 @@ mod tests {
 
     use super::*;
     use crate::config::ExclusionConfig;
+
+    const FIRMLINKS: &str =
+        "/AppleInternal\tAppleInternal\n/Users\tUsers\n/usr/local\tusr/local\n\nbad line\n";
+
+    #[test]
+    fn a_firmlinked_folder_is_one_folder_by_either_name() {
+        let links = parse_firmlinks(FIRMLINKS);
+        assert_eq!(
+            links[1],
+            (
+                PathBuf::from("/Users"),
+                PathBuf::from("/System/Volumes/Data/Users")
+            )
+        );
+        assert_eq!(links.len(), 3);
+        let p = |s: &str| unaliased(Path::new(s), &links);
+        assert_eq!(
+            p("/System/Volumes/Data/Users/me/projects"),
+            Path::new("/Users/me/projects")
+        );
+        assert_eq!(p("/System/Volumes/Data/Users"), Path::new("/Users"));
+        assert_eq!(
+            p("/System/Volumes/Data/usr/local/bin"),
+            Path::new("/usr/local/bin")
+        );
+        assert_eq!(p("/Users/me"), Path::new("/Users/me"));
+        assert_eq!(
+            p("/System/Volumes/Data/other"),
+            Path::new("/System/Volumes/Data/other")
+        );
+    }
+
+    #[test]
+    fn a_crawl_of_the_top_skips_the_data_volumes_second_names() {
+        let links = parse_firmlinks(FIRMLINKS);
+        let out = aliases_under(&[PathBuf::from("/")], &links);
+        assert_eq!(out.len(), 3);
+        let mut engine = make_engine(&[], false);
+        engine.aliases = out;
+        assert!(engine.should_exclude(Path::new("/System/Volumes/Data/Users/me/a.txt"), false));
+        assert!(!engine.should_exclude(Path::new("/Users/me/a.txt"), false));
+        assert!(!engine.should_exclude(Path::new("/System/Volumes/Data/other/a.txt"), false));
+        // Watching only home, the data volume's names aren't met; watching the data volume
+        // itself, they're its only names.
+        let home = [PathBuf::from("/Users/me")];
+        assert!(aliases_under(&home, &links).is_empty());
+        let data = [PathBuf::from("/System/Volumes/Data")];
+        assert!(aliases_under(&data, &links).is_empty());
+        let users = [PathBuf::from("/Users")];
+        assert_eq!(
+            aliases_under(&users, &links),
+            [PathBuf::from("/System/Volumes/Data/Users")]
+        );
+    }
 
     fn make_engine(patterns: &[&str], exclude_hidden: bool) -> ExclusionEngine {
         ExclusionEngine::new(&ExclusionConfig {
