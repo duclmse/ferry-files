@@ -9,6 +9,7 @@ pub mod daemon;
 pub mod error;
 pub mod extensions;
 pub mod indexer;
+pub mod process_memory;
 pub mod query;
 pub mod scheduler;
 pub mod service;

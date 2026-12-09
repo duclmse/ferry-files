@@ -514,6 +514,14 @@ impl FileStore {
         }
     }
 
+    /// Gives back the memory store's room a crawl did not use; no-op for
+    /// SQLite.
+    pub fn trim(&self) {
+        if let FileStore::Memory(m) = self {
+            m.trim();
+        }
+    }
+
     /// Prepares what the first searches would otherwise build themselves.
     pub fn warm_search(&self) {
         match self {

@@ -439,6 +439,54 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
             config_response(request_id, applied.map(IpcResponse::ConfigApplied))
         }
         IpcRequest::Info => info_handler(request_id, ctx).await,
+        IpcRequest::Memory => memory_handler(request_id, ctx).await,
+    }
+}
+
+async fn memory_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
+    use fs_protocol::ipc_protocol::{MemoryPart, MemoryReport};
+    let (sqlite, tantivy) = (Arc::clone(&ctx.sqlite), Arc::clone(&ctx.tantivy));
+    // The store's parts are summed under its read lock: a crawl's writes
+    // wait, so off the runtime's threads.
+    let report = tokio::task::spawn_blocking(move || {
+        let (process_bytes, peak_bytes) = crate::process_memory::process_memory();
+        let mut r = MemoryReport {
+            process_bytes,
+            peak_bytes,
+            ..MemoryReport::default()
+        };
+        match sqlite.as_ref() {
+            FileStore::Memory(m) => {
+                let (parts, live, dead, wide) = m.memory_report();
+                r.store = "memory".into();
+                r.entries = live as u64;
+                r.dead_entries = dead as u64;
+                r.wide_entries = wide as u64;
+                r.parts = parts
+                    .into_iter()
+                    .map(|p| MemoryPart {
+                        name: p.name.to_owned(),
+                        used_bytes: p.used as u64,
+                        held_bytes: p.held as u64,
+                    })
+                    .collect();
+            }
+            FileStore::Sqlite(_) => {
+                r.store = "sqlite".into();
+                r.entries = sqlite.total_files().map_or(0, |n| n as u64);
+            }
+        }
+        if let Ok((docs, unseen, dirty)) = tantivy.memory_report() {
+            r.fulltext_docs = docs;
+            r.fulltext_unseen = unseen as u64;
+            r.fulltext_dirty = dirty;
+        }
+        r
+    })
+    .await;
+    match report {
+        Ok(r) => IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Memory(r))),
+        Err(e) => error_response(request_id, "internal", e.to_string()),
     }
 }
 

@@ -41,39 +41,52 @@ pub(super) const NO_PARENT: u32 = u32::MAX;
 const COMPACT_MIN_DEAD: usize = 4096;
 const COMPACT_DEAD_DIVISOR: usize = 4;
 
-/// One entry in memory: 48 bytes. The fields `index.fsid` keeps at full
+/// One entry in memory: 36 bytes. The fields `index.fsid` keeps at full
 /// width ([`WireEntry`]) are narrowed to what nearly every file needs, and a
 /// value that does not fit (`WIDE16`/`WIDE32`) is kept in the entry's
 /// [`Extra`] instead. At 72 bytes, entries were 280 of the 406 MB an index of
-/// 4.07M entries held.
+/// 4.07M entries held; at 48, 316 of the 588 MB of 6.58M.
+///
+/// Not kept: where the name starts in the tail, which is nearly always right
+/// after its last separator (`name_start`), else in the `Extra`; and when the
+/// entry was indexed, which nothing reads.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Entry {
-    size: u64,
     tail_off: u32,
-    /// Bits 32-39 of the tail's offset.
-    tail_hi: u8,
-    flags: u8,
-    /// Byte offset of the name within the tail.
-    name_off: u16,
     tail_len: u32,
     /// Entry whose path this one extends; `NO_PARENT` means the tail is the
     /// whole path. Always lower than the entry's own number, so walks end.
     parent: u32,
-    /// 1-based index into `exts`; 0 = no extension.
-    ext: u32,
+    /// Bytes, up to 4 GiB.
+    size: u32,
     /// Unix seconds, 1970 to 2106.
     mtime: u32,
     ctime: u32,
-    indexed_at: u32,
     /// Crawl generation that last saw this entry; 0 = never tagged by a crawl.
     pub(super) generation: u32,
+    /// Bits 32-39 of the tail's offset.
+    tail_hi: u8,
+    flags: u8,
     /// Length of the archive-path prefix of the full path; 0 = not an
     /// archive entry.
     archive_len: u16,
     attrib: u16,
+    /// 1-based index into `exts`; 0 = no extension.
+    ext: u16,
 }
 
-const _: () = assert!(std::mem::size_of::<Entry>() == 48);
+const _: () = assert!(std::mem::size_of::<Entry>() == 36);
+
+/// Where the name starts in a tail extending `parent`, unless the entry's
+/// `Extra` says otherwise: after the separator a child's tail starts with
+/// (`/name`, `!/name` for an archive's top-level member), or after the last
+/// one of a whole path.
+fn name_start(tail: &str, parent: u32) -> u32 {
+    if parent != NO_PARENT {
+        return if tail.starts_with('!') { 2 } else { 1 };
+    }
+    tail.rfind(['/', '\\']).map_or(0, |i| i as u32 + 1)
+}
 
 /// An entry as `index.fsid` (v4 and v5) stores it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -93,15 +106,17 @@ pub(super) struct WireEntry {
     generation: u32,
 }
 
-/// The values of an entry too wide for its narrow fields.
+/// The values of an entry too wide for its narrow fields, and a name that
+/// does not start where `name_start` says.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Wide {
     name_off: Option<u32>,
     archive_len: Option<u32>,
     mtime: Option<i64>,
     ctime: Option<i64>,
-    indexed_at: Option<i64>,
     attrib: Option<u32>,
+    size: Option<u64>,
+    ext: Option<u32>,
 }
 
 impl Wide {
@@ -130,6 +145,23 @@ fn narrow_time(t: i64, wide: &mut Option<i64>) -> u32 {
     }
 }
 
+fn narrow_size(v: u64, wide: &mut Option<u64>) -> u32 {
+    match u32::try_from(v) {
+        Ok(n) if n != WIDE32 => n,
+        _ => {
+            *wide = Some(v);
+            WIDE32
+        }
+    }
+}
+
+fn widen_size(v: u32, wide: Option<u64>) -> u64 {
+    match v {
+        WIDE32 => wide.unwrap_or_default(),
+        n => u64::from(n),
+    }
+}
+
 fn widen16(v: u16, wide: Option<u32>) -> u32 {
     match v {
         WIDE16 => wide.unwrap_or_default(),
@@ -153,54 +185,62 @@ struct Fields {
     size: u64,
     mtime: i64,
     ctime: i64,
-    indexed_at: i64,
     attrib: u32,
     flags: u8,
     generation: u32,
 }
 
 impl Entry {
-    /// Packs `f`; the values too wide for the entry come back, to be kept in
-    /// its `Extra`.
-    fn new(tail_off: u64, tail_len: u32, parent: u32, f: Fields) -> (Self, Wide) {
+    /// Packs `f` around `tail`, stored at `tail_off`; the values too wide for
+    /// the entry come back, to be kept in its `Extra`.
+    fn new(tail_off: u64, tail: &str, parent: u32, f: Fields) -> (Self, Wide) {
         let mut w = Wide::default();
+        if f.name_off != name_start(tail, parent) {
+            w.name_off = Some(f.name_off);
+        }
+        let ext = match u16::try_from(f.ext) {
+            Ok(n) if n != WIDE16 => n,
+            _ => {
+                w.ext = Some(f.ext);
+                WIDE16
+            }
+        };
         let e = Self {
-            size: f.size,
             tail_off: tail_off as u32,
-            tail_hi: (tail_off >> 32) as u8,
-            flags: f.flags,
-            name_off: narrow16(f.name_off, &mut w.name_off),
-            tail_len,
+            tail_len: tail.len() as u32,
             parent,
-            ext: f.ext,
+            size: narrow_size(f.size, &mut w.size),
             mtime: narrow_time(f.mtime, &mut w.mtime),
             ctime: narrow_time(f.ctime, &mut w.ctime),
-            indexed_at: narrow_time(f.indexed_at, &mut w.indexed_at),
             generation: f.generation,
+            tail_hi: (tail_off >> 32) as u8,
+            flags: f.flags,
             archive_len: narrow16(f.archive_len, &mut w.archive_len),
             attrib: narrow16(f.attrib, &mut w.attrib),
+            ext,
         };
         (e, w)
     }
 
-    fn fields(&self, w: &Wide) -> Fields {
+    /// At full width, given the entry's own `tail`.
+    fn fields(&self, w: &Wide, tail: &str) -> Fields {
         Fields {
-            name_off: widen16(self.name_off, w.name_off),
+            name_off: w.name_off.unwrap_or_else(|| name_start(tail, self.parent)),
             archive_len: widen16(self.archive_len, w.archive_len),
-            ext: self.ext,
-            size: self.size,
+            ext: widen16(self.ext, w.ext),
+            size: widen_size(self.size, w.size),
             mtime: widen_time(self.mtime, w.mtime),
             ctime: widen_time(self.ctime, w.ctime),
-            indexed_at: widen_time(self.indexed_at, w.indexed_at),
             attrib: widen16(self.attrib, w.attrib),
             flags: self.flags,
             generation: self.generation,
         }
     }
 
-    /// The entry as `index.fsid` stores it, given its `Extra` if it has one.
-    pub(super) fn to_wire(self, extra: Option<&Extra>) -> WireEntry {
-        let f = self.fields(&extra.map(|x| x.wide).unwrap_or_default());
+    /// The entry as `index.fsid` stores it, given its own `tail` and its
+    /// `Extra` if it has one.
+    pub(super) fn to_wire(self, extra: Option<&Extra>, tail: &str) -> WireEntry {
+        let f = self.fields(&extra.map(|x| x.wide).unwrap_or_default(), tail);
         let mut flags = f.flags & !F_EXTRA;
         if extra.is_some_and(Extra::on_wire) {
             flags |= F_EXTRA;
@@ -215,19 +255,22 @@ impl Entry {
             size: f.size,
             mtime: f.mtime,
             ctime: f.ctime,
-            indexed_at: f.indexed_at,
+            indexed_at: 0,
             attrib: f.attrib,
             flags,
             generation: f.generation,
         }
     }
 
-    /// Unpacks a stored entry; a `Wide` that is not empty goes in its
-    /// `Extra`, and the entry is then flagged `F_EXTRA`.
-    pub(super) fn from_wire(w: &WireEntry) -> (Self, Wide) {
+    /// Unpacks a stored entry, its tail in `arena`; a `Wide` that is not
+    /// empty goes in its `Extra`, and the entry is then flagged `F_EXTRA`.
+    /// None when its tail is not in `arena`.
+    pub(super) fn from_wire(w: &WireEntry, arena: &str) -> Option<(Self, Wide)> {
+        let start = usize::try_from(w.tail_off).ok()?;
+        let tail = arena.get(start..start.checked_add(w.tail_len as usize)?)?;
         let (mut e, wide) = Self::new(
             w.tail_off,
-            w.tail_len,
+            tail,
             w.parent,
             Fields {
                 name_off: w.name_off,
@@ -236,7 +279,6 @@ impl Entry {
                 size: w.size,
                 mtime: w.mtime,
                 ctime: w.ctime,
-                indexed_at: w.indexed_at,
                 attrib: w.attrib,
                 flags: w.flags,
                 generation: w.generation,
@@ -245,7 +287,7 @@ impl Entry {
         if !wide.is_empty() {
             e.flags |= F_EXTRA;
         }
-        (e, wide)
+        Some((e, wide))
     }
 
     fn tail_off(&self) -> u64 {
@@ -317,6 +359,14 @@ impl Extra {
     }
 }
 
+/// A part of the memory store, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryPart {
+    pub name: &'static str,
+    pub used: usize,
+    pub held: usize,
+}
+
 pub(super) struct IndexState {
     tails: String,
     entries: Vec<Entry>,
@@ -370,8 +420,16 @@ fn with_path_buf<T>(f: impl FnOnce(&mut String) -> T) -> T {
 /// buffers allocated and never used, which Windows counts as private bytes:
 /// 203 MB held for 143 MB after a crawl of 1.4M entries, and after a restart
 /// the first new file doubled the exactly sized records from the snapshot.
+///
+/// Then a thirty-second: an eighth left 41 of the 347 MB of records unused
+/// for good once the crawl was over. A crawl's end trims to `TRIM_SPARE`.
 fn growth(len: usize, capacity: usize, more: usize) -> Option<usize> {
-    (len + more > capacity).then(|| more.max(len / 8).max(4096))
+    (len + more > capacity).then(|| more.max(len / 32).max(4096))
+}
+
+/// Room kept free by `IndexState::trim`: a sixty-fourth, at least 4096.
+fn trim_spare(len: usize) -> usize {
+    (len / 64).max(4096)
 }
 
 fn tail_in<'a>(tails: &'a str, e: &Entry) -> &'a str {
@@ -551,28 +609,68 @@ impl IndexState {
     /// and this says how much of it is the index.
     pub(super) fn heap_summary(&self) -> String {
         const MB: f64 = 1024.0 * 1024.0;
-        let entries = self.entries.capacity() * std::mem::size_of::<Entry>();
-        let names = self.tails.capacity();
-        // hashbrown: a power-of-two bucket count at most 7/8 full, with one
-        // control byte per bucket.
-        let buckets = (self.index.capacity() * 8 / 7).next_power_of_two();
-        let index = buckets * (std::mem::size_of::<u32>() + 1);
-        let sorted = self.sorted.heap_bytes();
-        let extra = self.extra.capacity() * (std::mem::size_of::<(u32, Extra)>() + 1);
-        let filters = self.names.heap_bytes();
-        let total = entries + names + index + sorted + extra + filters;
+        let parts = self.memory_parts();
+        let total: usize = parts.iter().map(|p| p.held).sum();
+        let each: Vec<String> = parts
+            .iter()
+            .map(|p| format!("{} {:.0}", p.name, p.held as f64 / MB))
+            .collect();
         format!(
-            "{:.0} MB for {} entries (records {:.0}, names {:.0}, path index {:.0}, \
-             sort orders {:.0}, extras {:.0}, name filters {:.0})",
+            "{:.0} MB for {} entries ({})",
             total as f64 / MB,
             self.len(),
-            entries as f64 / MB,
-            names as f64 / MB,
-            index as f64 / MB,
-            sorted as f64 / MB,
-            extra as f64 / MB,
-            filters as f64 / MB,
+            each.join(", ")
         )
+    }
+
+    /// Where the store's memory goes, part by part: what is in use, and what
+    /// is allocated (`held`, at least `used`). The entry slots of dead
+    /// entries count as used: compaction gives them back.
+    pub(super) fn memory_parts(&self) -> Vec<MemoryPart> {
+        let entry = std::mem::size_of::<Entry>();
+        // hashbrown: a power-of-two bucket count at most 7/8 full, with one
+        // control byte per bucket.
+        let slot = std::mem::size_of::<u32>() + 1;
+        let buckets = (self.index.capacity() * 8 / 7).next_power_of_two();
+        let row = std::mem::size_of::<(u32, Extra)>() + 1;
+        let rows = |n: usize| (n * 8 / 7).next_power_of_two() * row;
+        let extra_text: usize = self
+            .extra
+            .values()
+            .map(|x| {
+                x.name.as_ref().map_or(0, String::capacity)
+                    + x.archive_path.as_ref().map_or(0, String::capacity)
+                    + x.tantivy_id.as_ref().map_or(0, String::capacity)
+            })
+            .sum();
+        let exts: usize = self.exts.iter().map(String::capacity).sum::<usize>()
+            + self.exts.capacity() * std::mem::size_of::<String>();
+        let sorted = self.sorted.heap_bytes();
+        let filters = self.names.heap_bytes();
+        let part = |name, used, held| MemoryPart { name, used, held };
+        vec![
+            part(
+                "records",
+                self.entries.len() * entry,
+                self.entries.capacity() * entry,
+            ),
+            part("names", self.tails.len(), self.tails.capacity()),
+            part("path index", self.index.len() * slot, buckets * slot),
+            part("sort orders", sorted, sorted),
+            part(
+                "side rows",
+                rows(self.extra.len()) + extra_text,
+                rows(self.extra.capacity()) + extra_text,
+            ),
+            part("name filters", filters, filters),
+            part("extensions", exts, exts),
+        ]
+    }
+
+    /// Entries removed and not yet compacted away, and entries with a side
+    /// row.
+    pub(super) fn dead_and_wide(&self) -> (usize, usize) {
+        (self.dead, self.extra.len())
     }
 
     /// Room for `entries` more entries with `tail_bytes` of tails, in one
@@ -598,6 +696,20 @@ impl IndexState {
         let (list, tails, hasher) = (&self.entries, &self.tails, &self.hasher);
         self.index
             .reserve(more_index, |&j| hash_entry(list, tails, hasher, j));
+    }
+
+    /// Gives back the records' and names' room beyond `trim_spare`: what a
+    /// crawl reserved for its volume and did not fill, and growth's last
+    /// step. Done when a crawl ends, not after each removal, so a burst of
+    /// changes does not move the buffers back and forth.
+    pub(super) fn trim(&mut self) {
+        let keep = |len: usize| len + trim_spare(len);
+        if self.entries.capacity() > keep(self.entries.len()) {
+            self.entries.shrink_to(keep(self.entries.len()));
+        }
+        if self.tails.capacity() > keep(self.tails.len()) {
+            self.tails.shrink_to(keep(self.tails.len()));
+        }
     }
 
     #[cfg(test)]
@@ -806,12 +918,11 @@ impl IndexState {
             size: r.size_bytes,
             mtime: r.mtime,
             ctime: r.ctime,
-            indexed_at: r.indexed_at,
             attrib: r.attrib_bitmask,
             flags,
             generation: 0,
         };
-        let (mut entry, wide) = Entry::new(tail_off, tail_len as u32, parent, fields);
+        let (mut entry, wide) = Entry::new(tail_off, &path[cut..], parent, fields);
         extra.wide = wide;
         if !extra.is_empty() {
             entry.flags |= F_EXTRA;
@@ -1033,15 +1144,14 @@ impl IndexState {
         }
         let none = Wide::default();
         for (i, e) in s.entries.iter().enumerate() {
-            let f = e.fields(extra.get(&(i as u32)).map_or(&none, |x| &x.wide));
-            let r = e.tail_range();
-            let ok = r.end <= s.arena.len()
-                && s.arena.is_char_boundary(r.start)
-                && s.arena.is_char_boundary(r.end)
-                && f.name_off <= e.tail_len
-                && s.arena.is_char_boundary(r.start + f.name_off as usize)
+            let Some(tail) = s.arena.get(e.tail_range()) else {
+                return Err("entry out of bounds".into());
+            };
+            let f = e.fields(extra.get(&(i as u32)).map_or(&none, |x| &x.wide), tail);
+            let ok = f.name_off <= e.tail_len
+                && tail.is_char_boundary(f.name_off as usize)
                 && (e.parent == NO_PARENT || (e.parent as usize) < i)
-                && e.ext as usize <= s.exts.len();
+                && f.ext as usize <= s.exts.len();
             if !ok {
                 return Err("entry out of bounds".into());
             }
@@ -1229,30 +1339,33 @@ impl<'a> EntryRef<'a> {
         if let Some(n) = self.extra().and_then(|x| x.name.as_deref()) {
             return n;
         }
-        let off = match self.e.name_off {
-            WIDE16 => self.fields().name_off,
-            n => u32::from(n),
+        let tail = self.tail();
+        let off = match self.extra().and_then(|x| x.wide.name_off) {
+            Some(off) => off,
+            None => name_start(tail, self.e.parent),
         };
-        self.tail().get(off as usize..).unwrap_or_default()
+        tail.get(off as usize..).unwrap_or_default()
     }
 
     /// The entry's fields at full width.
     fn fields(&self) -> Fields {
         match self.extra() {
-            Some(x) => self.e.fields(&x.wide),
-            None => self.e.fields(&Wide::default()),
+            Some(x) => self.e.fields(&x.wide, self.tail()),
+            None => self.e.fields(&Wide::default(), self.tail()),
         }
     }
 
     pub(super) fn ext_id(&self) -> Option<u32> {
-        (self.e.ext != 0).then_some(self.e.ext)
+        match self.e.ext {
+            0 => None,
+            WIDE16 => Some(self.fields().ext),
+            id => Some(u32::from(id)),
+        }
     }
 
     pub(super) fn ext_str(&self) -> Option<&'a str> {
-        match self.e.ext {
-            0 => None,
-            id => Some(self.st.exts[id as usize - 1].as_str()),
-        }
+        let id = self.ext_id()?;
+        self.st.exts.get(id as usize - 1).map(String::as_str)
     }
 
     pub(super) fn is_hidden(&self) -> bool {
@@ -1289,7 +1402,8 @@ impl<'a> EntryRef<'a> {
             attrib_bitmask: f.attrib,
             content_indexed: f.flags & F_CONTENT != 0,
             tantivy_id: extra.and_then(|x| x.tantivy_id.clone()),
-            indexed_at: f.indexed_at,
+            // Not kept in memory (`Entry`).
+            indexed_at: 0,
             archive_path,
         }
     }
@@ -1327,7 +1441,10 @@ impl RecordView for EntryRef<'_> {
         self.ext_str()
     }
     fn size_bytes(&self) -> u64 {
-        self.e.size
+        match self.e.size {
+            WIDE32 => self.fields().size,
+            n => u64::from(n),
+        }
     }
     fn mtime(&self) -> i64 {
         match self.e.mtime {

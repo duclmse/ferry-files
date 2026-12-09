@@ -110,6 +110,8 @@ libc       = { version = "0.2", optional = true }
 
 # FSEvents history replay (watcher/journal.rs); notify already uses both.
 [target.'cfg(target_os = "macos")'.dependencies]
+# proc_pid_rusage, for the process's footprint (process_memory.rs).
+libc = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDate", "CFRunLoop", "CFString", "CFUUID"] }
 objc2-core-services   = { version = "0.3", default-features = false, features = ["std", "libc", "FSEvents"] }
 
@@ -127,6 +129,7 @@ windows = { version = "0.62", features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Services",
     "Win32_System_Threading",

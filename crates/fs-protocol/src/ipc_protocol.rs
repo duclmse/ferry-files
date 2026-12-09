@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 pub const MAGIC: [u8; 4] = *b"ZFS1";
-pub const PROTOCOL_VERSION: u16 = 10;
+pub const PROTOCOL_VERSION: u16 = 11;
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024; // 16 MiB
 
 // ---------------------------------------------------------------------------
@@ -100,6 +100,8 @@ pub enum IpcRequest {
     /// Which daemon this is and how it runs: its process, version, files
     /// and extensions. Answered with `Info`.
     Info,
+    /// Where the daemon's memory goes. Answered with `Memory`.
+    Memory,
 }
 
 /// A change to the daemon's config.
@@ -141,6 +143,46 @@ pub enum IpcResponse {
     Config(ConfigValue),
     ConfigApplied(ConfigApplied),
     Info(DaemonInfo),
+    Memory(MemoryReport),
+}
+
+/// Where the daemon's memory goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryReport {
+    /// What the system counts against the process now, in bytes: the
+    /// physical footprint on macOS, private bytes on Windows, resident
+    /// memory on Linux; 0 when it does not tell.
+    pub process_bytes: u64,
+    /// The most of that the process has held since it started; 0 when the
+    /// system does not tell.
+    pub peak_bytes: u64,
+    /// `memory` or `sqlite`: the store that answers. The SQLite store's
+    /// pages are SQLite's, and not in `parts`.
+    pub store: String,
+    /// Files and folders indexed.
+    pub entries: u64,
+    /// Removed entries still holding a slot until compaction.
+    pub dead_entries: u64,
+    /// Entries with a side row, for values too wide for their slot.
+    pub wide_entries: u64,
+    /// The memory store's parts.
+    pub parts: Vec<MemoryPart>,
+    /// Documents in the full-text index that searches see.
+    pub fulltext_docs: u64,
+    /// Paths added to the full-text index that searches do not see yet.
+    pub fulltext_unseen: u64,
+    /// Changes to the full-text index not committed yet.
+    pub fulltext_dirty: bool,
+}
+
+/// A part of the memory store.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryPart {
+    pub name: String,
+    /// Bytes in use.
+    pub used_bytes: u64,
+    /// Bytes allocated, used or not.
+    pub held_bytes: u64,
 }
 
 /// Which daemon answers on a socket and how it runs, so a client can tell
@@ -434,7 +476,7 @@ mod tests {
         let frame = |m| encode_frame(&IpcEnvelope::new(1, m)).unwrap();
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Roots)),
-            b"\x08\0\0\0ZFS1\x0a\x01\x00\x05"
+            b"\x08\0\0\0ZFS1\x0b\x01\x00\x05"
         );
         assert_eq!(
             frame(IpcMessage::Request(IpcRequest::Search {
@@ -442,7 +484,7 @@ mod tests {
                 limit: 2,
                 offset: 3,
             })),
-            b"\x0c\0\0\0ZFS1\x0a\x01\x00\x00\x01a\x02\x03"
+            b"\x0c\0\0\0ZFS1\x0b\x01\x00\x00\x01a\x02\x03"
         );
         assert_eq!(
             frame(IpcMessage::Response(IpcResponse::Roots(RootsResponse {
@@ -450,7 +492,7 @@ mod tests {
                 crawled: true,
                 status: vec![],
             }))),
-            b"\x0d\0\0\0ZFS1\x0a\x01\x01\x06\x01\x01C\x01\x00"
+            b"\x0d\0\0\0ZFS1\x0b\x01\x01\x06\x01\x01C\x01\x00"
         );
     }
 
@@ -622,9 +664,9 @@ mod tests {
 
     #[test]
     fn version_checked_before_message() {
-        // Version 11 with a message variant this version doesn't have.
-        let err = decode_payload(b"ZFS1\x0b\x01\x01\x7f").unwrap_err();
-        assert!(matches!(err, DecodeError::VersionMismatch(11)), "{err}");
+        // A later version, with a message variant this version doesn't have.
+        let err = decode_payload(b"ZFS1\x0c\x01\x01\x7f").unwrap_err();
+        assert!(matches!(err, DecodeError::VersionMismatch(12)), "{err}");
         let err = decode_payload(b"XXXX\x09").unwrap_err();
         assert!(matches!(err, DecodeError::BadMagic(_)), "{err}");
     }

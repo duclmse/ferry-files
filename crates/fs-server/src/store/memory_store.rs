@@ -29,6 +29,7 @@ mod state;
 mod tests;
 
 use state::IndexState;
+pub use state::MemoryPart;
 
 // ---------------------------------------------------------------------------
 

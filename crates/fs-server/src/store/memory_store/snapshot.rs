@@ -120,7 +120,11 @@ pub(super) fn write(w: impl Write, s: &SnapshotRef<'_>) -> io::Result<u64> {
             p => renumber(p),
         };
         let extra = s.extras.get(&(i as u32));
-        let moved = e.moved(off, parent).to_wire(extra);
+        let tail = s
+            .arena
+            .get(e.tail_range())
+            .ok_or_else(|| invalid("entry outside arena"))?;
+        let moved = e.moved(off, parent).to_wire(extra, tail);
         off += e.tail_range().len() as u64;
         let used = postcard::to_slice(&moved, &mut buf).map_err(|e| invalid(e.to_string()))?;
         w.write_all(used)?;
@@ -161,12 +165,13 @@ pub(super) type Packed = (Snapshot<Entry>, Vec<(u32, Wide)>);
 /// the values entries are too narrow for, by entry.
 pub(super) fn read_packed(r: impl Read, len: u64) -> io::Result<Packed> {
     let mut wides = Vec::new();
-    let s = read(r, len, |i, w: WireEntry| {
-        let (e, wide) = Entry::from_wire(&w);
+    let s = read(r, len, |i, w: WireEntry, arena| {
+        let (e, wide) =
+            Entry::from_wire(&w, arena).ok_or_else(|| invalid("entry outside arena"))?;
         if !wide.is_empty() {
             wides.push((i, wide));
         }
-        e
+        Ok(e)
     })?;
     Ok((s, wides))
 }
@@ -176,7 +181,7 @@ pub(super) fn read_packed(r: impl Read, len: u64) -> io::Result<Packed> {
 pub(super) fn read<W: DeserializeOwned, E>(
     r: impl Read,
     len: u64,
-    mut f: impl FnMut(u32, W) -> E,
+    mut f: impl FnMut(u32, W, &str) -> io::Result<E>,
 ) -> io::Result<Snapshot<E>> {
     let mut r = Chunks::new(r.take(len));
     let mut left = len;
@@ -201,7 +206,7 @@ pub(super) fn read<W: DeserializeOwned, E>(
             .map_err(|e| invalid(format!("entry: {e}")))?;
         let used = r.avail().len() - rest.len();
         r.pos += used;
-        entries.push(f(i as u32, e));
+        entries.push(f(i as u32, e, &arena)?);
     }
 
     let mut tail = Vec::new();
@@ -319,7 +324,10 @@ mod tests {
         }
         let s = st.to_snapshot();
         let entries = (0..s.entries.len() as u32)
-            .map(|i| s.entries[i as usize].to_wire(s.extras.get(&i)))
+            .map(|i| {
+                let e = &s.entries[i as usize];
+                e.to_wire(s.extras.get(&i), &s.arena[e.tail_range()])
+            })
             .collect();
         postcard::to_allocvec(&Whole {
             arena: s.arena,
@@ -347,7 +355,8 @@ mod tests {
             attrib_bitmask: 0,
             content_indexed: false,
             tantivy_id: None,
-            indexed_at: i64::MAX,
+            // Not kept in memory.
+            indexed_at: 0,
             archive_path: None,
         }
     }

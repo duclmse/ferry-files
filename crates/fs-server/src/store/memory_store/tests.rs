@@ -158,7 +158,12 @@ fn glob_match_wildcards() {
 // ---------------------------------------------------------------------------
 
 /// `FileRecord` has no `PartialEq`; its `Debug` output covers every field.
+/// The memory store does not keep `indexed_at`: it comes back 0.
 fn assert_same(got: Option<FileRecord>, want: &FileRecord) {
+    let want = FileRecord {
+        indexed_at: 0,
+        ..want.clone()
+    };
     assert_eq!(format!("{got:?}"), format!("{:?}", Some(want)));
 }
 
@@ -237,6 +242,84 @@ fn values_too_wide_for_an_entry_survive_search_and_reload() {
         3,
         "only the overflowing entries have a side row"
     );
+}
+
+#[test]
+fn sizes_extensions_and_names_too_wide_for_an_entry_survive_reload() {
+    // 4 GiB and up; an extension numbered past what the entry holds; a name
+    // that does not start after the last separator.
+    let dir = TempDir::new().unwrap();
+    let mut big = sample("/a/big.iso");
+    big.extension = Some("iso".into());
+    big.size_bytes = 5 << 30;
+    let mut slash = sample("/a/x\\y");
+    slash.name = "x\\y".into();
+    slash.extension = None;
+    let mut late = sample("/a/late.zz-last");
+    late.extension = Some("zz-last".into());
+    let records = [big, slash, late];
+    {
+        let store = MemoryStore::new(dir.path()).unwrap();
+        store.upsert_file(&sample("/a"));
+        // Fill every extension number the entry holds.
+        let fill: Vec<FileRecord> = (0..u16::MAX as usize)
+            .map(|i| {
+                let mut r = sample(&format!("/fill/f.e{i}"));
+                r.extension = Some(format!("e{i}"));
+                r
+            })
+            .collect();
+        for r in &fill {
+            store.upsert_file(r);
+        }
+        for r in &records {
+            store.upsert_file(r);
+            assert_same(store.get_by_path(&r.path).unwrap(), r);
+        }
+        let found = store
+            .search_extension("zz-last", &MetaFilters::default(), 10)
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        store.flush_to_disk(dir.path()).unwrap();
+    }
+    let store = MemoryStore::new(dir.path()).unwrap();
+    for r in &records {
+        assert_same(store.get_by_path(&r.path).unwrap(), r);
+    }
+    let big = store
+        .search_meta(
+            &MetaFilters {
+                min_size: Some(4 << 30),
+                ..MetaFilters::default()
+            },
+            10,
+        )
+        .unwrap();
+    assert_eq!(big.len(), 1);
+    assert_eq!(big[0].size_bytes, 5 << 30);
+}
+
+#[test]
+fn trimming_keeps_a_little_room_and_every_entry() {
+    let dir = TempDir::new().unwrap();
+    let store = MemoryStore::new(dir.path()).unwrap();
+    store.reserve(200_000, 4_000_000);
+    let records: Vec<FileRecord> = (0..50_000)
+        .map(|i| sample(&format!("/t/f{i}.rs")))
+        .collect();
+    for r in &records {
+        store.upsert_file(r);
+    }
+    store.trim();
+    {
+        let st = store.read_state();
+        let (entries, tails, _) = st.capacities();
+        assert!(entries <= 50_000 + 4096, "{entries}");
+        assert!(tails < 4_000_000, "{tails}");
+    }
+    for r in records.iter().step_by(997) {
+        assert_same(store.get_by_path(&r.path).unwrap(), r);
+    }
 }
 
 #[test]

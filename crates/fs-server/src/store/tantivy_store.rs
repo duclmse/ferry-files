@@ -240,6 +240,20 @@ impl TantivyStore {
         Ok(())
     }
 
+    /// Documents searches see, paths added that they do not see yet, and
+    /// whether anything changed since the last commit.
+    pub fn memory_report(&self) -> Result<(u64, usize, bool)> {
+        let unseen = self
+            .unseen
+            .lock()
+            .map_err(|e| AppError::Index(e.to_string()))?;
+        Ok((
+            self.reader.searcher().num_docs(),
+            unseen.added.len() + unseen.committed.len(),
+            self.dirty.load(std::sync::atomic::Ordering::Acquire),
+        ))
+    }
+
     /// Reload the reader so searches see the latest committed data.
     pub fn reload_reader(&self) -> Result<()> {
         // Holding the writer keeps a commit from landing between the reload

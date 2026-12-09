@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use super::snapshot;
-use super::state::IndexState;
+use super::state::{IndexState, MemoryPart};
 use super::{FileRecord, MemoryStore, RecordView};
 use crate::error::{AppError, Result};
 
@@ -97,6 +97,18 @@ impl MemoryStore {
         self.write_state().reserve(entries, tail_bytes);
     }
 
+    pub fn trim(&self) {
+        self.write_state().trim();
+    }
+
+    /// Where the store's memory goes, with its live entries, entries removed
+    /// and not compacted away yet, and entries with a side row.
+    pub fn memory_report(&self) -> (Vec<MemoryPart>, usize, usize, usize) {
+        let st = self.read_state();
+        let (dead, wide) = st.dead_and_wide();
+        (st.memory_parts(), st.len(), dead, wide)
+    }
+
     pub fn heap_summary(&self) -> String {
         self.read_state().heap_summary()
     }
@@ -166,7 +178,7 @@ impl MemoryStore {
             return IndexState::from_snapshot(snap, wides, usn_checkpoint).map_err(corrupt);
         }
         if version == 3 {
-            let snap = snapshot::read(&mut file, data_len, |_, e| e).map_err(decode)?;
+            let snap = snapshot::read(&mut file, data_len, |_, e, _| Ok(e)).map_err(decode)?;
             return IndexState::from_v3(snap, usn_checkpoint).map_err(corrupt);
         }
         let mut body = Vec::new();

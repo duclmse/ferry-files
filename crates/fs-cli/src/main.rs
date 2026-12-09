@@ -93,6 +93,14 @@ enum Command {
     /// Show index statistics
     Stats,
 
+    /// Show where the daemon's memory goes: the process as the system counts
+    /// it, and the index's parts, used and allocated, per file
+    Memory {
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Trigger a re-index
     Reindex {
         #[arg(long)]
@@ -225,6 +233,12 @@ async fn main() {
         Command::Logs { lines, follow } => {
             if let Err(e) = run_logs(cli.config, lines, follow).await {
                 eprintln!("logs error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Command::Memory { json } => {
+            if let Err(e) = run_memory(cli.config, json).await {
+                eprintln!("memory error: {e}");
                 std::process::exit(1);
             }
         }
@@ -475,6 +489,115 @@ async fn run_stats(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()
         println!("last crawl:      {}", crawl_age(s.last_crawl_secs, now));
     }
     Ok(())
+}
+
+async fn run_memory(config_path: Option<std::path::PathBuf>, json: bool) -> anyhow::Result<()> {
+    let mut client = ipc_client_for(config_path).await?;
+    match client.request(IpcRequest::Memory).await.map_err(said)? {
+        IpcResponse::Memory(m) if json => println!("{}", serde_json::to_string_pretty(&m)?),
+        IpcResponse::Memory(m) => print!("{}", memory_lines(&m)),
+        other => anyhow::bail!("unexpected answer: {other:?}"),
+    }
+    Ok(())
+}
+
+/// `n` bytes, in the largest unit that keeps it at 1 or more.
+fn bytes_text(n: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut v = n as f64 / 1024.0;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if v < 10.0 {
+        format!("{v:.1} {}", UNITS[unit])
+    } else {
+        format!("{v:.0} {}", UNITS[unit])
+    }
+}
+
+/// The report as a table: the process, then each part of the index with
+/// what it uses and holds, and per file indexed.
+fn memory_lines(m: &fs_protocol::ipc_protocol::MemoryReport) -> String {
+    let known = |n: u64| {
+        if n == 0 {
+            "unknown".to_owned()
+        } else {
+            bytes_text(n)
+        }
+    };
+    let per = |n: u64| match m.entries {
+        0 => "-".to_owned(),
+        e => format!("{:.1} B", n as f64 / e as f64),
+    };
+    let mut out = format!(
+        "process:      {} (peak {})\n\
+         store:        {}, {} entries ({} removed, not compacted yet; {} with a side row)\n\
+         full text:    {} documents{}{}\n",
+        known(m.process_bytes),
+        known(m.peak_bytes),
+        m.store,
+        m.entries,
+        m.dead_entries,
+        m.wide_entries,
+        m.fulltext_docs,
+        match m.fulltext_unseen {
+            0 => String::new(),
+            n => format!(", {n} added not searchable yet"),
+        },
+        if m.fulltext_dirty {
+            ", changes not committed yet"
+        } else {
+            ""
+        },
+    );
+    if m.parts.is_empty() {
+        return out;
+    }
+    out.push_str(&format!(
+        "\n{:<14}{:>10}{:>10}{:>11}{:>11}\n",
+        "part", "used", "held", "spare", "per file"
+    ));
+    let (mut used, mut held) = (0u64, 0u64);
+    for p in &m.parts {
+        used += p.used_bytes;
+        held += p.held_bytes;
+        out.push_str(&format!(
+            "{:<14}{:>10}{:>10}{:>11}{:>11}\n",
+            p.name,
+            bytes_text(p.used_bytes),
+            bytes_text(p.held_bytes),
+            bytes_text(p.held_bytes.saturating_sub(p.used_bytes)),
+            per(p.held_bytes),
+        ));
+    }
+    out.push_str(&format!(
+        "{:<14}{:>10}{:>10}{:>11}{:>11}\n",
+        "index",
+        bytes_text(used),
+        bytes_text(held),
+        bytes_text(held.saturating_sub(used)),
+        per(held),
+    ));
+    if m.process_bytes > held {
+        out.push_str(&format!(
+            "{:<14}{:>10}{:>10}{:>11}{:>11}\n",
+            "the rest",
+            "",
+            bytes_text(m.process_bytes - held),
+            "",
+            per(m.process_bytes - held),
+        ));
+        out.push_str(
+            "\nthe rest: the program, its threads' stacks, the allocator's own and freed\n\
+             memory, the full-text index's buffers and searches in progress.\n",
+        );
+    }
+    out
 }
 
 /// An IPC error in plain words: a version mismatch says which side is older.
@@ -871,6 +994,47 @@ fn applied_lines(a: &fs_protocol::ipc_protocol::ConfigApplied) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_lines_show_each_part_per_file_and_the_rest() {
+        use fs_protocol::ipc_protocol::{MemoryPart, MemoryReport};
+        let m = MemoryReport {
+            process_bytes: 600 << 20,
+            peak_bytes: 700 << 20,
+            store: "memory".into(),
+            entries: 1 << 20,
+            dead_entries: 3,
+            wide_entries: 2,
+            parts: vec![MemoryPart {
+                name: "records".into(),
+                used_bytes: 36 << 20,
+                held_bytes: 40 << 20,
+            }],
+            fulltext_docs: 5,
+            fulltext_unseen: 1,
+            fulltext_dirty: true,
+        };
+        let out = memory_lines(&m);
+        assert!(out.contains("600 MB (peak 700 MB)"), "{out}");
+        assert!(out.contains("1048576 entries (3 removed"), "{out}");
+        assert!(
+            out.contains("1 added not searchable yet, changes not committed"),
+            "{out}"
+        );
+        let records = out.lines().find(|l| l.starts_with("records")).unwrap();
+        assert!(
+            records.contains("36 MB") && records.contains("40 MB"),
+            "{records}"
+        );
+        assert!(
+            records.contains("4.0 MB") && records.ends_with("40.0 B"),
+            "{records}"
+        );
+        let rest = out.lines().find(|l| l.starts_with("the rest")).unwrap();
+        assert!(rest.contains("560 MB"), "{rest}");
+        assert_eq!(bytes_text(512), "512 B");
+        assert_eq!(bytes_text(1536), "1.5 KB");
+    }
 
     #[test]
     fn info_names_the_daemon_and_its_files() {

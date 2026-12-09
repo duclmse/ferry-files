@@ -90,7 +90,12 @@ pub(super) fn spawn_crawl(c: Crawler, scope: Scope, shutdown: CancellationToken)
         } else {
             tracing::info!("{what} complete");
             let warm = Arc::clone(&store);
-            if let Err(e) = tokio::task::spawn_blocking(move || warm.warm_search()).await {
+            if let Err(e) = tokio::task::spawn_blocking(move || {
+                warm.trim();
+                warm.warm_search()
+            })
+            .await
+            {
                 tracing::warn!("search warm-up panicked: {e}");
             }
             if let Some(summary) = store.heap_summary() {
