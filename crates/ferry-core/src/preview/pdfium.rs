@@ -3,7 +3,7 @@
 //! finding text, marking what's found and laying the text over the page to select.
 //!
 //! PDFium is loaded when first needed, from the app bundle (or `libs/pdfium`, put there
-//! by `scripts/fetch-pdfium.sh`, in a debug build). Without it there's no PDF preview.
+//! by `scripts/fetch-libs.sh`, in a debug build). Without it there's no PDF preview.
 
 use pdfium_render::prelude::*;
 use std::path::PathBuf;
@@ -696,7 +696,7 @@ mod reader_tests {
     #[test]
     fn a_file_that_isnt_a_pdf_says_so_plainly() {
         let Some(p) = pdfium() else {
-            return; // No PDFium here (scripts/fetch-pdfium.sh).
+            return; // No PDFium here (scripts/fetch-libs.sh).
         };
         let e = open(p, b"[Mock S3 content] 2379Nik-rest.pdf")
             .err()

@@ -57,7 +57,7 @@ jobs:
       # The PDFium tests need it; the bundle carries it.
       - name: PDFium
         shell: bash
-        run: bash scripts/fetch-pdfium.sh
+        run: bash scripts/fetch-libs.sh pdfium
 
       - name: Backend tests
         run: cargo test -p ferry-core --features fsd

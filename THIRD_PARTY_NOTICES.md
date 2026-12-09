@@ -11,8 +11,8 @@ fetched with it:
 
 | Library | Licence | Where its licence comes from |
 | --- | --- | --- |
-| PDFium | BSD-3-Clause, plus the third-party licences it is built with | `scripts/fetch-pdfium.sh` → `PDFium-LICENSE.txt`, `PDFium-third-party-LICENSES.txt` |
-| FFmpeg (Linux and Windows; an LGPL build, never linked in) | LGPL-2.1-or-later | `scripts/fetch-ffmpeg.sh` → `FFmpeg-LICENSE.txt` |
+| PDFium | BSD-3-Clause, plus the third-party licences it is built with | `scripts/fetch-libs.sh` (`.ps1` on Windows) → `PDFium-LICENSE.txt`, `PDFium-third-party-LICENSES.txt` |
+| FFmpeg (Linux and Windows; an LGPL build, never linked in) | LGPL-2.1-or-later | `scripts/fetch-libs.sh` (`.ps1` on Windows) → `FFmpeg-LICENSE.txt` |
 | libmtp, libusb (macOS) | LGPL-2.1-or-later | `scripts/bundle-libmtp.sh` → `libmtp-COPYING.txt`, `libusb-COPYING.txt` |
 
 Rust crates compiled into the app keep the licences in their own packages;

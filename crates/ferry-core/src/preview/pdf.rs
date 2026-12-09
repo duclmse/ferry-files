@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(rows.len(), 3);
     }
 
-    /// These need PDFium (scripts/fetch-pdfium.sh); without it there's nothing to test.
+    /// These need PDFium (scripts/fetch-libs.sh); without it there's nothing to test.
     fn no_pdfium() -> bool {
         crate::preview::pdfium::pdfium().is_none()
     }

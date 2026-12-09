@@ -107,9 +107,9 @@ committed) and builds fsd, so a plain `cargo run` doesn't need them, but PDFs an
 won't work without them:
 
 - **libmtp**: the macOS bundle carries Homebrew's libmtp and libusb (`brew install libmtp`).
-- **PDFium**: `scripts/fetch-pdfium.sh` downloads it into `libs/pdfium`. Without it there is no
+- **PDFium**: `scripts/fetch-libs.sh` (`fetch-libs.ps1` on Windows) downloads it into `libs/pdfium`. Without it there is no
   PDF preview.
-- **ffmpeg**: `scripts/fetch-ffmpeg.sh` downloads an LGPL build into `libs/ffmpeg`, which the
+- **ffmpeg**: the same script downloads an LGPL build into `libs/ffmpeg`, which the
   Windows and Linux bundles carry. Without it (and on macOS, where there's no such build:
   `brew install ffmpeg`) the app uses an ffmpeg on the PATH, and without either, MKV, AVI, WMV,
   WMA and the like don't play.

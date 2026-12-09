@@ -1,6 +1,6 @@
 //! ffmpeg's libraries in this program (feature `libav`): what's in a file, its pictures and its
 //! sound decoded here, not by an ffmpeg process each. The same LGPL libraries the app's ffmpeg
-//! uses (`scripts/fetch-ffmpeg.sh`) are loaded at runtime, as PDFium is, never linked in. A
+//! uses (`scripts/fetch-libs.sh`) are loaded at runtime, as PDFium is, never linked in. A
 //! phone's or server's file is read through `serve`'s pieces (`Input::read_at`), not over HTTP,
 //! and a file is opened once for all its frames.
 //!
@@ -275,7 +275,7 @@ impl Av {
 }
 
 /// The folders ffmpeg's libraries may be in: the app's (`Contents/Frameworks` in the Mac's
-/// bundle, built by `scripts/fetch-ffmpeg.sh`), its ffmpeg's (`lib`, or `bin` on Windows), then
+/// bundle, built by `scripts/fetch-libs.sh`), its ffmpeg's (`lib`, or `bin` on Windows), then
 /// those the system looks in.
 fn lib_dirs() -> Vec<Option<PathBuf>> {
     let mut out = vec![];

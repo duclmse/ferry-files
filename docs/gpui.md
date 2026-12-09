@@ -218,7 +218,7 @@ ffmpeg into `libs/` when missing (on macOS, ffmpeg's libraries are built from
 source, a few minutes the first time), and on macOS bundles libmtp and libusb.
 
 PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg` (its
-`lib` and `bin`; the `scripts/fetch-*.sh` scripts), a release build in its
+`lib` and `bin`; `scripts/fetch-libs.sh`, or `.ps1` on Windows), a release build in its
 bundle. ffmpeg on the PATH works too.
 
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and

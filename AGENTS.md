@@ -117,7 +117,7 @@ isn't the user's own session.
   `stop_copies`, `MTP_HINT`).
 - **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
   `pdfium_8125` bindings), from the bundle or `libs/pdfium`
-  (`scripts/fetch-pdfium.sh`). Keep the script's version and the cargo feature
+  (`scripts/fetch-libs.sh`, `.ps1` on Windows). Keep the scripts' version and the cargo feature
   in step. It is the only PDF reader in the app (lopdf is a dev-dependency, for
   building test PDFs), so the rest of the app must not require it: without it
   there is no PDF preview. The last two PDFs opened stay open (`pdfium::doc`),
@@ -138,7 +138,7 @@ isn't the user's own session.
   never over a file there. Archives with a password aren't opened. UnRAR's
   licence allows reading RAR, never making it.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
-  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-ffmpeg.sh`: BtbN's for
+  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`: BtbN's for
   Linux and Windows, its libraries built from source for macOS, carried in
   `Contents/Frameworks`), else one on the PATH; never link it in or bundle a GPL
   build. A phone's or server's file reaches ffmpeg through a small server on

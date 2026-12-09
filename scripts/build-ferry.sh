@@ -4,9 +4,9 @@
 #   It's built from the workspace's fs-server into libs/fsd, so it speaks the app's protocol
 #   version, and built again only when it's missing or its crates have changed since.
 #   FERRY_FSD=/path/to/fsd bundles that one instead.
-# - PDFium (scripts/fetch-pdfium.sh), fetched when missing.
+# - PDFium (scripts/fetch-libs.sh), fetched when missing.
 # - On macOS, libmtp and libusb from Homebrew (scripts/bundle-libmtp.sh), when installed.
-# - An LGPL ffmpeg (scripts/fetch-ffmpeg.sh), when missing: fetched on Linux and Windows, its
+# - An LGPL ffmpeg (scripts/fetch-libs.sh), when missing: fetched on Linux and Windows, its
 #   libraries built from source on macOS (a few minutes, the first time), where they go in
 #   Contents/Frameworks.
 #
@@ -64,17 +64,17 @@ else
   fi
 fi
 
-has "$libs/pdfium" || bash "$root/scripts/fetch-pdfium.sh"
+has "$libs/pdfium" || bash "$root/scripts/fetch-libs.sh" pdfium
 if [ "$os" = Darwin ]; then
   if [ ! -f "$libs/libmtp.9.dylib" ] && ! bash "$root/scripts/bundle-libmtp.sh"; then
     echo "Bundling without libmtp: phones need a Homebrew libmtp on this Mac." >&2
   fi
   if ! compgen -G "$libs/ffmpeg/lib/libavformat.*.dylib" > /dev/null &&
-    ! bash "$root/scripts/fetch-ffmpeg.sh"; then
+    ! bash "$root/scripts/fetch-libs.sh" ffmpeg; then
     echo "Bundling without ffmpeg: videos need an ffmpeg on this Mac." >&2
   fi
 elif ! has "$libs/ffmpeg"; then
-  bash "$root/scripts/fetch-ffmpeg.sh"
+  bash "$root/scripts/fetch-libs.sh" ffmpeg
 fi
 
 echo "Ferry: building ($profile)..."

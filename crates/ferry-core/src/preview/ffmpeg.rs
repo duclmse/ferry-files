@@ -4,7 +4,7 @@
 //! web view can decode (H.264 and AAC in an MKV, say) is only copied across, which is quick and
 //! light; one it can't is converted, by the computer's video hardware when ffmpeg can use it.
 //!
-//! The app carries an LGPL build of ffmpeg (`scripts/fetch-ffmpeg.sh`), in a folder of its own;
+//! The app carries an LGPL build of ffmpeg (`scripts/fetch-libs.sh`), in a folder of its own;
 //! one on the PATH is used when it isn't there. ffmpeg reads a file on the computer itself, and
 //! one on a phone or server through `serve`, which also sends ffmpeg's output to the player.
 
@@ -44,7 +44,7 @@ fn roots() -> Vec<PathBuf> {
         out.push(dir.join("../lib/Ferry Files/ffmpeg"));
         out.push(dir.join("ffmpeg"));
     }
-    // The repo's libs folder (scripts/fetch-ffmpeg.sh), for debug builds run from the tree.
+    // The repo's libs folder (scripts/fetch-libs.sh), for debug builds run from the tree.
     #[cfg(debug_assertions)]
     out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../libs/ffmpeg"));
     out
