@@ -55,6 +55,47 @@ pub struct FsdDaemon {
     pub extension_problems: Vec<String>,
 }
 
+/// Where the fsd answering keeps its memory, as it says (`fs memory`).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct FsdMemory {
+    /// What the system counts against the process now, and the most since it started, in
+    /// bytes; 0 when the system doesn't tell.
+    pub process_bytes: u64,
+    pub peak_bytes: u64,
+    /// "memory" or "sqlite": the store that answers.
+    pub store: String,
+    /// Files and folders indexed, and removed ones still holding room until it's compacted.
+    pub entries: u64,
+    pub dead_entries: u64,
+    /// The memory store's parts: name, bytes in use and bytes held.
+    pub parts: Vec<(String, u64, u64)>,
+    /// Files whose words it has read, for finding text in them.
+    pub fulltext_docs: u64,
+}
+
+/// Where the fsd answering keeps its memory. None when it isn't running (or in a build without
+/// fsd searches).
+pub fn memory() -> Result<Option<FsdMemory>, String> {
+    #[cfg(feature = "fsd")]
+    {
+        Ok(crate::fsd::memory()?.map(|m| FsdMemory {
+            process_bytes: m.process_bytes,
+            peak_bytes: m.peak_bytes,
+            store: m.store,
+            entries: m.entries,
+            dead_entries: m.dead_entries,
+            parts: m
+                .parts
+                .into_iter()
+                .map(|p| (p.name, p.used_bytes, p.held_bytes))
+                .collect(),
+            fulltext_docs: m.fulltext_docs,
+        }))
+    }
+    #[cfg(not(feature = "fsd"))]
+    Ok(None)
+}
+
 /// How long fsd has run, as "3h 2m".
 pub fn running_for(started_secs: u64, now_secs: u64) -> String {
     let s = now_secs.saturating_sub(started_secs);

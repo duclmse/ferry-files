@@ -565,13 +565,24 @@ impl SettingsView {
                 .map(|f| format!("{} files, {}", f.files, crate::folder::human_size(f.bytes)))
                 .unwrap_or_else(|| "…".into());
             let path = f.map(|f| f.path.clone()).unwrap_or_default();
-            let (open_w, clear_w) = (which.to_string(), which.to_string());
+            let (row_w, open_w, clear_w) =
+                (which.to_string(), which.to_string(), which.to_string());
+            let group = SharedString::from(format!("folder-row-{which}"));
             list = list.child(
                 div()
+                    .id(SharedString::from(format!("folder-{which}")))
+                    .group(group.clone())
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_3()
+                    .px_2()
+                    .py_1()
+                    .rounded(crate::theme::size::r8())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.hover))
+                    .tooltip(|_, cx| crate::widgets::Tip::view("Show in Ferry".into(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_folder(&row_w, cx)))
                     .child(icon(Icon::Folder, t.muted))
                     .child(
                         div()
@@ -581,41 +592,91 @@ impl SettingsView {
                             .flex_col()
                             .child(format!("{name}: {size}"))
                             .child(div().text_xs().text_color(t.muted).child(what))
+                            // The row shows the folder too; the path alone turns the accent colour.
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("folder-path-{which}")))
                                     .text_xs()
                                     .text_color(t.muted)
                                     .truncate()
+                                    .hover(|s| s.text_color(t.accent))
                                     .child(SharedString::from(path)),
                             ),
                     )
-                    .child(icon_button(
-                        SharedString::from(format!("open-{which}")),
-                        Icon::Folder,
-                        "Show in Ferry",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.show_folder(&open_w, cx)),
-                    ))
-                    // Clear's place is kept where there's none, so Show in Ferry lines up.
-                    .map(|d| {
-                        if matches!(which, "thumbs" | "opened") {
-                            d.child(icon_button(
-                                SharedString::from(format!("clear-{which}")),
-                                Icon::Clear,
-                                "Clear",
+                    // Shown while the pointer is over the row: Clear (where the folder is a
+                    // cache), then Show in Ferry at the end, so it lines up on every row.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap_1()
+                            .opacity(0.)
+                            .group_hover(group, |s| s.opacity(1.))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .when(matches!(which, "thumbs" | "opened"), |d| {
+                                d.child(crate::widgets::danger_icon_button(
+                                    SharedString::from(format!("clear-{which}")),
+                                    Icon::Clear,
+                                    "Clear",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.clear(clear_w.clone(), cx)
+                                    }),
+                                ))
+                            })
+                            .child(icon_button(
+                                SharedString::from(format!("open-{which}")),
+                                Icon::Folder,
+                                "Show in Ferry",
                                 true,
                                 t,
-                                cx.listener(move |this, _, _, cx| this.clear(clear_w.clone(), cx)),
-                            ))
-                        } else {
-                            d.child(div().flex_none().size(px(crate::theme::size::CTL_SM)))
-                        }
-                    }),
+                                cx.listener(move |this, _, _, cx| this.show_folder(&open_w, cx)),
+                            )),
+                    ),
             );
         }
         list.into_any_element()
     }
+}
+
+/// A path of the computer's (an app path, `shown` as it reads) that shows its folder in Ferry
+/// when clicked (for a file, the folder it's in), in the accent colour under the pointer. Its
+/// click isn't the click of the row it's in.
+fn path_link(
+    id: impl Into<gpui::ElementId>,
+    shown: impl Into<SharedString>,
+    path: &str,
+    file: bool,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Div {
+    let t = theme(cx);
+    let folder = if file {
+        ferry_core::device::dirname(path)
+    } else {
+        path.to_string()
+    };
+    // The row's click is kept out from around the link, as `row_buttons` does in the sidebar.
+    div()
+        .flex()
+        .min_w_0()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .id(id)
+                .min_w_0()
+                .truncate()
+                .cursor_pointer()
+                .hover(|s| s.text_color(t.accent))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SettingsEvent::ShowFolder(folder.clone()))
+                }))
+                .child(shown.into()),
+        )
 }
 
 /// A choice that's on or off: a box and its words, flipped by a click.

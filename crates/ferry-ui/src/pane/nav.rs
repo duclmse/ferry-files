@@ -265,7 +265,13 @@ impl Pane {
             View::List if self.tree_on() => self.tree_key(by > 0, cx),
             View::Thumbs => self.step(by, false, cx),
             View::Columns if by < 0 => {
-                if self.path != "/" {
+                // The first column's folder is as far as ← goes: Backspace (Up) or the path bar
+                // go above it.
+                let at_root = self
+                    .col_root
+                    .as_ref()
+                    .is_some_and(|(s, r)| *s == self.src && *r == self.path);
+                if self.path != "/" && !at_root {
                     let src = self.src.clone();
                     self.go(&src, dirname(&self.path), cx);
                 }

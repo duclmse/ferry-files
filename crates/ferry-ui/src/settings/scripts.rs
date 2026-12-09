@@ -278,11 +278,9 @@ impl SettingsView {
                             "The scripts folder"
                         })
                         .child(
-                            div()
+                            path_link("scripts-folder", shown(&folder), &folder, false, cx)
                                 .text_xs()
-                                .text_color(t.muted)
-                                .truncate()
-                                .child(shown(&folder)),
+                                .text_color(t.muted),
                         ),
                 )
                 .child(icon_button(
@@ -316,7 +314,16 @@ impl SettingsView {
             let gone = place.clone();
             list = list.child(
                 row()
-                    .child(div().flex_1().min_w_0().truncate().child(shown(place)))
+                    .child(
+                        path_link(
+                            ("scripts-place", i),
+                            shown(place),
+                            place,
+                            place.to_lowercase().ends_with(".lua"),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
                     .child(icon_button(
                         ("scripts-place-remove", i),
                         Icon::Close,

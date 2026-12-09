@@ -79,11 +79,17 @@ impl SettingsView {
                     .flex_col()
                     .child("The drivers folder")
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .truncate()
-                            .child(self.drivers.folder.clone()),
+                        path_link(
+                            "drivers-folder",
+                            self.drivers.folder.clone(),
+                            &ferry_core::platform::app_path(std::path::Path::new(
+                                &self.drivers.folder,
+                            )),
+                            false,
+                            cx,
+                        )
+                        .text_xs()
+                        .text_color(t.muted),
                     ),
             )
             .child(icon_button(
@@ -123,9 +129,17 @@ impl SettingsView {
                                 .flex()
                                 .flex_col()
                                 .child(d.title.clone().unwrap_or_else(|| d.name.clone()))
-                                .child(div().text_xs().text_color(t.muted).truncate().child(
-                                    ferry_core::platform::native(&d.path).display().to_string(),
-                                ))
+                                .child(
+                                    path_link(
+                                        ("driver-path", i),
+                                        ferry_core::platform::native(&d.path).display().to_string(),
+                                        &d.path,
+                                        true,
+                                        cx,
+                                    )
+                                    .text_xs()
+                                    .text_color(t.muted),
+                                )
                                 .children(
                                     d.problem
                                         .clone()

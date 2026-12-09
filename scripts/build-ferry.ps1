@@ -18,7 +18,7 @@ With -Zip, the folder is also zipped as Ferry-<version>-windows-<arch>.zip besid
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File scripts\build-ferry.ps1 -Debug
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     # A debug build (faster to build; looks for fsd, PDFium and ffmpeg in libs too).
     [switch]$DebugBuild,
@@ -27,8 +27,19 @@ param(
     # Bundle this fsd.exe instead of building one.
     [string]$Fsd = $env:FERRY_FSD,
     # Zip the bundle too.
-    [switch]$Zip
+    [switch]$Zip,
+    # build-ferry.sh's spellings (--debug, --rebuild-fsd, --zip), read as the switches above.
+    [Parameter(ValueFromRemainingArguments)]
+    [string[]]$Rest
 )
+foreach ($arg in $Rest) {
+    switch -Regex ($arg) {
+        '^--?debug(build)?$' { $DebugBuild = $true }
+        '^--?rebuild-?fsd$' { $RebuildFsd = $true }
+        '^--?zip$' { $Zip = $true }
+        default { throw "Unknown option $arg. The options are -Debug, -RebuildFsd, -Fsd C:\path\fsd.exe and -Zip." }
+    }
+}
 # -Debug is PowerShell's own switch (it asks before every step), so it's read as the build's.
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugBuild = $true; $DebugPreference = 'SilentlyContinue' }
 

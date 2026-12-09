@@ -222,21 +222,21 @@ impl Pane {
             .unwrap_or_default();
         let mut ways: Vec<(Option<As>, Icon, &'static str)> = vec![
             (None, Icon::File, "As usual"),
-            (Some(As::Text), Icon::FileText, "Text"),
             (Some(As::Bytes), Icon::Code, "Bytes"),
+            (Some(As::Text), Icon::FileText, "Text"),
         ];
+        if crate::preview::is_delimited(&name) {
+            ways.push((Some(As::Table), Icon::Table, "A table"));
+        }
         if !crate::preview::is_picture(&name) {
             ways.push((Some(As::Picture), Icon::Eye, "A picture"));
+        }
+        if !crate::player::plays(&name) {
+            ways.push((Some(As::Video), Icon::Play, "A video"));
         }
         if !crate::preview::is_zip(&name) {
             ways.push((Some(As::Zip), Icon::Columns, "A ZIP"));
         }
-        if crate::preview::is_delimited(&name) {
-            ways.push((Some(As::Table), Icon::Table, "A table"));
-        }
-        // A video or sound with a name that doesn't say so (no extension, a download's
-        // `.part`): played anyway.
-        let unplayed = !crate::player::plays(&name);
         let mut sub = menu_box(t)
             .id("preview-sub")
             .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {
@@ -252,19 +252,7 @@ impl Pane {
                         this.preview_as(how, cx)
                     }),
                 )
-            }))
-            .when(unplayed, |d| {
-                d.child(act_item(
-                    "m-as-video",
-                    Icon::Play,
-                    "A video",
-                    "",
-                    true,
-                    Box::new(OpenAsVideo),
-                    t,
-                    cx,
-                ))
-            });
+            }));
         // The column view opens a ZIP's folders as more columns; any file can be tried as one
         // (an EPUB, an Office file), as in the Tauri app.
         if self.view == View::Columns && !crate::preview::is_zip(&name) {

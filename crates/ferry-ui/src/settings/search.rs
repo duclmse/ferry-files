@@ -18,6 +18,10 @@ pub(super) struct Search {
     adding: bool,
     /// What fsd leaves out, a pattern a line, saved with ⌘S or Save.
     skip_box: Option<(gpui::Entity<Editor>, [gpui::Subscription; 2])>,
+    /// The info button is on: how Ferry Service is doing is shown.
+    info: bool,
+    /// Where its memory goes, once asked (None inside: it isn't running).
+    memory: Option<Result<Option<svc::FsdMemory>, String>>,
 }
 
 impl SettingsView {
@@ -46,6 +50,9 @@ impl SettingsView {
             });
             self.search.field = Some((f, sub));
         }
+        if self.search.info {
+            self.load_memory(cx);
+        }
         cx.spawn(async move |this, cx| {
             let (status, settings) = cx
                 .background_executor()
@@ -64,6 +71,144 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    /// Asks Ferry Service where its memory goes, in the background, for the info shown.
+    fn load_memory(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async { svc::memory() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.memory = Some(got);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How Ferry Service is doing, under the info button: its files, its memory and its process.
+    fn info_box(&self, st: &FsdStatus, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let size = crate::folder::human_size;
+        let mut rows: Vec<(&'static str, gpui::AnyElement)> = vec![];
+        let mut line = |label, text: String| {
+            rows.push((label, div().child(text).into_any_element()));
+        };
+        let state = match st.state {
+            "ready" => "Running, index complete",
+            "indexing" => "Running, indexing",
+            "off" => "Not running",
+            _ => "Unknown: this build can't ask it",
+        };
+        line("Status", state.to_string());
+        let mem = match &self.search.memory {
+            Some(Ok(Some(m))) => Some(m),
+            _ => None,
+        };
+        let entries = mem.map_or(st.entries, |m| m.entries);
+        if st.state != "off" {
+            let mut files = format!("{entries} files and folders");
+            if let Some(m) = mem.filter(|m| m.dead_entries > 0) {
+                files.push_str(&format!(
+                    " ({} removed, still holding room until it tidies up)",
+                    m.dead_entries
+                ));
+            }
+            line("Indexed", files);
+            line("Folders", st.roots.len().to_string());
+        }
+        match &self.search.memory {
+            None if st.state != "off" => line("Memory", "Asking…".into()),
+            Some(Err(e)) => line("Memory", format!("Couldn't ask: {e}")),
+            _ => {}
+        }
+        if let Some(m) = mem {
+            if m.process_bytes > 0 {
+                let mut used = size(m.process_bytes);
+                if m.peak_bytes > 0 {
+                    used.push_str(&format!(
+                        " (at most {} since it started)",
+                        size(m.peak_bytes)
+                    ));
+                }
+                line("Memory", used);
+                if m.entries > 0 {
+                    line(
+                        "Per file",
+                        format!("{:.0} bytes", m.process_bytes as f64 / m.entries as f64),
+                    );
+                }
+            }
+            let held: u64 = m.parts.iter().map(|p| p.2).sum();
+            if held > 0 {
+                line("Index", format!("{} in memory", size(held)));
+            }
+            line(
+                "Kept in",
+                match m.store.as_str() {
+                    "memory" => "memory".to_string(),
+                    "sqlite" => "an SQLite database on disk".to_string(),
+                    s => s.to_string(),
+                },
+            );
+            if m.fulltext_docs > 0 {
+                line("Text read", format!("{} files", m.fulltext_docs));
+            }
+        }
+        if let Some(a) = &st.daemon {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            line("Running for", svc::running_for(a.started_secs, now));
+            line(
+                "Process",
+                if a.system_service {
+                    format!("{}, for every user", a.pid)
+                } else {
+                    a.pid.to_string()
+                },
+            );
+            line("Version", a.version.clone());
+        }
+        let native = |p: &str| ferry_core::platform::native(p).display().to_string();
+        let mut link = |label, id: &'static str, path: &str, file: bool, cx: &mut Context<Self>| {
+            rows.push((
+                label,
+                path_link(id, native(path), path, file, cx).into_any_element(),
+            ));
+        };
+        link("Settings", "fsd-info-config", &st.config, true, cx);
+        if let Some(l) = &st.logs {
+            link("Logs", "fsd-info-logs", l, false, cx);
+        }
+        if let Some(e) = &st.exe {
+            link("Program", "fsd-info-exe", e, true, cx);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .border_1()
+            .border_color(t.line)
+            .rounded(crate::theme::size::r6())
+            .text_xs()
+            .children(rows.into_iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .flex_none()
+                            .text_color(t.muted)
+                            .child(label),
+                    )
+                    .child(div().flex_1().min_w_0().flex().child(value))
+            }))
     }
 
     /// Install or Remove, once asked in the ask dialog, or Restart or Index again, which change
@@ -447,6 +592,25 @@ impl SettingsView {
                         ))
                     })
                     .child(icon_button(
+                        "fsd-info",
+                        Icon::Info,
+                        if self.search.info {
+                            "Hide how Ferry Service is doing"
+                        } else {
+                            "How Ferry Service is doing: its files, memory and process"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.search.info = !this.search.info;
+                            if this.search.info {
+                                this.search.memory = None;
+                                this.load_memory(cx);
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_button(
                         "fsd-again",
                         Icon::Refresh,
                         "Ask Ferry Service again",
@@ -455,6 +619,7 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.load_search(cx)),
                     )),
             )
+            .when(self.search.info, |d| d.child(self.info_box(st, cx)))
             .when_some(mac_hint(st), |d, h| {
                 d.child(
                     div()
@@ -545,7 +710,10 @@ impl SettingsView {
                                     .px_2()
                                     .py_0p5()
                                     .when(i + 1 < rows, |d| d.border_b_1().border_color(t.line))
-                                    .child(div().flex_1().min_w_0().truncate().child(f.clone()))
+                                    .child(
+                                        path_link(("fsd-folder-path", i), f.clone(), f, false, cx)
+                                            .flex_1(),
+                                    )
                                     .child(icon_button(
                                         ("fsd-folder", i),
                                         Icon::Close,
@@ -595,7 +763,10 @@ impl SettingsView {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().flex_1().truncate().child(f.clone()))
+                                .child(
+                                    path_link(("fsd-list-path", i), f.clone(), f, true, cx)
+                                        .flex_1(),
+                                )
                                 .child(icon_button(
                                     ("fsd-list", i),
                                     Icon::Close,

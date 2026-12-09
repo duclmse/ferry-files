@@ -18,19 +18,21 @@ impl Preview {
         };
         let mut v = vec![
             (None, own),
-            (Some(As::Text), "As text".to_string()),
             (Some(As::Bytes), "As bytes".to_string()),
+            (Some(As::Text), "As text".to_string()),
         ];
+        if is_delimited(&name) {
+            v.push((Some(As::Table), "As a table".into()));
+        }
         if picture_format(&name).is_none() {
             v.push((Some(As::Picture), "As a picture".into()));
+        }
+        if !crate::player::plays(&name) {
+            v.push((Some(As::Video), "As a video".into()));
         }
         if !is_zip(&name) {
             v.push((Some(As::Zip), "As a ZIP".into()));
         }
-        if is_delimited(&name) {
-            v.push((Some(As::Table), "As a table".into()));
-        }
-        // As a video is added by the menu: it plays in the pane's player, not here.
         v
     }
 
@@ -44,17 +46,7 @@ impl Preview {
         let ways = self.ways();
         let current = ways.iter().position(|w| w.0 == self.forced).unwrap_or(0);
         let hows: Vec<Option<As>> = ways.iter().map(|w| w.0).collect();
-        let mut labels: Vec<SharedString> = ways.into_iter().map(|w| w.1.into()).collect();
-        // A video or sound whose name doesn't say so (no extension, a download's `.part`): played
-        // in the pane anyway, as the files' menu's Preview as > A video does.
-        let video = self
-            .last
-            .as_ref()
-            .map(|l| l.2.clone())
-            .filter(|e| !crate::player::plays(&e.name));
-        if video.is_some() {
-            labels.push("As a video".into());
-        }
+        let labels: Vec<SharedString> = ways.into_iter().map(|w| w.1.into()).collect();
         let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         Some(crate::widgets::dropdown(
             "preview-open-as-menu",
@@ -64,12 +56,6 @@ impl Preview {
             t,
             3,
             move |i, _, cx| {
-                if i == hows.len() {
-                    if let Some(e) = video.clone() {
-                        let _ = me.update(cx, |_, cx| cx.emit(PreviewEvent::PlayAsVideo(e)));
-                    }
-                    return;
-                }
                 let how = hows.get(i).copied().flatten();
                 let _ = me.update(cx, |this, cx| {
                     if how != this.forced {

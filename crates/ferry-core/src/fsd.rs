@@ -369,6 +369,29 @@ pub fn about() -> Result<Option<fs_protocol::ipc_protocol::DaemonInfo>, String> 
     })
 }
 
+/// Where fsd's memory goes (`fs memory`). None when it isn't running.
+pub fn memory() -> Result<Option<fs_protocol::ipc_protocol::MemoryReport>, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ask = async {
+            let Ok(mut fsd) = Client::connect().await else {
+                return Ok(None);
+            };
+            match fsd.request(Request::Memory).await? {
+                Response::Memory(m) => Ok(Some(m)),
+                _ => Err("Ferry Service answered something else.".to_string()),
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(3), ask).await {
+            Ok(r) => r,
+            Err(_) => Err("Ferry Service took too long to answer.".into()),
+        }
+    })
+}
+
 /// Asks a running fsd to follow its settings file as it is now. None when it isn't running;
 /// otherwise the settings it takes only when it restarts.
 pub fn reload() -> Result<Option<Vec<String>>, String> {

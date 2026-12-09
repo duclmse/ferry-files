@@ -362,6 +362,8 @@ pub(super) fn read(
         Some(As::Text) => return text(&dev, e, colour, true),
         Some(As::Picture) => return by_content(key, &dev, e),
         Some(As::Table) => return office::table(&dev, &e),
+        Some(As::Video) if ferry_core::preview::ffmpeg::available() => return Shown::ToPlayer(e),
+        Some(As::Video) => return Shown::NoFfmpeg(e),
         None => {}
     }
     if is_zip(&e.name) {

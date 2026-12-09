@@ -70,6 +70,9 @@ pub enum As {
     Zip,
     /// CSV and other delimited text, as a table.
     Table,
+    /// A video or sound whose name doesn't say so (no extension, a download's `.part`), in the
+    /// preview's player.
+    Video,
 }
 
 /// Whether a file of this name is an EPUB book.
@@ -252,8 +255,6 @@ pub enum PreviewEvent {
     OpenDb(Entry),
     /// Open this file in the computer's app for it.
     OpenOutside(Entry),
-    /// Play this file in the pane's player, whatever its name says it is (Open as > As a video).
-    PlayAsVideo(Entry),
     /// Show the picture at this place among the folder's pictures (from 1).
     GoTo(usize),
     /// A file in the folder was changed or added here: the listing is read again.
