@@ -1,6 +1,8 @@
 //! The Editor view (the Tauri app's `src/app/code.rs`): the pane's folder as a tree beside the
 //! text files open in tabs. It's one of the pane's views, picked in the status bar; a text file
-//! opened from another view shows it too, and closing its last tab goes back to that view.
+//! opened from another view shows it too, and closing its last tab goes back to that view. As in
+//! VS Code, a file opened from the tree or the list goes in the preview tab (in italics), in place
+//! of the one there, until it's changed or double-clicked.
 
 use super::*;
 use crate::scrollbar::Scrollbars;
@@ -30,6 +32,48 @@ impl Return {
     pub(super) fn emptied(&mut self) -> Option<View> {
         self.0.take()
     }
+}
+
+/// A tab's close button, as in VS Code: shown on the tab shown and while the pointer is on the
+/// tab. A tab with changes not saved shows a dot in its place, the button under the pointer.
+/// GPUI can't hide an element on hover without laying it out again, so both stay and fade.
+fn tab_close(
+    group: SharedString,
+    id: gpui::ElementId,
+    label: String,
+    on: bool,
+    dirty: bool,
+    t: crate::theme::Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let always = on && !dirty;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(crate::theme::size::CTL_SM))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(dirty, |d| {
+            d.child(
+                div()
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(t.text)
+                    .group_hover(group.clone(), |s| s.opacity(0.)),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .when(!always, |d| {
+                    d.opacity(0.).group_hover(group, |s| s.opacity(1.))
+                })
+                .child(icon_button(id, Icon::Close, label, true, t, on_click)),
+        )
 }
 
 /// Folders first, then by name.
@@ -77,6 +121,34 @@ impl Pane {
         }
     }
 
+    /// Tab `i` kept open: if it's the preview tab, it's a tab of its own now.
+    pub(super) fn keep_doc(&mut self, i: usize, cx: &mut Context<Self>) {
+        if matches!(self.docs.get(i), Some(Doc::Text { ed, .. }) if Some(ed) == self.loose.as_ref())
+        {
+            self.loose = None;
+            cx.notify();
+        }
+    }
+
+    /// Takes the preview tab's text file away, unless it was changed (then it stays, kept), and
+    /// says where its tab was.
+    pub(super) fn take_loose(&mut self, cx: &App) -> Option<usize> {
+        let ed = self.loose.take()?;
+        let i = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::Text { ed: e, .. } if *e == ed))?;
+        // Its changes would be lost: `leave` asks, and a preview never does.
+        if ed.read(cx).is_dirty() {
+            return None;
+        }
+        drop(self.docs.remove(i));
+        if self.doc_at > i {
+            self.doc_at -= 1;
+        }
+        Some(i)
+    }
+
     /// Closes tab `i`: with changes not saved, it's shown and says so, and closes when asked
     /// again (`Editor::leave`).
     fn close_doc(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -103,6 +175,10 @@ impl Pane {
     }
 
     fn drop_doc_at(&mut self, i: usize, cx: &mut Context<Self>) {
+        if matches!(&self.docs.get(i), Some(Doc::Text { ed, .. }) if Some(ed) == self.loose.as_ref())
+        {
+            self.loose = None;
+        }
         // A text file's subscription goes with it.
         drop(self.docs.remove(i));
         if self.doc_at > i || self.doc_at >= self.docs.len() {
@@ -196,6 +272,10 @@ impl Pane {
         };
         let (key, dev) = (self.cache_key(), self.dev.clone());
         pv.update(cx, |p, cx| p.show(key, dev, Some(e.clone()), cx));
+        // One file previewed at a time: the text file in the preview tab goes.
+        if self.take_loose(cx).is_some() {
+            self.doc_at = self.doc_at.min(self.docs.len().saturating_sub(1));
+        }
         self.peek = Some((e, pv));
         self.peek_on = true;
         cx.notify();
@@ -680,6 +760,10 @@ impl Pane {
 
     pub(super) fn code_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
+        // The preview tab's file, once changed, is kept: saved, it isn't replaced either.
+        if self.loose.as_ref().is_some_and(|e| e.read(cx).is_dirty()) {
+            self.loose = None;
+        }
         let shown = match &self.peek {
             Some((e, _)) if self.peek_on => Some(e.path.clone()),
             _ => self.docs.get(self.doc_at).map(|d| Self::doc_path(d, cx)),
@@ -766,8 +850,10 @@ impl Pane {
                             if ev.click_count() < 2 {
                                 this.toggle_code_dir(path.clone(), cx);
                             }
-                        } else if text {
+                        } else if text && ev.click_count() >= 2 {
                             this.open_editor(path.clone(), cx);
+                        } else if text {
+                            this.preview_text(path.clone(), cx);
                         } else if ev.click_count() >= 2 {
                             this.open_file(e.clone(), cx);
                         } else {
@@ -862,9 +948,16 @@ impl Pane {
                 let where_ = clash.then(|| basename(&dirname(path)).to_string());
                 let dirty = matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty());
                 let on = i == self.doc_at && !self.peek_on;
-                let tip: SharedString = self.shown_path(path).into();
+                let loose = matches!(d, Doc::Text { ed, .. } if Some(ed) == self.loose.as_ref());
+                let tip: SharedString = if loose {
+                    format!("{}\nDouble-click to keep it open", self.shown_path(path)).into()
+                } else {
+                    self.shown_path(path).into()
+                };
+                let group: SharedString = format!("code-tab-{i}").into();
                 div()
                     .id(("code-tab", i))
+                    .group(group.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -876,22 +969,21 @@ impl Pane {
                     .border_r_1()
                     .border_color(t.line)
                     .text_sm()
+                    .when(loose, |d| d.italic())
                     .when(on, |d| d.bg(t.bg))
                     .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                     .child(div().min_w_0().truncate().child(name.clone()))
                     .children(where_.map(|w| div().text_xs().text_color(t.subtle).child(w)))
-                    .when(dirty, |d| {
-                        d.child(div().size(px(6.)).rounded_full().bg(t.text).flex_none())
-                    })
-                    .child(icon_button(
-                        ("code-tab-close", i),
-                        Icon::Close,
+                    .child(tab_close(
+                        group,
+                        ("code-tab-close", i).into(),
                         if dirty {
                             "Unsaved changes. Close…".to_string()
                         } else {
                             format!("Close {name}")
                         },
-                        true,
+                        on,
+                        dirty,
                         t,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -899,7 +991,12 @@ impl Pane {
                         }),
                     ))
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_doc(i, cx)))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        if ev.click_count() >= 2 {
+                            this.keep_doc(i, cx);
+                        }
+                        this.show_doc(i, cx)
+                    }))
                     // A middle click closes it.
                     .on_mouse_up(
                         MouseButton::Middle,
@@ -914,6 +1011,7 @@ impl Pane {
                     format!("{}\nDouble-click to keep it open", self.shown_path(&e.path)).into();
                 div()
                     .id("code-peek")
+                    .group("code-peek")
                     .flex()
                     .flex_row()
                     .items_center()
@@ -929,11 +1027,12 @@ impl Pane {
                     .when(on, |d| d.bg(t.bg))
                     .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                     .child(div().min_w_0().truncate().child(e.name.clone()))
-                    .child(icon_button(
-                        "code-peek-close",
-                        Icon::Close,
+                    .child(tab_close(
+                        "code-peek".into(),
+                        "code-peek-close".into(),
                         format!("Close {}", e.name),
-                        true,
+                        on,
+                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();

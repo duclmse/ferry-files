@@ -66,7 +66,7 @@ impl Pane {
     /// the pane, else in the computer's app for it.
     pub(super) fn open_file(&mut self, e: Entry, cx: &mut Context<Self>) {
         if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
-            self.open_editor(e.path, cx);
+            self.preview_text(e.path, cx);
             return;
         }
         if crate::db::opens(&e.name) {

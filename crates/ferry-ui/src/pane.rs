@@ -342,6 +342,9 @@ pub struct Pane {
     /// whether it's the tab shown.
     peek: Option<(Entry, Entity<Preview>)>,
     peek_on: bool,
+    /// The text file in the Editor's preview tab, as in VS Code: a file opened from the tree or
+    /// the list takes its place, until it's changed or kept open (double-clicked).
+    loose: Option<Entity<Editor>>,
     code_open: HashMap<String, Option<Vec<Entry>>>,
     /// The tree's rows, kept until the files or the open folders change (`code_rows`).
     code_rows: Option<Rc<Vec<(Entry, usize)>>>,
@@ -570,6 +573,7 @@ impl Pane {
             doc_at: 0,
             peek: None,
             peek_on: false,
+            loose: None,
             code_open: HashMap::new(),
             code_rows: None,
             tree_menu: None,

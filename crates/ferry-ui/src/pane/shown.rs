@@ -220,11 +220,24 @@ impl Pane {
     /// Reads `path` (in the background) and edits it in the pane, in a tab of the Editor view;
     /// shows its tab when it's open already.
     pub(super) fn open_editor(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_text(path, true, cx)
+    }
+
+    /// Opens `path` as [`open_editor`](Self::open_editor) does, in the preview tab: in place of
+    /// the file there, unless that was changed. Opened again with `keep`, it stays open.
+    pub(super) fn preview_text(&mut self, path: String, cx: &mut Context<Self>) {
+        self.open_text(path, false, cx)
+    }
+
+    fn open_text(&mut self, path: String, keep: bool, cx: &mut Context<Self>) {
         if let Some(i) = self
             .docs
             .iter()
             .position(|d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path))
         {
+            if keep {
+                self.keep_doc(i, cx);
+            }
             self.show_editor(cx);
             self.show_doc(i, cx);
             return;
@@ -248,6 +261,9 @@ impl Pane {
                         if let Some(i) = this.docs.iter().position(
                             |d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path),
                         ) {
+                            if keep {
+                                this.keep_doc(i, cx);
+                            }
                             this.show_editor(cx);
                             this.show_doc(i, cx);
                             cx.notify();
@@ -268,8 +284,21 @@ impl Pane {
                             this.code_open.clear();
                             this.code_rows = None;
                         }
-                        this.docs.push(Doc::Text { ed, _sub: sub });
-                        this.doc_at = this.docs.len() - 1;
+                        let doc = Doc::Text {
+                            ed: ed.clone(),
+                            _sub: sub,
+                        };
+                        if keep {
+                            this.docs.push(doc);
+                            this.doc_at = this.docs.len() - 1;
+                        } else {
+                            // In the preview tab's place, as the only file previewed.
+                            let at = this.take_loose(cx).unwrap_or(this.docs.len());
+                            this.docs.insert(at, doc);
+                            this.doc_at = at;
+                            this.loose = Some(ed);
+                            this.peek = None;
+                        }
                         this.peek_on = false;
                         this.show_editor(cx);
                         this.focus_next = true;
