@@ -73,7 +73,7 @@ impl Pane {
             return tiles_hit(
                 f(a),
                 f(b),
-                (TILE_W, TILE_H),
+                (self.tile_cell(), TILE_H),
                 self.per_row(),
                 self.entries.len(),
             );

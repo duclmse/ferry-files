@@ -103,12 +103,6 @@ fn thumb_workers(src: &str) -> usize {
 fn row_h() -> f32 {
     crate::theme::size::row()
 }
-const KIND_W: f32 = 110.0;
-const DATE_W: f32 = 140.0;
-const SIZE_W: f32 = 80.0;
-/// The least the Name column keeps in the list: in a narrow pane the columns after it are cut
-/// off rather than the names.
-const NAME_MIN: f32 = 100.0;
 
 /// What a tab shows: a folder's files, a database, or what a search found.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -157,6 +151,9 @@ pub enum PaneEvent {
     Moved,
     /// Open this folder (on the same device) in a new tab.
     OpenTab(String),
+    /// Open the folder this file or folder (on the same device) is in, in a new tab, with it
+    /// picked: a search result's location.
+    OpenLocation(String),
     /// Open this database file (on the same device) in a new tab, at its folder.
     OpenDbTab(Entry),
     /// Show or hide the list of notifications (the status bar's device was clicked).
@@ -394,6 +391,9 @@ pub struct Pane {
     /// the path or the sidebar): the columns start there rather than at the top. Going above it
     /// starts them where that is; another device clears it.
     col_root: Option<(String, String)>,
+    /// The list's columns' widths as dragged in this tab, by key; the others are as wide as
+    /// `ListWidths` measures.
+    pub list_w: std::collections::BTreeMap<String, f32>,
     /// Shown hidden files and the sort the columns were listed with, and whether the next
     /// listing reads them again (a refresh) instead of keeping those still on the way.
     columns_how: (bool, Sort),
@@ -607,6 +607,7 @@ impl Pane {
             thumb_notify: false,
             columns: vec![],
             col_root: None,
+            list_w: Default::default(),
             columns_how: (false, Sort::default()),
             columns_stale: false,
             col_scrolls: vec![],
@@ -997,6 +998,7 @@ impl Pane {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        measure_list(window, cx);
         self.fade_notice(cx);
         // The path gets about what's left of half the window after the toolbar's buttons.
         self.bar_room = (f32::from(window.viewport_size().width) / 2. - 324.).max(120.);
@@ -1166,6 +1168,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::show_as_bytes))
             .on_action(cx.listener(Self::open_as_zip))
             .on_action(cx.listener(Self::open_as_video))
+            .on_action(cx.listener(Self::open_location))
             .on_action(cx.listener(Self::convert_to_zip))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::delete_forever))

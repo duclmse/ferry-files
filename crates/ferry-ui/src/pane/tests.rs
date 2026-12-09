@@ -1,21 +1,22 @@
 //! Tests for the pane's helpers: columns, counts, steps and typed names.
 
-use super::{col_w, list_order, COL_MAX, COL_MIN, DATE_W, SIZE_W};
+use super::{col_w, list_order, ListWidths, COL_MAX, COL_MIN};
 
 #[test]
 fn columns_keep_the_order_dragged_to() {
     let stored = vec!["size".to_string(), "bogus".into(), "size".into()];
     assert_eq!(list_order(&stored), ["size", "kind", "date"]);
     assert_eq!(list_order(&[]), ["kind", "date", "size"]);
-    let mut p = crate::settings::Prefs::default();
-    assert_eq!(col_w(&p, "date"), DATE_W);
-    p.list_w.insert("date".into(), 9000.);
-    assert_eq!(col_w(&p, "date"), COL_MAX);
+    let d = ListWidths::default();
+    let mut w = std::collections::BTreeMap::new();
+    assert_eq!(col_w(&w, d, "date"), d.date);
+    w.insert("date".into(), 9000.);
+    assert_eq!(col_w(&w, d, "date"), COL_MAX);
     // A size dragged narrow keeps the room it needs; other columns go narrower.
-    p.list_w.insert("size".into(), 58.9);
-    assert_eq!(col_w(&p, "size"), SIZE_W);
-    p.list_w.insert("kind".into(), 10.);
-    assert_eq!(col_w(&p, "kind"), COL_MIN);
+    w.insert("size".into(), 58.9);
+    assert_eq!(col_w(&w, d, "size"), d.size);
+    w.insert("kind".into(), 10.);
+    assert_eq!(col_w(&w, d, "kind"), COL_MIN);
 }
 
 #[test]

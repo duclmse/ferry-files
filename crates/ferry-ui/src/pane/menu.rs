@@ -604,6 +604,21 @@ impl Pane {
                     cx,
                 )));
             }
+            if one && self.found.is_some() {
+                parts.push(Some(item(
+                    "m-location",
+                    Icon::Folder,
+                    if one_dir.is_some() {
+                        "Open folder location"
+                    } else {
+                        "Open file location"
+                    },
+                    "",
+                    true,
+                    Box::new(OpenLocation),
+                    cx,
+                )));
+            }
             if one_file {
                 parts.push(Some(self.preview_as_menu(cx)));
             }

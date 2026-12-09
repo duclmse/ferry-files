@@ -134,6 +134,19 @@ impl Pane {
         self.open_outside(e, cx);
     }
 
+    /// Open file location / Open folder location: a search result's folder in a new tab, with
+    /// it picked there.
+    pub(super) fn open_location(
+        &mut self,
+        _: &OpenLocation,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let [e] = self.chosen().as_slice() {
+            cx.emit(PaneEvent::OpenLocation(e.path.clone()));
+        }
+    }
+
     /// Open as video: file `e` in the pane's player, whatever its name says it is.
     pub(super) fn open_as_video(
         &mut self,

@@ -133,10 +133,19 @@ impl Pane {
         ((self.view_width.get() / TILE_W).floor() as usize).max(1)
     }
 
+    /// The room each tile has in its row: the row's width shared by the tiles in it, so the
+    /// room left over goes between them, evenly, as the pane is made wider.
+    pub(in crate::pane) fn tile_cell(&self) -> f32 {
+        (self.view_width.get() / self.per_row() as f32)
+            .floor()
+            .max(TILE_W)
+    }
+
     /// The files as tiles with thumbnails, a row of tiles at a time so only the rows in view are
     /// drawn (and only their thumbnails made).
     pub(in crate::pane) fn tiles(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let per = self.per_row();
+        let cell = self.tile_cell();
         let rows = self.entries.len().div_ceil(per);
         let width = self.view_width.clone();
         div()
@@ -177,8 +186,19 @@ impl Pane {
                             .map(|r| {
                                 let from = r * per;
                                 let to = (from + per).min(this.entries.len());
-                                let tiles: Vec<gpui::AnyElement> =
-                                    (from..to).map(|i| this.tile(i, window, cx)).collect();
+                                // Each tile in the middle of its share of the row; a last row
+                                // that isn't full lines up with the ones above it.
+                                let tiles: Vec<gpui::AnyElement> = (from..to)
+                                    .map(|i| {
+                                        div()
+                                            .w(px(cell))
+                                            .flex_none()
+                                            .flex()
+                                            .justify_center()
+                                            .child(this.tile(i, window, cx))
+                                            .into_any_element()
+                                    })
+                                    .collect();
                                 div()
                                     .id(("tile-row", r))
                                     .h(px(TILE_H))

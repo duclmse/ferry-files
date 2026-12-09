@@ -116,8 +116,6 @@ pub struct Prefs {
     /// and the widths dragged on their left edges.
     #[serde(default)]
     pub list_cols: Vec<String>,
-    #[serde(default)]
-    pub list_w: std::collections::BTreeMap<String, f32>,
     /// The languages of the subtitles the player shows first ("en, vi"; `subs::pref_langs`).
     #[serde(default)]
     pub sub_langs: String,
@@ -242,7 +240,6 @@ impl Default for Prefs {
             follow_folder: false,
             usual_favs: false,
             list_cols: vec![],
-            list_w: Default::default(),
             sub_langs: String::new(),
             sub_size: hundred(),
             sub_color: String::new(),

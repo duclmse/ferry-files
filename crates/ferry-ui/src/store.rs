@@ -84,6 +84,9 @@ pub struct SavedPane {
     /// In columns, the folder the first column lists (the folder shown, or one it's in).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub col_root: Option<String>,
+    /// The list's columns' widths as dragged in the tab, by key.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub list_w: std::collections::BTreeMap<String, f32>,
     /// Shown as the Editor.
     #[serde(default)]
     pub code: bool,

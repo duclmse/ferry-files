@@ -274,22 +274,29 @@ impl Pane {
                     .items_center()
                     .gap_2()
                     .flex_1()
-                    .min_w(px(if cols.is_empty() { 0. } else { NAME_MIN }))
+                    .min_w(px(if cols.is_empty() {
+                        0.
+                    } else {
+                        list_widths(cx).name
+                    }))
                     .px_2()
                     .children(twisty)
                     .child(grab),
             )
             .children(cols.iter().map(|&(key, w)| {
+                // A search result's folder, clicked, is opened in a new tab with it picked.
+                if key == FOLDER_COL {
+                    let text = self.shown_path(&within(&self.path, &dirname(&e.path)));
+                    return super::columns::link_cell(i, text, e_path.clone(), w, t, cx)
+                        .into_any_element();
+                }
                 let text = match key {
-                    "kind" if self.found.is_some() => {
-                        self.shown_path(&within(&self.path, &dirname(&e.path)))
-                    }
                     "kind" => folder::kind(e),
                     "date" => folder::date(e.mtime),
                     _ if e.dir => String::new(),
                     _ => folder::human_size(e.size),
                 };
-                cell(text, w, t)
+                cell(text, w, t).into_any_element()
             }))
             .when(self.view == View::Columns, |d| {
                 d.children(super::strip::col_end(e.dir, t).map(|c| div().pr_2().child(c)))

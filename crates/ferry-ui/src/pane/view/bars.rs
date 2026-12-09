@@ -88,18 +88,22 @@ impl Pane {
     /// view has none: a folder's row ends in › (`strip::col_end`).
     pub(in crate::pane) fn shown_cols(&self, cx: &App) -> Vec<(&'static str, f32)> {
         let p = crate::settings::prefs_ref(cx);
-        list_order(&p.list_cols)
+        // A search's results say first which folder each is in.
+        let folder = self.found.is_some().then_some(FOLDER_COL);
+        folder
             .into_iter()
+            .chain(list_order(&p.list_cols))
             .filter(|k| !p.hide_cols.contains(*k))
             .filter(|_| self.view != View::Columns)
-            .map(|k| (k, col_w(p, k)))
+            .map(|k| (k, col_w(&self.list_w, list_widths(cx), k)))
             .collect()
     }
 
     pub(in crate::pane) fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let column = |key: SortKey, label: &'static str, cx: &mut Context<Self>| {
-            let arrow = match (self.sort.key == key, self.sort.down) {
+        // A column sorted by when clicked; a search's Folder column isn't.
+        let column = |key: Option<SortKey>, label: &'static str, cx: &mut Context<Self>| {
+            let arrow = match (key.is_some_and(|k| self.sort.key == k), self.sort.down) {
                 (false, _) => "",
                 (true, false) => " ▲",
                 (true, true) => " ▼",
@@ -108,9 +112,11 @@ impl Pane {
                 .id(label)
                 .px_2()
                 .truncate()
-                .hover(|s| s.text_color(t.text))
                 .child(format!("{label}{arrow}"))
-                .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+                .when_some(key, |d, key| {
+                    d.hover(|s| s.text_color(t.text))
+                        .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
+                })
         };
         let mut head = div()
             .flex()
@@ -122,9 +128,9 @@ impl Pane {
             .text_xs()
             .text_color(t.subtle)
             .child(
-                column(SortKey::Name, "Name", cx)
+                column(Some(SortKey::Name), "Name", cx)
                     .flex_1()
-                    .min_w(px(super::super::NAME_MIN))
+                    .min_w(px(list_widths(cx).name))
                     .pl(px(32.))
                     // A column dropped on the name goes first.
                     .drag_over::<DraggedCol>(move |s, _, _, cx| {
@@ -136,10 +142,10 @@ impl Pane {
             );
         for (key, w) in self.shown_cols(cx) {
             let (sort, label) = match key {
-                "kind" if self.found.is_some() => (SortKey::Kind, "Folder"),
-                "kind" => (SortKey::Kind, "Kind"),
-                "date" => (SortKey::Date, "Modified"),
-                _ => (SortKey::Size, "Size"),
+                "folder" => (None, "Folder"),
+                "kind" => (Some(SortKey::Kind), "Kind"),
+                "date" => (Some(SortKey::Date), "Modified"),
+                _ => (Some(SortKey::Size), "Size"),
             };
             head = head.child(
                 div()
@@ -182,17 +188,10 @@ impl Pane {
         head.on_drag_move(
             cx.listener(|this, ev: &gpui::DragMoveEvent<ColResize>, _, cx| {
                 if let Some((key, x0, w0)) = this.resizing {
-                    let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(col_min(key), COL_MAX);
-                    // In place: this runs for every pixel dragged.
-                    if cx.has_global::<crate::settings::Prefs>() {
-                        cx.global_mut::<crate::settings::Prefs>()
-                            .list_w
-                            .insert(key.to_string(), w);
-                    } else {
-                        let mut p = crate::settings::prefs(cx);
-                        p.list_w.insert(key.to_string(), w);
-                        cx.set_global(p);
-                    }
+                    let min = list_widths(cx).min(key);
+                    let w = (w0 + x0 - f32::from(ev.event.position.x)).clamp(min, COL_MAX);
+                    // This tab's alone, kept with the tab once let go.
+                    this.list_w.insert(key.to_string(), w);
                     cx.notify();
                 }
             }),
@@ -226,6 +225,10 @@ impl Pane {
 
     /// Puts column `key` where `to` is (it moves aside), or first when `to` is the name.
     fn move_col(&mut self, key: &'static str, to: Option<&'static str>, cx: &mut Context<Self>) {
+        // A search's Folder column stays first.
+        if key == FOLDER_COL || to == Some(FOLDER_COL) {
+            return;
+        }
         let mut p = crate::settings::prefs(cx);
         let order = list_order(&p.list_cols);
         let to = to.or(order.first().copied()).unwrap_or(key);
@@ -267,7 +270,8 @@ impl Pane {
                 t,
                 |_, _, _| {},
             ));
-        for (key, label) in LIST_COLS {
+        let folder = self.found.is_some().then_some((FOLDER_COL, "Folder"));
+        for (key, label) in folder.into_iter().chain(LIST_COLS) {
             let on = !hidden.contains(key);
             m = m.child(menu_item(
                 key,

@@ -136,6 +136,19 @@ impl Ferry {
                     });
                 });
             }
+            PaneEvent::OpenLocation(path) => {
+                let src = pane.read(cx).src.clone();
+                let (dir, path) = (dirname(path), path.clone());
+                let (handle, me) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| {
+                            let tab = this.open_tab(Some((src.clone(), dir)), window, cx);
+                            tab.update(cx, |p, cx| p.show_file(&src, path, cx));
+                        })
+                    });
+                });
+            }
             PaneEvent::ToggleNotifications => {
                 self.history_open = !self.history_open;
                 cx.notify();
