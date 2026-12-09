@@ -97,32 +97,34 @@ impl Ferry {
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
             let gone = path.clone();
-            mac = mac.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(self.side_item(
-                        format!("drive-{i}").into(),
-                        Icon::Drive,
-                        name.clone(),
-                        "mac".into(),
-                        path.clone(),
-                        0,
-                        true,
-                        cx,
-                    )))
-                    .when(ejectable, |d| {
-                        d.child(icon_button(
-                            SharedString::from(format!("eject-{i}")),
-                            Icon::Eject,
-                            format!("Eject {name}"),
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.eject(gone.clone(), cx)),
-                        ))
-                    }),
+            let row = self.side_item(
+                format!("drive-{i}").into(),
+                Icon::Drive,
+                name.clone(),
+                "mac".into(),
+                path.clone(),
+                0,
+                true,
+                cx,
             );
+            // Eject shows while the pointer is over the drive, as Favourites' buttons do.
+            mac = mac.child(if ejectable {
+                super::row_buttons(
+                    row,
+                    format!("drive-row-{i}"),
+                    icon_button(
+                        SharedString::from(format!("eject-{i}")),
+                        Icon::Eject,
+                        format!("Eject {name}"),
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.eject(gone.clone(), cx)),
+                    ),
+                    t,
+                )
+            } else {
+                row
+            });
             mac = mac.children(self.side_kids(&format!("drive-{i}"), "mac", path, 0, cx));
         }
         mac
