@@ -171,7 +171,7 @@ impl Preview {
                         .child(crate::widgets::icon_button(
                             "zip-back",
                             Icon::Back,
-                            "Back to the ZIP",
+                            "Back to the archive",
                             true,
                             t,
                             cx.listener(|this, _, _, cx| this.zip_back(cx)),

@@ -71,7 +71,7 @@ pub fn read_inner(
     name: &str,
     max: u64,
 ) -> Result<Vec<u8>, String> {
-    let too_big = || format!("{name} is too big to show from inside the ZIP.");
+    let too_big = || format!("{name} is too big to show from inside the archive.");
     match stored_span(dev, path, zip_size, name)? {
         Some((_, n)) if n > max => Err(too_big()),
         Some((at, n)) => {

@@ -219,7 +219,7 @@ impl Preview {
                         };
                         this.player_for(m, cx)
                     }
-                    Ok(None) => Shown::Failed(format!("{name} is compressed in the ZIP.")),
+                    Ok(None) => Shown::Failed(format!("{name} is compressed in the archive.")),
                     Err(why) => Shown::Failed(why),
                 };
                 cx.notify();

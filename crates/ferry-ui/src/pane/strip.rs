@@ -435,7 +435,7 @@ impl Pane {
                 return vec![self.col_frame(
                     "zip:0".into(),
                     COLUMN_W,
-                    note("Reading the ZIP…".into()),
+                    note("Reading the archive…".into()),
                     cx,
                 )]
             }
