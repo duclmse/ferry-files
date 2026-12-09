@@ -260,17 +260,9 @@ impl Pane {
                     p.edged = false;
                     p
                 });
-                // Edit in a book's preview opens it, as from the files; ← and → go to the
-                // picture (or video) before or after it in its folder.
-                cx.subscribe(
-                    &pv,
-                    |this, pv, ev: &crate::preview::PreviewEvent, cx| match ev {
-                        crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
-                        crate::preview::PreviewEvent::Step(by) => this.step_file_doc(&pv, *by, cx),
-                        _ => {}
-                    },
-                )
-                .detach();
+                // Its buttons do what the files' preview's do (`preview_event`).
+                cx.subscribe(&pv, |this, pv, ev, cx| this.preview_event(&pv, ev, cx))
+                    .detach();
                 pv
             }
         };
@@ -328,8 +320,13 @@ impl Pane {
     }
 
     /// ← or → in the preview tab or a file's own tab (`pv`): the picture, or video, before or
-    /// after it in its folder, in the same tab.
-    fn step_file_doc(&mut self, pv: &Entity<Preview>, by: isize, cx: &mut Context<Self>) {
+    /// after it in its folder (at the place `to` gives for the one shown), in the same tab.
+    pub(super) fn step_file_doc(
+        &mut self,
+        pv: &Entity<Preview>,
+        to: impl FnOnce(usize) -> Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let peek = self
             .peek
             .as_ref()
@@ -349,7 +346,7 @@ impl Pane {
         let Some(at) = kin.iter().position(|f| f.path == e.path) else {
             return;
         };
-        let Some(next) = at.checked_add_signed(by).and_then(|i| kin.get(i)).cloned() else {
+        let Some(next) = to(at).and_then(|i| kin.get(i)).cloned() else {
             return;
         };
         // Already open in a tab of its own: that tab.

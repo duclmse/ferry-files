@@ -538,20 +538,8 @@ impl Pane {
         let preview = cx.new(Preview::new);
         // The preview widened or narrowed is drawn again with the pane.
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(
-            &preview,
-            |this, _, ev: &crate::preview::PreviewEvent, cx| match ev {
-                crate::preview::PreviewEvent::Step(by) => this.step_picture(*by, cx),
-                crate::preview::PreviewEvent::GoTo(place) => this.go_to_picture(*place, cx),
-                crate::preview::PreviewEvent::Changed => this.load(cx),
-                crate::preview::PreviewEvent::Prefs => cx.emit(PaneEvent::Moved),
-                crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
-                crate::preview::PreviewEvent::OpenOutside(e) => this.open_outside(e.clone(), cx),
-                crate::preview::PreviewEvent::PlayAsVideo(e) => this.play(e.clone(), cx),
-                crate::preview::PreviewEvent::OpenDb(e) => this.open_file(e.clone(), cx),
-            },
-        )
-        .detach();
+        cx.subscribe(&preview, |this, pv, ev, cx| this.preview_event(&pv, ev, cx))
+            .detach();
         // A closed tab's pictures leave the window's atlas too (deferred: the window may be
         // in the middle of an update, which `drop_image` can't reach).
         cx.on_release(|this: &mut Pane, cx| {
@@ -704,6 +692,34 @@ impl Pane {
         if self.switch(src, path, cx) {
             self.back.push(was);
             self.forward.clear();
+        }
+    }
+
+    /// What a preview's buttons asked for: the files' preview (`self.preview`), or one of the
+    /// Editor view's (its preview tab, a file kept in a tab), which go among the files in their
+    /// folder as the tree lists them rather than the list's.
+    fn preview_event(
+        &mut self,
+        pv: &Entity<Preview>,
+        ev: &crate::preview::PreviewEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::preview::PreviewEvent as Ev;
+        let files = *pv == self.preview;
+        match ev {
+            Ev::Step(by) if files => self.step_picture(*by, cx),
+            Ev::Step(by) => self.step_file_doc(pv, |at| at.checked_add_signed(*by), cx),
+            Ev::GoTo(place) if files => self.go_to_picture(*place, cx),
+            Ev::GoTo(place) => {
+                let to = place.checked_sub(1);
+                self.step_file_doc(pv, move |_| to, cx)
+            }
+            Ev::Changed => self.load(cx),
+            Ev::Prefs => cx.emit(PaneEvent::Moved),
+            Ev::EditBook(p) => self.open_book(p.clone(), cx),
+            Ev::OpenOutside(e) => self.open_outside(e.clone(), cx),
+            Ev::PlayAsVideo(e) => self.play(e.clone(), cx),
+            Ev::OpenDb(e) => self.open_file(e.clone(), cx),
         }
     }
 
