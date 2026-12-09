@@ -292,6 +292,23 @@ impl MemoryStore {
             .collect()
     }
 
+    /// The archives that inner entries name, whether the archive itself is
+    /// in the index or not.
+    pub fn archives_with_entries(&self) -> Vec<String> {
+        let state = self.read_state();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for e in state.iter().filter(|e| e.is_archive()) {
+            e.with_archive_path(|a| {
+                if let Some(a) = a {
+                    if !seen.contains(a) {
+                        seen.insert(a.to_owned());
+                    }
+                }
+            });
+        }
+        seen.into_iter().collect()
+    }
+
     pub fn paths_in_archive(&self, archive_path: &str) -> Vec<String> {
         let state = self.read_state();
         state

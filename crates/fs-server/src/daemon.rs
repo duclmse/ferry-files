@@ -359,6 +359,20 @@ pub async fn run_with_options(
         shutdown.clone(),
     ));
 
+    // ── 11e. Tidying the index, when asked and on a timer ─────────────────
+    let tidier = crate::indexer::tidy::Tidier::new(
+        Arc::clone(&shared_cfg),
+        Arc::clone(&sqlite),
+        Arc::clone(&tantivy),
+        Arc::clone(&metrics),
+        Arc::clone(&crawl_active),
+    );
+    tokio::spawn(keep_tidy(
+        Arc::clone(&tidier),
+        Arc::clone(&shared_cfg),
+        shutdown.clone(),
+    ));
+
     // ── 13. Filesystem watcher → IndexEvent channel ────────────────────────
     let (ev_tx, mut ev_rx) = mpsc::channel::<IndexEvent>(1024);
     let catchup_tx = ev_tx.clone();
@@ -398,6 +412,7 @@ pub async fn run_with_options(
             let reindex_ipc = reindex_tx.clone();
             let extensions_c = Arc::clone(&extensions);
             let watch_list_c = Arc::clone(&watch_list);
+            let tidier_c = Arc::clone(&tidier);
             let about = Arc::new(crate::api::ipc_server::About {
                 config_path: std::path::absolute(&config_path)
                     .unwrap_or_else(|_| config_path.clone()),
@@ -413,6 +428,7 @@ pub async fn run_with_options(
                     reindex_ipc,
                     extensions_c,
                     watch_list_c,
+                    tidier_c,
                     opts.system_service,
                     about,
                     shutdown_c,

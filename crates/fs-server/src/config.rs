@@ -247,6 +247,12 @@ pub struct StoreConfig {
     /// full crawl. 0 saves only on clean shutdown.
     #[serde(default = "default_snapshot_interval")]
     pub snapshot_interval_secs: u64,
+    /// Hours between tidies of the index (`indexer::tidy`): entries the
+    /// config no longer covers go, and the room removed entries hold is
+    /// given back. 0, the default, tidies only when asked (`fs tidy`, the
+    /// `Tidy` request).
+    #[serde(default)]
+    pub tidy_interval_hours: u64,
 }
 
 fn default_snapshot_interval() -> u64 {
@@ -259,6 +265,7 @@ impl Default for StoreConfig {
             mode: StoreMode::default(),
             indexes: default_sqlite_indexes(),
             snapshot_interval_secs: default_snapshot_interval(),
+            tidy_interval_hours: 0,
         }
     }
 }

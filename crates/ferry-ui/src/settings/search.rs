@@ -289,6 +289,32 @@ impl SettingsView {
         .detach();
     }
 
+    /// Has fsd tidy its index now, and says what went.
+    fn tidy_now(&mut self, cx: &mut Context<Self>) {
+        self.search.busy = true;
+        self.note = Some(("Tidying the index…".into(), false));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_executor()
+                .spawn(async { svc::tidy_index() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.busy = false;
+                this.note = Some(match done {
+                    Ok(words) => (words, false),
+                    Err(e) => (e, true),
+                });
+                // The counts and memory shown change with it.
+                if this.search.info {
+                    this.load_memory(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Opens Full Disk Access in System Settings and shows fsd in Finder, to be dragged in.
     fn allow_fsd(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -580,6 +606,20 @@ impl SettingsView {
                             }),
                         ))
                     })
+                    .when(st.daemon.is_some(), |d| {
+                        d.child(icon_button(
+                            "fsd-tidy-now",
+                            Icon::Clear,
+                            "Tidy the index now: drop what's left out or no longer in its folders",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.search.busy {
+                                    this.tidy_now(cx)
+                                }
+                            }),
+                        ))
+                    })
                     .when_some(st.logs.clone(), |d, logs| {
                         d.child(icon_button(
                             "fsd-logs",
@@ -792,6 +832,13 @@ impl SettingsView {
                             s.text,
                             "Find the words inside text files (reads them)",
                             |s| s.text = !s.text,
+                            cx,
+                        ))
+                        .child(check(
+                            "fsd-tidy",
+                            s.tidy,
+                            "Tidy the index once a day: drop what's left out or no longer in these folders",
+                            |s| s.tidy = !s.tidy,
                             cx,
                         ))
                         .children(self.search.skip_box.as_ref().map(|(b, _)| {

@@ -386,7 +386,13 @@ pub struct FsdSettings {
     /// catalogues of other drives and computers (`file_lists.paths`), app paths.
     #[serde(default)]
     pub lists: Vec<String>,
+    /// Whether it tidies its index by itself, once a day (`store.tidy_interval_hours`).
+    #[serde(default)]
+    pub tidy: bool,
 }
+
+/// Hours between the tidies fsd makes by itself when Ferry turns them on.
+const TIDY_HOURS: i64 = 24;
 
 /// The files whose text fsd reads when told to (Find the words inside text files), and how much
 /// of each: text and code people write, by extension. Others aren't read, so a home folder of
@@ -492,6 +498,11 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .iter()
             .map(|p| app_path(Path::new(p)))
             .collect(),
+        tidy: doc
+            .get("store")
+            .and_then(|s| s.get("tidy_interval_hours"))
+            .and_then(Item::as_integer)
+            .is_some_and(|h| h > 0),
     })
 }
 
@@ -578,6 +589,18 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             return Err("Ferry Service's settings file has file_lists as something other than a table. Fix it in the file.".into());
         }
         fl["paths"] = value(listed(&lists));
+    }
+    // Tidying: once a day when on; turned off, written only where it was on.
+    let was_tidy = settings_in(&doc.to_string())?.tidy;
+    if s.tidy != was_tidy {
+        let store = &mut doc["store"];
+        if store.is_none() {
+            *store = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if !store.is_table_like() {
+            return Err("Ferry Service's settings file has store as something other than a table. Fix it in the file.".into());
+        }
+        store["tidy_interval_hours"] = value(if s.tidy { TIDY_HOURS } else { 0 });
     }
     // The text setting: the usual limits when turned on (a table of the user's own stays), none
     // when turned off.
@@ -914,6 +937,32 @@ pub fn reindex() -> Result<FsdStatus, String> {
     Err("This Ferry was built without Ferry Service's searches.".into())
 }
 
+/// Has the running fsd tidy its index now (any fsd that answers, as `reindex`), and says what
+/// went, in a line.
+pub fn tidy_index() -> Result<String, String> {
+    #[cfg(feature = "fsd")]
+    {
+        let Some(t) = crate::fsd::tidy()? else {
+            return Err("Ferry Service isn't running. Start it first.".into());
+        };
+        let gone = t.excluded + t.outside + t.archives;
+        Ok(if gone == 0 && t.compacted == 0 {
+            "The index was tidy already.".into()
+        } else {
+            format!(
+                "Tidied in {:.1} s: {} left out now, {} outside the folders, {} in archives that are gone, {} removed entries' room given back.",
+                t.millis as f64 / 1000.0,
+                t.excluded,
+                t.outside,
+                t.archives,
+                t.compacted
+            )
+        })
+    }
+    #[cfg(not(feature = "fsd"))]
+    Err("This Ferry was built without Ferry Service's searches.".into())
+}
+
 /// Where to let Ferry's fsd into Desktop, Documents and Downloads, on macOS: opens System
 /// Settings at Full Disk Access, and gives the program the service runs, for the UI to show in
 /// Finder to drag into its list. fsd stays out of those folders until then instead of having
@@ -1054,6 +1103,7 @@ mod tests {
             hidden: true,
             text: false,
             lists: vec![],
+            tidy: true,
         };
         let out = with_settings(&text, &changed).unwrap();
         assert_eq!(
@@ -1064,8 +1114,20 @@ mod tests {
                 hidden: true,
                 text: false,
                 lists: vec![],
+                tidy: true,
             }
         );
+        assert!(out.contains("tidy_interval_hours = 24"), "{out}");
+        // Turned off, it says 0 rather than leaving the daily one.
+        let off = with_settings(
+            &out,
+            &FsdSettings {
+                tidy: false,
+                ..changed.clone()
+            },
+        )
+        .unwrap();
+        assert!(!settings_in(&off).unwrap().tidy);
         // Comments and the other settings keep their place.
         assert!(out.starts_with("# fsd's settings, written by Ferry Files"));
         assert!(out.contains("# Ferry Files searches by name"));
@@ -1149,6 +1211,7 @@ mod tests {
             hidden: false,
             text: false,
             lists: vec![],
+            tidy: false,
         };
         assert!(with_settings("", &s(&[]))
             .unwrap_err()

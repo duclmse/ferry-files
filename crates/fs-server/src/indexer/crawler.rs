@@ -690,7 +690,7 @@ pub fn mark_swept<'a>(parents: impl IntoIterator<Item = &'a str>) {
 
 /// Removes `path` and, for a folder, everything indexed under it: a folder
 /// moved out of the tree is reported alone, and its contents went with it.
-fn remove_path(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
+pub(crate) fn remove_path(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
     let under = if indexed_dir(sqlite, path) {
         sqlite.paths_under(path).unwrap_or_default()
     } else {
@@ -1108,7 +1108,7 @@ async fn flush_run(run: &mut Vec<IndexEvent>, cfg: &Arc<Config>, stores: &Stores
 }
 
 /// Removes an archive's row and its entries, from both stores.
-fn remove_archive(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
+pub(crate) fn remove_archive(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
     let inner = sqlite.paths_in_archive(path).unwrap_or_default();
     for p in inner
         .iter()

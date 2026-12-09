@@ -101,6 +101,11 @@ enum Command {
         json: bool,
     },
 
+    /// Tidy the index: drop what the config no longer covers (paths the
+    /// exclusions leave out, outside every watch path and file list, inside
+    /// archives that are gone) and give back the room removed entries hold
+    Tidy,
+
     /// Trigger a re-index
     Reindex {
         #[arg(long)]
@@ -245,6 +250,12 @@ async fn main() {
         Command::Stats => {
             if let Err(e) = run_stats(cli.config).await {
                 eprintln!("stats error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Command::Tidy => {
+            if let Err(e) = run_tidy(cli.config).await {
+                eprintln!("tidy error: {e}");
                 std::process::exit(1);
             }
         }
@@ -776,6 +787,21 @@ fn crawl_age(last_crawl: u64, now: u64) -> String {
         (0, _, _) => format!("{h}h {m}m ago"),
         _ => format!("{d}d {h}h ago"),
     }
+}
+
+async fn run_tidy(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let mut client = ipc_client_for(config_path).await?;
+    match client.request(IpcRequest::Tidy).await.map_err(said)? {
+        IpcResponse::Tidied(t) => {
+            println!("excluded paths removed:  {}", t.excluded);
+            println!("outside paths removed:   {}", t.outside);
+            println!("gone archives' entries:  {}", t.archives);
+            println!("removed entries freed:   {}", t.compacted);
+            println!("took:                    {:.1}s", t.millis as f64 / 1000.0);
+        }
+        other => anyhow::bail!("unexpected answer: {other:?}"),
+    }
+    Ok(())
 }
 
 async fn run_reindex(config_path: Option<std::path::PathBuf>, full: bool) -> anyhow::Result<()> {

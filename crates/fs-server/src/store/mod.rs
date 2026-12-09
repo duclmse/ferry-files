@@ -830,6 +830,25 @@ impl FileStore {
         }
     }
 
+    /// The archives that inner entries name, whether the archive itself is
+    /// in the index or not.
+    pub fn archives_with_entries(&self) -> Result<Vec<String>> {
+        match self {
+            FileStore::Sqlite(s) => s.archives_with_entries(),
+            FileStore::Memory(m) => Ok(m.archives_with_entries()),
+        }
+    }
+
+    /// Drops every removed entry it can, not only past the memory store's
+    /// usual threshold, and gives back the room; returns how many went.
+    /// Nothing to do for SQLite, which reuses its pages itself.
+    pub fn compact_now(&self) -> usize {
+        match self {
+            FileStore::Sqlite(_) => 0,
+            FileStore::Memory(m) => m.compact_now(),
+        }
+    }
+
     pub fn list_archive_paths(&self) -> Result<Vec<String>> {
         match self {
             FileStore::Sqlite(s) => s.list_archive_paths(),

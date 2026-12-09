@@ -97,6 +97,19 @@ impl SqliteStore {
         Ok(n)
     }
 
+    /// The archives that inner entries name, whether the archive itself is
+    /// in the index or not.
+    pub fn archives_with_entries(&self) -> Result<Vec<String>> {
+        let conn = self.get_conn()?;
+        let mut stmt =
+            conn.prepare("SELECT DISTINCT archive_path FROM files WHERE archive_path IS NOT NULL")?;
+        let paths = stmt
+            .query_map([], |row| row.get(0))?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(paths)
+    }
+
     /// Return paths of all real ZIP files in the index (not inner archive entries).
     pub fn list_archive_paths(&self) -> Result<Vec<String>> {
         let conn = self.get_conn()?;

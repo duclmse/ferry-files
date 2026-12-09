@@ -190,6 +190,34 @@ pub(super) async fn keep_snapshot_fresh(
     }
 }
 
+/// How often the tidy timer looks at `store.tidy_interval_hours` and when
+/// the index was last tidied.
+const TIDY_CHECK: Duration = Duration::from_secs(600);
+
+/// Tidies the index every `store.tidy_interval_hours` (`indexer::tidy`);
+/// off at 0. Read each time, so a changed setting needs no restart. The
+/// first is due one check after start when none ran before.
+pub(super) async fn keep_tidy(
+    tidier: Arc<crate::indexer::tidy::Tidier>,
+    cfg: Arc<RwLock<crate::config::Config>>,
+    shutdown: CancellationToken,
+) {
+    loop {
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tokio::time::sleep(TIDY_CHECK) => {}
+        }
+        let hours = cfg.read().await.store.tidy_interval_hours;
+        if hours == 0 || !tidier.due(hours) {
+            continue;
+        }
+        // Busy (a crawl, or a tidy asked for): the next check tries again.
+        if let Err(e) = tidier.run().await {
+            tracing::debug!("timed tidy put off: {e}");
+        }
+    }
+}
+
 /// Loads `[file_lists]` and keeps them current, following config changes. It
 /// waits for the first crawl: with the store still empty, SQLite crawls
 /// with its indexes dropped, and rows from a list would make it keep them.

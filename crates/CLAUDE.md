@@ -243,7 +243,8 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
 - Entries from `[file_lists]` (`indexer/file_lists.rs`) carry no marker in
   the store; `data_dir/file_lists/` records which paths each list added.
   Code that removes rows outside a watch path must not assume the crawl
-  owns them.
+  owns them: `indexer/tidy.rs` keeps every path a list's record names, and
+  reads the records under `file_lists::hold()`, which `sync` holds too.
 - `fs_protocol::attrib` is the one definition of the attribute bitmask and
   its Windows mapping; the store's `ATTRIB_*` names re-export it.
 - Tantivy's `IndexWriter` holds a lock file. Only one writer per index

@@ -101,6 +101,18 @@ impl MemoryStore {
         self.write_state().trim();
     }
 
+    /// `FileStore::compact_now`.
+    pub fn compact_now(&self) -> usize {
+        let mut st = self.write_state();
+        let before = st.dead_and_wide().0;
+        if before > 0 {
+            st.compact();
+        }
+        let dropped = before - st.dead_and_wide().0;
+        st.trim();
+        dropped
+    }
+
     /// Where the store's memory goes, with its live entries, entries removed
     /// and not compacted away yet, and entries with a side row.
     pub fn memory_report(&self) -> (Vec<MemoryPart>, usize, usize, usize) {

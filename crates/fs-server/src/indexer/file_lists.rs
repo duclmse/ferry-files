@@ -49,6 +49,35 @@ pub struct Loaded {
     pub first_problem: Option<String>,
 }
 
+/// Held while the lists' entries and their records change, and while
+/// `indexer::tidy` reads the records to keep those entries: an entry added
+/// before its record is written would look like nobody's.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds the lists' entries and records still: see [`CHANGING`].
+pub(crate) fn hold() -> std::sync::MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Every path a file list put in the store, by the record of each list
+/// (configured or not, until `sync` drops it). `None` when a configured list
+/// has no record yet: its entries may be in the store with nothing naming
+/// them. Call it under [`hold`].
+pub(crate) fn listed_paths(lists: &[PathBuf], data_dir: &Path) -> Result<Option<HashSet<String>>> {
+    let dir = data_dir.join(DIR);
+    let mut all = HashSet::new();
+    if !dir.exists() {
+        return Ok(lists.is_empty().then_some(all));
+    }
+    if lists.iter().any(|l| read_stamp(&dir, &key_of(l)).is_none()) {
+        return Ok(None);
+    }
+    for (key, _) in stamps(&dir)? {
+        all.extend(read_paths(&dir, &key)?);
+    }
+    Ok(Some(all))
+}
+
 /// Brings the store in line with the configured lists. Blocking.
 pub fn sync(
     store: &FileStore,
@@ -56,6 +85,7 @@ pub fn sync(
     watch_paths: &[PathBuf],
     data_dir: &Path,
 ) -> Result<Report> {
+    let _held = hold();
     let dir = data_dir.join(DIR);
     if lists.is_empty() && !dir.exists() {
         return Ok(Report::default());
@@ -217,9 +247,9 @@ fn trim_separators(path: &str) -> &str {
 
 /// At or below `root`, ignoring ASCII case, with either separator: the
 /// crawl owns those paths.
-fn under_any(path: &str, roots: &[String]) -> bool {
+pub(crate) fn under_any(path: &str, roots: &[impl AsRef<str>]) -> bool {
     roots.iter().any(|root| {
-        let root = root.trim_end_matches(['/', '\\']).as_bytes();
+        let root = root.as_ref().trim_end_matches(['/', '\\']).as_bytes();
         let p = path.as_bytes();
         p.len() >= root.len()
             && p[..root.len()].eq_ignore_ascii_case(root)

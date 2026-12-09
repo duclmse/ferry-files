@@ -56,6 +56,7 @@ pub async fn run_ipc_server(
     reindex_tx: watch::Sender<bool>,
     extensions: Arc<Extensions>,
     watch_list: Arc<crate::watch_list::WatchList>,
+    tidier: Arc<crate::indexer::tidy::Tidier>,
     shared: bool,
     about: Arc<About>,
     shutdown: CancellationToken,
@@ -129,6 +130,7 @@ pub async fn run_ipc_server(
                                 reindex_tx: reindex_tx.clone(),
                                 extensions: Arc::clone(&extensions),
                                 watch_list: Arc::clone(&watch_list),
+                                tidier:     Arc::clone(&tidier),
                                 shared,
                                 about:      Arc::clone(&about),
                                 peer,
@@ -201,6 +203,7 @@ pub async fn run_ipc_server(
                                 reindex_tx: reindex_tx.clone(),
                                 extensions: Arc::clone(&extensions),
                                 watch_list: Arc::clone(&watch_list),
+                                tidier:     Arc::clone(&tidier),
                                 shared,
                                 about:      Arc::clone(&about),
                                 peer,
@@ -231,6 +234,7 @@ struct ConnCtx {
     reindex_tx: watch::Sender<bool>,
     extensions: Arc<Extensions>,
     watch_list: Arc<crate::watch_list::WatchList>,
+    tidier: Arc<crate::indexer::tidy::Tidier>,
     shared: bool,
     about: Arc<About>,
     /// Who the client is, for `peer_is_admin`. Looked up only for `shared`.
@@ -400,6 +404,13 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
     {
         return error_response(request_id, "NOT_ALLOWED", SHARED_CONFIG_REFUSAL);
     }
+    // Tidying drops entries every user's searches see, as removing a watch
+    // path with `forget` does: the same rule.
+    if matches!(req, IpcRequest::Tidy)
+        && !may_change_watch_paths(ctx.shared, ctx.shared && peer_is_admin(ctx).await)
+    {
+        return error_response(request_id, "NOT_ALLOWED", SHARED_TIDY_REFUSAL);
+    }
     match req {
         IpcRequest::Search {
             query,
@@ -440,6 +451,10 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
         }
         IpcRequest::Info => info_handler(request_id, ctx).await,
         IpcRequest::Memory => memory_handler(request_id, ctx).await,
+        IpcRequest::Tidy => match ctx.tidier.run().await {
+            Ok(r) => IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Tidied(r))),
+            Err(e) => error_response(request_id, "BUSY", e),
+        },
     }
 }
 
@@ -540,6 +555,8 @@ fn config_response(
 const SHARED_REFUSAL: &str = "fsd runs as a system service for all users, so it does not open files or run extension commands for a client; open the file yourself";
 
 const SHARED_CONFIG_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator reads or changes its config over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or use REST or gRPC with the token";
+
+const SHARED_TIDY_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator tidies its index over IPC (root or api.admin_group on Unix, an elevated prompt on Windows)";
 
 const SHARED_WATCH_REFUSAL: &str = "fsd runs as a system service for all users, so only an administrator changes its watch paths over IPC (root or api.admin_group on Unix, an elevated prompt on Windows); or edit its config file, or use REST or gRPC with the token";
 
