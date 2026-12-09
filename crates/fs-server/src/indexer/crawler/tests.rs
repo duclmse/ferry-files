@@ -463,3 +463,140 @@ async fn sibling_sweep_removes_a_vanished_directory_with_its_contents() {
         "the vanished directory's child was left behind"
     );
 }
+
+/// A pattern added to the skip list takes what the index already holds out
+/// of both stores, from either kind of store; the rest stays.
+#[tokio::test]
+async fn a_pattern_added_sweeps_what_it_now_skips() {
+    use crate::store::memory_store::MemoryStore;
+    let dir = TempDir::new().unwrap();
+    let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("r");
+    std::fs::create_dir_all(root.join("keep")).unwrap();
+    std::fs::create_dir_all(root.join("cache").join("deep")).unwrap();
+    std::fs::write(root.join("keep").join("a.txt"), b"keepzebra").unwrap();
+    std::fs::write(root.join("cache").join("b.txt"), b"skipzebra").unwrap();
+    std::fs::write(root.join("cache").join("deep").join("c.txt"), b"x").unwrap();
+    let data = dir.path().join("mem");
+    std::fs::create_dir(&data).unwrap();
+    let stores = [
+        make_store(&dir),
+        Arc::new(FileStore::Memory(Arc::new(
+            MemoryStore::new(&data).unwrap(),
+        ))),
+    ];
+    for store in stores {
+        let cfg = make_config(&root);
+        let tantivy = make_tantivy(&dir);
+        crawl_roots(
+            Arc::clone(&cfg),
+            Scope::default(),
+            store.clone(),
+            Arc::clone(&tantivy),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let has = |p: &Path| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
+        let found = |word: &str| {
+            tantivy.commit().unwrap();
+            tantivy.reload_reader().unwrap();
+            tantivy
+                .search_fulltext(word, 10, &crate::store::MetaFilters::default())
+                .unwrap()
+                .len()
+        };
+        assert!(has(&root.join("cache").join("b.txt")));
+        assert_eq!(found("skipzebra"), 1);
+
+        // Nothing skipped yet: nothing goes.
+        let excl = ExclusionEngine::for_config(&*cfg.read().await).unwrap();
+        assert_eq!(sweep_skipped(&excl, &store, &tantivy).unwrap(), 0);
+
+        cfg.write().await.exclusions.path_patterns = vec!["**/cache".into(), "**/cache/**".into()];
+        let excl = ExclusionEngine::for_config(&*cfg.read().await).unwrap();
+        // The folder, counted once with what's in it.
+        assert_eq!(sweep_skipped(&excl, &store, &tantivy).unwrap(), 1);
+        assert!(!has(&root.join("cache")));
+        assert!(!has(&root.join("cache").join("b.txt")));
+        assert!(!has(&root.join("cache").join("deep").join("c.txt")));
+        assert!(has(&root.join("keep").join("a.txt")));
+        assert_eq!(found("skipzebra"), 0);
+        assert_eq!(found("keepzebra"), 1);
+    }
+}
+
+/// What a dropped pattern left out is found among the indexed folders'
+/// names, and comes in as created, its folder walked and its text indexed.
+#[tokio::test]
+async fn a_pattern_dropped_lets_in_what_it_skipped() {
+    use crate::indexer::exclusions::SkipList;
+    use crate::store::memory_store::MemoryStore;
+    let dir = TempDir::new().unwrap();
+    let root = crate::config::without_verbatim(dir.path().canonicalize().unwrap()).join("r");
+    std::fs::create_dir_all(root.join("keep").join("cache").join("deep")).unwrap();
+    std::fs::write(root.join("keep").join("a.txt"), b"x").unwrap();
+    std::fs::write(root.join("keep").join("cache").join("b.txt"), b"backzebra").unwrap();
+    std::fs::write(
+        root.join("keep").join("cache").join("deep").join("c.txt"),
+        b"x",
+    )
+    .unwrap();
+    std::fs::write(root.join("keep").join("d.log"), b"x").unwrap();
+    let data = dir.path().join("mem");
+    std::fs::create_dir(&data).unwrap();
+    let stores = [
+        make_store(&dir),
+        Arc::new(FileStore::Memory(Arc::new(
+            MemoryStore::new(&data).unwrap(),
+        ))),
+    ];
+    for store in stores {
+        let cfg = make_config(&root);
+        cfg.write().await.exclusions.path_patterns =
+            vec!["**/cache".into(), "**/*.log".into(), "**/*.tmp".into()];
+        let tantivy = make_tantivy(&dir);
+        crawl_roots(
+            Arc::clone(&cfg),
+            Scope::default(),
+            store.clone(),
+            Arc::clone(&tantivy),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let has = |p: &Path| store.get_by_path(&p.to_string_lossy()).unwrap().is_some();
+        let cache = root.join("keep").join("cache");
+        assert!(!has(&cache));
+        assert!(!has(&root.join("keep").join("d.log")));
+
+        let before = SkipList::of(&*cfg.read().await).engine().unwrap();
+        // Dropped: the folder pattern and the logs; the .tmp one stays.
+        cfg.write().await.exclusions.path_patterns = vec!["**/*.tmp".into()];
+        let now = ExclusionEngine::for_config(&*cfg.read().await).unwrap();
+        let back = newly_allowed(&before, &now, &store, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(back, vec![cache.clone(), root.join("keep").join("d.log")]);
+
+        process_events(
+            back.into_iter().map(IndexEvent::Created).collect(),
+            Arc::clone(&cfg),
+            store.clone(),
+            Arc::clone(&tantivy),
+            IndexMetrics::new(),
+            Arc::new(ArchiveRegistry::disabled()),
+        )
+        .await;
+        assert!(has(&cache));
+        assert!(has(&cache.join("deep").join("c.txt")));
+        assert!(has(&root.join("keep").join("d.log")));
+        tantivy.commit().unwrap();
+        tantivy.reload_reader().unwrap();
+        let hits = tantivy
+            .search_fulltext("backzebra", 10, &crate::store::MetaFilters::default())
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+    }
+}

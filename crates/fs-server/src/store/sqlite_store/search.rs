@@ -224,6 +224,31 @@ impl SqliteStore {
         rows.map(|r| r.map_err(AppError::Database)).collect()
     }
 
+    /// Paths of real files and folders (archive entries left out) that
+    /// `take` takes, given each path, whether it's hidden and whether it's a
+    /// folder.
+    pub fn paths_where(
+        &self,
+        take: &(dyn Fn(&str, bool, bool) -> bool + Sync),
+    ) -> Result<Vec<String>> {
+        let conn = self.get_conn()?;
+        let mut stmt =
+            conn.prepare("SELECT path, is_hidden, is_dir FROM files WHERE archive_path IS NULL")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if take(
+                &path,
+                row.get::<_, i64>(1)? != 0,
+                row.get::<_, i64>(2)? != 0,
+            ) {
+                out.push(path);
+            }
+        }
+        Ok(out)
+    }
+
     /// Return true if `parent_path` has a direct child matching `name_pattern`.
     /// Uses the indexed `parent` column for O(log n) lookup.
     pub fn has_child(&self, parent_path: &str, name_pattern: &str) -> Result<bool> {

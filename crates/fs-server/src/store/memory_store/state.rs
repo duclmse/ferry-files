@@ -1255,6 +1255,10 @@ impl<'a> EntryRef<'a> {
         }
     }
 
+    pub(super) fn is_hidden(&self) -> bool {
+        self.e.flags & F_HIDDEN != 0
+    }
+
     pub(super) fn is_archive(&self) -> bool {
         self.e.archive_len > 0 || self.extra().is_some_and(|x| x.archive_path.is_some())
     }

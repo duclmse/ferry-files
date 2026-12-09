@@ -733,6 +733,80 @@ fn parent_indexed(cfg: &Config, sqlite: &FileStore, batch: &FileBatch, path: &Pa
     batch.has(&parent) || indexed_dir(sqlite, &parent)
 }
 
+/// Removes the entries `excl` skips, and what is under them, from both
+/// stores; returns how many paths it removed, folders counted once. A
+/// crawl leaves skipped paths out, but entries indexed before a pattern was
+/// added would otherwise stay until the next full crawl: their changes are
+/// dropped as skipped too.
+pub fn sweep_skipped(
+    excl: &ExclusionEngine,
+    sqlite: &FileStore,
+    tantivy: &TantivyStore,
+) -> Result<usize> {
+    let mut hits = sqlite.paths_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
+    hits.sort_unstable();
+    let mut top: Vec<String> = Vec::new();
+    for p in hits {
+        if top.last().is_some_and(|d| crate::store::is_under(&p, d)) {
+            continue;
+        }
+        top.push(p);
+    }
+    if top.is_empty() {
+        return Ok(0);
+    }
+    // A ZIP's entries are rows of their own, outside its folder's subtree.
+    if sqlite.total_archive_entries()? > 0 {
+        let gone: std::collections::HashSet<&Path> = top.iter().map(Path::new).collect();
+        for zip in sqlite.list_archive_paths()? {
+            if Path::new(&zip).ancestors().any(|a| gone.contains(a)) {
+                remove_archive(sqlite, tantivy, &zip);
+            }
+        }
+    }
+    for p in &top {
+        remove_path(sqlite, tantivy, p);
+    }
+    Ok(top.len())
+}
+
+/// What `before` left out and `now` lets in, among what is in the indexed
+/// folders and the watch paths `roots`: each a file, or a folder to walk.
+/// A folder left out was never indexed, so only the folders indexed are
+/// listed, not walked: names alone, no file read or looked at.
+pub fn newly_allowed(
+    before: &ExclusionEngine,
+    now: &ExclusionEngine,
+    sqlite: &FileStore,
+    roots: &[PathBuf],
+) -> Result<Vec<PathBuf>> {
+    use rayon::prelude::*;
+    let mut dirs: Vec<PathBuf> = sqlite
+        .paths_where(&|_, _, dir| dir)?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    dirs.extend(roots.iter().cloned());
+    dirs.sort_unstable();
+    dirs.dedup();
+    let mut found: Vec<PathBuf> = dirs
+        .par_iter()
+        .flat_map_iter(|dir| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    let hidden = is_hidden_name(p);
+                    before.skips(p, hidden) && !now.should_exclude(p, hidden)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    found.sort_unstable();
+    Ok(found)
+}
+
 /// Whether `path` is indexed as a folder: one row lookup, where asking for
 /// the subtree of every deleted or renamed file cost a query each.
 fn indexed_dir(sqlite: &FileStore, path: &str) -> bool {

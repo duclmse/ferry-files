@@ -35,11 +35,13 @@ use tonic::codegen::InterceptedService;
 
 mod crawler;
 mod polls;
+mod skip_list;
 mod upkeep;
 mod watch_paths;
 
 use crawler::*;
 use polls::*;
+use skip_list::*;
 use upkeep::*;
 use watch_paths::*;
 
@@ -368,6 +370,11 @@ pub async fn run_with_options(
         registry: Arc::clone(&archive_registry),
         cfg: Arc::clone(&shared_cfg),
     };
+    tokio::spawn(follow_skip_list(
+        crawler.clone(),
+        ev_tx.clone(),
+        shutdown.clone(),
+    ));
     tokio::spawn(follow_watch_paths(
         crawler.clone(),
         Arc::clone(&watch_list),

@@ -71,6 +71,64 @@ fn resolve_own(dirs: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What the user's settings leave out: the patterns, hidden files, and each
+/// watch path's own patterns. Kept with the index (`SkipList::META`), so a
+/// change made while fsd was stopped is followed when it starts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SkipList {
+    pub patterns: Vec<String>,
+    pub hidden: bool,
+    pub roots: Vec<(PathBuf, Vec<String>)>,
+}
+
+impl SkipList {
+    /// The store's meta key for the list last applied to it.
+    pub const META: &'static str = "skip_list";
+
+    pub fn of(cfg: &Config) -> Self {
+        Self {
+            patterns: cfg.exclusions.path_patterns.clone(),
+            hidden: cfg.exclusions.exclude_hidden,
+            roots: cfg
+                .watch
+                .iter()
+                .filter(|r| !r.exclude.is_empty())
+                .map(|r| (r.path.clone(), r.exclude.clone()))
+                .collect(),
+        }
+    }
+
+    /// Whether going from this list to `next` may let in something this one
+    /// left out: a pattern dropped, hidden files let in. A pattern edited
+    /// counts as dropped and added.
+    pub fn lets_in(&self, next: &SkipList) -> bool {
+        let dropped = |had: &[String], has: &[String]| had.iter().any(|p| !has.contains(p));
+        (self.hidden && !next.hidden)
+            || dropped(&self.patterns, &next.patterns)
+            || self.roots.iter().any(|(root, had)| {
+                let has = next
+                    .roots
+                    .iter()
+                    .find(|(r, _)| r == root)
+                    .map_or(&[][..], |(_, p)| p.as_slice());
+                dropped(had, has)
+            })
+    }
+
+    /// An engine for this list alone, without fsd's own folders.
+    pub fn engine(&self) -> Result<ExclusionEngine> {
+        let mut engine = ExclusionEngine::new(&ExclusionConfig {
+            path_patterns: self.patterns.clone(),
+            exclude_hidden: self.hidden,
+            ..ExclusionConfig::default()
+        })?;
+        for (root, patterns) in &self.roots {
+            engine.roots.push((root.clone(), glob_set(patterns)?));
+        }
+        Ok(engine)
+    }
+}
+
 impl ExclusionEngine {
     pub fn new(cfg: &ExclusionConfig) -> Result<Self> {
         Ok(Self {
@@ -123,9 +181,15 @@ impl ExclusionEngine {
 
     /// Returns true if this path should be excluded from indexing.
     pub fn should_exclude(&self, path: &Path, is_hidden: bool) -> bool {
+        self.kept_out.iter().any(|d| path.starts_with(d)) || self.skips(path, is_hidden)
+    }
+
+    /// `should_exclude`, leaving out the folders macOS asks about
+    /// (`kept_out`): those are out until fsd is let in, and what it indexed
+    /// there before stays meanwhile.
+    pub fn skips(&self, path: &Path, is_hidden: bool) -> bool {
         (self.exclude_hidden && is_hidden)
             || self.own.iter().any(|d| path.starts_with(d))
-            || self.kept_out.iter().any(|d| path.starts_with(d))
             || self.set.is_match(path)
             || self
                 .roots
@@ -290,6 +354,25 @@ pub fn is_network_mount(_path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_skip_list_lets_in_only_what_it_drops() {
+        let list = |patterns: &[&str], hidden: bool| SkipList {
+            patterns: patterns.iter().map(|p| p.to_string()).collect(),
+            hidden,
+            roots: vec![],
+        };
+        let a = list(&["**/cache"], true);
+        assert!(!a.lets_in(&a));
+        assert!(!a.lets_in(&list(&["**/cache", "**/tmp"], true)));
+        assert!(a.lets_in(&list(&[], true)));
+        assert!(a.lets_in(&list(&["**/cache"], false)));
+        assert!(!list(&[], false).lets_in(&a));
+        let mut rooted = a.clone();
+        rooted.roots = vec![(PathBuf::from("/w"), vec!["**/x".into()])];
+        assert!(rooted.lets_in(&a));
+        assert!(!a.lets_in(&rooted));
+    }
+
     use super::*;
     use crate::config::ExclusionConfig;
 

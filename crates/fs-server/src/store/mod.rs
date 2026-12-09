@@ -745,6 +745,19 @@ impl FileStore {
         }
     }
 
+    /// Paths of real files and folders (archive entries left out) that
+    /// `take` takes, given each path, whether it's hidden and whether it's a
+    /// folder.
+    pub fn paths_where(
+        &self,
+        take: &(dyn Fn(&str, bool, bool) -> bool + Sync),
+    ) -> Result<Vec<String>> {
+        match self {
+            FileStore::Sqlite(s) => s.paths_where(take),
+            FileStore::Memory(m) => Ok(m.paths_where(take)),
+        }
+    }
+
     pub fn search_conditions(
         &self,
         conds: &[SqlCondition],

@@ -275,6 +275,23 @@ impl MemoryStore {
             .collect())
     }
 
+    /// Paths of real files and folders (archive entries left out) that
+    /// `take` takes, given each path, whether it's hidden and whether it's a
+    /// folder. Scanned in parallel: writers wait while it runs.
+    pub fn paths_where(&self, take: &(dyn Fn(&str, bool, bool) -> bool + Sync)) -> Vec<String> {
+        let state = self.read_state();
+        let hits = scan_in_blocks(state.slots(), usize::MAX, |range| {
+            state
+                .iter_range(range)
+                .filter(|e| !e.is_archive() && e.with_path(|p| take(p, e.is_hidden(), e.is_dir())))
+                .map(|e| e.index())
+                .collect()
+        });
+        hits.into_iter()
+            .map(|i| state.view(i).path_string())
+            .collect()
+    }
+
     pub fn paths_in_archive(&self, archive_path: &str) -> Vec<String> {
         let state = self.read_state();
         state
