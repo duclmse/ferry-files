@@ -89,9 +89,9 @@ pub enum PicFit {
     /// All of it in view, never enlarged past 100%.
     #[default]
     Whole,
-    /// As wide as the room.
+    /// As wide as the room, never enlarged past 100%.
     Width,
-    /// As tall as the room: a panorama, from its left.
+    /// As tall as the room, never enlarged past 100%: a panorama, from its left.
     Height,
     /// Its own size.
     Actual,
@@ -136,19 +136,16 @@ pub fn whole_fit((w, h): (f32, f32), (sw, sh): (f32, f32)) -> f32 {
     (sw / w).min(sh / h)
 }
 
-/// The zoom a picture is fitted at, as a share of its own size.
+/// The zoom a picture is fitted at, as a share of its own size. Fitting only shrinks: a picture
+/// smaller than the room, or than its width or height, is at its own size.
 pub fn fit_zoom(fit: PicFit, nat: (f32, f32), room: (f32, f32)) -> f32 {
     let whole = whole_fit(nat, room);
     match fit {
         PicFit::Whole => whole.min(1.0),
         PicFit::Actual => 1.0,
-        PicFit::Width if nat.0 > 0. && room.0 > 0. => {
-            (room.0 / nat.0).clamp(whole.min(1.0), MAX_ZOOM)
-        }
+        PicFit::Width if nat.0 > 0. && room.0 > 0. => (room.0 / nat.0).clamp(whole.min(1.0), 1.0),
         PicFit::Width => 1.0,
-        PicFit::Height if nat.1 > 0. && room.1 > 0. => {
-            (room.1 / nat.1).clamp(whole.min(1.0), MAX_ZOOM)
-        }
+        PicFit::Height if nat.1 > 0. && room.1 > 0. => (room.1 / nat.1).clamp(whole.min(1.0), 1.0),
         PicFit::Height => 1.0,
     }
 }
@@ -348,6 +345,9 @@ impl Preview {
         }
         self.full = on;
         self.bar_near = false;
+        // The card moves between the preview and the screen: measured again before the picture
+        // is placed on it.
+        self.stage.set((0., 0.));
         if on {
             self.back_focus = window.focused(cx);
             self.full_os = !window.is_fullscreen();
@@ -959,13 +959,14 @@ mod tests {
         let room = (400., 300.);
         // Bigger: shrunk to the room.
         assert_eq!(fit_zoom(PicFit::Whole, (800., 300.), room), 0.5);
-        // Smaller: whole is never enlarged, width is.
+        // Smaller: no fit enlarges it.
         assert_eq!(fit_zoom(PicFit::Whole, (100., 100.), room), 1.0);
-        assert_eq!(fit_zoom(PicFit::Width, (200., 100.), room), 2.0);
+        assert_eq!(fit_zoom(PicFit::Width, (200., 100.), room), 1.0);
+        assert_eq!(fit_zoom(PicFit::Height, (100., 150.), room), 1.0);
         assert_eq!(fit_zoom(PicFit::Width, (800., 100.), room), 0.5);
         assert_eq!(fit_zoom(PicFit::Actual, (800., 100.), room), 1.0);
         // A panorama fitted to the height, from its left; a tall one isn't shrunk past whole.
-        assert_eq!(fit_zoom(PicFit::Height, (4000., 150.), room), 2.0);
+        assert_eq!(fit_zoom(PicFit::Height, (4000., 600.), room), 0.5);
         assert_eq!(fit_zoom(PicFit::Height, (100., 600.), room), 0.5);
         assert_eq!(start_pan(PicFit::Height), FROM_LEFT);
         assert_eq!(clamp_pan(FROM_LEFT, (8000., 300.), room), (3800., 0.));

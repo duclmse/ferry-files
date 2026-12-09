@@ -353,12 +353,13 @@ impl Preview {
                         }))
                         .child(
                             gpui::canvas(
-                                move |b, _, cx| {
+                                move |b, window, _| {
                                     let now = (f32::from(b.size.width), f32::from(b.size.height));
                                     stage_at.set((f32::from(b.origin.x), f32::from(b.origin.y)));
                                     if stage.get() != now {
                                         stage.set(now);
-                                        cx.notify(me);
+                                        // Drawn again next frame: a notify while drawing is dropped.
+                                        window.on_next_frame(move |_, cx| cx.notify(me));
                                     }
                                 },
                                 |_, _, _, _| {},

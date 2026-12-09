@@ -51,7 +51,11 @@ impl Preview {
                     .children(self.tile_views((left, top, cw, ch), drawn_turns))
                     .into_any_element()
             }
-            _ => img(source.clone())
+            // The stage isn't measured yet (the card's first frame): nothing, rather than the
+            // whole picture for a frame and then the picture as it's fitted.
+            Some(_) => div().into_any_element(),
+            // Its size isn't known yet (a file GPUI is still decoding).
+            None => img(source.clone())
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
@@ -128,12 +132,13 @@ impl Preview {
             .on_scroll_wheel(cx.listener(|this, ev, _, cx| this.wheel(ev, cx)))
             .child(
                 gpui::canvas(
-                    move |b, _, cx| {
+                    move |b, window, _| {
                         let now = (f32::from(b.size.width), f32::from(b.size.height));
                         stage_at.set((f32::from(b.origin.x), f32::from(b.origin.y)));
                         if stage.get() != now {
                             stage.set(now);
-                            cx.notify(me);
+                            // Drawn again next frame: a notify while drawing is dropped.
+                            window.on_next_frame(move |_, cx| cx.notify(me));
                         }
                     },
                     |_, _, _, _| {},

@@ -1304,12 +1304,13 @@ pub(super) fn view(
         // The width to fit the pages to, laid out again when it changes.
         .child(
             canvas(
-                move |b, _, cx| {
+                move |b, window, _| {
                     let w = f32::from(b.size.width).round();
                     if w != width.get() {
                         width.set(w);
                         LAST_WIDTH.with(|l| l.set(w));
-                        cx.notify(entity);
+                        // Laid out again next frame: a notify while drawing is dropped.
+                        window.on_next_frame(move |_, cx| cx.notify(entity));
                     }
                 },
                 |_, _, _, _| {},

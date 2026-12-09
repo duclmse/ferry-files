@@ -756,9 +756,10 @@ impl Render for Editor {
                         let w: f32 = b.size.width.into();
                         // A column short, for the caret at a wrapped row's end.
                         let fit = ((w - GUTTER) / char_w.get() - 1.0).max(1.0) as usize;
-                        // A new width wraps the lines again: drawn again at once.
+                        // A new width wraps the lines again, next frame: `refresh` while drawing
+                        // does nothing.
                         if cols.replace(fit) != fit {
-                            window.refresh();
+                            window.request_animation_frame();
                         }
                     },
                     |_, _, _, _| {},

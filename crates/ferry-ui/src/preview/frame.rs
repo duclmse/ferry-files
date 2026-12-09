@@ -106,12 +106,20 @@ impl Preview {
         if self.full && !matches!(self.shown, Shown::Picture(..)) && !next_is_picture {
             self.set_full(false, window, cx);
         }
+        // The stage measured is the picture card's, as last drawn: with no card drawn, the next
+        // one may be another size (the pane resized meanwhile), so it's measured again before
+        // the picture is placed. The comparison measures the same stage for its own.
+        if !matches!(self.shown, Shown::Picture(..) | Shown::Compare(_)) {
+            self.stage.set((0., 0.));
+        }
         let full = self.full;
         {
             let (sw, sh) = self.stage.get();
             let pad = if full { 0. } else { 2. * PAD };
             self.room = ((sw - pad).max(0.), (sh - pad).max(0.));
-            if let Some(n) = self.nat {
+            // Not before the stage is measured: fitted to no room, the picture is at its own
+            // size, and the pan it starts from (its top, or its left) would be lost.
+            if let (Some(n), true) = (self.nat, sw > 0. && sh > 0.) {
                 let z = self.current_zoom(cx);
                 self.pan = clamp_pan(self.pan, (n.0 * z, n.1 * z), self.room);
             }
