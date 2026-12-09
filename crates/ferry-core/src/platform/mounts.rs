@@ -174,13 +174,19 @@ pub fn fixed_drives() -> Vec<PathBuf> {
 /// removable or optical drive, or a disk on USB, FireWire or an SD card reader (not one inside
 /// the computer); elsewhere every disk `drives()` lists.
 pub fn ejectable(path: &str) -> bool {
-    is_drive(path)
+    is_drive(path) && external_drive(path.trim_start_matches('/'))
+}
+
+/// Elsewhere every disk `drives()` lists is one plugged in: the system's own isn't listed.
+#[cfg(not(windows))]
+fn external_drive(_: &str) -> bool {
+    true
 }
 
 /// Whether drive `d` ("E:") can be taken out: GetDriveTypeW says removable or optical, or the
 /// disk's bus (IOCTL_STORAGE_QUERY_PROPERTY) is USB, FireWire, SD or MMC.
 #[cfg(windows)]
-pub(super) fn external_drive(d: &str) -> bool {
+fn external_drive(d: &str) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
         BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, GetDriveTypeW,

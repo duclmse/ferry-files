@@ -96,8 +96,8 @@ pub(super) unsafe fn shell_thumb(path: &Path, px: u32) -> Option<image::DynamicI
             return None;
         }
         // No alpha at all means an opaque picture; otherwise the colours are premultiplied.
-        let opaque = px.chunks_exact(4).all(|p| p[3] == 0);
-        for p in px.chunks_exact_mut(4) {
+        let opaque = px.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+        for p in px.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
             if opaque {
                 p[3] = 255;

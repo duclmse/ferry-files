@@ -1,0 +1,120 @@
+//! What each frame settles before drawing: the picture's size and turned copy, full screen,
+//! and the room the picture has.
+
+use super::*;
+
+impl Preview {
+    /// Settles what drawing this frame needs: old images dropped, focus, the picture's size
+    /// (and its turned copy, sharper copy or tiles asked for), full screen and the room.
+    pub(super) fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for old in std::mem::take(&mut self.doomed) {
+            cx.drop_image(old, Some(window));
+        }
+        if std::mem::take(&mut self.refocus_text) {
+            window.focus(&self.focus);
+        }
+        if std::mem::take(&mut self.leave_os_full) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        // A picture's size, its own (from its header, else as decoded) and turned, and the
+        // turned copy when it's turned.
+        self.swap_picture(window, cx);
+        let mut natural = None;
+        let mut soft = false;
+        let mut tile_turns = None;
+        if let Shown::Picture(_, image, dims) = &self.shown {
+            let (image, dims) = (image.clone(), *dims);
+            let decoded = image.render(window, cx);
+            self.pic_render = decoded.clone();
+            let size = decoded.as_ref().map(|r| {
+                let s = r.size(0);
+                (s.width.0 as f32, s.height.0 as f32)
+            });
+            let own = natural_size(dims, size);
+            if self.turns == 0 {
+                self.turning = None;
+                if let Some((_, old)) = self.turned.take() {
+                    cx.drop_image(old, Some(window));
+                }
+            } else if self.turned.as_ref().map(|x| x.0) != Some(self.turns)
+                && self.turning != Some(self.turns)
+            {
+                // Turned off the UI thread; until it's done the picture shows as it was.
+                if let Some(r) = decoded {
+                    self.turning = Some(self.turns);
+                    let (turns, asked) = (self.turns, self.asked);
+                    cx.spawn(async move |this, cx| {
+                        let out = cx
+                            .background_executor()
+                            .spawn(async move { turn(&r, turns) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.asked != asked || this.turns != turns {
+                                return;
+                            }
+                            if let Some(img) = out {
+                                if let Some((_, old)) = this.turned.take() {
+                                    // From an async callback no window is being updated.
+                                    cx.drop_image(old, None);
+                                }
+                                this.turned = Some((turns, Arc::new(img)));
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
+            let drawn_turns = match &self.turned {
+                Some((t, _)) => *t,
+                None => 0,
+            };
+            natural = own.map(|s| turned_size(s, drawn_turns));
+            // Zoomed past the shrunk copy: the file's own pixels are wanted.
+            if let (Some(n), Some(d)) = (natural, size) {
+                let z = self.current_zoom(cx);
+                soft = self.sharp == Sharp::No && too_soft(n, d, z);
+                // Its own size is past what one texture holds: drawn in tiles over it.
+                let d = turned_size(d, drawn_turns);
+                if self.sharp == Sharp::Yes
+                    && n.0.max(n.1) > thumbs::SIDE_MAX as f32
+                    && too_soft(n, d, z)
+                {
+                    tile_turns = Some(drawn_turns);
+                }
+            }
+        }
+        self.nat = natural;
+        if soft {
+            self.want_original(cx);
+        }
+        if let Some(turns) = tile_turns {
+            self.want_tiles(turns, cx);
+        }
+        // A paused GIF's frame is turned as the picture is.
+        if let Some((i, turns, _)) = &self.tools.frame {
+            if *turns != self.turns {
+                let i = *i;
+                self.show_frame(i, cx);
+            }
+        }
+        self.want_details(cx);
+        self.want_strip(cx);
+        // Full screen only while a picture is shown, or the next one is being read.
+        let next_is_picture = matches!(self.shown, Shown::Loading(_))
+            && self.last.as_ref().is_some_and(|l| is_picture(&l.2.name));
+        if self.full && !matches!(self.shown, Shown::Picture(..)) && !next_is_picture {
+            self.set_full(false, window, cx);
+        }
+        let full = self.full;
+        {
+            let (sw, sh) = self.stage.get();
+            let pad = if full { 0. } else { 2. * PAD };
+            self.room = ((sw - pad).max(0.), (sh - pad).max(0.));
+            if let Some(n) = self.nat {
+                let z = self.current_zoom(cx);
+                self.pan = clamp_pan(self.pan, (n.0 * z, n.1 * z), self.room);
+            }
+        }
+    }
+}
