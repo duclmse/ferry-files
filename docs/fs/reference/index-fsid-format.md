@@ -7,7 +7,7 @@ writes today: a header, then the version 4 body compressed as one zstd frame.
 The file was called `index.bin` before; fsd renames one it finds to
 `index.fsid` the first time it starts, and the contents are unchanged.
 
-Source of truth: `crates/fs-server/src/store/memory_store/` (`crud.rs` for the
+Source of truth: `crates/fs-daemon/src/store/memory_store/` (`crud.rs` for the
 header, `snapshot.rs` for the body, `state.rs` for entries).
 
 ## Layout

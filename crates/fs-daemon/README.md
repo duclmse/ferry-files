@@ -45,7 +45,7 @@ echo fs.inotify.max_user_watches=524288 | sudo tee -a /etc/sysctl.conf
 ## 2. Build
 
 ```sh
-cargo build --release -p fs-server
+cargo build --release -p fs-daemon
 ```
 
 The binary is placed at `target/release/fsd` (Linux/macOS) or
@@ -55,7 +55,7 @@ The binary is placed at `target/release/fsd` (Linux/macOS) or
 
 ## 3. Configuration
 
-Create `config.toml`. Fully annotated examples: `crates/fs-server/config.toml`
+Create `config.toml`. Fully annotated examples: `crates/fs-daemon/config.toml`
 (Linux), `scripts/fs/config.windows.toml` and `scripts/fs/config.macos.toml`.
 The macOS one covers Full Disk Access and stopping cleanly under launchd.
 A minimal one:

@@ -37,7 +37,7 @@ fi
 
 echo "==> Building fsd and fs (release)"
 status=0
-cargo build --release -p fs-server -p fs-cli "$@" || status=$?
+cargo build --release -p fs-daemon -p fs-cli "$@" || status=$?
 
 if [ -n "$running" ] && [ "${FS_NO_RESTART:-0}" != 1 ]; then
     echo "==> Starting fsd again"

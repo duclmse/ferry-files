@@ -166,7 +166,7 @@ runs: `C:\Windows` holds nothing that matches the default
 
 ## Memory store at 2M entries (criterion)
 
-`cargo bench -p fs-server --bench memory_search` on `29e870f` (the memory
+`cargo bench -p fs-daemon --bench memory_search` on `29e870f` (the memory
 store has not changed since); median of 15 samples. The bench process peaked
 at 455 MB working set on `7c162af`; not remeasured.
 

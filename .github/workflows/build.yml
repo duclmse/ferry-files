@@ -6,19 +6,19 @@ on:
     paths:
       - "**"
       # fs.yml builds the fs crates. The app needs fs-protocol and the fsd it bundles
-      # (fs-server, with fs-common and fs-protocol), so changes there build it too.
+      # (fs-daemon, with fs-common and fs-protocol), so changes there build it too.
       - "!crates/fs-*/**"
       - "crates/fs-protocol/**"
-      - "crates/fs-server/**"
+      - "crates/fs-daemon/**"
       - "crates/fs-common/**"
   pull_request:
     paths:
       - "**"
       # fs.yml builds the fs crates. The app needs fs-protocol and the fsd it bundles
-      # (fs-server, with fs-common and fs-protocol), so changes there build it too.
+      # (fs-daemon, with fs-common and fs-protocol), so changes there build it too.
       - "!crates/fs-*/**"
       - "crates/fs-protocol/**"
-      - "crates/fs-server/**"
+      - "crates/fs-daemon/**"
       - "crates/fs-common/**"
   workflow_dispatch:
 

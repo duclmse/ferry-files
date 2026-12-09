@@ -35,7 +35,7 @@ $setup = Join-Path $PSScriptRoot "fs\setup.ps1"
 if ($NoRestart) { & $setup build -NoRestart } else { & $setup build }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$version = (Select-String -Path (Join-Path $root "crates\fs-server\Cargo.toml") -Pattern '^version = "(.*)"' |
+$version = (Select-String -Path (Join-Path $root "crates\fs-daemon\Cargo.toml") -Pattern '^version = "(.*)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
 $dir = Join-Path $release "bundle\fs"
 Write-Host "==> Bundling fs $version in $dir"

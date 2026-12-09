@@ -12,7 +12,7 @@
 //!
 //! Build once, then run the binary directly so the OS can report its peak
 //! memory (macOS `/usr/bin/time -l`, Linux `/usr/bin/time -v`):
-//!   cargo bench -p fs-server --bench store_scale --no-run
+//!   cargo bench -p fs-daemon --bench store_scale --no-run
 //!   <binary> build memory 10000000 <dir> [names.txt]
 //!   <binary> open  memory 10000000 <dir> [one query]
 //! `<dir>` must be empty for `build`; use one per store. With `names.txt`,
@@ -27,10 +27,10 @@ use std::time::Instant;
 
 use tokio::sync::RwLock;
 
-use fs_server::config::Config;
-use fs_server::store::memory_store::MemoryStore;
-use fs_server::store::sqlite_store::SqliteStore;
-use fs_server::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use fs_daemon::config::Config;
+use fs_daemon::store::memory_store::MemoryStore;
+use fs_daemon::store::sqlite_store::SqliteStore;
+use fs_daemon::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
 
 const FILES_PER_DIR: usize = 40;
 const BATCH: usize = 10_000;
@@ -276,7 +276,7 @@ fn query(kind: &str, entries: usize, dir: &Path, only: Option<&str>) {
             let (s, t, c) = (Arc::clone(&store), Arc::clone(&tantivy), Arc::clone(&cfg));
             let t0 = Instant::now();
             let result = rt
-                .block_on(fs_server::query::execute(q, s, t, c))
+                .block_on(fs_daemon::query::execute(q, s, t, c))
                 .expect("query");
             times.push(t0.elapsed().as_secs_f64() * 1000.0);
             hits = result.hits.len();

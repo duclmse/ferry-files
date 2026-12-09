@@ -36,7 +36,7 @@ else
   "$root/scripts/fs/setup.sh" build -p fs-ext-sftpd
 fi
 
-version="$(sed -nE 's/^version = "(.*)"/\1/p' "$root/crates/fs-server/Cargo.toml" | head -1)"
+version="$(sed -nE 's/^version = "(.*)"/\1/p' "$root/crates/fs-daemon/Cargo.toml" | head -1)"
 dir="$release/bundle/fs"
 echo "==> Bundling fs $version in $dir"
 rm -rf "$dir"

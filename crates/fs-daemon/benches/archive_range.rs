@@ -13,8 +13,8 @@ use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use std::hint::black_box;
 use tempfile::TempDir;
 
-use fs_server::archive::inflate::SimdDeflateDecoder;
-use fs_server::archive::{ByteSource, Decoder, LocalFileSource};
+use fs_daemon::archive::inflate::SimdDeflateDecoder;
+use fs_daemon::archive::{ByteSource, Decoder, LocalFileSource};
 
 // ---------------------------------------------------------------------------
 // Fixture: write a deflate-compressed 1 MB blob to disk

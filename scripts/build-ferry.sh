@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds Ferry (crates/ferry-ui) and bundles it with what it runs with:
 # - fsd, the search daemon, as ferry-fsd beside the program (where fsd_service.rs looks first).
-#   It's built from the workspace's fs-server into libs/fsd, so it speaks the app's protocol
+#   It's built from the workspace's fs-daemon into libs/fsd, so it speaks the app's protocol
 #   version, and built again only when it's missing or its crates have changed since.
-#   FERRY_FSD=/path/to/fsd bundles that one instead. The build has fs-server's ipc feature
+#   FERRY_FSD=/path/to/fsd bundles that one instead. The build has fs-daemon's ipc feature
 #   alone (the local socket Ferry asks on); --fsd-features rest,grpc adds others (fsd's HTTP and
 #   gRPC servers), and libs/fsd's is built again when it has other features. Ferry's
 #   settings for its service still turn those servers off: set rest_enabled = true (or
@@ -61,7 +61,7 @@ fsd_stale() {
   [ -x "$built" ] || return 0
   # Built with other features (libs/fsd/features says which; none: ipc alone, as before).
   [ "$(cat "$libs/fsd/features" 2>/dev/null || echo ipc)" = "$fsd_features" ] || return 0
-  [ -n "$(find "$root/crates/fs-server" "$root/crates/fs-common" "$root/crates/fs-protocol" \
+  [ -n "$(find "$root/crates/fs-daemon" "$root/crates/fs-common" "$root/crates/fs-protocol" \
     "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
 }
 if [ -n "${FERRY_FSD:-}" ]; then
@@ -73,7 +73,7 @@ else
   fsd="$libs/fsd/bin/fsd$ext"
   if [ "$rebuild_fsd" = 1 ] || fsd_stale "$fsd"; then
     echo "fsd: building it into libs/fsd (features $fsd_features)..."
-    (cd "$root" && cargo install --locked --quiet --force --path crates/fs-server --bin fsd \
+    (cd "$root" && cargo install --locked --quiet --force --path crates/fs-daemon --bin fsd \
       --no-default-features --features "$fsd_features" --root "$libs/fsd" \
       --target-dir target/ferry-fsd)
     echo "$fsd_features" > "$libs/fsd/features"

@@ -19,7 +19,7 @@ cargo fs-build
 cargo fs-build --release
 
 # Single crate
-cargo build -p fs-server          # binary: fsd
+cargo build -p fs-daemon          # binary: fsd
 cargo build -p fs-cli             # binary: fs
 cargo build -p fs-ext-sftpd       # binary: fs-ext-sftpd
 
@@ -28,7 +28,7 @@ cargo fs-check
 
 # Lint (must pass clean)
 cargo fs-clippy -- -D warnings
-cargo clippy -p fs-server --all-targets --no-default-features -- -D warnings
+cargo clippy -p fs-daemon --all-targets --no-default-features -- -D warnings
 
 # Docs
 cargo fs-doc
@@ -47,21 +47,21 @@ and configures from `[extensions.<name>]`.
 cargo fs-test
 
 # Single crate
-cargo test -p fs-server
+cargo test -p fs-daemon
 cargo test -p fs-cli
 cargo test -p fs-protocol
 cargo test -p fs-ext-sftpd
 cargo test -p fs-common
 
 # Single module
-cargo test -p fs-server query::parser
-cargo test -p fs-server store::sqlite_store
+cargo test -p fs-daemon query::parser
+cargo test -p fs-daemon store::sqlite_store
 
 # With output (for debugging failing tests)
-cargo test -p fs-server -- --nocapture
+cargo test -p fs-daemon -- --nocapture
 
 # Benchmarks (criterion)
-cargo bench -p fs-server
+cargo bench -p fs-daemon
 ```
 
 ## Project structure
@@ -80,7 +80,7 @@ crates/
     main.rs       client commands (binary `fs`)
     config.rs     reads only api.ipc_path from the shared config
     tui.rs, tui/  ratatui TUI
-  fs-server/src/
+  fs-daemon/src/
     main.rs       daemon and offline commands (binary `fsd`)
     daemon.rs     startup orchestration, graceful shutdown
     daemon/       background loops, watch path following, polled roots, crawl spawner
@@ -145,7 +145,7 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
   (`#[cfg(target_os = "windows")]`).
 - `tonic` / `prost` - gRPC. Uses a bundled `protoc`; stubs
   regenerate during `cargo build` via `build.rs`.
-- fs-server's APIs are cargo features, all on by default: `rest` (axum,
+- fs-daemon's APIs are cargo features, all on by default: `rest` (axum,
   also the archive routes and `/fs/*`), `grpc` (tonic, protoc) and `ipc`.
   Code for one goes behind `#[cfg(feature = "...")]`; the indexer, stores
   and `ArchiveRegistry` must build with none. CI lints each alone and none.
@@ -190,7 +190,7 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
 - New `/fs/*` routes that change the filesystem belong in the token-protected
   `mutating` router in `api/fs.rs`.
 - The client must stay thin: `fs-cli` depends only on `fs-protocol`, never on
-  `fs-server` or an extension crate. New client features go through IPC.
+  `fs-daemon` or an extension crate. New client features go through IPC.
   Ferry (`crates/ferry-core`, feature `fsd`, used by `crates/ferry-ui`) is
   a client too and follows the same rule.
 - A change to the wire format in `ipc_protocol.rs` (a variant added, moved or

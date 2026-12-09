@@ -3,12 +3,12 @@
 ## What This Is
 
 Crates in one Cargo workspace, plus an archive service layer built inside
-`fs-server`:
+`fs-daemon`:
 
 | Crate        | Purpose                                                   |
 | ------------ | --------------------------------------------------------- |
 | `common`     | Shared logger init and base error types                   |
-| `fs-server` | Cross-platform file-search daemon `fsd` (Everything-compatible) |
+| `fs-daemon` | Cross-platform file-search daemon `fsd` (Everything-compatible) |
 | `fs-cli` | CLI and TUI client `fs`, talks to `fsd` over IPC |
 | `fs-protocol` | IPC wire format and client |
 
@@ -45,7 +45,7 @@ zipfs/
     │       └── logger.rs
     ├── fs-protocol/    ← IPC wire format and client
     ├── fs-cli/         ← CLI and TUI client
-    ├── fs-server/      ← search daemon crate
+    ├── fs-daemon/      ← search daemon crate
     │   ├── Cargo.toml
     │   ├── build.rs        ← proto compilation
     │   ├── VERSIONS.md     ← resolved crate versions + API deviations

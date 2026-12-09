@@ -38,7 +38,7 @@ off in ferry-core), and so is `libav`, ffmpeg's libraries in the app. Keep both
 ways building without warnings.
 
 `scripts/build-ferry.sh` bundles fsd as `ferry-fsd`: it builds it from
-`crates/fs-server` into `libs/fsd` only when missing or older than its crates
+`crates/fs-daemon` into `libs/fsd` only when missing or older than its crates
 (`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build;
 `--fsd-features rest,grpc` builds it with fsd's HTTP or gRPC server besides
 `ipc`, rebuilding when the features differ; `fsd --version` names the commit it

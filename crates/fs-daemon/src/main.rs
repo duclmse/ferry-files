@@ -1,13 +1,13 @@
-use fs_server::config;
-use fs_server::daemon;
-use fs_server::extensions;
-use fs_server::service;
-use fs_server::zidx::{ZidxBuilder, ZidxIndex};
+use fs_daemon::config;
+use fs_daemon::daemon;
+use fs_daemon::extensions;
+use fs_daemon::service;
+use fs_daemon::zidx::{ZidxBuilder, ZidxIndex};
 
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "fsd", version = fs_server::VERSION, about = "Cross-platform file-search daemon")]
+#[command(name = "fsd", version = fs_daemon::VERSION, about = "Cross-platform file-search daemon")]
 struct Cli {
     #[arg(short, long, default_value = "config.toml")]
     config: std::path::PathBuf,
@@ -141,7 +141,7 @@ async fn main() {
             println!("  auth_token_hash = \"{hash}\"");
         }
         Command::Stop { wait } => {
-            use fs_server::stop::{stop, Outcome};
+            use fs_daemon::stop::{stop, Outcome};
             let outcome = config::load(&cli.config)
                 .and_then(|cfg| stop(&cfg.data_dir, std::time::Duration::from_secs(wait)));
             match outcome {

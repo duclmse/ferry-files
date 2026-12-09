@@ -15,7 +15,7 @@ invariants).
 | `curl` (bash scripts), PowerShell 5.1+ (Windows scripts)                    | benchmark and helper scripts                                      |
 | `sqlite3` on `PATH` (optional)                                              | `scripts/fs/db.sh` / `db.ps1`                                        |
 
-No system `protoc` is needed: `fs-server/build.rs` uses a bundled one.
+No system `protoc` is needed: `fs-daemon/build.rs` uses a bundled one.
 
 `.cargo/config.toml` sets `LIBSQLITE3_FLAGS=-DSQLITE_DEFAULT_MEMSTATUS=0` for
 the bundled SQLite. With SQLite's default, every allocation takes one global
@@ -29,13 +29,13 @@ mutex, and concurrent searches slowed each other down (see
 crates/
   common/          logger, error types, Extension trait, extension stdio protocol
   fs-protocol/     IPC wire format + client (bump PROTOCOL_VERSION on change)
-  fs-server/       daemon `fsd`: watcher, indexer, stores, query engine, APIs
+  fs-daemon/       daemon `fsd`: watcher, indexer, stores, query engine, APIs
   fs-cli/          client `fs` (CLI + TUI); depends on fs-protocol only
   fs-ext-sftpd/    extension: public-key SFTP server over one folder
 ```
 
 Dependency direction is strict: `fs-cli -> fs-protocol -> common`,
-`fs-server -> {fs-protocol, common}`, extensions `-> common`. Extensions never
+`fs-daemon -> {fs-protocol, common}`, extensions `-> common`. Extensions never
 depend on each other, and
 the client never depends on the server.
 
@@ -44,7 +44,7 @@ the client never depends on the server.
 ```sh
 cargo check --workspace                     # fastest feedback
 cargo build                                 # debug, whole workspace
-cargo build --release -p fs-server -p fs-cli   # or scripts/fs/setup.sh build / setup.ps1 build
+cargo build --release -p fs-daemon -p fs-cli   # or scripts/fs/setup.sh build / setup.ps1 build
 cargo build --release --workspace           # also both extensions
 ```
 
@@ -54,7 +54,7 @@ and `strip = true`.
 
 ## 4. Run locally
 
-1. Copy `crates/fs-server/config.toml` somewhere and set `watch_paths`,
+1. Copy `crates/fs-daemon/config.toml` somewhere and set `watch_paths`,
    `data_dir` and `log_dir`. Use a small tree while developing.
    `scripts/fs/config.default.toml` lists every field with its default.
 2. Validate, then run in the foreground:
@@ -75,7 +75,7 @@ and `strip = true`.
    ```
 
 Logs are JSON, daily-rolling, under `log_dir`; set `RUST_LOG=debug` (or
-`RUST_LOG=fs_server::indexer=trace`) for more. Stop with Ctrl+C: that is the
+`RUST_LOG=fs_daemon::indexer=trace`) for more. Stop with Ctrl+C: that is the
 clean shutdown, and the memory store only writes `index.fsid` on it (or every
 `store.snapshot_interval_secs`).
 
@@ -104,12 +104,12 @@ running daemon). Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 
 ```sh
 cargo test --workspace                     # what CI runs
-cargo test -p fs-server query::parser      # one module
-cargo test -p fs-server -- --nocapture     # see output
+cargo test -p fs-daemon query::parser      # one module
+cargo test -p fs-daemon -- --nocapture     # see output
 ```
 
 - SQLite is never mocked: use `":memory:"` or a `tempfile::TempDir`.
-- `crates/fs-server/tests/integration.rs` starts real stores and APIs.
+- `crates/fs-daemon/tests/integration.rs` starts real stores and APIs.
 - Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the event, don't sleep a fixed short time.
 
 ## 6. Before you push
@@ -120,7 +120,7 @@ Exactly what CI (`.github/workflows/fs.yml`) runs on Ubuntu, macOS and Windows:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 for api in "" rest grpc ipc; do  # fsd with one API, or none
-  cargo clippy -p fs-server --all-targets --no-default-features ${api:+--features $api} -- -D warnings
+  cargo clippy -p fs-daemon --all-targets --no-default-features ${api:+--features $api} -- -D warnings
 done
 cargo test --workspace
 cargo build --release --workspace
@@ -155,10 +155,10 @@ Code rules (enforced in review): no `unwrap()` outside tests and `const`; no
 ### Micro-benchmarks (criterion)
 
 ```sh
-cargo bench -p fs-server                         # all of them, slow
-cargo bench -p fs-server --bench memory_search   # 2M-entry memory store
-cargo bench -p fs-server --bench reconcile       # 1M-row SQLite re-crawl
-cargo bench -p fs-server --bench search -- --quick
+cargo bench -p fs-daemon                         # all of them, slow
+cargo bench -p fs-daemon --bench memory_search   # 2M-entry memory store
+cargo bench -p fs-daemon --bench reconcile       # 1M-row SQLite re-crawl
+cargo bench -p fs-daemon --bench search -- --quick
 ```
 
 | Bench                                         | Measures                                                                             |

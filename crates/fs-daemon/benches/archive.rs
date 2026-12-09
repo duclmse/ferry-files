@@ -49,8 +49,8 @@ use std::path::PathBuf;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 
-use fs_server::archive::{ByteSource, LocalFileSource};
-use fs_server::zidx::{ZidxBuilder, ZidxIndex};
+use fs_daemon::archive::{ByteSource, LocalFileSource};
+use fs_daemon::zidx::{ZidxBuilder, ZidxIndex};
 
 // ---------------------------------------------------------------------------
 // ZIP fixture helpers

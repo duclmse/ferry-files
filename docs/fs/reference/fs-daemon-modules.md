@@ -3,7 +3,7 @@
 > Cross-platform file search daemon (Windows, Linux, macOS). Indexes 1–10M
 > files including filenames, metadata, and full-text content. Exposes REST,
 > IPC (Unix socket / Named Pipe), and gRPC APIs. Targets < 50ms search
-> latency. Lives at `crates/fs-server/` in the workspace.
+> latency. Lives at `crates/fs-daemon/` in the workspace.
 
 ---
 
@@ -39,7 +39,7 @@
 ## 2. Project Layout
 
 ```
-crates/fs-server/
+crates/fs-daemon/
 ├── Cargo.toml
 ├── build.rs                      ← proto compilation
 ├── config.toml                   ← example config (all fields documented)

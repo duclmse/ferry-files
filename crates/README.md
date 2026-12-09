@@ -4,7 +4,7 @@ A Rust workspace for file search, with an optional SFTP server extension.
 
 | Crate            | Binary | Purpose                                                                                                     |
 | ---------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
-| `fs-server`      | `fsd`  | Cross-platform file-search daemon - indexes 1–10M files, exposes REST/gRPC/IPC APIs with < 50ms search latency |
+| `fs-daemon`      | `fsd`  | Cross-platform file-search daemon - indexes 1–10M files, exposes REST/gRPC/IPC APIs with < 50ms search latency |
 | `fs-cli`         | `fs`   | Command-line and TUI client; talks to `fsd` over IPC                                                        |
 | `fs-protocol`    | -      | IPC wire format and client                                                                                  |
 | `fs-ext-sftpd`   | `fs-ext-sftpd`   | Drop-in extension - serves one folder over SFTP, public-key login only                                       |
@@ -68,7 +68,7 @@ Every component is covered, with commands and examples, in the
 
 A minimal `config.toml`; every other setting has a default.
 `scripts/fs/config.windows.toml`, `scripts/fs/config.macos.toml` and
-`crates/fs-server/config.toml` (Linux) are commented, complete examples.
+`crates/fs-daemon/config.toml` (Linux) are commented, complete examples.
 
 ```toml
 watch_paths = ["C:/Projects", "D:/Data"]
@@ -182,7 +182,7 @@ GET  /health
 
 ### gRPC
 
-Proto at `crates/fs-server/proto/fs.proto`. Reflection enabled -
+Proto at `crates/fs-daemon/proto/fs.proto`. Reflection enabled -
 compatible with `grpcurl`.
 
 ---
@@ -276,7 +276,7 @@ cannot change the folder or the config file.
 
 ```sh
 # Daemon and client
-cargo build --release -p fs-server -p fs-cli
+cargo build --release -p fs-daemon -p fs-cli
 
 # The sftpd extension
 cargo build --release -p fs-ext-sftpd
@@ -292,7 +292,7 @@ cargo build --release -p fs-ext-sftpd
 
 ```sh
 cargo test --workspace
-cargo test -p fs-server
+cargo test -p fs-daemon
 ```
 
 ---

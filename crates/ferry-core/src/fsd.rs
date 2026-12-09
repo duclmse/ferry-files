@@ -818,7 +818,7 @@ mod tests {
                         "--locked",
                         "--quiet",
                         "-p",
-                        "fs-server",
+                        "fs-daemon",
                         "--bin",
                         "fsd",
                     ])

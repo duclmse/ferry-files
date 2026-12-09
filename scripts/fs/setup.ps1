@@ -40,7 +40,7 @@ if ($running.Count -gt 0) {
 }
 
 Write-Host "==> Building fsd + fs + sftpd (release)"
-cargo build --release -p fs-server -p fs-cli -p fs-ext-sftpd
+cargo build --release -p fs-daemon -p fs-cli -p fs-ext-sftpd
 $code = $LASTEXITCODE
 
 if ($running.Count -gt 0 -and -not $NoRestart) {

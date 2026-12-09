@@ -8,8 +8,8 @@ use std::io::Write as _;
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::hint::black_box;
 
-use fs_server::archive::inflate::{copy_match, copy_simd, RingBuffer, SimdDeflateDecoder};
-use fs_server::archive::Decoder;
+use fs_daemon::archive::inflate::{copy_match, copy_simd, RingBuffer, SimdDeflateDecoder};
+use fs_daemon::archive::Decoder;
 
 // ---------------------------------------------------------------------------
 // Fixture helpers

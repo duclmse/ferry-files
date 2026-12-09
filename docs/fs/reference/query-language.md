@@ -2,7 +2,7 @@
 
 > Implements the full voidtools Everything search syntax plus `fuzzy:` and
 > archive-scope extensions. This document specifies the `query/` module in
-> `crates/fs-server/src/query/`.
+> `crates/fs-daemon/src/query/`.
 
 ---
 

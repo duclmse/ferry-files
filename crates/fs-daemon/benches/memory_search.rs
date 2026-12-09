@@ -5,7 +5,7 @@
 //! worst case, since nothing stops the scan early.
 //!
 //! Run with:
-//!   cargo bench -p fs-server --bench memory_search
+//!   cargo bench -p fs-daemon --bench memory_search
 
 use std::sync::Arc;
 
@@ -13,13 +13,13 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 
-use fs_server::api::archive::ArchiveRegistry;
-use fs_server::api::rest::{self, AppState};
-use fs_server::config::Config;
-use fs_server::indexer::crawler::IndexMetrics;
-use fs_server::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
-use fs_server::store::memory_store::MemoryStore;
-use fs_server::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
+use fs_daemon::api::archive::ArchiveRegistry;
+use fs_daemon::api::rest::{self, AppState};
+use fs_daemon::config::Config;
+use fs_daemon::indexer::crawler::IndexMetrics;
+use fs_daemon::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
+use fs_daemon::store::memory_store::MemoryStore;
+use fs_daemon::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
 
 const ENTRIES: usize = 2_000_000;
 const FILES_PER_DIR: usize = 40;
@@ -134,7 +134,7 @@ fn bench_queries(c: &mut Criterion) {
             b.to_async(&rt).iter(|| {
                 let (s, t, f) = (Arc::clone(&store), Arc::clone(&tantivy), Arc::clone(&cfg));
                 async move {
-                    fs_server::query::execute(query, s, t, f)
+                    fs_daemon::query::execute(query, s, t, f)
                         .await
                         .expect("query")
                 }
@@ -166,7 +166,7 @@ fn bench_api(
         archive_semaphores: ArchiveSemaphores::new(4),
         scheduler_metrics: SchedulerMetrics::new(),
         rate_limiter: Arc::new(ClientRateLimiter::new(1_000_000, 1_000_000)),
-        watch_list: fs_server::watch_list::WatchList::new(Arc::clone(cfg)),
+        watch_list: fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
     };
     let addr = rt.block_on(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -189,7 +189,7 @@ fn bench_api(
             b.to_async(rt).iter(|| {
                 let (s, t, f) = (Arc::clone(store), Arc::clone(tantivy), Arc::clone(cfg));
                 let q = format!("count:100 {query}");
-                async move { fs_server::query::execute(&q, s, t, f).await.expect("query") }
+                async move { fs_daemon::query::execute(&q, s, t, f).await.expect("query") }
             })
         });
         let url = format!("http://{addr}/search?limit=100&q={query}");
@@ -221,14 +221,14 @@ fn bench_ipc(
 
     let socket = rt.block_on(async { cfg.read().await.api.ipc_path.clone() });
     let client = rt.block_on(async {
-        tokio::spawn(fs_server::api::ipc_server::run_ipc_server(
+        tokio::spawn(fs_daemon::api::ipc_server::run_ipc_server(
             Arc::clone(cfg),
             Arc::clone(store),
             Arc::clone(tantivy),
             IndexMetrics::new(),
             tokio::sync::watch::channel(false).0,
             Arc::new(Default::default()),
-            fs_server::watch_list::WatchList::new(Arc::clone(cfg)),
+            fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
             false,
             Arc::new(Default::default()),
             tokio_util::sync::CancellationToken::new(),

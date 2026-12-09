@@ -500,7 +500,7 @@ sending to daemon.
 
 ## 10. New Cargo Dependencies
 
-Add to `crates/fs-server/Cargo.toml`:
+Add to `crates/fs-daemon/Cargo.toml`:
 
 ```toml
 zip      = { version = "2", default-features = false, features = ["deflate"] }

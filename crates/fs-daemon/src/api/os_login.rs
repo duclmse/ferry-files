@@ -599,7 +599,7 @@ mod tests {
     }
 
     // Asks the system's PAM, so it isn't run by default: `cargo test -p
-    // fs-server os_login -- --ignored`.
+    // fs-daemon os_login -- --ignored`.
     #[cfg(unix)]
     #[test]
     #[ignore]

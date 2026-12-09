@@ -35,7 +35,7 @@ building and testing from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 | Crate            | Binary           | What you use it for                                                                                                |
 | ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `fs-server`      | `fsd`            | The daemon: crawls the watch paths, follows changes, answers searches over IPC, REST and gRPC, and runs extensions |
+| `fs-daemon`      | `fsd`            | The daemon: crawls the watch paths, follows changes, answers searches over IPC, REST and gRPC, and runs extensions |
 | `fs-cli`         | `fs`             | The command-line client and a terminal UI. It talks to `fsd` over IPC only                                         |
 | `fs-protocol`    | –                | The IPC wire format and client, for programs that talk to `fsd`                                                    |
 | `fs-ext-sftpd`   | `fs-ext-sftpd`   | Extension: serves one folder over SFTP, public-key login only                                                      |
@@ -96,7 +96,7 @@ while fsd was stopped (section 12).
 
 [`scripts/fs/config.default.toml`](../../scripts/fs/config.default.toml) lists
 every field with its default and a line on what it does. `config.windows.toml`,
-`config.macos.toml` and `crates/fs-server/config.toml` (Linux) are commented
+`config.macos.toml` and `crates/fs-daemon/config.toml` (Linux) are commented
 examples for each platform.
 
 | Section                      | Holds                                                                                           |
@@ -504,7 +504,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 ### 9.3 gRPC
 
 The service is `fs.FileSearch` in
-[`crates/fs-server/proto/fs.proto`](../../crates/fs-server/proto/fs.proto), with
+[`crates/fs-daemon/proto/fs.proto`](../../crates/fs-daemon/proto/fs.proto), with
 reflection, so `grpcurl` needs no proto file.
 
 | Call                                                | Does                                           |

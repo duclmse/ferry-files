@@ -54,9 +54,9 @@ jobs:
       - name: Clippy (fsd with only one API, or none)
         shell: bash
         run: |
-          cargo clippy -p fs-server --all-targets --no-default-features -- -D warnings
+          cargo clippy -p fs-daemon --all-targets --no-default-features -- -D warnings
           for api in rest grpc ipc; do
-            cargo clippy -p fs-server --all-targets --no-default-features --features "$api" -- -D warnings
+            cargo clippy -p fs-daemon --all-targets --no-default-features --features "$api" -- -D warnings
           done
       - name: Test
         run: cargo fs-test
@@ -73,7 +73,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build fsd
-        run: cargo build --release -p fs-server
+        run: cargo build --release -p fs-daemon
       # The walk first: it is the known path, so a failure there is not the
       # file table's. -CrawlTimeout makes the script fail on its own and keep
       # the daemon logs for the artifact; timeout-minutes is the backstop.
@@ -177,7 +177,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build fsd and fs
-        run: cargo build --release -p fs-server -p fs-cli
+        run: cargo build --release -p fs-daemon -p fs-cli
       - name: Run as a system service
         timeout-minutes: 10
         run: |
@@ -239,7 +239,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build fsd
-        run: cargo build --release -p fs-server
+        run: cargo build --release -p fs-daemon
       - name: Crawl C:\ from the file table
         timeout-minutes: 60
         shell: pwsh
@@ -288,7 +288,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build fsd
-        run: cargo build --release -p fs-server
+        run: cargo build --release -p fs-daemon
       - name: Everything, all of C:\
         timeout-minutes: 40
         shell: pwsh

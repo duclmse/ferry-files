@@ -7,9 +7,9 @@ PowerShell: scripts/build-ferry.sh does the same from Git Bash, and on macOS and
 The bundle is a Ferry folder in crates/ferry-ui/target/<profile>/bundle, holding:
 - Ferry.exe, with the app's icon built in (build.rs).
 - ferry-fsd.exe, the search daemon, where fsd_service.rs looks first. It's built from the
-  workspace's fs-server into libs/fsd, so it speaks the app's protocol version, and built again
+  workspace's fs-daemon into libs/fsd, so it speaks the app's protocol version, and built again
   only when it's missing or its crates have changed since. -Fsd C:\path\fsd.exe (or FERRY_FSD)
-  bundles that one instead. The build has fs-server's ipc feature alone (the named pipe Ferry
+  bundles that one instead. The build has fs-daemon's ipc feature alone (the named pipe Ferry
   asks on); -FsdFeatures rest,grpc adds others (fsd's HTTP and gRPC servers), and libs/fsd's is
   built again when it has other features. Ferry's settings for its service still turn those
   servers off: set rest_enabled = true (or grpc_enabled) under [api] in its config.toml
@@ -30,7 +30,7 @@ param(
     [switch]$RebuildFsd,
     # Bundle this fsd.exe instead of building one.
     [string]$Fsd = $env:FERRY_FSD,
-    # fs-server's features for the fsd built, besides ipc: rest, grpc (comma-separated).
+    # fs-daemon's features for the fsd built, besides ipc: rest, grpc (comma-separated).
     [string]$FsdFeatures = '',
     # Zip the bundle too.
     [switch]$Zip,
@@ -88,7 +88,7 @@ function Test-FsdStale([string]$built) {
     $had = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { 'ipc' }
     if ($had -ne $FsdFeatures) { return $true }
     $at = (Get-Item $built).LastWriteTimeUtc
-    $sources = @('crates\fs-server', 'crates\fs-common', 'crates\fs-protocol') |
+    $sources = @('crates\fs-daemon', 'crates\fs-common', 'crates\fs-protocol') |
         ForEach-Object { Get-ChildItem -Recurse -File (Join-Path $root $_) }
     $sources += Get-Item (Join-Path $root 'Cargo.lock')
     [bool]($sources | Where-Object { $_.LastWriteTimeUtc -gt $at } | Select-Object -First 1)
@@ -105,7 +105,7 @@ if ($Fsd) {
         Push-Location $root
         try {
             Invoke-Checked 'Building fsd' {
-                cargo install --locked --quiet --force --path crates/fs-server --bin fsd `
+                cargo install --locked --quiet --force --path crates/fs-daemon --bin fsd `
                     --no-default-features --features $FsdFeatures --root "$libs\fsd" --target-dir target/ferry-fsd
             }
         } finally { Pop-Location }

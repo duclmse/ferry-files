@@ -19,8 +19,8 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
 
-use fs_server::config::Config;
-use fs_server::store::{sqlite_store::SqliteStore, tantivy_store::TantivyStore, FileStore};
+use fs_daemon::config::Config;
+use fs_daemon::store::{sqlite_store::SqliteStore, tantivy_store::TantivyStore, FileStore};
 
 // ---------------------------------------------------------------------------
 // Setup helpers
@@ -77,7 +77,7 @@ fn bench_exact_search(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute("*.rs", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute("*.rs", sq, tv, cf).await;
             }
         });
     });
@@ -97,7 +97,7 @@ fn bench_extension_filter(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute("ext:rs", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute("ext:rs", sq, tv, cf).await;
             }
         });
     });
@@ -117,7 +117,7 @@ fn bench_fuzzy_search(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute("fuzzy:flie", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute("fuzzy:flie", sq, tv, cf).await;
             }
         });
     });
@@ -137,7 +137,7 @@ fn bench_size_filter(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute("size:small", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute("size:small", sq, tv, cf).await;
             }
         });
     });
@@ -158,7 +158,7 @@ fn bench_regex_search(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute(r"regex:file_[0-9]+\.rs", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute(r"regex:file_[0-9]+\.rs", sq, tv, cf).await;
             }
         });
     });
@@ -181,7 +181,7 @@ fn bench_parent(c: &mut Criterion) {
             let tv = Arc::clone(&tantivy);
             let cf = Arc::clone(&config);
             async move {
-                let _ = fs_server::query::execute("parent:/BENCH/dir_42", sq, tv, cf).await;
+                let _ = fs_daemon::query::execute("parent:/BENCH/dir_42", sq, tv, cf).await;
             }
         });
     });

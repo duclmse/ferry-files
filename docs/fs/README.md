@@ -55,12 +55,12 @@ falls back to the walk.
 - [Benchmarks](BENCHMARKS.md) - crawl, memory, query latency, `index.fsid`
   and binary sizes
 - [Overview](overview.md) - workspace crates (`fs-common`, `fs-protocol`,
-  `fs-server` daemon, `fs-cli` client, `sftpd` extension),
+  `fs-daemon` daemon, `fs-cli` client, `sftpd` extension),
   archive service summary, design decisions
 
 ## Reference
 
-- [fs Modules](reference/fs-server-modules.md) - config, SQLite
+- [fs Modules](reference/fs-daemon-modules.md) - config, SQLite
   schema, Tantivy, indexer, crawler, archive, APIs, TUI, daemon
 - [Query Language](reference/query-language.md) - Everything-compatible
   syntax, AST, parser, evaluator, `fuzzy:`, archive modifiers, acceptance tests

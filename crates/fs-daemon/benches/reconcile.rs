@@ -11,13 +11,13 @@
 //! reconciliation must not grow with the row count, since stale rows are
 //! found in SQL rather than by listing paths in memory.
 //!
-//!   cargo bench -p fs-server --bench reconcile
+//!   cargo bench -p fs-daemon --bench reconcile
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{criterion_group, Criterion};
 
-use fs_server::store::{sqlite_store::SqliteStore, FileRecord};
+use fs_daemon::store::{sqlite_store::SqliteStore, FileRecord};
 
 const ROWS: usize = 1_000_000;
 const BATCH: usize = 10_000;

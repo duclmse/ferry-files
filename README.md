@@ -114,7 +114,7 @@ won't work without them:
   `brew install ffmpeg`) the app uses an ffmpeg on the PATH, and without either, MKV, AVI, WMV,
   WMA and the like don't play.
 - **fsd**: searches through fsd are the `fsd` cargo feature, on by default in `ferry-ui`. The
-  bundle step builds fsd from `crates/fs-server` into `libs/fsd` (when missing or older than its
+  bundle step builds fsd from `crates/fs-daemon` into `libs/fsd` (when missing or older than its
   crates) and carries it as `ferry-fsd`; a plain `cargo run` looks for it in `libs/fsd/bin`.
 
 Tests against a real phone use scratch files only and clean up after themselves:
@@ -174,7 +174,7 @@ decoding the JPEG), 41 a second 3 at once and 65 a second 7 at once.
   (above); `ferry-db-protocol` is what the database extensions speak, and `ferry-db-mysql` and
   `ferry-db-redis` are two of them (MySQL and MariaDB; Redis and Valkey). `ferry-ext-archive`
   reads RAR, 7z and tar archives and makes them ZIPs (ferry-core's `archive` feature). The `fs-*` crates are the fs project, with its history: fsd (the indexing
-  daemon, `fs-server`), the `fs` command line (`fs-cli`), the wire format and client
+  daemon, `fs-daemon`), the `fs` command line (`fs-cli`), the wire format and client
   (`fs-protocol`), and the sftpd extension. `cargo fs-build`, `fs-test` and
   `fs-clippy` build, test and lint them alone. Ferry uses only `fs-protocol`, to talk to
   fsd. [crates/README.md](crates/README.md) and [crates/CLAUDE.md](crates/CLAUDE.md) say

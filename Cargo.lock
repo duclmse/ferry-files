@@ -2397,38 +2397,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fs-ext-sftpd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "fs-common",
- "hex",
- "rand 0.10.4",
- "russh",
- "russh-sftp",
- "serde",
- "sha2 0.11.2",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "fs-protocol"
-version = "0.1.0"
-dependencies = [
- "postcard",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "fs-server"
+name = "fs-daemon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2497,6 +2466,37 @@ dependencies = [
  "windows-service",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "fs-ext-sftpd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "fs-common",
+ "hex",
+ "rand 0.10.4",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "sha2 0.11.2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "fs-protocol"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

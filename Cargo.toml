@@ -10,7 +10,7 @@ members = [
     "crates/fs-common",
     "crates/fs-ext-sftpd",
     "crates/fs-protocol",
-    "crates/fs-server",
+    "crates/fs-daemon",
 ]
 # The app keeps its own Cargo.lock and target/: GPUI is before 1.0 and pins exact versions
 # (core-foundation, taffy, cocoa), which would hold back the fs crates' and drivers' ones here.
@@ -49,7 +49,7 @@ lto = true
 codegen-units = 1
 
 # fs's binaries ship stripped, as they did before the merge.
-[profile.release.package.fs-server]
+[profile.release.package.fs-daemon]
 strip = true
 
 [profile.release.package.fs-cli]

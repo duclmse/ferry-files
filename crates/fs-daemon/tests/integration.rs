@@ -123,7 +123,7 @@ impl TestDaemon {
     async fn start(watch_dir: &Path, dir: TempDir) -> Self {
         // Serialize daemon startups: acquire before spawning threads.
         let _permit = test_gate().acquire_owned().await.unwrap();
-        fs_server::api::open::skip_os_open();
+        fs_daemon::api::open::skip_os_open();
 
         let id = next_id();
         let rest_port = free_port();
@@ -137,7 +137,7 @@ impl TestDaemon {
         let config = config_path.clone();
         let daemon =
             tokio::spawn(
-                async move { fs_server::daemon::run_with_shutdown(config, shutdown_c).await },
+                async move { fs_daemon::daemon::run_with_shutdown(config, shutdown_c).await },
             );
 
         let rest_base = format!("http://127.0.0.1:{rest_port}");
@@ -510,7 +510,7 @@ async fn test_watch_paths_change_over_the_apis() {
         assert!(std::time::Instant::now() < deadline, "{:?}", r.status);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let file = fs_server::config::load(&daemon.config_path).unwrap();
+    let file = fs_daemon::config::load(&daemon.config_path).unwrap();
     assert_eq!(file.watch_paths.len(), 2);
 
     let listed: serde_json::Value = reqwest::get(daemon.url("/watch_paths"))
@@ -576,7 +576,7 @@ async fn test_watch_paths_change_over_the_apis() {
         other => panic!("unexpected {other:?}"),
     };
     assert_eq!(roots.len(), 1, "{roots:?}");
-    let file = fs_server::config::load(&daemon.config_path).unwrap();
+    let file = fs_daemon::config::load(&daemon.config_path).unwrap();
     assert_eq!(file.watch_paths.len(), 1);
     assert!(client
         .request(IpcRequest::WatchAdd {
@@ -694,7 +694,7 @@ async fn test_an_added_parent_takes_in_its_child_watch_path() {
 
     std::fs::write(child.join("later.txt"), b"y").unwrap();
     wait_for_hits(&daemon, "later.txt", 15, |p| p.len() == 1).await;
-    let file = fs_server::config::load(&daemon.config_path).unwrap();
+    let file = fs_daemon::config::load(&daemon.config_path).unwrap();
     assert_eq!(file.watch_paths.len(), 2);
 }
 
@@ -822,7 +822,7 @@ async fn test_subscribers_hear_what_changes() {
                 state: RootState::Ready,
                 ..
             } => {
-                let r = fs_server::config::load(&daemon.config_path).unwrap();
+                let r = fs_daemon::config::load(&daemon.config_path).unwrap();
                 assert!(r.watch_paths.iter().any(|p| p.to_string_lossy() == root));
                 break;
             }
