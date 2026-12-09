@@ -100,9 +100,8 @@ impl BookView {
             .find(|r| matches!(r, ContentsRow::Chapter { at, .. } if *at == to));
     }
 
-    /// Takes chapter `at` out of the book, once Remove is clicked.
+    /// Takes chapter `at` out of the book, once asked.
     pub(super) fn remove_chapter(&mut self, at: usize, cx: &mut Context<Self>) {
-        self.removing = None;
         if !self.commit_chapter(cx) {
             return;
         }
@@ -116,66 +115,31 @@ impl BookView {
         self.change_contents("Chapter removed.".into(), |b| b.remove_chapter(&path), cx);
     }
 
-    /// The question asked before a chapter is removed.
-    pub(super) fn remove_view(
-        &self,
-        t: crate::theme::Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let at = self.removing?;
-        let c = self.chapters.get(at)?;
+    /// Asks, in the ask dialog, before the chapter picked is taken out of the book.
+    fn ask_remove_chapter(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.picked_chapter() else {
+            return;
+        };
+        let Some(c) = self.chapters.get(at) else {
+            return;
+        };
         let name = if c.label.is_empty() {
             c.path.clone()
         } else {
             c.label.clone()
         };
-        Some(
-            div()
-                .flex_none()
-                .mx_1()
-                .mb_1()
-                .px_2()
-                .py_2()
-                .rounded(crate::theme::size::r8())
-                .bg(t.hover)
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().child(format!("Remove “{name}” from the book?")))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("Its file and its entries in the contents go too. Links to it from other chapters stop working."),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap_2()
-                        .child(crate::widgets::word_button(
-                            "book-remove-no",
-                            None,
-                            "Cancel",
-                            false,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                this.removing = None;
-                                cx.notify();
-                            }),
-                        ))
-                        .child(crate::widgets::word_button(
-                            "book-remove-yes",
-                            Some(Icon::Trash),
-                            "Remove",
-                            true,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.remove_chapter(at, cx)),
-                        )),
-                )
-                .into_any_element(),
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Remove “{name}” from the book?"),
+            "Its file and its entries in the contents go too. Links to it from other chapters \
+             stop working.",
+            "Remove",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.remove_chapter(at, cx));
+            },
         )
+        .icon(Icon::Trash)
+        .show(cx);
     }
 
     fn shift_entry(&mut self, k: usize, inward: bool, cx: &mut Context<Self>) {
@@ -530,7 +494,7 @@ impl BookView {
                     Icon::Trash,
                     "Remove from the book…",
                     n > 1,
-                    |this, _, _| this.removing = this.picked_chapter(),
+                    |this, _, cx| this.ask_remove_chapter(cx),
                     cx,
                 ))
             })

@@ -118,7 +118,6 @@ impl DbView {
         });
         window.focus(&field.focus_handle(cx));
         self.naming = Some((naming, field, sub));
-        self.script_deleting = None;
         cx.notify();
     }
 
@@ -202,14 +201,27 @@ impl DbView {
         }
     }
 
-    /// Deletes a script (backed up) or an empty folder, once asked twice.
-    fn delete_script(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.script_deleting.as_deref() != Some(path.as_str()) {
-            self.script_deleting = Some(path);
-            cx.notify();
-            return;
-        }
-        self.script_deleting = None;
+    /// Deletes a script (backed up) or an empty folder, once asked in the ask dialog.
+    fn delete_script(&mut self, path: String, dir: bool, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let name = basename(&path).to_string();
+        crate::ask::Ask::new(
+            format!("Delete “{name}”?"),
+            if dir {
+                "The folder is deleted only when it's empty."
+            } else {
+                "A backup of the script is kept."
+            },
+            "Delete",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.delete_script_now(path.clone(), cx));
+            },
+        )
+        .icon(Icon::Trash)
+        .show(cx);
+    }
+
+    fn delete_script_now(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(s) = self.script.as_ref().filter(|s| within(&s.path, &path)) {
             if s.ed.read(cx).is_dirty() {
                 self.note = Some((format!("Save or close {} first.", basename(&s.path)), true));
@@ -535,18 +547,17 @@ impl DbView {
             cx,
         ));
         if let Some((p, is_dir)) = &on {
-            let p = p.clone();
+            let (p, is_dir) = (p.clone(), *is_dir);
             m = m.child(separator(t)).child(item(
                 "db-script-m-delete",
                 Icon::Trash,
-                if *is_dir {
+                if is_dir {
                     "Delete the folder…"
                 } else {
                     "Delete the script…"
                 }
                 .into(),
-                // Asked twice: this arms the row's Delete, which deletes.
-                Box::new(move |this, _, _| this.script_deleting = Some(p.clone())),
+                Box::new(move |this, _, cx| this.delete_script(p.clone(), is_dir, cx)),
                 cx,
             ));
         }
@@ -592,7 +603,6 @@ impl DbView {
         self.script_items.clear();
         self.scripts_open = HashSet::from([dir.clone()]);
         self.naming = None;
-        self.script_deleting = None;
         self.closed.remove("scripts");
         self.note = Some((format!("The SQL scripts are in {dir} now."), false));
         self.relist_scripts(cx);
@@ -665,7 +675,6 @@ impl DbView {
                 Some(f) => f.into_any_element(),
                 None => e.name.clone().into_any_element(),
             };
-            let armed = self.script_deleting.as_deref() == Some(e.path.as_str());
             let (p1, p2, p3, p4) = (path.clone(), path.clone(), path.clone(), path.clone());
             let dir_ = e.dir;
             // Over the row's right end, on its hover, so they take no room from the name.
@@ -711,35 +720,21 @@ impl DbView {
                     this.start_naming(Naming::Rename(p1.clone(), dir_), window, cx)
                 }),
             ));
-            buttons = if armed {
-                buttons.child(word_button(
-                    ("db-script-delete-sure", id),
-                    None,
-                    "Delete",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.delete_script(p2.clone(), cx)
-                    }),
-                ))
-            } else {
-                buttons.child(icon_button(
-                    ("db-script-delete", id),
-                    Icon::Trash,
-                    if e.dir {
-                        "Delete this folder (only when it's empty)"
-                    } else {
-                        "Delete this script (a backup is kept)"
-                    },
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.delete_script(p2.clone(), cx)
-                    }),
-                ))
-            };
+            buttons = buttons.child(icon_button(
+                ("db-script-delete", id),
+                Icon::Trash,
+                if e.dir {
+                    "Delete this folder (only when it's empty)"
+                } else {
+                    "Delete this script (a backup is kept)"
+                },
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.delete_script(p2.clone(), dir_, cx)
+                }),
+            ));
             rows.push(
                 tree_row(
                     ("db-script", id),
@@ -762,18 +757,18 @@ impl DbView {
                     })
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.script_deleting = None;
                     if dir_ {
                         this.toggle_script_dir(p3.clone(), cx)
                     } else {
                         this.open_script(p4.clone(), cx)
                     }
                 }))
-                .child(
-                    // Kept up while Delete waits for its second click.
-                    crate::widgets::hover_over(group.clone(), t.side, Some(t.hover), buttons)
-                        .when(armed, |d| d.opacity(1.)),
-                )
+                .child(crate::widgets::hover_over(
+                    group.clone(),
+                    t.side,
+                    Some(t.hover),
+                    buttons,
+                ))
                 .into_any_element(),
             );
             if open == Some(true) {

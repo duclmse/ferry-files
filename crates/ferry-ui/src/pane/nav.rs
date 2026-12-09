@@ -49,11 +49,33 @@ impl Pane {
     }
 
     /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, as
-    /// the Tauri app does, so changes don't go back to the phone).
+    /// the Tauri app does, so changes don't go back to the phone). A link on the computer (a
+    /// symlink, an alias, a Windows shortcut) opens what it leads to.
     pub(super) fn open_entry(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(e) = self.entries.get(i).cloned() else {
             return;
         };
+        if self.src != "mac" {
+            self.open_now(e, cx);
+            return;
+        }
+        let (dev, path) = (self.dev.clone(), e.path.clone());
+        cx.spawn(async move |this, cx| {
+            // Away from the UI thread: a link on a network disk can take a while.
+            let to = cx
+                .background_executor()
+                .spawn(async move {
+                    let t = platform::link_target(&path)?;
+                    dev.stat(&t).ok().flatten()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.open_now(to.unwrap_or(e), cx));
+        })
+        .detach();
+    }
+
+    /// Opens `e`, a folder here, a file as `open_file` does.
+    fn open_now(&mut self, e: Entry, cx: &mut Context<Self>) {
         if e.dir {
             let src = self.src.clone();
             self.go(&src, e.path, cx);
@@ -91,7 +113,31 @@ impl Pane {
             self.open_book(e.path, cx);
             return;
         }
-        if crate::player::plays(&e.name) && !ferry_core::preview::ffmpeg::available() {
+        if crate::player::plays(&e.name) {
+            self.play(e, cx);
+            return;
+        }
+        self.open_outside(e, cx);
+    }
+
+    /// Open as video: file `e` in the pane's player, whatever its name says it is.
+    pub(super) fn open_as_video(
+        &mut self,
+        _: &OpenAsVideo,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let [e] = self.chosen().as_slice() {
+            if !e.dir {
+                let e = e.clone();
+                self.play(e, cx);
+            }
+        }
+    }
+
+    /// Plays file `e` in the pane, or says why it can't (no ffmpeg) and shows its preview.
+    fn play(&mut self, e: Entry, cx: &mut Context<Self>) {
+        if !ferry_core::preview::ffmpeg::available() {
             // Said plainly rather than opened elsewhere unasked: the preview has the button.
             self.notice = Some(Notice::Error(
                 "Ferry can't play this: ffmpeg isn't installed. The preview can open it in its app."
@@ -105,44 +151,40 @@ impl Pane {
             cx.notify();
             return;
         }
-        if crate::player::plays(&e.name) {
-            let m = crate::player::Media {
-                dev: self.dev.clone(),
-                path: e.path.clone(),
-                size: e.size,
-                mtime: e.mtime,
-                on_computer: self.src == "mac",
-                name: e.name.clone(),
-                src: self.src.clone(),
-                mac: self.st.mac.clone(),
-                part: None,
-            };
-            let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
-            let sub = cx.subscribe(&v, |this, _, ev: &crate::player::PlayerEvent, cx| {
-                if !matches!(ev, crate::player::PlayerEvent::Close) {
-                    return;
-                }
-                this.player = None;
-                this.focus_next = true;
-                cx.notify();
-            });
-            // An older player replaced without closing: its pictures are freed once this update
-            // ends. `drop_image` here would miss this window (it's leased out), and nothing
-            // renders the old player again; deferred, the window is back in place.
-            if let Some((old, _)) = self.player.take() {
-                let images = old.update(cx, |p, _| p.take_images());
-                cx.defer(move |cx| {
-                    for i in images {
-                        cx.drop_image(i, None);
-                    }
-                });
+        let m = crate::player::Media {
+            dev: self.dev.clone(),
+            path: e.path.clone(),
+            size: e.size,
+            mtime: e.mtime,
+            on_computer: self.src == "mac",
+            name: e.name.clone(),
+            src: self.src.clone(),
+            mac: self.st.mac.clone(),
+            part: None,
+        };
+        let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
+        let sub = cx.subscribe(&v, |this, _, ev: &crate::player::PlayerEvent, cx| {
+            if !matches!(ev, crate::player::PlayerEvent::Close) {
+                return;
             }
-            self.player = Some((v, sub));
-            self.focus_next = true;
+            this.player = None;
+            this.focus_next = true;
             cx.notify();
-            return;
+        });
+        // An older player replaced without closing: its pictures are freed once this update
+        // ends. `drop_image` here would miss this window (it's leased out), and nothing
+        // renders the old player again; deferred, the window is back in place.
+        if let Some((old, _)) = self.player.take() {
+            let images = old.update(cx, |p, _| p.take_images());
+            cx.defer(move |cx| {
+                for i in images {
+                    cx.drop_image(i, None);
+                }
+            });
         }
-        self.open_outside(e, cx);
+        self.player = Some((v, sub));
+        self.focus_next = true;
+        cx.notify();
     }
 
     /// Opens file `e` in the computer's app for it.

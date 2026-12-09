@@ -125,8 +125,6 @@ pub struct Browse {
     places: Vec<(String, String)>,
     path_field: Entity<TextField>,
     name_field: Option<Entity<TextField>>,
-    /// Saving over a file that's there: asked once, done on the second Save.
-    replace: Option<PathBuf>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     focus_first: bool,
@@ -161,10 +159,7 @@ impl Browse {
             subs.push(cx.subscribe(f, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit(_) => this.confirm(cx),
                 FieldEvent::Cancel => this.finish(None, cx),
-                FieldEvent::Changed(_) => {
-                    this.replace = None;
-                    cx.notify();
-                }
+                FieldEvent::Changed(_) => {}
             }));
         }
         let mut b = Browse {
@@ -180,7 +175,6 @@ impl Browse {
             places,
             path_field,
             name_field,
-            replace: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             focus_first: true,
@@ -225,7 +219,6 @@ impl Browse {
         self.dir = dir.clone();
         self.picked.clear();
         self.anchor = None;
-        self.replace = None;
         let shown = platform::shown(&dir);
         self.path_field.update(cx, |f, cx| f.set_text(&shown, cx));
         let dev = self.dev.clone();
@@ -323,7 +316,6 @@ impl Browse {
         if let (Some(f), false) = (&self.name_field, e.dir) {
             f.update(cx, |f, cx| f.set_text(&e.name, cx));
         }
-        self.replace = None;
         cx.notify();
     }
 
@@ -337,21 +329,25 @@ impl Browse {
                     self.error = Some(why);
                     cx.notify();
                 }
-                Ok(to) => {
-                    // A file that's there is replaced only when asked twice.
-                    if to.exists() && self.replace.as_ref() != Some(&to) {
-                        self.error = Some(format!(
-                            "“{name}” is already here. Press Save again to replace it."
-                        ));
-                        self.replace = Some(to);
-                        cx.notify();
-                    } else if to.is_dir() {
-                        self.error = Some(format!("“{name}” is a folder."));
-                        cx.notify();
-                    } else {
-                        self.finish(Some(vec![to]), cx);
-                    }
+                Ok(to) if to.is_dir() => {
+                    self.error = Some(format!("“{name}” is a folder."));
+                    cx.notify();
                 }
+                Ok(to) if to.exists() => {
+                    let me = cx.entity().downgrade();
+                    crate::ask::Ask::new(
+                        format!("Replace “{name}”?"),
+                        "A file with this name is already in this folder. Saving replaces it.",
+                        "Replace",
+                        move |_, cx| {
+                            let _ =
+                                me.update(cx, |this, cx| this.finish(Some(vec![to.clone()]), cx));
+                        },
+                    )
+                    .danger()
+                    .show(cx);
+                }
+                Ok(to) => self.finish(Some(vec![to]), cx),
             }
             return;
         }
@@ -640,11 +636,7 @@ impl Render for Browse {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(if self.replace.is_some() {
-                                t.warn
-                            } else {
-                                t.danger
-                            })
+                            .text_color(t.danger)
                             .children(note),
                     )
                     .child(word_button(

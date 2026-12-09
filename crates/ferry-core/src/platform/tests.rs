@@ -217,3 +217,21 @@ fn reads_a_bulk_listing_item() {
     // Cut short: nothing made up.
     assert_eq!(listed_one(&item(1, 0, true, 0)[..30]), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn links_lead_to_their_targets() {
+    let d = tempfile::tempdir().unwrap();
+    let real = std::fs::canonicalize(d.path()).unwrap();
+    std::fs::create_dir(real.join("sub")).unwrap();
+    std::fs::write(real.join("a.txt"), "a").unwrap();
+    std::os::unix::fs::symlink(real.join("sub"), real.join("folder link")).unwrap();
+    std::os::unix::fs::symlink(real.join("a.txt"), real.join("file link")).unwrap();
+    std::os::unix::fs::symlink(real.join("gone"), real.join("broken")).unwrap();
+    let at = |n: &str| app_path(&real.join(n));
+    assert_eq!(link_target(&at("folder link")), Some(at("sub")));
+    assert_eq!(link_target(&at("file link")), Some(at("a.txt")));
+    assert_eq!(link_target(&at("broken")), None);
+    assert_eq!(link_target(&at("a.txt")), None);
+    assert_eq!(link_target(&at("sub")), None);
+}

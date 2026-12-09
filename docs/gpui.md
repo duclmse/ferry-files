@@ -474,12 +474,14 @@ made with the crate's source and examples
   computer is `platform::COMPUTER`, and keys are written as each system does
   (`pane::keys`, `keys::shown`).
 - **Both light and dark mode** work.
-- **Asked twice before it's done**: deleting, mirroring, installing a service,
-  running SQL that destroys something. Deleting files and removing or forgetting
-  a connection ask in a dialog over the window (`ask::Ask`: the button that does
+- **Asked before it's done**: deleting, replacing, installing or removing a
+  service, running SQL that destroys something, closing without saving. The
+  question goes in a dialog over the window (`ask::Ask`: the button that does
   it has the focus, so Enter answers yes, Tab moves to Cancel, Esc cancels; it's
-  red when nothing can bring it back, `danger`); elsewhere the first click turns
-  the button into the question.
+  red when nothing can bring it back, `danger`), not in a button that changes
+  into the question. A question with more than two answers (closing a book with
+  changes) stays in its view, and a mirror removing many items asks for
+  "remove" to be typed.
 
 ## Adding a feature
 

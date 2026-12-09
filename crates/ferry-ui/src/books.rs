@@ -113,8 +113,6 @@ pub struct BookView {
     /// The Save button's menu, open at that point, and where the button is.
     save_menu: Option<gpui::Point<gpui::Pixels>>,
     save_spot: crate::widgets::Spot,
-    /// The chapter asked to be removed, waiting for Remove or Cancel.
-    removing: Option<usize>,
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
@@ -229,7 +227,6 @@ impl BookView {
             side: true,
             save_menu: None,
             save_spot: Default::default(),
-            removing: None,
             toc: vec![],
             row: None,
             toc_menu: None,

@@ -12,8 +12,6 @@ use ferry_core::fsd_service::{self as svc, FsdSettings, FsdStatus};
 pub(super) struct Search {
     status: Option<FsdStatus>,
     settings: Option<FsdSettings>,
-    /// Asked once before Install or Remove.
-    confirming: Option<&'static str>,
     busy: bool,
     pub(super) field: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
     /// What fsd leaves out, a pattern a line, saved with ⌘S or Save.
@@ -58,15 +56,40 @@ impl SettingsView {
         .detach();
     }
 
-    /// Install or Remove, once asked again, or Restart or Index again, which change nothing
-    /// kept.
+    /// Install or Remove, once asked in the ask dialog, or Restart or Index again, which change
+    /// nothing kept.
     fn service(&mut self, what: &'static str, cx: &mut Context<Self>) {
-        if !matches!(what, "restart" | "reindex") && self.search.confirming != Some(what) {
-            self.search.confirming = Some(what);
-            cx.notify();
-            return;
-        }
-        self.search.confirming = None;
+        let again = self.search.status.as_ref().is_some_and(|s| s.ours);
+        let (title, body, yes, icon) = match what {
+            "install" if again => (
+                "Install Ferry Service again?",
+                "It's installed again from this copy of Ferry Files and restarts. Its settings                  and index stay.",
+                "Reinstall",
+                Icon::Plug,
+            ),
+            "install" => (
+                "Install Ferry Service?",
+                "It runs in the background as a service and indexes the folders below, so                  searches find files at once.",
+                "Install",
+                Icon::Plug,
+            ),
+            "remove" => (
+                "Remove Ferry Service?",
+                "It stops and isn't started again. Its settings and index stay, for installing                  it again.",
+                "Remove",
+                Icon::Trash,
+            ),
+            _ => return self.service_now(what, cx),
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(title, body, yes, move |_, cx| {
+            let _ = me.update(cx, |this, cx| this.service_now(what, cx));
+        })
+        .icon(icon)
+        .show(cx);
+    }
+
+    fn service_now(&mut self, what: &'static str, cx: &mut Context<Self>) {
         self.search.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -301,7 +324,8 @@ impl SettingsView {
             .gap_2()
             .child(div().child(state))
             .child(div().text_color(t.muted).child(service))
-            .when_some(st.daemon.as_ref(), |d, a| {
+            // Which process, its files and its program are for working on Ferry, not for users.
+            .when_some(st.daemon.as_ref().filter(|_| DEV), |d, a| {
                 d.child(div().text_xs().text_color(t.muted).child(about(a)))
                     .child(
                         div()
@@ -317,13 +341,13 @@ impl SettingsView {
                                 .child(format!("Extensions: {}", a.extensions.join(", "))),
                         )
                     })
-                    .children(a.extension_problems.iter().map(|p| {
-                        div()
-                            .text_xs()
-                            .text_color(t.warn)
-                            .child(format!("Extension not loaded: {p}"))
-                    }))
             })
+            .children(st.daemon.iter().flat_map(|a| &a.extension_problems).map(|p| {
+                div()
+                    .text_xs()
+                    .text_color(t.warn)
+                    .child(format!("Extension not loaded: {p}"))
+            }))
             .when_some(st.problem.clone(), |d, p| {
                 d.child(div().text_color(t.danger).child(p))
             })
@@ -332,10 +356,13 @@ impl SettingsView {
                     .iter()
                     .map(|w| div().text_color(t.warn).child(w.clone())),
             )
-            .child(div().text_xs().text_color(t.muted).child(match &st.exe {
-                Some(e) => format!("The Ferry Service program: {e}"),
-                None => "The Ferry Service program isn't on this computer.".to_string(),
-            }))
+            .children(
+                match &st.exe {
+                    Some(e) => DEV.then(|| format!("The Ferry Service program: {e}")),
+                    None => Some("The Ferry Service program isn't on this computer.".to_string()),
+                }
+                .map(|l| div().text_xs().text_color(t.muted).child(l)),
+            )
             .child(
                 div()
                     .flex()
@@ -345,12 +372,8 @@ impl SettingsView {
                         d.child(word_button(
                             "fsd-install",
                             Some(Icon::Plug),
-                            match (self.search.confirming, st.ours) {
-                                (Some("install"), _) => "Install Ferry Service now?",
-                                (_, true) => "Install again (restarts it)",
-                                _ => "Install…",
-                            },
-                            self.search.confirming == Some("install"),
+                            if st.ours { "Reinstall…" } else { "Install…" },
+                            false,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 if !this.search.busy {
@@ -360,11 +383,11 @@ impl SettingsView {
                         ))
                     })
                     .when(st.ours, |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "fsd-restart",
-                            Some(Icon::Restore),
-                            "Restart",
-                            false,
+                            Icon::Restore,
+                            "Restart Ferry Service",
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 if !this.search.busy {
@@ -374,15 +397,11 @@ impl SettingsView {
                         ))
                     })
                     .when(st.ours, |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "fsd-remove",
-                            Some(Icon::Trash),
-                            if self.search.confirming == Some("remove") {
-                                "Remove the service now?"
-                            } else {
-                                "Remove…"
-                            },
-                            self.search.confirming == Some("remove"),
+                            Icon::Trash,
+                            "Remove Ferry Service…",
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 if !this.search.busy {
@@ -392,11 +411,11 @@ impl SettingsView {
                         ))
                     })
                     .when(st.daemon.is_some(), |d| {
-                        d.child(word_button(
+                        d.child(icon_button(
                             "fsd-reindex",
-                            Some(Icon::Database),
+                            Icon::Database,
                             "Index again",
-                            false,
+                            true,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 if !this.search.busy {
@@ -587,6 +606,9 @@ impl SettingsView {
             .into_any_element()
     }
 }
+
+/// Whether this is a debug build: it shows what's only for working on Ferry.
+const DEV: bool = cfg!(debug_assertions);
 
 /// The fsd answering in a line: its version, process, how long it has run and for whom (its
 /// settings file goes on a line of its own).

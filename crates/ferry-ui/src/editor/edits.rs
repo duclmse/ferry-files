@@ -31,7 +31,6 @@ impl Editor {
             self.tree = None;
             self.stale = Some((0, usize::MAX));
         }
-        self.leaving = false;
         self.edits += 1;
         self.anchor = None;
         self.marked = None;
@@ -305,7 +304,6 @@ impl Editor {
     /// After Undo or Redo changed the lines: the cursor, and what depends on the text.
     fn restored(&mut self, cur: Pos, cx: &mut Context<Self>) {
         self.cursor = clamp_pos(&self.lines, cur);
-        self.leaving = false;
         self.edits += 1;
         self.anchor = None;
         self.marked = None;

@@ -145,17 +145,23 @@ impl Editor {
         self.leave(cx);
     }
 
-    /// Back to the folder; with changes not saved, only when asked a second time.
+    /// Back to the folder; with changes not saved, once asked in the ask dialog.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
-        if self.dirty() && !self.leaving {
-            self.leaving = true;
-            self.note = Some((
-                "Not saved. Save, or close again to leave without saving.".into(),
-                true,
-            ));
-            cx.notify();
+        if !self.dirty() {
+            cx.emit(EditorEvent::Closed);
             return;
         }
-        cx.emit(EditorEvent::Closed);
+        let name = ferry_core::device::basename(&self.path).to_string();
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Close “{name}” without saving?"),
+            "The changes made since it was last saved are lost.",
+            "Close without saving",
+            move |_, cx| {
+                let _ = me.update(cx, |_, cx| cx.emit(EditorEvent::Closed));
+            },
+        )
+        .danger()
+        .show(cx);
     }
 }

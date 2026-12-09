@@ -66,7 +66,6 @@ pub struct DupesView {
     /// Picked to delete: (folder index, path).
     chosen: HashSet<(usize, String)>,
     note: Option<(String, bool)>,
-    confirming: bool,
     deleting: bool,
 }
 
@@ -94,7 +93,6 @@ impl DupesView {
             rows: vec![],
             chosen: HashSet::new(),
             note: None,
-            confirming: false,
             deleting: false,
         }
     }
@@ -127,7 +125,6 @@ impl DupesView {
         self.rows.clear();
         self.chosen.clear();
         self.note = None;
-        self.confirming = false;
         if let Ok(mut p) = self.progress.lock() {
             *p = "Looking…".into();
         }
@@ -210,7 +207,6 @@ impl DupesView {
                     .map(|(_, x)| (x.at, x.path.clone())),
             );
         }
-        self.confirming = false;
         cx.notify();
     }
 
@@ -218,7 +214,6 @@ impl DupesView {
         if !self.chosen.remove(&key) {
             self.chosen.insert(key);
         }
-        self.confirming = false;
         cx.notify();
     }
 
@@ -249,12 +244,27 @@ impl DupesView {
             cx.notify();
             return;
         }
-        if !self.confirming {
-            self.confirming = true;
-            cx.notify();
+        let n = self.chosen.len();
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Delete {n} file{}?", if n == 1 { "" } else { "s" }),
+            format!(
+                "{} in all. Each is backed up first.",
+                crate::folder::human_size(self.chosen_bytes())
+            ),
+            "Delete",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.delete_now(cx));
+            },
+        )
+        .icon(Icon::Trash)
+        .show(cx);
+    }
+
+    fn delete_now(&mut self, cx: &mut Context<Self>) {
+        if self.deleting {
             return;
         }
-        self.confirming = false;
         self.deleting = true;
         let mut picked: Vec<(usize, String)> = self.chosen.iter().cloned().collect();
         picked.sort();
@@ -475,7 +485,6 @@ impl DupesView {
                         t,
                         cx.listener(|this, _, _, cx| {
                             this.chosen.clear();
-                            this.confirming = false;
                             cx.notify();
                         }),
                     ))
@@ -483,12 +492,6 @@ impl DupesView {
                 .when(n > 0, |b| {
                     let label = if self.deleting {
                         "Deleting…".to_string()
-                    } else if self.confirming {
-                        format!(
-                            "Delete {n} file{} ({})? They're backed up first.",
-                            if n == 1 { "" } else { "s" },
-                            crate::folder::human_size(self.chosen_bytes())
-                        )
                     } else {
                         format!("Delete {n}…")
                     };
@@ -496,7 +499,7 @@ impl DupesView {
                         "dupes-delete",
                         Some(Icon::Trash),
                         label,
-                        self.confirming,
+                        false,
                         t,
                         cx.listener(|this, _, _, cx| {
                             if !this.deleting {

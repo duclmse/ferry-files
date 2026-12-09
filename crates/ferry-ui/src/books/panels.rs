@@ -234,11 +234,6 @@ impl BookView {
                     .child(tab("book-pane-contents", "Contents", Pane::Contents, cx))
                     .child(tab("book-pane-find", "Find and replace", Pane::Find, cx)),
             )
-            .children(if self.pane == Pane::Find {
-                None
-            } else {
-                self.remove_view(t, cx)
-            })
             .child(div().flex_1().min_h_0().child(match self.pane {
                 Pane::Contents => self.contents_view(cx),
                 Pane::Find => self.find_view(window, cx),

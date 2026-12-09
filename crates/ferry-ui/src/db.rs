@@ -70,8 +70,6 @@ pub struct DbView {
     gen: u64,
     done: bool,
     sql: Entity<TextField>,
-    /// A statement waiting to be confirmed, and what it would destroy.
-    confirm: Option<(String, String)>,
     note: Option<(String, bool)>,
     busy: bool,
     /// A server's session, not a file's.
@@ -83,8 +81,6 @@ pub struct DbView {
     diagram: Option<Result<ferry_core::db::Diagram, String>>,
     /// The cell being changed: row, column, and where it's typed.
     editing: Option<(usize, usize, Entity<TextField>, Subscription)>,
-    /// The row asked to be deleted, once more to delete it.
-    deleting: Option<usize>,
     /// The exact number of rows in the table shown, once counted, and whether it's being counted.
     counted: Option<Result<u64, String>>,
     counting: bool,
@@ -102,8 +98,6 @@ pub struct DbView {
     script_items: HashMap<String, Result<Vec<ferry_core::device::Entry>, String>>,
     scripts_open: HashSet<String>,
     naming: Option<(scripts::Naming, Entity<TextField>, Subscription)>,
-    /// The script or folder asked to be deleted, once more to delete it.
-    script_deleting: Option<String>,
     /// The scripts tree's menu, when asked for.
     script_menu: Option<scripts::ScriptMenu>,
     /// The columns' widths in the grid, as dragged (else `COL_W`), and the column whose edge is
@@ -210,7 +204,6 @@ impl DbView {
             gen: 0,
             done: true,
             sql,
-            confirm: None,
             note: None,
             busy: false,
             server: false,
@@ -221,7 +214,6 @@ impl DbView {
             counted: None,
             counting: false,
             editing: None,
-            deleting: None,
             last_sql: None,
             mac,
             closed: HashSet::new(),
@@ -231,7 +223,6 @@ impl DbView {
             sql_dir,
             script_items: HashMap::new(),
             naming: None,
-            script_deleting: None,
             script_menu: None,
             col_w: vec![],
             resizing: None,
@@ -414,7 +405,6 @@ impl DbView {
         self.counted = None;
         self.counting = false;
         self.editing = None;
-        self.deleting = None;
         self.structure = None;
         if self.tab == Tab::Structure {
             self.load_structure(cx);
@@ -435,11 +425,20 @@ impl DbView {
         }
         let w = guard::warnings(&sql);
         if self.allow && !w.is_empty() && !confirmed {
-            self.confirm = Some((sql, w.join(" ")));
-            cx.notify();
+            let me = cx.entity().downgrade();
+            crate::ask::Ask::new(
+                "Run this statement?",
+                w.join(" "),
+                "Run it",
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.run_sql(sql.clone(), true, cx));
+                },
+            )
+            .icon(Icon::Play)
+            .danger()
+            .show(cx);
             return;
         }
-        self.confirm = None;
         self.table = None;
         self.last_sql = Some(sql.clone());
         if self.tab != Tab::Script {
@@ -607,38 +606,6 @@ impl Render for DbView {
                     this.run_sql(s, false, cx)
                 }),
             ));
-        let confirm = self.confirm.clone().map(|(sql, why)| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .border_b_1()
-                .border_color(t.line)
-                .text_color(t.danger)
-                .child(div().flex_1().child(why))
-                .child(word_button(
-                    "db-confirm",
-                    None,
-                    "Run it",
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.run_sql(sql.clone(), true, cx)),
-                ))
-                .child(word_button(
-                    "db-cancel",
-                    None,
-                    "Cancel",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| {
-                        this.confirm = None;
-                        cx.notify();
-                    }),
-                ))
-        });
         let note = self.note.clone().map(|(w, bad)| {
             div()
                 .px_3()
@@ -652,8 +619,7 @@ impl Render for DbView {
             .flex_col()
             .child(self.tabs_bar(cx))
             // The SQL to run gives rows, so it's over them only.
-            .when(self.tab == Tab::Rows, |d| d.child(sql_row))
-            .children(confirm);
+            .when(self.tab == Tab::Rows, |d| d.child(sql_row));
         div()
             .size_full()
             .flex()

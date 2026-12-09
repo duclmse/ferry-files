@@ -68,6 +68,7 @@ impl Ferry {
                 Box::new(p::SelectAll),
             ),
             act("Here", "Edit as text", "", Box::new(p::EditText)),
+            act("Here", "Open as video", "", Box::new(p::OpenAsVideo)),
             act("Here", "Open in a new tab", "", Box::new(p::OpenInTab)),
             act("Here", "Add to Favourites", "", Box::new(p::AddFav)),
             act("Here", "List again", "", Box::new(p::Refresh)),

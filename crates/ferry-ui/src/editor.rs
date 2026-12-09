@@ -283,8 +283,6 @@ pub struct Editor {
     find_err: Option<String>,
     note: Option<(String, bool)>,
     saving: bool,
-    /// Asked to close with changes not saved: closing again leaves them.
-    leaving: bool,
     /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
     /// the book is saved.
     save_to: Option<SaveTo>,
@@ -390,7 +388,6 @@ impl Editor {
             find_err: None,
             note: None,
             saving: false,
-            leaving: false,
             save_to: None,
             trailer: None,
             bare: false,

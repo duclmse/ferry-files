@@ -208,19 +208,22 @@ impl DbView {
         }
     }
 
-    /// Deletes row `row`, once asked again.
+    /// Deletes row `row`, once asked in the ask dialog.
     pub(super) fn delete_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.deleting != Some(row) {
-            self.deleting = Some(row);
-            self.note = Some((
-                format!("Delete row {}? Press its delete again.", row + 1),
-                true,
-            ));
-            cx.notify();
-            return;
-        }
-        self.deleting = None;
-        self.apply(vec![Edit::Delete { row: row as u64 }], cx)
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(
+            format!("Delete row {}?", row + 1),
+            "It's deleted from the table.",
+            "Delete",
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.apply(vec![Edit::Delete { row: row as u64 }], cx)
+                });
+            },
+        )
+        .icon(Icon::Trash)
+        .danger()
+        .show(cx);
     }
 
     /// A new row, with the columns' defaults.

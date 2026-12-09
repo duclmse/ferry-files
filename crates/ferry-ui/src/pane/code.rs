@@ -149,8 +149,8 @@ impl Pane {
         Some(i)
     }
 
-    /// Closes tab `i`: with changes not saved, it's shown and says so, and closes when asked
-    /// again (`Editor::leave`).
+    /// Closes tab `i`: with changes not saved, it's shown and closes once asked
+    /// (`Editor::leave`).
     fn close_doc(&mut self, i: usize, cx: &mut Context<Self>) {
         let ed = match self.docs.get(i) {
             Some(Doc::Text { ed: e, .. }) => e.clone(),

@@ -584,6 +584,24 @@ impl Pane {
                     cx,
                 )));
             }
+            // A video or sound with a name that doesn't say so (no extension, a download's
+            // `.part`): played anyway.
+            let one_unplayed = one_file
+                && self
+                    .chosen()
+                    .first()
+                    .is_some_and(|e| !crate::player::plays(&e.name));
+            if one_unplayed {
+                parts.push(Some(item(
+                    "m-as-video",
+                    Icon::Play,
+                    "Open as video",
+                    "",
+                    true,
+                    Box::new(OpenAsVideo),
+                    cx,
+                )));
+            }
             if one_book {
                 parts.push(Some(item(
                     "m-read-book",
