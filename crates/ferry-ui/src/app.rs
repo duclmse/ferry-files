@@ -452,6 +452,8 @@ pub struct Ferry {
     pairs: Vec<Pair>,
     /// Phones connected over Wi-Fi before, as (name, address), newest first.
     wifi: Vec<(String, String)>,
+    /// Devices connected over USB before, newest first (`store::KnownDevice`).
+    known: Vec<crate::store::KnownDevice>,
     /// The Connect over Wi-Fi panel, while it's open.
     wifi_view: Option<gpui::WeakEntity<WifiView>>,
     /// The command palette, over the window while it's open.
@@ -693,6 +695,7 @@ impl Ferry {
             dbs: vec![],
             db_pick: None,
             wifi: saved.wifi.clone(),
+            known: saved.known.clone(),
             wifi_view: None,
             palette: None,
             recent: saved.recent.clone(),

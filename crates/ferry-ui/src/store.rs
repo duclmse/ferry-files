@@ -28,6 +28,10 @@ pub struct Saved {
     /// Phones connected over Wi-Fi, as (name, address), newest first.
     #[serde(default)]
     pub wifi: Vec<(String, String)>,
+    /// Phones and iPhones connected over USB before, newest first: listed in the sidebar while
+    /// they aren't plugged in.
+    #[serde(default)]
+    pub known: Vec<KnownDevice>,
     /// The computer's folders shown lately, newest first, for the palette.
     #[serde(default)]
     pub recent: Vec<String>,
@@ -47,6 +51,16 @@ pub struct Saved {
     /// Set by `load` when the file couldn't be read: what to tell the user. Never saved.
     #[serde(skip)]
     pub warning: Option<String>,
+}
+
+/// A device connected before, known again by `key`: its USB serial number (an adb serial, an
+/// iPhone's UDID), which stays the same however it's connected.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct KnownDevice {
+    pub key: String,
+    pub name: String,
+    /// How it was last connected: "adb", "mtp" or "iphone".
+    pub transport: String,
 }
 
 /// The panes' tabs and which one each shows: the session, or a named workspace.
@@ -239,6 +253,11 @@ mod tests {
             prefs: Default::default(),
             pairs: vec![],
             wifi: vec![],
+            known: vec![KnownDevice {
+                key: "R5CT1234".into(),
+                name: "Galaxy S21".into(),
+                transport: "adb".into(),
+            }],
             recent: vec![],
             last: [("0|adb:Pixel 7".to_string(), "/sdcard/DCIM".to_string())].into(),
             session: None,

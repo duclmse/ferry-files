@@ -223,6 +223,7 @@ impl Ferry {
             prefs: prefs(cx),
             pairs: self.pairs.clone(),
             wifi: self.wifi.clone(),
+            known: self.known.clone(),
             recent: self.recent.clone(),
             last: self.last.clone(),
             session: Some(self.snapshot(String::new(), cx)),

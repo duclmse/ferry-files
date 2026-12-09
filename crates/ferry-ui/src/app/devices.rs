@@ -219,7 +219,58 @@ impl Ferry {
         }
         self.devices = devices;
         self.conns = conns;
+        self.note_known(cx);
         cx.notify();
+    }
+
+    /// Remembers the phones connected now, so they're listed once they're unplugged.
+    pub(super) fn note_known(&mut self, cx: &mut Context<Self>) {
+        let mut known = self.known.clone();
+        for c in self.conns.iter().filter(|c| is_phone(c.transport)) {
+            if let Some(key) = device_key(c.serial.as_deref(), c.usb.as_deref()) {
+                known.retain(|k| k.key != key);
+                known.insert(
+                    0,
+                    crate::store::KnownDevice {
+                        key,
+                        name: c.label.clone(),
+                        transport: c.transport.to_string(),
+                    },
+                );
+            }
+        }
+        known.truncate(KNOWN_MAX);
+        // Saved only when that changed: the phones connected now are first already.
+        if known != self.known {
+            self.known = known;
+            self.remember(cx);
+        }
+    }
+
+    /// Forgets device `key`: it's no longer listed while unplugged.
+    pub(super) fn forget_device(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.known.retain(|k| k.key != key);
+        self.remember(cx);
+        cx.notify();
+    }
+
+    /// The devices connected before that are neither connected nor plugged in now.
+    pub(super) fn away_devices(&self) -> Vec<&crate::store::KnownDevice> {
+        let here: Vec<String> = self
+            .conns
+            .iter()
+            .filter_map(|c| device_key(c.serial.as_deref(), c.usb.as_deref()))
+            .chain(
+                self.devices
+                    .found
+                    .iter()
+                    .filter_map(|f| device_key(f.serial.as_deref(), Some(&f.usb))),
+            )
+            .collect();
+        self.known
+            .iter()
+            .filter(|k| !here.contains(&k.key))
+            .collect()
     }
 
     pub(super) fn connect(
@@ -248,6 +299,7 @@ impl Ferry {
                     Ok(info) => {
                         this.conns = connect::connections(&st);
                         this.devices.found.retain(|f| f.usb != usb);
+                        this.note_known(cx);
                         // Over Wi-Fi (adb's serial is the address): remembered, to connect again.
                         if let Some(a) = usb.strip_prefix("adb:").filter(|a| a.contains(':')) {
                             this.wifi.retain(|(_, x)| x != a);
@@ -440,6 +492,29 @@ impl Watcher {
     }
 }
 
+/// How many devices connected before are remembered.
+const KNOWN_MAX: usize = 20;
+
+/// Whether a connection of this kind is a phone or iPhone (not the computer or a server).
+pub(super) fn is_phone(transport: &str) -> bool {
+    matches!(transport, "adb" | "mtp" | "iphone")
+}
+
+/// What a device is known again by: its USB serial number, else the adb serial or iPhone UDID
+/// in its USB place. None for one that can't be told again: an MTP device without a serial
+/// number (its place is the USB port), or adb over Wi-Fi (kept in the Wi-Fi list instead).
+pub(super) fn device_key(serial: Option<&str>, usb: Option<&str>) -> Option<String> {
+    let usb = usb?;
+    if usb.strip_prefix("adb:").is_some_and(|a| a.contains(':')) {
+        return None;
+    }
+    serial
+        .filter(|s| !s.is_empty())
+        .or_else(|| usb.strip_prefix("adb:"))
+        .or_else(|| usb.strip_prefix("iphone:"))
+        .map(str::to_string)
+}
+
 /// How many times in all a watcher that stopped is started again.
 const RESTARTS: u8 = 5;
 
@@ -474,6 +549,23 @@ fn start(w: Watcher, tx: &futures::channel::mpsc::UnboundedSender<Heard>) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_is_known_by_its_serial_however_it_is_connected() {
+        let adb = device_key(None, Some("adb:R5CT1234"));
+        assert_eq!(adb.as_deref(), Some("R5CT1234"));
+        assert_eq!(device_key(Some("R5CT1234"), Some("mtp:1-4")), adb);
+        assert_eq!(
+            device_key(None, Some("iphone:00008030-ABC")).as_deref(),
+            Some("00008030-ABC")
+        );
+        // Its USB port says nothing about which device it is.
+        assert_eq!(device_key(None, Some("mtp:1-4")), None);
+        assert_eq!(device_key(Some(""), Some("mtp:1-4")), None);
+        // Over Wi-Fi it's in the Wi-Fi list.
+        assert_eq!(device_key(None, Some("adb:192.168.1.5:5555")), None);
+        assert_eq!(device_key(Some("X"), None), None);
+    }
 
     #[test]
     fn a_watcher_thread_that_ends_says_so() {

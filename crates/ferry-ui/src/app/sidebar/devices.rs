@@ -137,7 +137,53 @@ impl Ferry {
                     }),
             );
         }
-        if !self.conns.iter().any(|i| phones(&i)) && self.devices.found.is_empty() {
+        // Connected before and not plugged in now: in red, at the bottom.
+        let away = self.away_devices();
+        for k in &away {
+            let key = k.key.clone();
+            let group = SharedString::from(format!("away-{}", k.key));
+            let tip = SharedString::from(format!("{} isn't plugged in.", k.name));
+            devs = devs.child(
+                div()
+                    .id(SharedString::from(format!("away-row-{}", k.key)))
+                    .relative()
+                    .group(group.clone())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .mx(px(SIDE_MX))
+                    .pl(side_icon_pl(1))
+                    .pr_2()
+                    .h(px(30.))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    .child(icon(Icon::Phone, t.danger))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(t.danger)
+                            .child(format!("{} ({})", k.name, k.transport)),
+                    )
+                    .child(super::on_hover(
+                        group,
+                        icon_button(
+                            SharedString::from(format!("forget-{}", k.key)),
+                            Icon::Close,
+                            format!("Forget {}", k.name),
+                            true,
+                            t,
+                            cx.listener(move |this, _, _, cx| this.forget_device(&key, cx)),
+                        ),
+                        t,
+                    )),
+            );
+        }
+        if !self.conns.iter().any(|i| phones(&i))
+            && self.devices.found.is_empty()
+            && away.is_empty()
+        {
             devs = devs.child(
                 div()
                     .pl(side_note_pl())
