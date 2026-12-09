@@ -124,9 +124,8 @@ fn copy(r: &mut dyn Read, zip: &mut Zip, name: &str) -> Result<(), String> {
 
 fn from_rar(src: &Path, archive: &str, zip: &mut Zip, stop: &AtomicBool) -> Result<u64, String> {
     let mut n = 0;
-    let mut a = unrar::Archive::new(src)
-        .open_for_processing()
-        .map_err(|e| rar_error(archive, e))?;
+    let mut a =
+        crate::rar_open(src, |a| a.open_for_processing()).map_err(|e| rar_error(archive, e))?;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(STOPPED.into());
@@ -172,7 +171,7 @@ fn from_7z(
     stop: &AtomicBool,
 ) -> Result<u64, String> {
     let len = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
-    let mut r = sevenz_rust::SevenZReader::new(r, len, sevenz_rust::Password::empty())
+    let mut r = sevenz_rust::SevenZReader::new(r, len, crate::seven_password())
         .map_err(|e| seven_error(archive, e))?;
     let mut n = 0;
     let mut failed = None;

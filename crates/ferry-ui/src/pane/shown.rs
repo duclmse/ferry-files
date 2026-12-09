@@ -206,7 +206,15 @@ impl Pane {
             format!("Converting {} to a ZIP", e.name),
             move || {
                 let stop = std::sync::atomic::AtomicBool::new(false);
-                let (made, n) = ferry_core::preview::packed::to_zip(&dev, &e.path, e.size, &stop)?;
+                let (made, n) = ferry_core::preview::packed::to_zip(&dev, &e.path, e.size, &stop)
+                    .map_err(|why| {
+                        // The password is typed where the archive is opened, then kept.
+                        if crate::password_ask::wanted(&why) {
+                            format!("{why} Open it in the preview to type its password, then convert it again.")
+                        } else {
+                            why
+                        }
+                    })?;
                 let files = if n == 1 { "file" } else { "files" };
                 Ok(Some(format!(
                     "Made {} from {}: {n} {files}.",

@@ -371,6 +371,11 @@ pub struct Preview {
     focus: gpui::FocusHandle,
     /// The file in a ZIP shown in place, as (device, ZIP) and its name and size.
     zip_showing: Option<((String, String, u64, i64), String)>,
+    /// How that file was asked for (key, device, the file, whether the way back is shown), to
+    /// ask again once its ZIP's password is typed.
+    zip_file: Option<(String, Arc<Device>, ZipFile, bool)>,
+    /// The `asked` a password was last asked for, so one failure asks once.
+    password_for: u64,
     /// Where the file shown comes from, when it's in a ZIP.
     context: Option<ZipContext>,
     /// The ZIP's own listing, to go back to from a file opened from it.
@@ -410,6 +415,8 @@ impl Preview {
             cmp: Default::default(),
             context: None,
             zip_showing: None,
+            zip_file: None,
+            password_for: 0,
             zip_from: None,
             wide: false,
             max: false,

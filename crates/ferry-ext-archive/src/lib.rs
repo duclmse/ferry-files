@@ -15,7 +15,9 @@
 //!   is (`Item::at`) read in place. Others need the file on the computer.
 //!
 //! Names are given as Ferry's ZIP listing gives them: `/` between folders, none at the start,
-//! and a folder's ending in `/`. Archives locked with a password aren't opened.
+//! and a folder's ending in `/`. An archive locked with a password is opened with the one given
+//! for the call (`with_password`); without one, or with a wrong one, the message says so in
+//! words `asks_password` knows.
 
 mod convert;
 pub mod rar;
@@ -23,6 +25,7 @@ pub mod rar;
 pub use convert::{to_zip, to_zip_in, zip_name};
 pub use rar::ReadSeek;
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read, SeekFrom, Write};
 use std::path::Path;
@@ -118,12 +121,64 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+thread_local! {
+    /// The password for the archives opened in a `with_password` call on this thread.
+    static PASSWORD: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with `password` for the RAR and 7z archives it opens (on this thread), so the
+/// functions below needn't each take one. None opens them as before.
+pub fn with_password<T>(password: Option<&str>, f: impl FnOnce() -> T) -> T {
+    let before = PASSWORD.with(|p| p.replace(password.map(str::to_owned)));
+    let out = f();
+    PASSWORD.with(|p| *p.borrow_mut() = before);
+    out
+}
+
+fn password() -> Option<String> {
+    PASSWORD.with(|p| p.borrow().clone())
+}
+
+/// What a message says when an archive needs a password, or the one given is wrong.
+pub fn asks_password(message: &str) -> bool {
+    message.contains(LOCKED_WORDS) || message.contains(WRONG_WORDS)
+}
+
+const LOCKED_WORDS: &str = "locked with a password";
+const WRONG_WORDS: &str = "password isn't right";
+
+/// The message for `name` locked: the password is wanted, or the one given is wrong.
+fn locked(name: &str) -> String {
+    if password().is_some() {
+        format!("The {WRONG_WORDS} for {name}.")
+    } else {
+        format!("{name} is {LOCKED_WORDS}.")
+    }
+}
+
+/// The RAR at `path`, with the password given for the call, opened by `open`.
+fn rar_open<T>(
+    path: &Path,
+    open: impl FnOnce(unrar::Archive<'_>) -> Result<T, unrar::error::UnrarError>,
+) -> Result<T, unrar::error::UnrarError> {
+    match password() {
+        Some(p) => open(unrar::Archive::with_password(path, p.as_bytes())),
+        None => open(unrar::Archive::new(path)),
+    }
+}
+
+/// The password given for the call, for sevenz.
+fn seven_password() -> sevenz_rust::Password {
+    match password() {
+        Some(p) => sevenz_rust::Password::from(p.as_str()),
+        None => sevenz_rust::Password::empty(),
+    }
+}
+
 fn rar_error(name: &str, e: unrar::error::UnrarError) -> String {
     use unrar::error::Code;
     match e.code {
-        Code::MissingPassword | Code::BadPassword | Code::UnknownFormat => {
-            format!("{name} is locked with a password, and Ferry doesn't open those.")
-        }
+        Code::MissingPassword | Code::BadPassword | Code::UnknownFormat => locked(name),
         Code::BadArchive => format!("{name} isn't a RAR archive."),
         Code::EOpen if e.when == unrar::error::When::Process => format!(
             "{name} goes on in another part of the archive, which isn't beside it. Put all \
@@ -137,7 +192,7 @@ fn rar_error(name: &str, e: unrar::error::UnrarError) -> String {
 fn seven_error(name: &str, e: sevenz_rust::Error) -> String {
     match e {
         sevenz_rust::Error::PasswordRequired | sevenz_rust::Error::MaybeBadPassword(_) => {
-            format!("{name} is locked with a password, and Ferry doesn't open those.")
+            locked(name)
         }
         sevenz_rust::Error::BadSignature(_) => format!("{name} isn't a 7z archive."),
         e => format!("Couldn't read {name}: {e}."),
@@ -186,9 +241,7 @@ fn list_rar_unrar(path: &Path, max: usize) -> Result<Listing, String> {
         items: Vec::new(),
         total: 0,
     };
-    let open = unrar::Archive::new(path)
-        .open_for_listing()
-        .map_err(|e| rar_error(&name, e))?;
+    let open = rar_open(path, |a| a.open_for_listing()).map_err(|e| rar_error(&name, e))?;
     for h in open {
         let h = h.map_err(|e| rar_error(&name, e))?;
         let dir = h.is_directory();
@@ -247,7 +300,7 @@ pub fn list_in(
         }
         Format::SevenZ => {
             let len = length(r).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-            let z = sevenz_rust::SevenZReader::new(r, len, sevenz_rust::Password::empty())
+            let z = sevenz_rust::SevenZReader::new(r, len, seven_password())
                 .map_err(|e| seven_error(name, e))?;
             for f in &z.archive().files {
                 let dir = f.is_directory();
@@ -353,9 +406,7 @@ fn rar_find(
     want: &str,
 ) -> Result<unrar::OpenArchive<unrar::Process, unrar::CursorBeforeFile>, String> {
     let name = file_name(path);
-    let mut a = unrar::Archive::new(path)
-        .open_for_processing()
-        .map_err(|e| rar_error(&name, e))?;
+    let mut a = rar_open(path, |a| a.open_for_processing()).map_err(|e| rar_error(&name, e))?;
     loop {
         let Some(h) = a.read_header().map_err(|e| rar_error(&name, e))? else {
             return Err(not_in(want, Format::Rar));
@@ -463,7 +514,7 @@ fn with_entry_in<T>(
         }
         Format::SevenZ => {
             let len = length(r).map_err(|e| format!("Couldn't read {archive}: {e}"))?;
-            let mut z = sevenz_rust::SevenZReader::new(r, len, sevenz_rust::Password::empty())
+            let mut z = sevenz_rust::SevenZReader::new(r, len, seven_password())
                 .map_err(|e| seven_error(archive, e))?;
             let mut out = None;
             z.for_each_entries(|e, rd| {

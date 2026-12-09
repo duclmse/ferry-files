@@ -149,6 +149,15 @@ pub fn zipped_reader(
     size: u64,
     name: &str,
 ) -> Result<Input, String> {
+    crate::preview::password::with(dev, path, || zipped_reader_now(dev, path, size, name))
+}
+
+fn zipped_reader_now(
+    dev: &Arc<crate::Device>,
+    path: &str,
+    size: u64,
+    name: &str,
+) -> Result<Input, String> {
     use crate::preview::{archive, packed, zipped};
     if let Some((at, len)) = zipped::stored_span(dev, path, size, name)? {
         return Ok(Input::Reader(Box::new(

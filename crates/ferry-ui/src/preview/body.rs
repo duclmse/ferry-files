@@ -13,6 +13,14 @@ impl Preview {
         let full = self.full;
         let mut compare_body =
             matches!(self.shown, Shown::Compare(_)).then(|| self.compare_view(window, t, cx));
+        // A locked archive asks for its password once, as it fails.
+        if let Shown::Failed(why) = &self.shown {
+            if crate::password_ask::wanted(why) && self.password_for != self.asked {
+                self.password_for = self.asked;
+                let why = why.clone();
+                cx.defer_in(window, move |this, _, cx| this.ask_password(&why, cx));
+            }
+        }
         let body = match &self.shown {
             Shown::Nothing => crate::widgets::empty_state(
                 Icon::Preview,
@@ -113,17 +121,31 @@ impl Preview {
                 .flex_col()
                 .items_start()
                 .child(note(why.clone(), t.danger))
-                .child(div().px_4().child(crate::widgets::icon_button(
-                    "preview-retry",
-                    Icon::Refresh,
-                    "Try again",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| {
-                        this.showing = None;
-                        this.load(cx);
-                    }),
-                )))
+                .child(div().px_4().child(if crate::password_ask::wanted(why) {
+                    let why = why.clone();
+                    crate::widgets::icon_button(
+                        "preview-password",
+                        Icon::Lock,
+                        "Type the password",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.ask_password(&why, cx)),
+                    )
+                    .into_any_element()
+                } else {
+                    crate::widgets::icon_button(
+                        "preview-retry",
+                        Icon::Refresh,
+                        "Try again",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.showing = None;
+                            this.load(cx);
+                        }),
+                    )
+                    .into_any_element()
+                }))
                 .children(
                     self.last
                         .as_ref()

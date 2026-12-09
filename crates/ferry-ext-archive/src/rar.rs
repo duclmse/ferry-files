@@ -24,7 +24,9 @@ fn bad(what: &str) -> String {
     format!("The RAR's headers are damaged ({what}).")
 }
 
-const LOCKED: &str = "The RAR's names are locked with a password, and Ferry doesn't open those.";
+/// The RAR's names are encrypted: only UnRAR, with the password, lists them (`list` falls back
+/// to it). Worded as `asks_password` knows.
+const LOCKED: &str = "the RAR's names are locked with a password";
 
 fn read_exact(r: &mut dyn ReadSeek, n: usize) -> Result<Vec<u8>, String> {
     let mut b = vec![0u8; n];

@@ -847,6 +847,7 @@ const PANES: crate::split::Part = crate::split::Part {
 impl Render for Ferry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let asked = crate::ask::layer(window, cx);
+        let password = crate::password_ask::layer(window, cx);
         let t = theme(cx);
         let n = self.panes.len();
         // With two panes, the active one's sheet is edged with the accent.
@@ -1237,6 +1238,7 @@ impl Render for Ferry {
                 )
             })
             // A question over everything, the form included.
+            .children(password)
             .children(asked)
     }
 }

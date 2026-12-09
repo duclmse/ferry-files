@@ -7,7 +7,7 @@
 //! nothing in one is stored as it is, so each file is unpacked.
 
 use crate::device::Device;
-use crate::preview::{archive, packed};
+use crate::preview::{archive, packed, password};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -25,11 +25,13 @@ fn msg(e: impl ToString) -> String {
 /// What's in the ZIP (or RAR, 7z or tar) at `path`, `size` bytes: only the end of a ZIP and its
 /// directory are read.
 pub fn list(dev: &Device, path: &str, size: u64) -> Result<archive::Listing, String> {
-    if packed::is_packed(path) {
-        return packed::list(dev, path, size);
-    }
-    archive::list(size, &mut |at, len| {
-        dev.read_range(path, at, len).map_err(msg)
+    password::with(dev, path, || {
+        if packed::is_packed(path) {
+            return packed::list(dev, path, size);
+        }
+        archive::list(size, &mut |at, len| {
+            dev.read_range(path, at, len).map_err(msg)
+        })
     })
 }
 
@@ -42,7 +44,7 @@ pub fn stored_span(
     name: &str,
 ) -> Result<Option<(u64, u64)>, String> {
     if packed::is_packed(path) {
-        return packed::span(dev, path, size, name);
+        return password::with(dev, path, || packed::span(dev, path, size, name));
     }
     /// The key asked about and its answer.
     type Answer = (String, Option<(u64, u64)>);
@@ -65,6 +67,16 @@ pub fn stored_span(
 /// The file `name` packed in the ZIP, read into memory: a stored one from where it lies, a
 /// compressed one unpacked as it's read. Refused when it's more than `max` bytes.
 pub fn read_inner(
+    dev: &Device,
+    path: &str,
+    zip_size: u64,
+    name: &str,
+    max: u64,
+) -> Result<Vec<u8>, String> {
+    password::with(dev, path, || read_inner_now(dev, path, zip_size, name, max))
+}
+
+fn read_inner_now(
     dev: &Device,
     path: &str,
     zip_size: u64,
@@ -115,6 +127,16 @@ pub fn scratch_name(key: &str, name: &str) -> String {
 /// compressed one unpacked as it's read, so neither is held in memory whole. A copy already in
 /// `dir` is used again; the caller removes `dir` when it's done with the files.
 pub fn extracted(
+    dev: &Device,
+    path: &str,
+    zip_size: u64,
+    name: &str,
+    dir: &Path,
+) -> Result<PathBuf, String> {
+    password::with(dev, path, || extracted_now(dev, path, zip_size, name, dir))
+}
+
+fn extracted_now(
     dev: &Device,
     path: &str,
     zip_size: u64,
@@ -180,6 +202,39 @@ mod tests {
         assert!(a.ends_with("-x_y.txt"), "{a}");
         assert_ne!(a, scratch_name("k2", "d/x:y.txt"));
         assert_eq!(a, scratch_name("k1", "d/x:y.txt"));
+    }
+
+    /// A locked file asks for the password, says when the one given is wrong, and is read with
+    /// the right one.
+    #[test]
+    fn a_locked_zip_is_read_with_its_password() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("ferry-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("locked.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default()
+                .with_aes_encryption(zip::AesMode::Aes256, "sesame");
+            z.start_file("a.txt", opts).unwrap();
+            z.write_all(b"inside").unwrap();
+            z.finish().unwrap();
+        }
+        let dev = Device::new(Box::new(crate::local::Local));
+        let p = crate::platform::app_path(&zip_path);
+        let size = std::fs::metadata(&zip_path).unwrap().len();
+        let read = || read_inner(&dev, &p, size, "a.txt", 1 << 20);
+        let e = read().unwrap_err();
+        assert!(password::asks(&e) && !password::wrong(&e), "{e}");
+        password::remember(&dev, &p, "nope");
+        let e = read().unwrap_err();
+        assert!(password::wrong(&e), "{e}");
+        password::remember(&dev, &p, "sesame");
+        let got = read();
+        password::forget(&dev, &p);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got.unwrap(), b"inside");
     }
 
     #[test]

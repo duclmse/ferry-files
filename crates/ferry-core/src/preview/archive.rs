@@ -217,8 +217,33 @@ pub fn unpack_to(
     };
     let mut zip =
         zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
-    let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
+    let mut f = by_name(&mut zip, name)?;
     std::io::copy(&mut f, out).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The file `name` in `zip`, with the password given for the archive (`password::with`).
+fn by_name<'a, R: std::io::Read + std::io::Seek>(
+    zip: &'a mut zip::ZipArchive<R>,
+    name: &str,
+) -> Result<zip::read::ZipFile<'a, R>, String> {
+    let pw = crate::preview::password::current();
+    match &pw {
+        Some(p) => zip.by_name_decrypt(name, p.as_bytes()),
+        None => zip.by_name(name),
+    }
+    .map_err(|e| zip_error(name, e))
+}
+
+/// A ZIP error about the file `name`: a locked one in the words `password::asks` knows.
+fn zip_error(name: &str, e: zip::result::ZipError) -> String {
+    use zip::result::ZipError;
+    match e {
+        ZipError::UnsupportedArchive(m) if m == ZipError::PASSWORD_REQUIRED => {
+            crate::preview::password::locked(name)
+        }
+        ZipError::InvalidPassword => crate::preview::password::locked(name),
+        e => format!("{name}: {e}"),
+    }
 }
 
 /// Unpacks the files `with` asks `get` for, reading the directory once. Each is refused when it
@@ -238,7 +263,7 @@ pub fn unpack_each<T>(
     let mut zip =
         zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
     let mut get = |name: &str| {
-        let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
+        let mut f = by_name(&mut zip, name)?;
         if f.size() > max {
             return Err(format!(
                 "Too big to show ({} MB unpacked).",
@@ -298,7 +323,12 @@ pub fn unpack_part(
         let r = zip.into_inner();
         return Ok(((r.read)(at + start, want)?, full));
     }
-    let mut f = zip.by_index(i).map_err(|e| format!("{name}: {e}"))?;
+    let pw = crate::preview::password::current();
+    let mut f = match &pw {
+        Some(p) => zip.by_index_decrypt(i, p.as_bytes()),
+        None => zip.by_index(i),
+    }
+    .map_err(|e| zip_error(name, e))?;
     let bad = |e: std::io::Error| format!("{name}: {e}");
     std::io::copy(&mut (&mut f).take(start), &mut std::io::sink()).map_err(bad)?;
     let mut out = Vec::with_capacity(want as usize);

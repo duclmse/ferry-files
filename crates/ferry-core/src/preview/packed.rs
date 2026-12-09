@@ -373,6 +373,15 @@ pub fn to_zip(
     size: u64,
     stop: &AtomicBool,
 ) -> Result<(String, u64), String> {
+    crate::preview::password::with(dev, path, || to_zip_now(dev, path, size, stop))
+}
+
+fn to_zip_now(
+    dev: &Device,
+    path: &str,
+    size: u64,
+    stop: &AtomicBool,
+) -> Result<(String, u64), String> {
     #[cfg(feature = "archive")]
     {
         use std::sync::atomic::{AtomicU64, Ordering};

@@ -31,6 +31,40 @@ impl Preview {
         self.show_zip_file(key, dev, from, true, cx);
     }
 
+    /// Asks for the password of the archive whose read failed with `why`, then reads it again:
+    /// the file in it shown, or the archive's own listing.
+    pub(super) fn ask_password(&mut self, why: &str, cx: &mut Context<Self>) {
+        let inner = self
+            .zip_showing
+            .is_some()
+            .then(|| self.zip_file.clone())
+            .flatten();
+        let (dev, path) = match (&inner, &self.last) {
+            (Some((_, dev, f, _)), _) => (dev.clone(), f.zip.path.clone()),
+            (None, Some((_, dev, e))) => (dev.clone(), e.path.clone()),
+            (None, None) => return,
+        };
+        let me = cx.weak_entity();
+        crate::password_ask::ask_for(
+            dev,
+            &path,
+            why,
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| match inner.clone() {
+                    Some((key, dev, f, back)) => {
+                        this.zip_showing = None;
+                        this.show_zip_file(key, dev, f, back, cx);
+                    }
+                    None => {
+                        this.showing = None;
+                        this.load(cx);
+                    }
+                });
+            },
+            cx,
+        );
+    }
+
     /// Goes back from a file opened from the ZIP to the ZIP's listing.
     pub(super) fn zip_back(&mut self, cx: &mut Context<Self>) {
         let Some(from) = self.zip_from.take() else {
@@ -90,6 +124,7 @@ impl Preview {
         self.showing = None;
         self.free_picture(cx);
         self.zip_showing = Some((id, inner));
+        self.zip_file = Some((key.clone(), dev.clone(), f.clone(), back));
         self.context = Some(ZipContext::of(&f.path, back));
         self.shown = Shown::Loading(name.clone());
         cx.notify();

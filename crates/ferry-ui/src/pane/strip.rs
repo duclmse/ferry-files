@@ -563,6 +563,24 @@ impl Pane {
                     if let Ok((items, _)) = &got {
                         z.levels = vec![(String::new(), zip_items(items, ""))];
                     }
+                    // A locked archive: its password, then it's read again.
+                    if let Err(why) = &got {
+                        if crate::password_ask::wanted(why) {
+                            let me = cx.weak_entity();
+                            crate::password_ask::ask_for(
+                                this.dev.clone(),
+                                &z.zip.path,
+                                why,
+                                move |_, cx| {
+                                    let _ = me.update(cx, |this, cx| {
+                                        this.close_zip();
+                                        this.show_preview(cx);
+                                    });
+                                },
+                                cx,
+                            );
+                        }
+                    }
                     z.got = Some(got);
                 }
                 this.col_strip.scroll_to_item(this.columns.len() + 1);
@@ -633,6 +651,7 @@ impl Pane {
             return;
         }
         let dev = self.dev.clone();
+        let again = item.clone();
         cx.spawn(async move |this, cx| {
             let made = cx
                 .background_executor()
@@ -658,6 +677,21 @@ impl Pane {
             let _ = this.update(cx, |this, cx| {
                 if this.zip_asked != asked {
                     return;
+                }
+                if let (Some(z), Err(why)) = (&this.zip, &made) {
+                    if crate::password_ask::wanted(why) {
+                        let me = cx.weak_entity();
+                        crate::password_ask::ask_for(
+                            this.dev.clone(),
+                            &z.zip.path,
+                            why,
+                            move |_, cx| {
+                                let again = again.clone();
+                                let _ = me.update(cx, |this, cx| this.zip_click(n, again, cx));
+                            },
+                            cx,
+                        );
+                    }
                 }
                 if let Some(z) = &mut this.zip {
                     z.shown = Some(match made {

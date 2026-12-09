@@ -138,8 +138,11 @@ isn't the user's own session.
   (`packed::span`, as a ZIP's stored file). Only a RAR's compressed file needs
   the archive copied to the scratch folder first, as UnRAR reads only files on
   the computer. Convert to ZIP writes the ZIP through `Device::write_from`,
-  never over a file there. Archives with a password aren't opened. UnRAR's
-  licence allows reading RAR, never making it.
+  never over a file there. A locked ZIP, RAR or 7z asks for its password in a
+  dialog (`password_ask.rs` in ferry-ui); it's kept for the run only, never
+  saved (`preview::password`), and given to the readers by `password::with`,
+  which `ferry_ext_archive::with_password` passes on. UnRAR's licence allows
+  reading RAR, never making it.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
   It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`: BtbN's
   for Linux and Windows, its libraries built from source for macOS, carried in

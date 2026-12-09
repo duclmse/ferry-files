@@ -25,6 +25,7 @@ mod import;
 mod keys;
 mod palette;
 mod pane;
+mod password_ask;
 mod pdf;
 mod places;
 mod player;

@@ -8,6 +8,7 @@ pub mod highlight;
 pub mod media;
 pub mod office;
 pub mod packed;
+pub mod password;
 pub mod pdf;
 pub mod pdfium;
 pub mod peek;

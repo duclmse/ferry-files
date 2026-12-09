@@ -9,7 +9,7 @@ description = "RAR, 7z and tar archives for Ferry: what's in one, a file read ou
 # RAR: RARLAB's UnRAR C++ source, compiled in (a C++ compiler is needed to build it). UnRAR's
 # licence allows reading RAR archives, never making them.
 unrar       = "0.5"
-sevenz-rust = "0.6"
+sevenz-rust = { version = "0.6", features = ["aes256"] }
 tar         = "0.4"
 flate2      = "1"
 bzip2       = "0.6"
