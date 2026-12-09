@@ -941,7 +941,7 @@ impl Render for TermView {
                     ))
                     .child(icon_button(
                         "term-clear",
-                        Icon::Trash,
+                        Icon::Clear,
                         "Clear the screen",
                         true,
                         t,

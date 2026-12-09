@@ -450,7 +450,12 @@ impl Pane {
             .cursor(gpui::CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.type_path(&TypePath, window, cx)),
+                cx.listener(|this, _, window, cx| {
+                    // The pane under it takes the focus on a click unless told not to, which
+                    // would take it straight from the box opened here.
+                    window.prevent_default();
+                    this.type_path(&TypePath, window, cx)
+                }),
             )
             .children(all.into_iter().enumerate().map(|(i, (name, path))| {
                 let last = i + 1 == n;

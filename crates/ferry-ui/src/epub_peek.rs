@@ -27,7 +27,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-gpui::actions!(epub_peek, [Find, CopyText, SelectAllText]);
+gpui::actions!(
+    epub_peek,
+    [Find, CopyText, SelectAllText, Bigger, Smaller, NormalSize]
+);
 
 const CONTEXT: &str = "EpubPeek";
 
@@ -36,6 +39,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("secondary-f", Find, Some(CONTEXT)),
         gpui::KeyBinding::new("secondary-c", CopyText, Some(CONTEXT)),
         gpui::KeyBinding::new("secondary-a", SelectAllText, Some(CONTEXT)),
+        gpui::KeyBinding::new("secondary-=", Bigger, Some(CONTEXT)),
+        gpui::KeyBinding::new("secondary-+", Bigger, Some(CONTEXT)),
+        gpui::KeyBinding::new("secondary--", Smaller, Some(CONTEXT)),
+        gpui::KeyBinding::new("secondary-0", NormalSize, Some(CONTEXT)),
     ]);
 }
 
@@ -103,6 +110,9 @@ impl Turner {
 }
 
 const ZOOMS: (u32, u32) = (60, 250);
+/// The bar's width from which the text size control shows: narrower, the chapter's name keeps
+/// the room (⌘+ and ⌘− still size the text).
+const ZOOM_FROM: f32 = 330.;
 
 pub struct EpubPeek {
     dev: Arc<Device>,
@@ -157,6 +167,8 @@ pub struct EpubPeek {
     chapter_menu: Option<Point<Pixels>>,
     chapter_menu_scroll: ScrollHandle,
     chapter_spot: crate::widgets::Spot,
+    /// The bar's width, as last drawn.
+    bar_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// Scroll to this id once the chapter has been read (a link's fragment).
     to_anchor: Option<String>,
     /// The text selected, whether the mouse is down, and the link it went down on.
@@ -484,6 +496,7 @@ impl EpubPeek {
             chapter_menu: None,
             chapter_menu_scroll: ScrollHandle::new(),
             chapter_spot: Default::default(),
+            bar_w: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             to_anchor: None,
             sel: None,
             dragging: None,
@@ -1354,16 +1367,36 @@ impl Render for EpubPeek {
         let showing = self.side_part().map(|p| p.key);
         let ready = !self.opening && self.error.is_none();
         use crate::widgets::group_button;
+        // Narrow, the text size goes, so the chapter's name keeps room for its chevron.
+        let bar_w = self.bar_w.clone();
+        let zoom_shown = bar_w.get() >= ZOOM_FROM;
         let bar = div()
+            .relative()
             .flex_none()
             .flex()
             .flex_row()
+            .overflow_hidden()
             .items_center()
             .gap_1()
             .px_3()
             .pb_2()
             .border_b_1()
             .border_color(t.line)
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        let now: f32 = b.size.width.into();
+                        if (now - bar_w.get()).abs() > 1.0 {
+                            bar_w.set(now);
+                            // Drawn again next frame: `refresh` while drawing does nothing.
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(crate::widgets::button_group(
                 "epub-panels",
                 vec![
@@ -1432,6 +1465,7 @@ impl Render for EpubPeek {
                         .relative()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1482,25 +1516,33 @@ impl Render for EpubPeek {
                 cx.listener(|this, _, _, cx| this.go(-1, cx)),
                 cx.listener(|this, _, _, cx| this.go(1, cx)),
             ))
-            .child(crate::widgets::zoom_control(
-                "epub-zoom",
-                format!("{}%", self.zoom),
-                ("Smaller text", "Bigger text"),
-                (self.zoom > ZOOMS.0, self.zoom < ZOOMS.1),
-                t,
-                cx.listener(|this, _, _, cx| {
-                    let z = this.zoom.saturating_sub(10);
-                    this.set_zoom(z, cx)
-                }),
-                cx.listener(|this, _, _, cx| {
-                    let z = this.zoom + 10;
-                    this.set_zoom(z, cx)
-                }),
-                |d| {
-                    d.tooltip(|_, cx| crate::widgets::Tip::view("Back to 100%".into(), cx))
+            .when(zoom_shown, |d| {
+                d.child(crate::widgets::zoom_control(
+                    "epub-zoom",
+                    format!("{}%", self.zoom),
+                    ("Smaller text", "Bigger text"),
+                    (self.zoom > ZOOMS.0, self.zoom < ZOOMS.1),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        let z = this.zoom.saturating_sub(10);
+                        this.set_zoom(z, cx)
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        let z = this.zoom + 10;
+                        this.set_zoom(z, cx)
+                    }),
+                    |d| {
+                        d.tooltip(|_, cx| {
+                            crate::widgets::Tip::view(
+                                format!("Back to 100% ({})", crate::pane::keys("⌘0", "Ctrl+0"))
+                                    .into(),
+                                cx,
+                            )
+                        })
                         .on_click(reset)
-                },
-            ));
+                    },
+                ))
+            });
         let body = div()
             .id("epub-peek")
             .flex_1()
@@ -1647,6 +1689,15 @@ impl Render for EpubPeek {
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
             .on_action(cx.listener(|this, _: &CopyText, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &SelectAllText, _, cx| this.select_all(cx)))
+            .on_action(cx.listener(|this, _: &Bigger, _, cx| {
+                let z = this.zoom + 10;
+                this.set_zoom(z, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Smaller, _, cx| {
+                let z = this.zoom.saturating_sub(10);
+                this.set_zoom(z, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NormalSize, _, cx| this.set_zoom(100, cx)))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.key(ev, cx);

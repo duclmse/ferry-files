@@ -651,10 +651,20 @@ impl Preview {
             this.fit_menu = Some(ev.position);
             cx.notify();
         });
+        // What fits: a narrow preview leaves out the turns, then the steps, then the tools
+        // beside More (the right-click menu has them all).
+        let gif_w = match self.animated() {
+            Some(_) if self.tools.frame.is_some() => 120.,
+            Some(_) => 76.,
+            None => 0.,
+        };
+        let stage_w = self.stage.get().0;
+        let room = (stage_w > 0.).then_some(stage_w + 8.);
+        let (steps_fit, turns_fit, tools_fit) = kept_bar(room, gif_w);
         // At the first or last picture the way past it is greyed; full screen, it's left out.
         let (back, on) = self.can_step();
         let mut steps = vec![];
-        if back || !self.full {
+        if steps_fit && (back || !self.full) {
             steps.push(group_button(
                 Icon::Back,
                 "Previous picture (←)",
@@ -662,7 +672,7 @@ impl Preview {
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
             ));
         }
-        if on || !self.full {
+        if steps_fit && (on || !self.full) {
             steps.push(group_button(
                 Icon::Forward,
                 "Next picture (→)",
@@ -720,6 +730,8 @@ impl Preview {
         div()
             .flex()
             .flex_row()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .justify_center()
             .gap_2()
@@ -747,34 +759,36 @@ impl Preview {
                     })
                 },
             ))
-            .child(button_group(
-                "pic-turns",
-                vec![
-                    group_button(
-                        Icon::TurnLeft,
-                        "Turn left",
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.turns = (this.turns + 3) % 4;
-                            cx.notify();
-                        }),
-                    ),
-                    group_button(
-                        Icon::TurnRight,
-                        "Turn right",
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.turns = (this.turns + 1) % 4;
-                            cx.notify();
-                        }),
-                    ),
-                ],
-                t,
-            ))
+            .when(turns_fit, |d| {
+                d.child(button_group(
+                    "pic-turns",
+                    vec![
+                        group_button(
+                            Icon::TurnLeft,
+                            "Turn left",
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.turns = (this.turns + 3) % 4;
+                                cx.notify();
+                            }),
+                        ),
+                        group_button(
+                            Icon::TurnRight,
+                            "Turn right",
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.turns = (this.turns + 1) % 4;
+                                cx.notify();
+                            }),
+                        ),
+                    ],
+                    t,
+                ))
+            })
             .children(gif)
             .child(button_group(
                 "pic-tools",
-                vec![
+                [
                     group_button(
                         Icon::Info,
                         if self.tools.details {
@@ -795,16 +809,20 @@ impl Preview {
                         true,
                         cx.listener(|this, _, window, cx| this.toggle_slideshow(window, cx)),
                     ),
-                    group_button(
-                        Icon::Menu,
-                        "More",
-                        true,
-                        cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
-                            this.tools.menu = Some(ev.position());
-                            cx.notify();
-                        }),
-                    ),
-                ],
+                ]
+                .into_iter()
+                .filter(|_| tools_fit)
+                .chain([group_button(
+                    Icon::Menu,
+                    "More",
+                    true,
+                    cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                        this.tools.menu = Some(ev.position());
+                        this.tools.menu_on_picture = false;
+                        cx.notify();
+                    }),
+                )])
+                .collect(),
                 t,
             ))
             .child(button_group(
@@ -871,7 +889,36 @@ impl Preview {
 }
 
 /// How much the zoom buttons and keys zoom by.
-const ZOOM_STEP: f32 = 1.25;
+pub(super) const ZOOM_STEP: f32 = 1.25;
+
+/// Which of the picture bar's groups fit in `room` (its width; None before it's drawn), with an
+/// animated picture's frame buttons `gif` wide (0: none): (the steps, the turns, Details and
+/// Slideshow beside More). As the preview narrows the turns go first, then the steps, then
+/// Details and Slideshow; all are in the picture's right-click menu, and the last two in More.
+/// The zoom, More and full screen stay.
+pub(super) fn kept_bar(room: Option<f32>, gif: f32) -> (bool, bool, bool) {
+    // The bar's padding, the gap between groups, and the groups' widths.
+    const PAD: f32 = 16.;
+    const GAP: f32 = 8.;
+    const ZOOM: f32 = 96.;
+    const ONE: f32 = 26.;
+    const TWO: f32 = 50.;
+    const TOOLS_MORE: f32 = 48.;
+    let Some(room) = room else {
+        return (true, true, true);
+    };
+    let base = PAD + ZOOM + GAP + ONE + GAP + ONE + if gif > 0. { GAP + gif } else { 0. };
+    let with_tools = base + TOOLS_MORE;
+    if with_tools + 2. * (TWO + GAP) <= room {
+        (true, true, true)
+    } else if with_tools + TWO + GAP <= room {
+        (true, false, true)
+    } else if with_tools <= room {
+        (false, false, true)
+    } else {
+        (false, false, false)
+    }
+}
 
 /// A press on the picture that may be dragging it: where it began, the offset then, and whether
 /// the pointer has gone far enough for it to be a drag rather than a click.
@@ -884,6 +931,17 @@ pub(super) struct PanDrag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_leaves_out_the_turns_then_the_steps_then_the_tools() {
+        assert_eq!(kept_bar(None, 0.), (true, true, true));
+        assert_eq!(kept_bar(Some(400.), 0.), (true, true, true));
+        assert_eq!(kept_bar(Some(300.), 0.), (true, false, true));
+        assert_eq!(kept_bar(Some(240.), 0.), (false, false, true));
+        assert_eq!(kept_bar(Some(200.), 0.), (false, false, false));
+        // An animated picture's frame buttons take room too.
+        assert_eq!(kept_bar(Some(400.), 120.), (false, false, true));
+    }
 
     #[test]
     fn zoom_is_kept_between_the_whole_fit_and_800() {

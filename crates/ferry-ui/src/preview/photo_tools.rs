@@ -4,7 +4,7 @@
 //! resizing it into a copy, drawing it in tiles past what one texture holds, and making it the
 //! desktop picture.
 
-use super::pictures::{bgra_render, turn};
+use super::pictures::{bgra_render, turn, ZOOM_STEP};
 use super::*;
 use crate::text_field::{FieldEvent, TextField};
 use ferry_core::preview::photo::{self, Resize, COPY_SIDE_MAX};
@@ -289,8 +289,10 @@ pub(super) struct Tools {
     pub note_run: u64,
     /// A save under way.
     pub busy: bool,
-    /// The More menu, where it was asked for.
+    /// The More menu, where it was asked for, and whether it was a right-click on the picture:
+    /// then the bar's own actions come first in it.
     pub menu: Option<gpui::Point<gpui::Pixels>>,
+    pub menu_on_picture: bool,
     pub tiles: Option<Tiles>,
     pub tiling: bool,
     pub tiles_failed: bool,
@@ -1614,6 +1616,131 @@ impl Preview {
     }
 
     /// The More menu: the tools, the slideshow's and full screen's settings, and the changes.
+    /// The picture bar's actions, for the menu a right-click on the picture opens: what the
+    /// bar leaves out when the preview is narrow is there too.
+    fn picture_actions(&self, t: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::widgets::{menu_item, separator};
+        let (back, on) = self.can_step();
+        let can_zoom = self.nat.is_some();
+        let close = |this: &mut Preview| this.tools.menu = None;
+        vec![
+            menu_item(
+                "pic-ctx-back",
+                Icon::Back,
+                "Previous picture",
+                "←",
+                back,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    cx.emit(PreviewEvent::Step(-1));
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-next",
+                Icon::Forward,
+                "Next picture",
+                "→",
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    cx.emit(PreviewEvent::Step(1));
+                }),
+            )
+            .into_any_element(),
+            separator(t).into_any_element(),
+            menu_item(
+                "pic-ctx-zoom-in",
+                Icon::ZoomIn,
+                "Zoom in",
+                "+",
+                can_zoom,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.zoom_button(ZOOM_STEP, cx);
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-zoom-out",
+                Icon::ZoomOut,
+                "Zoom out",
+                "−",
+                can_zoom,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.zoom_button(1. / ZOOM_STEP, cx);
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-fit",
+                Icon::ActualSize,
+                "100% or fit",
+                "",
+                can_zoom,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.toggle_fit((0., 0.), cx);
+                }),
+            )
+            .into_any_element(),
+            separator(t).into_any_element(),
+            menu_item(
+                "pic-ctx-turn-left",
+                Icon::TurnLeft,
+                "Turn left",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.turns = (this.turns + 3) % 4;
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-turn-right",
+                Icon::TurnRight,
+                "Turn right",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.turns = (this.turns + 1) % 4;
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+            separator(t).into_any_element(),
+            menu_item(
+                "pic-ctx-full",
+                Icon::FullScreen,
+                if self.full {
+                    "Leave full screen"
+                } else {
+                    "Full screen"
+                },
+                "F",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this);
+                    let on = !this.full;
+                    this.set_full(on, window, cx);
+                }),
+            )
+            .into_any_element(),
+        ]
+    }
+
     pub(super) fn more_menu(&self, t: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         use crate::widgets::{menu_box, menu_item, separator};
         let at = self.tools.menu?;
@@ -1631,7 +1758,11 @@ impl Preview {
                 .child(s)
         };
         let close = |this: &mut Preview| this.tools.menu = None;
-        let mut m = menu_box(t)
+        let mut m = menu_box(t);
+        if self.tools.menu_on_picture {
+            m = m.children(self.picture_actions(t, cx)).child(separator(t));
+        }
+        let mut m = m
             .child(menu_item(
                 "pic-more-details",
                 tick(self.tools.details),

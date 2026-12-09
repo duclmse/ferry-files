@@ -208,9 +208,60 @@ pub fn clock(s: f64) -> String {
     }
 }
 
+/// The least the seek bar keeps along the controls before others are left out.
+pub const SEEK_MIN: f32 = 96.;
+/// What the volume's bar takes beside its button, and what the two turn buttons take.
+pub const VOLUME_BAR: f32 = 68.;
+pub const TURN_BUTTONS: f32 = 68.;
+
+/// Which of the controls that can go are kept in `room` (the controls' length; None before
+/// they're drawn), when the others take `fixed`: (the volume's bar, the turn buttons). As room
+/// runs out the volume's bar goes first, then the turn buttons, so the seek bar keeps
+/// `SEEK_MIN`. Without `turns` (a sound), there are none to keep.
+pub fn kept_controls(room: Option<f32>, fixed: f32, turns: bool) -> (bool, bool) {
+    let Some(room) = room else {
+        return (true, turns);
+    };
+    let free = room - fixed - SEEK_MIN;
+    let turn_w = if turns { TURN_BUTTONS } else { 0. };
+    if free >= VOLUME_BAR + turn_w {
+        (true, turns)
+    } else if free >= turn_w {
+        (false, turns)
+    } else {
+        (false, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_volume_bar_goes_first_then_the_turns() {
+        let fixed = 200.;
+        let all = fixed + SEEK_MIN + VOLUME_BAR + TURN_BUTTONS;
+        assert_eq!(kept_controls(None, fixed, true), (true, true));
+        assert_eq!(kept_controls(Some(all), fixed, true), (true, true));
+        assert_eq!(kept_controls(Some(all - 1.), fixed, true), (false, true));
+        assert_eq!(
+            kept_controls(Some(all - VOLUME_BAR), fixed, true),
+            (false, true)
+        );
+        assert_eq!(
+            kept_controls(Some(all - VOLUME_BAR - 1.), fixed, true),
+            (false, false)
+        );
+        // A sound has no turns: only the volume's bar can go.
+        assert_eq!(
+            kept_controls(Some(fixed + SEEK_MIN + VOLUME_BAR), fixed, false),
+            (true, false)
+        );
+        assert_eq!(
+            kept_controls(Some(fixed + SEEK_MIN), fixed, false),
+            (false, false)
+        );
+    }
 
     #[test]
     fn times_are_read_as_clocks() {

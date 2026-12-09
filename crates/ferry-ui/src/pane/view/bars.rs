@@ -68,7 +68,7 @@ impl Pane {
             .when(self.view != View::Code, |d| {
                 d.child(icon_button(
                     "preview",
-                    Icon::Eye,
+                    Icon::Preview,
                     if self.preview_on {
                         "Hide the preview"
                     } else {

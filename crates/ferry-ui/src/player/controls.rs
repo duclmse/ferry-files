@@ -22,6 +22,39 @@ impl PlayerView {
         let shown_at = self.drag.map_or(self.at(), |d| d.at).min(dur);
         let video = self.info.as_ref().is_some_and(|i| i.size.is_some());
         let on_controls = self.on_controls.clone();
+        // What fits along the picture's edge: as it narrows, the volume's bar goes, then the
+        // turn buttons (they're in the right-click menu too).
+        let time_w = if vertical {
+            32.
+        } else {
+            f32::from(time_width(&clock(dur), window))
+        };
+        let button = crate::theme::size::CTL_SM;
+        let buttons = [
+            true,                    // play
+            true,                    // volume
+            !self.tracks.is_empty(), // subtitles
+            self.inline,             // pop out
+            true,                    // full screen
+        ]
+        .iter()
+        .filter(|b| **b)
+        .count();
+        // Those, the time, the seek bar and the folder's steps, each 8 apart.
+        let items_n = buttons + 2 + usize::from(self.inline);
+        let fixed = buttons as f32 * button
+            + time_w
+            + if self.inline { button } else { 0. }
+            + (items_n - 1) as f32 * 8.
+            + if vertical { 16. } else { 24. };
+        let room = self.area.get().map(|b| {
+            f32::from(if vertical {
+                b.size.height
+            } else {
+                b.size.width
+            })
+        });
+        let (volume_bar, turns) = shape::kept_controls(room, fixed, video);
         let mut items: Vec<gpui::AnyElement> = vec![];
         // In the preview: the folder's media before and after, left of Play.
         if self.inline {
@@ -73,7 +106,10 @@ impl PlayerView {
                 .into_any_element()
         });
         items.push(self.seek_bar(edge, shown_at, t, cx).into_any_element());
-        items.push(self.volume_control(vertical, t, cx).into_any_element());
+        items.push(
+            self.volume_control(vertical, volume_bar, t, cx)
+                .into_any_element(),
+        );
         if !self.tracks.is_empty() {
             items.push(
                 div()
@@ -96,7 +132,7 @@ impl PlayerView {
                     .into_any_element(),
             );
         }
-        if video {
+        if turns {
             items.push(
                 icon_button(
                     "player-turn-left",
@@ -155,6 +191,7 @@ impl PlayerView {
         div()
             .id("player-controls")
             .flex()
+            .overflow_hidden()
             .items_center()
             .gap_2()
             .when(vertical, |d| d.flex_col().w(px(48.)).h_full().py_2())
@@ -163,12 +200,200 @@ impl PlayerView {
             .children(items)
     }
 
+    /// The menu a right-click on the picture opens: what the controls do, those they leave out
+    /// when the player is small included.
+    pub(super) fn ctx_menu_view(
+        &self,
+        priority: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        use crate::widgets::{menu_box, menu_item, separator};
+        let at = self.ctx_menu?;
+        let t = theme(cx);
+        let playing = self.since.is_some();
+        let video = self.info.as_ref().is_some_and(|i| i.size.is_some());
+        let close = |this: &mut PlayerView| this.ctx_menu = None;
+        let mut m = menu_box(t)
+            .child(menu_item(
+                "player-ctx-play",
+                if playing { Icon::Pause } else { Icon::Play },
+                if playing { "Pause" } else { "Play" },
+                "Space",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.toggle(cx);
+                }),
+            ))
+            .child(menu_item(
+                "player-ctx-back",
+                Icon::Back,
+                format!("Back {BACK_S:.0} seconds"),
+                "J",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.skip(-BACK_S, cx);
+                }),
+            ))
+            .child(menu_item(
+                "player-ctx-forward",
+                Icon::Forward,
+                format!("Forward {FORWARD_S:.0} seconds"),
+                "L",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.skip(FORWARD_S, cx);
+                }),
+            ));
+        if self.inline {
+            m = m
+                .child(separator(t))
+                .child(menu_item(
+                    "player-ctx-prev",
+                    Icon::Prev,
+                    "Previous video or sound in the folder",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        cx.emit(PlayerEvent::Step(-1));
+                    }),
+                ))
+                .child(menu_item(
+                    "player-ctx-next",
+                    Icon::Next,
+                    "Next video or sound in the folder",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        cx.emit(PlayerEvent::Step(1));
+                    }),
+                ));
+        }
+        m = m.child(separator(t)).child(menu_item(
+            "player-ctx-mute",
+            if self.volume > 0.0 {
+                Icon::Muted
+            } else {
+                Icon::Louder
+            },
+            if self.volume > 0.0 {
+                "Sound off"
+            } else {
+                "Sound on"
+            },
+            "M",
+            true,
+            t,
+            cx.listener(move |this, _, _, cx| {
+                close(this);
+                this.toggle_mute(cx);
+            }),
+        ));
+        if !self.tracks.is_empty() {
+            m = m.child(menu_item(
+                "player-ctx-subs",
+                Icon::Subtitles,
+                "Subtitles…",
+                "C",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.subs_menu = this.ctx_menu.take();
+                    cx.notify();
+                }),
+            ));
+        }
+        if video {
+            m = m
+                .child(separator(t))
+                .child(menu_item(
+                    "player-ctx-turn-left",
+                    Icon::TurnLeft,
+                    "Turn left",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        this.turn(-1, cx);
+                    }),
+                ))
+                .child(menu_item(
+                    "player-ctx-turn-right",
+                    Icon::TurnRight,
+                    "Turn right",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        this.turn(1, cx);
+                    }),
+                ));
+        }
+        m = m.child(separator(t));
+        if self.inline {
+            m = m.child(menu_item(
+                "player-ctx-pop",
+                Icon::PopOut,
+                "Play in a window of its own",
+                "",
+                self.run.is_some(),
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this);
+                    this.pop_out(window, cx);
+                }),
+            ));
+        }
+        m = m.child(menu_item(
+            "player-ctx-full",
+            Icon::FullScreen,
+            if self.full {
+                "Leave full screen"
+            } else {
+                "Full screen"
+            },
+            "F",
+            true,
+            t,
+            cx.listener(move |this, _, window, cx| {
+                close(this);
+                let on = !this.full;
+                this.set_full(on, window, cx);
+            }),
+        ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("player-ctx-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.ctx_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(priority),
+        )
+    }
+
     /// The volume: its button (sound off, or back on) shows how loud it is, with a bar of it
     /// beside, clicked or dragged to set it; the wheel over either makes it louder or quieter,
     /// 5% a notch.
     fn volume_control(
         &mut self,
         vertical: bool,
+        with_bar: bool,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -237,7 +462,7 @@ impl PlayerView {
                 t,
                 cx.listener(|this, _, _, cx| this.toggle_mute(cx)),
             ))
-            .child(bar)
+            .when(with_bar, |d| d.child(bar))
             .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
                 cx.stop_propagation();
                 let steps = match ev.delta {

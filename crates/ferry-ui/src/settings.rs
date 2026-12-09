@@ -644,7 +644,7 @@ impl SettingsView {
                     .when(matches!(which, "thumbs" | "opened"), |d| {
                         d.child(icon_button(
                             SharedString::from(format!("clear-{which}")),
-                            Icon::Trash,
+                            Icon::Clear,
                             "Clear",
                             true,
                             t,

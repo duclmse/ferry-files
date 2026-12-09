@@ -821,7 +821,7 @@ impl Render for Preview {
             matches!(self.shown, Shown::Compare(_)).then(|| self.compare_view(window, t, cx));
         let body = match &self.shown {
             Shown::Nothing => crate::widgets::empty_state(
-                Icon::Eye,
+                Icon::Preview,
                 "No preview",
                 Some("Select one file to see it here.".into()),
                 t,
@@ -1147,6 +1147,15 @@ impl Render for Preview {
                     .track_focus(&self.focus)
                     .when(!full, |d| d.on_key_down(cx.listener(Self::picture_keys)))
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::press))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.tools.menu = Some(ev.position);
+                            this.tools.menu_on_picture = true;
+                            cx.notify();
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, ev, _, cx| this.drag_to(ev, cx)))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
@@ -1588,6 +1597,7 @@ impl Render for Preview {
                             .flex_col()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -1606,9 +1616,12 @@ impl Render for Preview {
                                             })
                                             .child(title),
                                     )
+                                    // Cut short in a narrow preview, rather than run under
+                                    // the buttons beside.
                                     .child(
                                         div()
-                                            .flex_none()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_xs()
                                             .font_weight(FontWeight::NORMAL)
                                             .text_color(t.subtle)

@@ -241,6 +241,8 @@ pub struct PlayerView {
     sub_error: Option<String>,
     /// The subtitles menu, open where it was asked for.
     subs_menu: Option<gpui::Point<Pixels>>,
+    /// The menu a right-click on the picture opens, where it was asked for.
+    ctx_menu: Option<gpui::Point<Pixels>>,
     input: Option<String>,
     info: Option<Info>,
     error: Option<String>,
@@ -476,6 +478,7 @@ impl PlayerView {
             last_shown: vec![],
             sub_error: None,
             subs_menu: None,
+            ctx_menu: None,
             name,
             input: None,
             info: None,
@@ -649,6 +652,15 @@ impl Render for PlayerView {
                     if this.run.is_some() {
                         this.wait(false, cx)
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.subs_menu = None;
+                    this.ctx_menu = Some(ev.position);
+                    cx.notify();
                 }),
             )
             .on_mouse_up(
@@ -857,6 +869,7 @@ impl Render for PlayerView {
         };
         // Over the full-screen picture too.
         let menu = self.subs_menu_view(3, cx);
+        let ctx_menu = self.ctx_menu_view(3, cx);
         if self.full {
             div()
                 .size_full()
@@ -874,9 +887,10 @@ impl Render for PlayerView {
                     .with_priority(2),
                 )
                 .children(menu)
+                .children(ctx_menu)
                 .into_any_element()
         } else {
-            body.children(menu).into_any_element()
+            body.children(menu).children(ctx_menu).into_any_element()
         }
     }
 }

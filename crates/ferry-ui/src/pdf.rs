@@ -247,7 +247,8 @@ pub struct PdfView {
     list: ListState,
     /// The reader's width and height, as last drawn.
     area: Rc<Cell<(f32, f32)>>,
-    /// The toolbar's width, as last drawn: a narrow one leaves out the page box, then the zoom.
+    /// The toolbar's width, as last drawn: a narrow one leaves out the page box, then the zoom,
+    /// then Night and the turns (in the page's right-click menu too).
     bar_w: Rc<Cell<f32>>,
     /// The widest page as shown, for the turns it was found for: `scale` asks for it for every
     /// page drawn.
@@ -535,14 +536,19 @@ impl Render for PdfView {
             this.menu = Some((ev.position, Menu::Zoom));
             cx.notify();
         });
-        // Narrow, the page box and its arrows go first, then the zoom.
+        // Narrow, the page box and its arrows go first, then the zoom, then Night and the turns:
+        // the bar stays one line, rather than wrapping onto a second.
         let bar_w = self.bar_w.clone();
-        let (pages_shown, zoom_shown) = (bar_w.get() >= PAGES_FROM, bar_w.get() >= ZOOM_FROM);
+        let (pages_shown, zoom_shown, tools_shown) = (
+            bar_w.get() >= PAGES_FROM,
+            bar_w.get() >= ZOOM_FROM,
+            bar_w.get() >= TOOLS_FROM,
+        );
         let bar = div()
             .relative()
             .flex()
             .flex_row()
-            .flex_wrap()
+            .overflow_hidden()
             .items_center()
             .gap_1()
             .px_1()
@@ -668,39 +674,41 @@ impl Render for PdfView {
                 ))
                 .child(div().w(px(8.)))
             })
-            .child(
-                div()
-                    .rounded(crate::theme::size::r6())
-                    .when(night, |d| d.bg(t.selected))
-                    .child(icon_button(
-                        "pdf-night",
-                        Icon::Night,
-                        if night {
-                            "Night: light pages on dark (on)"
-                        } else {
-                            "Night: light pages on dark"
-                        },
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| this.flip_night(cx)),
-                    )),
-            )
-            .child(icon_button(
-                "pdf-turn-left",
-                Icon::TurnLeft,
-                "Turn left",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.turn(3, cx)),
-            ))
-            .child(icon_button(
-                "pdf-turn-right",
-                Icon::TurnRight,
-                "Turn right",
-                true,
-                t,
-                cx.listener(|this, _, _, cx| this.turn(1, cx)),
-            ));
+            .when(tools_shown, |d| {
+                d.child(
+                    div()
+                        .rounded(crate::theme::size::r6())
+                        .when(night, |d| d.bg(t.selected))
+                        .child(icon_button(
+                            "pdf-night",
+                            Icon::Night,
+                            if night {
+                                "Night: light pages on dark (on)"
+                            } else {
+                                "Night: light pages on dark"
+                            },
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.flip_night(cx)),
+                        )),
+                )
+                .child(icon_button(
+                    "pdf-turn-left",
+                    Icon::TurnLeft,
+                    "Turn left",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.turn(3, cx)),
+                ))
+                .child(icon_button(
+                    "pdf-turn-right",
+                    Icon::TurnRight,
+                    "Turn right",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.turn(1, cx)),
+                ))
+            });
         // Find, at the top of the side panel's Search panel, over the matches it lists.
         let find_head = (self.outline_on && self.side == Side::Search).then(|| {
             let o = self.opts;
@@ -784,7 +792,7 @@ impl Render for PdfView {
                         ))
                         .child(icon_button(
                             "pdf-find-close",
-                            Icon::Close,
+                            Icon::Clear,
                             "Clear the matches (Esc)",
                             true,
                             t,
@@ -915,6 +923,7 @@ impl Render for PdfView {
 /// them the chapter's name would be squeezed to nothing.
 const PAGES_FROM: f32 = 480.;
 const ZOOM_FROM: f32 = 360.;
+const TOOLS_FROM: f32 = 300.;
 
 /// The PDF's contents and info, down the left of its pages.
 const OUTLINE: crate::split::Part = crate::split::Part {

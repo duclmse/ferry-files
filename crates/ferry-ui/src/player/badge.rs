@@ -88,7 +88,7 @@ impl PlayerView {
             self.moved.elapsed(),
             self.since.is_some(),
             self.on_controls.get(),
-            self.subs_menu.is_some() || self.drag.is_some(),
+            self.subs_menu.is_some() || self.ctx_menu.is_some() || self.drag.is_some(),
         )
     }
 }

@@ -282,7 +282,7 @@ impl PdfView {
         t: crate::theme::Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        use crate::widgets::{menu_box, menu_item};
+        use crate::widgets::{menu_box, menu_item, separator};
         let (at, kind) = self.menu?;
         let mac = crate::pane::keys;
         let body = match kind {
@@ -312,6 +312,48 @@ impl PdfView {
                         cx.listener(|this, _, window, cx| {
                             this.menu = None;
                             this.select_all(&SelectAllText, window, cx);
+                        }),
+                    ))
+                    // The bar's own, which a narrow reader leaves out of it.
+                    .child(separator(t))
+                    .child(menu_item(
+                        "pdf-menu-night",
+                        if crate::settings::prefs_ref(cx).pdf_night {
+                            Icon::Check
+                        } else {
+                            Icon::Night
+                        },
+                        "Night: light pages on dark",
+                        "",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            this.flip_night(cx);
+                        }),
+                    ))
+                    .child(menu_item(
+                        "pdf-menu-turn-left",
+                        Icon::TurnLeft,
+                        "Turn left",
+                        "",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            this.turn(3, cx);
+                        }),
+                    ))
+                    .child(menu_item(
+                        "pdf-menu-turn-right",
+                        Icon::TurnRight,
+                        "Turn right",
+                        "",
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            this.turn(1, cx);
                         }),
                     ))
             }

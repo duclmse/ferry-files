@@ -136,6 +136,10 @@ icons! {
     Desktop => "desktop", r#"<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M8 11v2.5M5 13.5h6"/>"#;
     NewTab => "new-tab", r#"<path d="M7 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9"/><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5"/>"#;
     Compare => "compare", r#"<rect x="1.5" y="3" width="5.5" height="10" rx="1"/><rect x="9" y="3" width="5.5" height="10" rx="1"/>"#;
+    // An eraser, for taking away what's typed, chosen or found: not Close, which shuts a thing.
+    Clear => "clear", r#"<path d="M6.5 13.5 2.6 9.6a1.2 1.2 0 0 1 0-1.7l5.3-5.3a1.2 1.2 0 0 1 1.7 0l3.8 3.8a1.2 1.2 0 0 1 0 1.7L7.5 13.5zM5 6.6l4.4 4.4M7.5 13.5h6"/>"#;
+    // A window with its preview panel on the right: not Eye, which is Open as.
+    Preview => "preview", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8.5 2.5v11"/><rect x="10.5" y="5.5" width="2" height="2" rx=".5"/><path d="M10.5 10h2"/>"#;
 }
 
 pub struct Icons;

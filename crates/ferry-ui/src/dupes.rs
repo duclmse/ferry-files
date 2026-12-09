@@ -479,7 +479,7 @@ impl DupesView {
                     ))
                     .child(icon_button(
                         "dupes-clear",
-                        Icon::Close,
+                        Icon::Clear,
                         "Clear what's chosen",
                         true,
                         t,

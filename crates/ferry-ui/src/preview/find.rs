@@ -381,7 +381,7 @@ impl Preview {
                         cx,
                     )
                     .flex_1()
-                    .min_w(px(160.))
+                    .min_w(px(100.))
                     .child(opt(
                         "text-case",
                         "Aa",

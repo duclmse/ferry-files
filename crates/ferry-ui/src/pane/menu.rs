@@ -210,7 +210,7 @@ impl Pane {
     /// columns in the column view.
     fn preview_as_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::preview::As;
-        let trigger = self.sub_trigger("m-preview-as", "preview", Icon::Eye, "Preview as", cx);
+        let trigger = self.sub_trigger("m-preview-as", "preview", Icon::Preview, "Preview as", cx);
         if self.sub != Some("preview") {
             return trigger.into_any_element();
         }
@@ -639,7 +639,7 @@ impl Pane {
             if one_file {
                 parts.push(Some(item(
                     "m-look",
-                    Icon::Eye,
+                    Icon::Preview,
                     QUICK_LOOK,
                     "",
                     true,
