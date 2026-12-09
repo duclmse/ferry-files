@@ -97,7 +97,11 @@ pub(super) fn zip_items(items: &[archive::Packed], prefix: &str) -> Vec<ZipItem>
             }
         }
     }
-    out.sort_by_key(|i| (!i.dir, i.name.to_lowercase()));
+    out.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| ferry_core::device::name_order(&a.name, &b.name))
+    });
     out
 }
 

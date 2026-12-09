@@ -52,7 +52,7 @@ pub(super) fn split_typed(text: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// The names starting with `prefix`, ignoring case, in alphabetical order, at most `max`. A
+/// The names starting with `prefix`, ignoring case, in name order (numbers by value), at most `max`. A
 /// name with a leading dot is only listed when `prefix` starts with one.
 pub(super) fn matching(names: &[String], prefix: &str, max: usize) -> Vec<String> {
     let want = prefix.to_lowercase();
@@ -62,7 +62,7 @@ pub(super) fn matching(names: &[String], prefix: &str, max: usize) -> Vec<String
         .filter(|n| (dots || !n.starts_with('.')) && n.to_lowercase().starts_with(&want))
         .cloned()
         .collect();
-    out.sort_by_key(|n| n.to_lowercase());
+    out.sort_by(|a, b| ferry_core::device::name_order(a, b));
     out.truncate(max);
     out
 }
@@ -289,7 +289,8 @@ impl Pane {
         cx.notify();
     }
 
-    /// Enter: goes to the picked folder, else to what's typed when it's a folder.
+    /// Enter: opens the picked folder, else what's typed when it's a folder, as a place: the
+    /// column view then starts there.
     fn path_submit(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(i) = self.path_ui.picked {
             self.path_pick(i, cx);
@@ -317,7 +318,7 @@ impl Pane {
                 if ok {
                     this.path_close();
                     let src = this.src.clone();
-                    this.go(&src, to, cx);
+                    this.open_place(&src, to, cx);
                 } else {
                     this.notice = Some(Notice::Error(
                         "There's no folder at that path. Check it, or pick one from the list."
@@ -330,7 +331,7 @@ impl Pane {
         .detach();
     }
 
-    /// Goes to the folder `i` in the list.
+    /// Opens the folder `i` in the list as a place, as Enter does.
     pub(super) fn path_pick(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(name) = self.path_ui.shown.get(i) else {
             return;
@@ -338,7 +339,7 @@ impl Pane {
         let to = join(&self.path_ui.parent, name);
         self.path_close();
         let src = self.src.clone();
-        self.go(&src, to, cx);
+        self.open_place(&src, to, cx);
         cx.notify();
     }
 
@@ -587,6 +588,12 @@ mod tests {
         assert_eq!(matching(&names, ".", 12), v(&[".config"]));
         assert_eq!(matching(&names, "", 2).len(), 2);
         assert!(matching(&names, "x", 12).is_empty());
+    }
+
+    #[test]
+    fn names_match_in_order_with_numbers_by_value() {
+        let names = v(&["dir10", "dir2", "dir1"]);
+        assert_eq!(matching(&names, "dir", 12), v(&["dir1", "dir2", "dir10"]));
     }
 
     #[test]

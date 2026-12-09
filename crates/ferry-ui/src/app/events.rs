@@ -72,8 +72,8 @@ impl Ferry {
                 self.compare(cx);
             }
             PaneEvent::CompareStop => self.stop_compare(cx),
-            PaneEvent::RunScript { path, trial } => {
-                self.open_scripts_running(path.clone().map(|p| (p, *trial)), cx);
+            PaneEvent::RunScript { path, trial, at } => {
+                self.open_scripts_in(path.clone().map(|p| (p, *trial)), at.clone(), cx);
             }
             PaneEvent::Drop {
                 src,

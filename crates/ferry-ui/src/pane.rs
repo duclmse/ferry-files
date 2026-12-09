@@ -174,8 +174,13 @@ pub enum PaneEvent {
         to_dir: String,
         moving: bool,
     },
-    /// Run this script (or only try it) on what's picked; None: open Run script.
-    RunScript { path: Option<String>, trial: bool },
+    /// Run this script (or only try it) on what's picked; None: open Run script. With `at`
+    /// (a folder right-clicked alone), it runs in that folder, with nothing picked.
+    RunScript {
+        path: Option<String>,
+        trial: bool,
+        at: Option<String>,
+    },
     /// Run a stopped or failed copy or move again.
     Retry(Again),
     /// A database was opened here (a file, or a kept connection connected again): the Developer

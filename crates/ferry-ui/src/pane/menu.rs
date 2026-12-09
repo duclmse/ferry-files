@@ -297,8 +297,14 @@ impl Pane {
 
     /// Run script ▸, as in the Tauri app: the scripts, each run on what's picked with a click
     /// or tried (changing nothing) with the eye at its end, then Scripts… for the panel. The
-    /// scripts open to the side on hover.
-    fn script_menu(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// scripts open to the side on hover. With `at`, they run in that folder (a folder
+    /// right-clicked alone) rather than on what's picked.
+    fn script_menu(
+        &self,
+        id: &'static str,
+        at: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let trigger = self.sub_trigger(id, "script", Icon::FileText, "Run script", cx);
         if self.sub != Some("script") {
@@ -329,6 +335,7 @@ impl Pane {
         }
         for (n, (name, path, key)) in list.into_iter().enumerate() {
             let (run, try_) = (path.clone(), path);
+            let (run_at, try_at) = (at.clone(), at.clone());
             sub = sub.child(
                 div()
                     .id(("m-run", n))
@@ -356,6 +363,7 @@ impl Pane {
                             cx.emit(PaneEvent::RunScript {
                                 path: Some(try_.clone()),
                                 trial: true,
+                                at: try_at.clone(),
                             });
                             cx.notify();
                         }),
@@ -365,6 +373,7 @@ impl Pane {
                         cx.emit(PaneEvent::RunScript {
                             path: Some(run.clone()),
                             trial: false,
+                            at: run_at.clone(),
                         });
                         cx.notify();
                     })),
@@ -377,11 +386,12 @@ impl Pane {
             "",
             true,
             t,
-            cx.listener(|this, _, _, cx| {
+            cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 cx.emit(PaneEvent::RunScript {
                     path: None,
                     trial: false,
+                    at: at.clone(),
                 });
                 cx.notify();
             }),
@@ -557,7 +567,12 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            parts.push(Some(self.script_menu("m-script-item", cx)));
+            // A folder right-clicked alone: its scripts run in it, as if it were open.
+            let at = match self.chosen().as_slice() {
+                [e] if e.dir => Some(e.path.clone()),
+                _ => None,
+            };
+            parts.push(Some(self.script_menu("m-script-item", at, cx)));
             if one_file {
                 parts.push(Some(item(
                     "m-edit",
@@ -751,7 +766,7 @@ impl Pane {
                     Box::new(ReplaceNames),
                     cx,
                 ))
-                .child(self.script_menu("m-script", cx))
+                .child(self.script_menu("m-script", None, cx))
                 .child(item(
                     "m-copy-here",
                     Icon::Path,

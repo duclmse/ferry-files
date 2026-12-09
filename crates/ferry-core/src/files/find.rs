@@ -156,7 +156,7 @@ pub fn find_in(
         let Ok(mut items) = dev.listdir(&d) else {
             continue;
         };
-        items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        items.sort_by(|a, b| crate::device::name_order(&a.name, &b.name));
         for e in items {
             if !hidden && e.is_hidden() {
                 continue;

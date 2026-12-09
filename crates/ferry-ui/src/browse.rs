@@ -681,7 +681,7 @@ fn shown_entries(mut es: Vec<Entry>) -> Vec<Entry> {
     es.sort_by(|a, b| {
         b.dir
             .cmp(&a.dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| ferry_core::device::name_order(&a.name, &b.name))
     });
     es
 }

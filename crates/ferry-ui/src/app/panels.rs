@@ -175,10 +175,24 @@ impl Ferry {
         run: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) {
+        self.open_scripts_in(run, None, cx)
+    }
+
+    /// As `open_scripts_running`, in the folder `at` (a folder right-clicked alone) with nothing
+    /// picked, when given.
+    pub(super) fn open_scripts_in(
+        &mut self,
+        run: Option<(String, bool)>,
+        at: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let act = self.active_pane();
         let (src, dir, items) = {
             let p = act.read(cx);
-            (p.src.clone(), p.path.clone(), p.chosen_paths())
+            match at {
+                Some(at) => (p.src.clone(), at, vec![]),
+                None => (p.src.clone(), p.path.clone(), p.chosen_paths()),
+            }
         };
         let dev = match self.st.source(Some(&src)) {
             Ok(d) => d,

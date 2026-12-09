@@ -420,7 +420,7 @@ impl Transport for FsdRemote {
         let by_name = |a: &Entry, b: &Entry| {
             b.dir
                 .cmp(&a.dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| crate::device::name_order(&a.name, &b.name))
         };
         match sort.0 {
             "size" => all.sort_by(|a, b| {

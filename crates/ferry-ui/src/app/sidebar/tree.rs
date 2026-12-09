@@ -265,7 +265,7 @@ impl Ferry {
                     .filter(|e| e.dir)
                     .map(|e| (e.name, e.path))
                     .collect();
-                dirs.sort_by_key(|(n, _)| n.to_lowercase());
+                dirs.sort_by(|a, b| ferry_core::device::name_order(&a.0, &b.0));
                 this.side_open.insert(key, Some(dirs));
                 this.side_follow(cx);
                 cx.notify();

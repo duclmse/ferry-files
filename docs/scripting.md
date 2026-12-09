@@ -85,8 +85,8 @@ adding `/` by hand.
 
 | Name           | What it is                                                             |
 | -------------- | ---------------------------------------------------------------------- |
-| `ferry.dir`    | The pane's folder.                                                     |
-| `ferry.items`  | The paths picked, in the pane's order. Empty when nothing was picked.  |
+| `ferry.dir`    | The pane's folder, or the folder right-clicked when it was the only one. |
+| `ferry.items`  | The paths picked, in the pane's order. Empty when nothing was picked, or when run on a folder right-clicked alone. |
 | `ferry.device` | Where the files are: the computer's name, the phone's or the server's. |
 | `ferry.trial`  | `true` when tried (the eye button in **Run script ▸**): nothing changes. |
 

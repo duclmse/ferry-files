@@ -1,8 +1,8 @@
 //! A folder's files: reading it (through ferry-core's `Device`, as the Tauri app does), sorting
 //! it and the words shown for each file. Nothing here touches GPUI, so it's tested on its own.
 
-use ferry_core::device::Device;
 pub use ferry_core::device::Entry;
+use ferry_core::device::{natural_lower, Device};
 use std::cmp::Ordering;
 
 /// What a folder's files are sorted by.
@@ -183,46 +183,6 @@ pub fn sort(entries: &mut [Entry], sort: Sort) {
     for (slot, i) in entries.iter_mut().zip(order) {
         *slot = taken[i].take().unwrap_or_default();
     }
-}
-
-/// Compares names as people read them, for names already lowercased: "file 9" before "file 10".
-/// Equal when they only differ in case (or not at all).
-fn natural_lower(a: &str, b: &str) -> Ordering {
-    let (x, y) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    loop {
-        match (x.get(i), y.get(j)) {
-            (None, None) => return Ordering::Equal,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let end = |s: &[u8], from: usize| {
-                    from + s[from..].iter().take_while(|c| c.is_ascii_digit()).count()
-                };
-                let (ei, ej) = (end(x, i), end(y, j));
-                let (m, n) = (strip_zeros(&x[i..ei]), strip_zeros(&y[j..ej]));
-                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
-                if o != Ordering::Equal {
-                    return o;
-                }
-                (i, j) = (ei, ej);
-            }
-            _ => {
-                let (c, d) = (a[i..].chars().next(), b[j..].chars().next());
-                let o = c.cmp(&d);
-                if o != Ordering::Equal {
-                    return o;
-                }
-                i += c.map_or(1, char::len_utf8);
-                j += d.map_or(1, char::len_utf8);
-            }
-        }
-    }
-}
-
-fn strip_zeros(s: &[u8]) -> &[u8] {
-    let z = s.iter().take_while(|c| **c == b'0').count();
-    &s[z..]
 }
 
 fn ext(name: &str) -> &str {
