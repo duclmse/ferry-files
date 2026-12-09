@@ -22,7 +22,6 @@ impl BookView {
         let subs = vec![cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(_) => this.search(cx),
             FieldEvent::Changed(_) => {
-                this.replace_at = None;
                 this.confirm_all = false;
                 this.search_soon(cx)
             }
@@ -176,7 +175,6 @@ impl BookView {
         cx: &mut Context<Self>,
     ) {
         flip(&mut self.find_opts, &mut self.keep_case);
-        self.replace_at = None;
         self.confirm_all = false;
         self.search(cx);
     }
@@ -209,74 +207,45 @@ impl BookView {
         }
     }
 
-    /// Replace: the next match, from where the last Replace left off (else the first one found),
-    /// going on through the chapters with matches.
-    pub(super) fn replace_next(&mut self, cx: &mut Context<Self>) {
+    /// Shows or hides the Replace with box (and each match's Replace), the keyboard going to
+    /// the box shown.
+    pub(super) fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_open = !self.replace_open;
+        self.confirm_all = false;
+        if let Some((f, r, _)) = &self.find {
+            let to = if self.replace_open { r } else { f };
+            window.focus(&gpui::Focusable::focus_handle(to.read(cx), cx));
+        }
+        cx.notify();
+    }
+
+    /// Replaces the match `k` (its number in the chapter at `path`), from its row in Find.
+    pub(super) fn replace_hit(&mut self, path: &str, k: usize, cx: &mut Context<Self>) {
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             return;
         };
-        // The chapters with matches, from the one Replace is in.
-        let mut paths: Vec<String> = vec![];
-        for h in &self.hits {
-            if !paths.contains(&h.path) {
-                paths.push(h.path.clone());
+        let r = book.borrow_mut().replace_nth(&q, path, k);
+        self.note = Some(match r {
+            Ok(true) => {
+                let label =
+                    self.chapters
+                        .iter()
+                        .find(|c| c.path == path)
+                        .map_or(path.to_string(), |c| {
+                            if c.label.is_empty() {
+                                c.path.clone()
+                            } else {
+                                c.label.clone()
+                            }
+                        });
+                (
+                    format!("Replaced one in “{label}”. Save the book to write it."),
+                    false,
+                )
             }
-        }
-        let (start, from) = match &self.replace_at {
-            Some((p, b)) if paths.contains(p) => (p.clone(), *b),
-            _ => match paths.first() {
-                Some(p) => (p.clone(), 0),
-                None => {
-                    self.note = Some(("Nothing to replace.".into(), false));
-                    cx.notify();
-                    return;
-                }
-            },
-        };
-        let k = paths.iter().position(|p| *p == start).unwrap_or(0);
-        // From where it left off to the end, then round to the start of that chapter again.
-        let order = paths[k..]
-            .iter()
-            .chain(&paths[..=k])
-            .enumerate()
-            .map(|(i, p)| (p.clone(), if i == 0 { from } else { 0 }));
-        let mut done = None;
-        for (path, b) in order {
-            match book.borrow_mut().replace_one(&q, &path, b) {
-                Ok(Some(end)) => {
-                    done = Some((path, end));
-                    break;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    self.note = Some((e.to_string(), true));
-                    cx.notify();
-                    return;
-                }
-            }
-        }
-        let Some((path, end)) = done else {
-            self.replace_at = None;
-            self.note = Some(("Nothing left to replace.".into(), false));
-            self.search_with(false, cx);
-            return;
-        };
-        let label = self
-            .chapters
-            .iter()
-            .find(|c| c.path == path)
-            .map_or(path.clone(), |c| {
-                if c.label.is_empty() {
-                    c.path.clone()
-                } else {
-                    c.label.clone()
-                }
-            });
-        self.note = Some((
-            format!("Replaced one in “{label}”. Save the book to write it."),
-            false,
-        ));
-        self.replace_at = Some((path.clone(), end));
+            Ok(false) => ("That match isn't there any more.".into(), true),
+            Err(e) => (e.to_string(), true),
+        });
         if self.chapters.get(self.at).is_some_and(|c| c.path == path) {
             let at = self.at;
             self.show(at, cx);
@@ -294,7 +263,6 @@ impl BookView {
 
     pub(super) fn replace_all(&mut self, cx: &mut Context<Self>) {
         self.confirm_all = false;
-        self.replace_at = None;
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             return;
         };

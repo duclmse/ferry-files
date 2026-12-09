@@ -145,8 +145,8 @@ pub struct BookView {
     skipped: Vec<String>,
     /// The matches marked on the reading page, while there's something to find.
     marker: Option<Marker>,
-    /// Where Replace goes on from: a chapter's path and the byte in its XHTML.
-    replace_at: Option<(String, usize)>,
+    /// Whether Find shows the Replace with box, and the Replace on each match.
+    replace_open: bool,
     /// The block of the last match gone to, which ⌘G goes on from while it's in view.
     mark_block: Option<usize>,
     /// Asked to confirm Replace all.
@@ -247,7 +247,7 @@ impl BookView {
             hits_shown: HITS_SHOWN,
             skipped: vec![],
             marker: None,
-            replace_at: None,
+            replace_open: false,
             mark_block: None,
             confirm_all: false,
             text_px: crate::settings::prefs_ref(cx)

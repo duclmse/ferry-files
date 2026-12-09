@@ -26,6 +26,9 @@ struct Piece {
 }
 
 /// A run of text, decoded, and the tokens it's made of.
+/// The edits that replace one match: (from, to, what goes there), bytes of the XHTML.
+type Edits = Vec<(usize, usize, String)>;
+
 struct Run {
     plain: String,
     pieces: Vec<Piece>,
@@ -164,7 +167,7 @@ impl Book {
         toks: &[Tok],
         q: &Query,
         re: Option<&regex::Regex>,
-    ) -> Vec<(Snippet, Vec<(usize, usize, String)>)> {
+    ) -> Vec<(Snippet, Edits)> {
         let mut out = vec![];
         for run in Self::runs(text, toks) {
             let found: Vec<((usize, usize), String)> = match re {
@@ -288,6 +291,26 @@ impl Book {
         let new = xml::splice(&text, edits);
         self.set_file(path, new.into_bytes());
         Ok(Some(end))
+    }
+
+    /// Replaces match number `k` (from 0, in the order `find` lists them) in the chapter at
+    /// `path`. False when the chapter has no such match (it changed since it was found).
+    pub fn replace_nth(&mut self, q: &Query, path: &str, k: usize) -> Result<bool> {
+        if q.find.trim().is_empty() {
+            return Ok(false);
+        }
+        let re = Self::regex(q)?;
+        let text = self.text(path)?;
+        let toks = xml::tokenize(&text)?;
+        let Some((_, edits)) = Self::matches(&text, &toks, q, re.as_ref())
+            .into_iter()
+            .nth(k)
+        else {
+            return Ok(false);
+        };
+        let new = xml::splice(&text, edits);
+        self.set_file(path, new.into_bytes());
+        Ok(true)
     }
 
     /// Replaces every match in chapter text (never in markup). Returns how many were replaced.

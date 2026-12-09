@@ -290,6 +290,19 @@ fn finds_and_replaces_text_only() {
     // Preserve case: each match's case goes to its replacement.
     let c1 = "OEBPS/text/ch 1.xhtml";
     b.set_source(c1, "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>Cat cat CAT</p></body></html>").unwrap();
+    // One match alone, by its number in the chapter: the others stay.
+    let one = Query {
+        find: "cat".into(),
+        replace: "dog".into(),
+        match_case: false,
+        whole_word: true,
+        regex: false,
+        preserve_case: false,
+    };
+    assert!(b.replace_nth(&one, c1, 1).unwrap());
+    assert!(b.text(c1).unwrap().contains("<p>Cat dog CAT</p>"));
+    assert!(!b.replace_nth(&one, c1, 5).unwrap());
+    b.set_source(c1, "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>Cat cat CAT</p></body></html>").unwrap();
     let q = Query {
         find: "cat".into(),
         replace: "dog".into(),

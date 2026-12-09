@@ -279,7 +279,34 @@ impl BookView {
                 cx.listener(move |this, _, _, cx| this.set_find_opt(flip, cx)),
             )
         };
-        crate::text_field::tab_between(div(), vec![f.clone(), r.clone()])
+        let open = self.replace_open;
+        // Tab goes between the two boxes while both show.
+        let fields = if open {
+            vec![f.clone(), r.clone()]
+        } else {
+            vec![f.clone()]
+        };
+        // The chevron before Find shows or hides Replace with, as in the code editor.
+        let toggle = div()
+            .id("book-toggle-replace")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(18.))
+            .h(px(crate::theme::size::CTL_SM))
+            .rounded(crate::theme::size::r4())
+            .child(crate::widgets::sized_icon(
+                if open { Icon::ChevDown } else { Icon::Forward },
+                12.,
+                t.muted,
+            ))
+            .hover(|s| s.bg(t.hover_strong))
+            .tooltip(move |_, cx| {
+                crate::widgets::Tip::view(if open { "Hide replace" } else { "Replace" }.into(), cx)
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_replace(window, cx)));
+        crate::text_field::tab_between(div(), fields)
             .size_full()
             .flex()
             .flex_col()
@@ -288,7 +315,15 @@ impl BookView {
             .pb_3()
             .gap_2()
             .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(toggle)
+                    .child(
                 crate::widgets::search_box(f, false, window, cx)
+                    .flex_1()
                     .min_w_0()
                             .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
                                 o.case = !o.case
@@ -307,13 +342,17 @@ impl BookView {
                                 o.regex,
                                 |o, _| o.regex = !o.regex,
                             )),
+                    ),
             )
-            .child(
+            .when(open, |d| {
+                d.child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap_2()
+                    .gap_1()
                     .items_center()
+                    // Under the find box, past the chevron.
+                    .pl(px(22.))
                     .child(
                         crate::widgets::field_box(r, window, cx)
                             .flex_1()
@@ -327,22 +366,15 @@ impl BookView {
                             )),
                     )
                     .child(icon_button(
-                        "book-replace-one",
-                        Icon::Replace,
-                        "Replace",
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| this.replace_next(cx)),
-                    ))
-                    .child(icon_button(
                         "book-replace",
                         Icon::ReplaceAll,
                         "Replace all",
-                        true,
+                        !self.hits.is_empty(),
                         t,
                         cx.listener(|this, _, _, cx| this.ask_replace_all(cx)),
                     )),
-            )
+                )
+            })
             .when(self.confirm_all, |d| {
                 let (what, with) = self
                     .query(cx)
@@ -402,6 +434,7 @@ impl BookView {
                     .children(self.hits.iter().take(self.hits_shown).enumerate().map(
                         |(i, h)| {
                             let (path, k) = (h.path.clone(), h.k);
+                            let here = path.clone();
                             div()
                                 .id(("book-hit", i))
                                 .px_1()
@@ -410,6 +443,14 @@ impl BookView {
                                 .border_color(t.line)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t.hover))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
                                 .child(
                                     div()
                                         .text_xs()
@@ -426,7 +467,22 @@ impl BookView {
                                                 ..Default::default()
                                             },
                                         )]),
-                                ))
+                                )),
+                                )
+                                // This match alone, with what's in Replace with.
+                                .when(open, |d| {
+                                    d.child(icon_button(
+                                        ("book-hit-replace", i),
+                                        Icon::Replace,
+                                        "Replace",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.replace_hit(&here, k, cx)
+                                        }),
+                                    ))
+                                })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_hit(&path, k, window, cx)
                                 }))
