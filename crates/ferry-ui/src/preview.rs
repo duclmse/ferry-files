@@ -65,8 +65,6 @@ pub enum As {
     Zip,
     /// CSV and other delimited text, as a table.
     Table,
-    /// Text with a log's times and levels coloured.
-    Log,
 }
 
 /// Whether a file of this name is an EPUB book.
@@ -655,9 +653,6 @@ impl Preview {
         }
         if is_delimited(&name) {
             v.push((Some(As::Table), "As a table".into()));
-        }
-        if !is_log(&name) {
-            v.push((Some(As::Log), "As a log".into()));
         }
         // As a video is added by the menu: it plays in the pane's player, not here.
         v

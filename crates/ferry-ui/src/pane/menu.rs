@@ -234,9 +234,6 @@ impl Pane {
         if crate::preview::is_delimited(&name) {
             ways.push((Some(As::Table), Icon::Table, "A table"));
         }
-        if !crate::preview::is_log(&name) {
-            ways.push((Some(As::Log), Icon::FileText, "A log"));
-        }
         // A video or sound with a name that doesn't say so (no extension, a download's
         // `.part`): played anyway.
         let unplayed = !crate::player::plays(&name);

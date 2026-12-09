@@ -200,7 +200,7 @@ impl Preview {
         let Some((_, dev, e)) = self.last.clone() else {
             return;
         };
-        let colour = crate::settings::prefs(cx).colour || self.forced == Some(As::Log);
+        let colour = crate::settings::prefs(cx).colour;
         let asked = self.asked;
         cx.spawn(async move |this, cx| {
             let got = cx
@@ -296,11 +296,8 @@ impl Preview {
         let Some((key, _, e)) = self.last.clone() else {
             return;
         };
-        let log = match self.forced {
-            Some(As::Log) => true,
-            None => is_log(&e.name),
-            _ => false,
-        };
+        // A log (by its name) has its times and levels coloured, unless shown another way.
+        let log = self.forced.is_none() && is_log(&e.name);
         let asked = self.asked;
         let (lang, name) = (self.lang, highlight::named_as(&e.name, self.lang));
         self.colouring = Some(asked);
