@@ -5,7 +5,7 @@ use super::*;
 impl Pane {
     /// Upload: files picked on the computer are copied into this folder on the device.
     pub(super) fn upload(&mut self, _: &Upload, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src == "mac" {
+        if self.src == "mac" || self.global.is_some() {
             return;
         }
         let picked = crate::browse::paths(
@@ -736,48 +736,55 @@ impl Pane {
             m = m.children(tidy(parts, || separator(t).into_any_element()));
         } else {
             m = m
-                .child(item(
-                    "m-new",
-                    Icon::FolderPlus,
-                    "New folder…",
-                    keys("⇧⌘N", "Ctrl+Shift+N"),
-                    true,
-                    Box::new(NewFolder),
-                    cx,
-                ))
-                .child(item(
-                    "m-new-file",
-                    Icon::FileText,
-                    "New text file…",
-                    "",
-                    true,
-                    Box::new(NewTextFile),
-                    cx,
-                ))
-                .when(self.src != "mac", |m| {
+                // A Search tab's results aren't a folder to make or paste things in.
+                .when(self.global.is_none(), |m| {
                     m.child(item(
-                        "m-upload",
-                        Icon::Upload,
-                        "Upload files…",
+                        "m-new",
+                        Icon::FolderPlus,
+                        "New folder…",
+                        keys("⇧⌘N", "Ctrl+Shift+N"),
+                        true,
+                        Box::new(NewFolder),
+                        cx,
+                    ))
+                    .child(item(
+                        "m-new-file",
+                        Icon::FileText,
+                        "New text file…",
                         "",
                         true,
-                        Box::new(Upload),
+                        Box::new(NewTextFile),
+                        cx,
+                    ))
+                    .when(self.src != "mac", |m| {
+                        m.child(item(
+                            "m-upload",
+                            Icon::Upload,
+                            "Upload files…",
+                            "",
+                            true,
+                            Box::new(Upload),
+                            cx,
+                        ))
+                    })
+                    .child(item_s(
+                        "m-paste",
+                        Icon::Paste,
+                        self.paste_label.clone(),
+                        keys("⌘V", "Ctrl+V"),
+                        true,
+                        Box::new(Paste),
                         cx,
                     ))
                 })
-                .child(item_s(
-                    "m-paste",
-                    Icon::Paste,
-                    self.paste_label.clone(),
-                    keys("⌘V", "Ctrl+V"),
-                    true,
-                    Box::new(Paste),
-                    cx,
-                ))
                 .child(item(
                     "m-refresh",
                     Icon::Refresh,
-                    "List again",
+                    if self.global.is_some() {
+                        "Search again"
+                    } else {
+                        "List again"
+                    },
                     "",
                     true,
                     Box::new(Refresh),

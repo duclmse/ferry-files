@@ -24,6 +24,12 @@ fn found_files_say_where_they_are_under_the_folder() {
     assert_eq!(super::within("/a", "/a"), ".");
     assert_eq!(super::within("/a", "/a/b/c"), "b/c");
     assert_eq!(super::within("/", "/b"), "b");
+    // Not under it, only starting with the same letters: the whole path.
+    assert_eq!(
+        super::within("/Users/me", "/Users/meadow/x"),
+        "/Users/meadow/x"
+    );
+    assert_eq!(super::within("/Users/me", "/Applications"), "/Applications");
 }
 
 #[test]

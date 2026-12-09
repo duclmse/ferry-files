@@ -5,6 +5,15 @@ use super::*;
 impl Pane {
     /// Lists the folder again, away from the UI thread.
     pub fn load(&mut self, cx: &mut Context<Self>) {
+        // A Search tab listed again in place (List again, or after a change made from it): its
+        // search is run again, rather than the folder under it shown in the results' place.
+        // Going to another folder lists that, and the tab is a folder's again.
+        if let Some(q) = self.global.clone() {
+            if self.listed_of == (self.src.clone(), self.path.clone()) {
+                self.reopen_now(Reopen::Search(q), cx);
+                return;
+            }
+        }
         cx.emit(PaneEvent::Moved);
         // Gone to another folder: the marks were for the one before.
         if self.cmp.as_ref().is_some_and(|c| c.0 != self.path) {

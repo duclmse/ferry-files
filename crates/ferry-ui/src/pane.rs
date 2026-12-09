@@ -519,6 +519,10 @@ impl Pane {
     /// Lists the folder now when the tab is shown, else when it next is (`wake`): a change
     /// elsewhere isn't worth a listing nobody sees.
     pub fn reload(&mut self, shown: bool, cx: &mut Context<Self>) {
+        // A Search tab's results aren't the folder under them: they stay until asked again.
+        if self.global.is_some() {
+            return;
+        }
         if shown {
             self.load(cx);
         } else {
@@ -850,7 +854,7 @@ impl Pane {
     /// Lists again when one of `dirs`, changed, is shown here (`shows`), the columns too when
     /// it's one of theirs.
     pub fn relist_if_shown(&mut self, dirs: &[&str], cx: &mut Context<Self>) {
-        if !dirs.iter().any(|d| self.shows(d)) {
+        if self.global.is_some() || !dirs.iter().any(|d| self.shows(d)) {
             return;
         }
         if dirs.iter().any(|d| self.in_column(d)) {

@@ -22,8 +22,10 @@ pub(super) fn filtered(
 
 /// Where `dir` is under `top`, as a search result shows it: "photos/2024", or "." for `top` itself.
 pub(super) fn within(top: &str, dir: &str) -> String {
+    // Under `top` only at a folder's edge: "/Users/meadow" isn't in "/Users/me".
     let rest = dir
         .strip_prefix(top)
+        .filter(|r| r.is_empty() || r.starts_with('/') || top.ends_with('/'))
         .map(|r| r.trim_start_matches('/'))
         .unwrap_or(dir);
     if rest.is_empty() {

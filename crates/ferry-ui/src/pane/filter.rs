@@ -43,7 +43,14 @@ impl Pane {
                     let ask = q.clone();
                     let got = cx
                         .background_executor()
-                        .spawn(async move { fsd_find(&ask, 0) })
+                        .spawn(async move {
+                            // Run again just after a change made from the tab, fsd may not have
+                            // seen it yet: what's gone isn't shown.
+                            fsd_find(&ask, 0).map(|(mut found, next)| {
+                                found.retain(|e| platform::native(&e.path).exists());
+                                (found, next)
+                            })
+                        })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if this.asked != asked {

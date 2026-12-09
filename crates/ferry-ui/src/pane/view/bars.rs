@@ -36,9 +36,10 @@ impl Pane {
                 t,
                 cx.listener(|this, _, w, cx| this.up(&Up, w, cx)),
             ))
-            .child(match &self.typing {
-                Some((f, _)) => self.path_field(f, cx).into_any_element(),
-                None => self.crumbs(window, cx).into_any_element(),
+            .child(match (&self.typing, &self.global) {
+                (Some((f, _)), _) => self.path_field(f, cx).into_any_element(),
+                (None, Some(q)) => self.search_crumb(q.clone(), cx).into_any_element(),
+                (None, None) => self.crumbs(window, cx).into_any_element(),
             })
             // The Editor's tree isn't filtered.
             .when(self.view != View::Code, |d| {

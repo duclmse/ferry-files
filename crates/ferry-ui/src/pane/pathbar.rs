@@ -502,6 +502,50 @@ impl Pane {
             }))
     }
 
+    /// A Search tab's place in the path bar: what it searched for and where, not the folder
+    /// under its results. A press types a path, to go to a folder from there.
+    pub(in crate::pane) fn search_crumb(
+        &self,
+        q: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .id("search-crumb")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .px_1p5()
+            .text_sm()
+            .cursor(gpui::CursorStyle::IBeam)
+            .child(icon(Icon::Search, t.muted))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(t.text)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(format!("“{q}”")),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(t.muted)
+                    .child(format!("on this {}", platform::COMPUTER)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.prevent_default();
+                    this.type_path(&TypePath, window, cx)
+                }),
+            )
+    }
+
     /// The path field with the list of folders under it.
     pub(in crate::pane) fn path_field(
         &self,

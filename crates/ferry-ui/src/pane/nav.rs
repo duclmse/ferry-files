@@ -76,6 +76,11 @@ impl Pane {
 
     /// Opens `e`, a folder here, a file as `open_file` does.
     fn open_now(&mut self, e: Entry, cx: &mut Context<Self>) {
+        // From a Search tab, beside it: the results stay.
+        if e.dir && self.global.is_some() {
+            cx.emit(PaneEvent::OpenTab(e.path));
+            return;
+        }
         if e.dir {
             let src = self.src.clone();
             self.go(&src, e.path, cx);

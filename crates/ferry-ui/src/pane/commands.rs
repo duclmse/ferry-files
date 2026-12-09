@@ -163,12 +163,29 @@ impl Pane {
         cx.notify();
     }
 
+    /// Whether this is a Search tab, said when asked to make or paste something in it: its
+    /// results aren't a folder to put things in.
+    fn no_folder_here(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.global.is_none() {
+            return false;
+        }
+        self.tell(
+            "Search results aren't a folder: open a folder to make or paste things there.".into(),
+            true,
+            cx,
+        );
+        true
+    }
+
     pub(super) fn new_folder(
         &mut self,
         _: &NewFolder,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.no_folder_here(cx) {
+            return;
+        }
         let name = "New folder";
         let field = cx.new(|cx| TextField::new(name, 0..name.len(), cx));
         self.start_edit(Edit::NewFolder(field), window, cx);
@@ -180,6 +197,9 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.no_folder_here(cx) {
+            return;
+        }
         let name = "notes.txt";
         let field = cx.new(|cx| TextField::new(name, 0..5, cx));
         self.start_edit(Edit::NewFile(field), window, cx);
@@ -509,6 +529,9 @@ impl Pane {
     }
 
     pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        if self.no_folder_here(cx) {
+            return;
+        }
         cx.emit(PaneEvent::Paste { into: None });
     }
 
