@@ -67,7 +67,14 @@ fn scripts_list_read_and_write_through_the_device() {
         ferry.mkdir(ferry.join(ferry.dir, "sub"))
         print(ferry.basename(ferry.rename(ferry.join(ferry.dir, "b.txt"), "c.txt")))
     "#;
-    let r = run(dev.clone(), &dir, &[a.clone()], "t", code, &NEVER);
+    let r = run(
+        dev.clone(),
+        &dir,
+        std::slice::from_ref(&a),
+        "t",
+        code,
+        &NEVER,
+    );
     assert_eq!(r.error, None);
     assert_eq!(r.output, ["a.txt\t5", "c.txt"]);
     assert_eq!(r.changed, 3);
@@ -419,7 +426,7 @@ fn scripts_read_whats_in_a_zip_a_range_at_a_time() {
         print(pcall(ferry.zip, ferry.dir))
     "#;
     let stop = Box::leak(Box::new(AtomicBool::new(false)));
-    let r = run(dev, &dir, &[a.clone()], "zip", code, stop);
+    let r = run(dev, &dir, std::slice::from_ref(&a), "zip", code, stop);
     assert_eq!(r.error, None);
     assert_eq!(
         r.output[..8],
@@ -464,7 +471,7 @@ fn a_trial_tells_its_changes_and_makes_none() {
     let r = super::run(
         dev.clone(),
         &dir,
-        &[a.clone()],
+        std::slice::from_ref(&a),
         "t",
         code,
         &NEVER,
@@ -894,7 +901,7 @@ fn scripts_read_a_database_and_cannot_change_it() {
         print(pcall(db.query, db, "DELETE FROM notes"))
         print(pcall(ferry.db, ferry.dir))
     "#;
-    let r = run(dev, &dir, &[path.clone()], "t", code, &NEVER);
+    let r = run(dev, &dir, std::slice::from_ref(&path), "t", code, &NEVER);
     assert_eq!(r.error, None, "{:?}", r.output);
     let out: Vec<&str> = r.output.iter().map(String::as_str).collect();
     assert!(out.contains(&"table\tnotes"), "{out:?}");
@@ -939,7 +946,7 @@ fn stop_ends_a_query_that_is_running() {
     let r = run(
         dev,
         &device::dirname(&path),
-        &[path.clone()],
+        std::slice::from_ref(&path),
         "t",
         code,
         &STOP_DB,

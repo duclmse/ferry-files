@@ -312,7 +312,7 @@ pub fn render(
     let (bw, bh) = (bitmap.width() as usize, bitmap.height() as usize);
     let px = bitmap.as_rgba_bytes();
     let row = bw * 4;
-    let stride = if bh > 0 { px.len() / bh } else { 0 };
+    let stride = px.len().checked_div(bh).unwrap_or(0);
     if stride < row {
         return Err("Couldn't draw the page.".into());
     }

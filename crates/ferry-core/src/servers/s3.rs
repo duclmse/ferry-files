@@ -250,7 +250,7 @@ impl S3 {
         };
         web::run(&agent(), method, &url, &headers, send).map_err(|e| match e {
             web::Error::Status(status, res) => {
-                let text = web::text(res).unwrap_or_default();
+                let text = web::text(*res).unwrap_or_default();
                 Fail {
                     status,
                     msg: explain(status, &text, &self.bucket),

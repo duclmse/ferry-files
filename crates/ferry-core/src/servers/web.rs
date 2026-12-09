@@ -10,8 +10,9 @@ pub type Response = ureq::http::Response<ureq::Body>;
 /// Why a request didn't succeed.
 #[derive(Debug)]
 pub enum Error {
-    /// The server answered with this status: 400 or above, or a redirect not followed.
-    Status(u16, Response),
+    /// The server answered with this status: 400 or above, or a redirect not followed. Boxed,
+    /// as an answer is big and every result of a request carries room for this.
+    Status(u16, Box<Response>),
     /// No answer: the address, the connection or TLS.
     Transport(ureq::Error),
 }
@@ -42,7 +43,7 @@ pub fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
 pub fn checked(sent: Result<Response, ureq::Error>) -> Result<Response, Error> {
     let res = sent?;
     match res.status().as_u16() {
-        code if code >= 400 => Err(Error::Status(code, res)),
+        code if code >= 400 => Err(Error::Status(code, Box::new(res))),
         _ => Ok(res),
     }
 }

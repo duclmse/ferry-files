@@ -726,7 +726,6 @@ impl<'c> Worker<'c> {
         }
         let columns = stmt
             .columns()
-            .into_iter()
             .map(|c| Column {
                 name: c.name().to_string(),
                 decl: c.decl_type().map(str::to_string),

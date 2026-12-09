@@ -204,7 +204,7 @@ impl FsdRemote {
                 format!("fsd at {base} doesn't have that, or it was built without its REST API.")
             }
             web::Error::Status(code, res) => {
-                let why = web::text(res)
+                let why = web::text(*res)
                     .ok()
                     .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                     .and_then(|v| v["error"].as_str().map(str::to_string));

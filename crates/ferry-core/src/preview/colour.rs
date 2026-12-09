@@ -117,7 +117,10 @@ mod tests {
 
     /// A 400 × 400 page of `paper`, with black lines, and `patch` (a colour) over the square
     /// from (x0, y0) to (x1, y1).
-    fn page(paper: [u8; 3], patch: Option<([u8; 3], (u32, u32, u32, u32))>) -> RgbImage {
+    /// A colour, and the square it covers: (x0, y0, x1, y1).
+    type Patch = ([u8; 3], (u32, u32, u32, u32));
+
+    fn page(paper: [u8; 3], patch: Option<Patch>) -> RgbImage {
         RgbImage::from_fn(400, 400, |x, y| {
             if let Some((c, (x0, y0, x1, y1))) = patch {
                 if (x0..x1).contains(&x) && (y0..y1).contains(&y) {

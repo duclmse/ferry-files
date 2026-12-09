@@ -571,8 +571,8 @@ mod tests {
         assert_eq!(drawn.len(), 8 + 300 * 388 * 4);
         // White and opaque in the corner, with the text drawn somewhere.
         assert_eq!(drawn[8..12], [255, 255, 255, 255]);
-        assert!(drawn[8..].chunks_exact(4).all(|p| p[3] == 255));
-        assert!(drawn[8..].chunks_exact(4).any(|p| p[0] < 200));
+        assert!(drawn[8..].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        assert!(drawn[8..].as_chunks::<4>().0.iter().any(|p| p[0] < 200));
         assert!(crate::preview::pdfium::render(&file, 5, 300, None).is_err());
 
         // A piece of the page drawn 3000 wide: the text's corner, 72 points in and 92 down, is
@@ -590,7 +590,7 @@ mod tests {
             }
         }
         assert!(same > 400 * 200 * 99 / 100, "{same}");
-        assert!(piece[8..].chunks_exact(4).any(|p| p[0] < 200));
+        assert!(piece[8..].as_chunks::<4>().0.iter().any(|p| p[0] < 200));
 
         let marks = super::marks(&file, 2, &query("cat")).unwrap();
         assert_eq!(marks.len(), 2);

@@ -585,7 +585,7 @@ fn objection(said: &str) -> String {
         let mut lines = rest.lines().map(str::trim).filter(|l| !l.is_empty());
         let place = lines.next().unwrap_or_default();
         let place = place.strip_prefix("Config error: ").unwrap_or(place);
-        return match lines.filter(|l| !l.starts_with(['|', '^'])).last() {
+        return match lines.rfind(|l| !l.starts_with(['|', '^'])) {
             Some(why) if !why.contains('|') => format!("{why} ({place})"),
             _ => place.to_string(),
         };
@@ -1053,7 +1053,7 @@ mod tests {
         );
         assert!(cfg["content"]["extension_limits"].get("*").is_none());
         // The user's own limits stay while it's on.
-        let own = format!("{on}").replace("md = 131072", "md = 7");
+        let own = on.to_string().replace("md = 131072", "md = 7");
         assert!(with_settings(&own, &s).unwrap().contains("md = 7"));
         s.text = false;
         let off = with_settings(&on, &s).unwrap();

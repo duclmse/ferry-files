@@ -168,11 +168,13 @@ fn date_at(b: &[u8], i: usize) -> Option<usize> {
             return Some(with_clock(i + 10));
         }
     }
-    if digits(b, i, 2) && b.get(i + 2) == Some(&b'-') && digits(b, i + 3, 2) {
-        if b.get(i + 5) == Some(&b' ') {
-            if let Some(end) = clock_at(b, i + 6) {
-                return Some(end);
-            }
+    if digits(b, i, 2)
+        && b.get(i + 2) == Some(&b'-')
+        && digits(b, i + 3, 2)
+        && b.get(i + 5) == Some(&b' ')
+    {
+        if let Some(end) = clock_at(b, i + 6) {
+            return Some(end);
         }
     }
     const MONTHS: [&[u8]; 12] = [

@@ -35,8 +35,10 @@ const PIECES: usize = 12;
 type PieceKey = (usize, String, u64, u64);
 
 /// The pieces last read, the last used at the end.
-fn pieces() -> &'static Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>> {
-    static PIECES_READ: OnceLock<Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>>> = OnceLock::new();
+type Pieces = Mutex<Vec<(PieceKey, Arc<Vec<u8>>)>>;
+
+fn pieces() -> &'static Pieces {
+    static PIECES_READ: OnceLock<Pieces> = OnceLock::new();
     PIECES_READ.get_or_init(|| Mutex::new(Vec::new()))
 }
 

@@ -530,7 +530,7 @@ impl Dav {
                     url = next;
                     hops += 1;
                 }
-                _ => return Err(web::Error::Status(code, res)),
+                _ => return Err(web::Error::Status(code, Box::new(res))),
             }
         }
     }

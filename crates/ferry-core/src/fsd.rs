@@ -137,8 +137,8 @@ fn said(e: IpcClientError) -> String {
 }
 
 /// Up to `max` files and folders anywhere fsd indexes that fit `text`, in fsd's order, from
-/// fsd's `offset`th on: the palette's `:`. `text` is fsd's search syntax, as typed: words the name contains in any case,
-/// * and ? patterns, and fsd's modifiers and functions (`case:`, `ww:`, `regex:`, `ext:`,
+/// fsd's `offset`th on: the palette's `:`. `text` is fsd's search syntax, as typed: words the
+/// name contains in any case, `*` and `?` patterns, and fsd's modifiers and functions (`case:`, `ww:`, `regex:`, `ext:`,
 /// `size:`, `dm:`, `path:`, `|`, `!`, `< >` …). Err says why there's nothing: fsd isn't
 /// running, hasn't finished indexing, or can't read the search.
 pub fn find(text: &str, offset: u32, max: u32) -> Result<Found, String> {

@@ -73,9 +73,10 @@ pub fn run_import(
     let mut queue = std::collections::VecDeque::from([from_dir.to_string()]);
     while let Some(d) = queue.pop_front() {
         if stop.load(Ordering::Relaxed) {
-            let mut r = TransferReport::default();
-            r.cancelled = true;
-            return Ok(r);
+            return Ok(TransferReport {
+                cancelled: true,
+                ..Default::default()
+            });
         }
         let items = a.listdir(&d).map_err(msg)?;
         for e in items {

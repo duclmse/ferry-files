@@ -83,8 +83,7 @@ impl Parser {
 
     fn documents(&mut self) -> Result<Vec<Data>, String> {
         let mut docs = Vec::new();
-        loop {
-            let Some(i) = self.next()? else { break };
+        while let Some(i) = self.next()? {
             let l = &self.lines[i];
             if l.starts_with('%') {
                 // A directive (%YAML 1.2): nothing to read in it.
@@ -185,8 +184,7 @@ impl Parser {
     /// A map whose keys are at column `n`.
     fn map(&mut self, n: usize) -> Result<Data, String> {
         let mut out: Vec<(String, Data)> = Vec::new();
-        loop {
-            let Some(i) = self.next()? else { break };
+        while let Some(i) = self.next()? {
             let l = &self.lines[i];
             let k = indent(l);
             if k < n || is_marker(l) {
@@ -238,8 +236,7 @@ impl Parser {
     /// A list whose `-` are at column `n`.
     fn seq(&mut self, n: usize) -> Result<Data, String> {
         let mut out = Vec::new();
-        loop {
-            let Some(i) = self.next()? else { break };
+        while let Some(i) = self.next()? {
             let l = &self.lines[i];
             let k = indent(l);
             if k < n || is_marker(l) {

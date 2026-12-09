@@ -916,17 +916,7 @@ pub fn fixed_drives() -> Vec<PathBuf> {
 /// removable or optical drive, or a disk on USB, FireWire or an SD card reader (not one inside
 /// the computer); elsewhere every disk `drives()` lists.
 pub fn ejectable(path: &str) -> bool {
-    if !is_drive(path) {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        external_drive(path.trim_start_matches('/'))
-    }
-    #[cfg(not(windows))]
-    {
-        true
-    }
+    is_drive(path)
 }
 
 /// Whether drive `d` ("E:") can be taken out: GetDriveTypeW says removable or optical, or the

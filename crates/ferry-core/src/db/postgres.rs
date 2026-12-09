@@ -29,6 +29,10 @@ use super::{
     IndexInfo, Node, Opened, Opts, Page, Query, Result, Session, Sort, Structure, TableRef,
 };
 use bytes::BytesMut;
+
+/// A statement to run for an edit: its SQL, its values (text, then the key as it came), how it's
+/// shown, and the row it's for.
+type Statement = (String, Vec<Option<String>>, Vec<RawParam>, String, String);
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::pem::PemObject;
@@ -240,9 +244,7 @@ impl PgSession {
         }
         let tls = MakeRustlsConnect::new(tls_config(
             s.tls == Tls::Verify,
-            s.ca.as_deref()
-                .map(|c| crate::platform::native(c))
-                .as_deref(),
+            s.ca.as_deref().map(crate::platform::native).as_deref(),
         )?);
         let (client, conn) = cfg
             .connect(tls.clone())
@@ -1100,8 +1102,7 @@ impl State {
         let shown = |v: &Val| export::literal(v, Dialect::Postgres);
         // Each statement, its values (text, then the key as it came), how it's shown, and the
         // row it's for.
-        let mut todo: Vec<(String, Vec<Option<String>>, Vec<RawParam>, String, String)> =
-            Vec::new();
+        let mut todo: Vec<Statement> = Vec::new();
         let mut new_rows = 0;
         for e in &edits {
             let key_of = |row: u64| {
@@ -1948,9 +1949,9 @@ fn offset(secs: i32) -> String {
     let sign = if secs < 0 { '-' } else { '+' };
     let a = secs.unsigned_abs();
     let mut s = format!("{sign}{:02}", a / 3600);
-    if a % 3600 != 0 {
+    if !a.is_multiple_of(3600) {
         let _ = write!(s, ":{:02}", a / 60 % 60);
-        if a % 60 != 0 {
+        if !a.is_multiple_of(60) {
             let _ = write!(s, ":{:02}", a % 60);
         }
     }

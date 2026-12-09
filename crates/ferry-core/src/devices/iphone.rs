@@ -483,7 +483,7 @@ fn sharing_apps(found: HashMap<String, plist::Value>) -> Vec<App> {
             let name = ["CFBundleDisplayName", "CFBundleName"]
                 .iter()
                 .find_map(|k| {
-                    d.get(*k)
+                    d.get(k)
                         .and_then(|v| v.as_string())
                         .filter(|s| !s.trim().is_empty())
                 })
@@ -607,7 +607,7 @@ impl Transport for IPhone {
                 }
                 let info = afc.get_file_info_raw(join(&dir, &name)).await;
                 if info.as_ref().is_err_and(broke) {
-                    return Err(info.err().expect("is an error"));
+                    return Err(info.expect_err("is an error"));
                 }
                 out.push((name, info.ok()));
             }

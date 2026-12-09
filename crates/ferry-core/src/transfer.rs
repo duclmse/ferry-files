@@ -292,6 +292,7 @@ fn too_big(size: u64, max: u64) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_items(
     a: &Device,
     b: &Device,
