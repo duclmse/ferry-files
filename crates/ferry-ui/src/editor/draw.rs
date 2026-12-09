@@ -259,13 +259,29 @@ impl Editor {
         self.stale.is_some()
     }
 
-    pub(super) fn row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Line `i`, or (`span`: its bytes and first column) its row `k` when it's wrapped; `id` is
+    /// the list's row.
+    pub(super) fn row(
+        &self,
+        i: usize,
+        span: Option<(Range<usize>, usize)>,
+        k: usize,
+        id: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         // Only the columns in view are drawn, so a line of megabytes costs no more than a short
         // one; and the map of where each byte is shown is made only for a part with tabs.
         let full = self.lines[i].as_str();
-        let from = self.hcol.get();
-        let (vis, first_col) = visible(full, from, self.cols.get().max(1));
+        let wrapped_row = span.is_some();
+        let (from, (vis, first_col)) = match span {
+            // A wrapped row: its own bytes, from the column it starts at.
+            Some((r, c)) => (c, (r, c)),
+            None => {
+                let from = self.hcol.get();
+                (from, visible(full, from, self.cols.get().max(1)))
+            }
+        };
         let line = &full[vis.clone()];
         let (text, map) = if line.contains('\t') {
             let (t, m) = shown(line, first_col);
@@ -336,14 +352,14 @@ impl Editor {
         }
         // Marks wholly out of view aren't drawn; the text area clips the rest.
         marks.retain(|(_, b, _)| *b > 0.0);
-        // Left of the view (scrolled past) it isn't drawn.
-        let caret = (self.cursor.0 == i)
+        // Left of the view (scrolled past) it isn't drawn; wrapped, only on the caret's row.
+        let caret = (self.cursor.0 == i && (!wrapped_row || self.row_in_line(self.cursor) == k))
             .then(|| x_of(self.cursor.1))
             .filter(|x| *x >= 0.0);
         let current = self.cursor.0 == i;
         let drawn = self.drawn.clone();
         div()
-            .id(("line", i))
+            .id(("line", id))
             // As wide as the list, not as the text: the caret past a line's end (and on an empty
             // line) is inside the text's clipped box.
             .w_full()
@@ -356,8 +372,8 @@ impl Editor {
                 canvas(
                     move |b, _, _| {
                         let mut d = drawn.borrow_mut();
-                        d.retain(|(l, _)| *l != i);
-                        d.push((i, b.origin.y.into()));
+                        d.retain(|(l, r, _)| (*l, *r) != (i, k));
+                        d.push((i, k, b.origin.y.into()));
                     },
                     |_, _, _, _| {},
                 )
@@ -371,7 +387,8 @@ impl Editor {
                     .pr_3()
                     .text_right()
                     .text_color(if current { t.muted } else { t.subtle })
-                    .child((i + 1).to_string()),
+                    // A wrapped line's number is on its first row only.
+                    .when(k == 0, |d| d.child((i + 1).to_string())),
             )
             .child(
                 div()
@@ -549,6 +566,31 @@ impl Editor {
                 ),
             )
             .children(self.language_menu(cx))
+            // Long lines wrapped, or scrolled sideways: a click switches, in every editor.
+            .child(
+                seg(
+                    "Wrap".into(),
+                    Some(if self.wrap.get() {
+                        "Long lines wrap: on"
+                    } else {
+                        "Long lines wrap: off"
+                    }),
+                    "ed-wrap",
+                )
+                .when(self.wrap.get(), |d| d.text_color(t.accent))
+                .cursor_pointer()
+                .hover(|s| s.text_color(t.text))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        let mut p = crate::settings::prefs(cx);
+                        p.wrap_code = !p.wrap_code;
+                        cx.set_global(p);
+                        cx.notify();
+                    }),
+                ),
+            )
             .children(trailer)
     }
 }

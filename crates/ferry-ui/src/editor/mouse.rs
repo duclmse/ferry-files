@@ -7,29 +7,38 @@ impl Editor {
     pub(super) fn pos_at(&self, p: Point<Pixels>) -> Pos {
         let origin = self.text_at.get();
         let y: f32 = p.y.into();
-        let drawn = self.drawn.borrow();
-        let l = drawn
-            .iter()
-            .find(|(_, top)| y >= *top && y < top + LINE_H)
-            .or_else(|| {
-                drawn
-                    .iter()
-                    .min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))
-            })
-            .map_or(self.cursor.0, |(l, _)| *l)
-            .min(self.lines.len() - 1);
+        let (l, k) = {
+            let drawn = self.drawn.borrow();
+            drawn
+                .iter()
+                .find(|(_, _, top)| y >= *top && y < top + LINE_H)
+                .or_else(|| {
+                    drawn
+                        .iter()
+                        .min_by(|a, b| (a.2 - y).abs().total_cmp(&(b.2 - y).abs()))
+                })
+                .map_or(
+                    (self.cursor.0, self.row_in_line(self.cursor)),
+                    |(l, k, _)| (*l, *k),
+                )
+        };
+        let l = l.min(self.lines.len() - 1);
         let x: f32 = (p.x - origin.x).into();
-        let col = (x / self.char_w.get()).round().max(0.0) as usize + self.hcol.get();
-        (l, byte_at_column(&self.lines[l], col))
+        let col = (x / self.char_w.get()).round().max(0.0) as usize;
+        if self.wrapping() {
+            return (l, self.byte_in_row(l, k, col));
+        }
+        (l, byte_at_column(&self.lines[l], col + self.hcol.get()))
     }
 
-    /// Where line `l` is drawn, when it is.
-    pub(super) fn top_of(&self, l: usize) -> Option<f32> {
+    /// Where the row place `p` is on is drawn, when it is.
+    pub(super) fn top_of(&self, p: Pos) -> Option<f32> {
+        let k = self.row_in_line(p);
         self.drawn
             .borrow()
             .iter()
-            .find(|(i, _)| *i == l)
-            .map(|(_, y)| *y)
+            .find(|(i, r, _)| (*i, *r) == (p.0, k))
+            .map(|(_, _, y)| *y)
     }
 
     pub(super) fn mouse_down(

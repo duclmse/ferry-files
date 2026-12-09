@@ -52,6 +52,9 @@ pub struct Prefs {
     /// The text preview wraps long lines.
     #[serde(default = "yes")]
     pub wrap_text: bool,
+    /// The editor (the code view, a book's Raw content, scripts) wraps long lines.
+    #[serde(default)]
+    pub wrap_code: bool,
     /// The text preview numbers its lines.
     #[serde(default = "yes")]
     pub line_numbers: bool,
@@ -218,6 +221,7 @@ impl Default for Prefs {
             hidden: false,
             colour: true,
             wrap_text: true,
+            wrap_code: false,
             line_numbers: true,
             pdf_night: false,
             verify: false,

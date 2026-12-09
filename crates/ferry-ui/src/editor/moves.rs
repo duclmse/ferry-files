@@ -94,6 +94,9 @@ impl Editor {
     /// (a short line on the way doesn't pull it left); past the first or last line, to its start
     /// or end.
     pub(super) fn vertical(&mut self, rows: isize, extend: bool, cx: &mut Context<Self>) {
+        if self.wrapping() {
+            return self.vertical_wrapped(rows, extend, cx);
+        }
         let (l, b) = self.cursor;
         let col = self.goal.unwrap_or_else(|| column(&self.lines[l], b));
         let last = self.lines.len() - 1;
@@ -105,6 +108,28 @@ impl Editor {
         } else {
             let nl = want as usize;
             (nl, byte_at_column(&self.lines[nl], col))
+        };
+        self.move_to(to, extend, cx);
+        self.goal = Some(col);
+    }
+
+    /// As `vertical`, a wrapped row at a time: the column kept is the one across the row.
+    fn vertical_wrapped(&mut self, rows: isize, extend: bool, cx: &mut Context<Self>) {
+        let (l, b) = self.cursor;
+        let k = self.row_in_line(self.cursor);
+        let start = self.rows_of_line(l).get(k).map_or(0, |r| r.1);
+        let col = self
+            .goal
+            .unwrap_or_else(|| column(&self.lines[l], b).saturating_sub(start));
+        let want = self.row_index(self.cursor) as isize + rows;
+        let last = self.lines.len() - 1;
+        let to = if want < 0 {
+            (0, 0)
+        } else if want as usize >= self.row_count() {
+            (last, self.lines[last].len())
+        } else {
+            let (nl, nk) = self.table_line_of(want as usize);
+            (nl, self.byte_in_row(nl, nk, col))
         };
         self.move_to(to, extend, cx);
         self.goal = Some(col);

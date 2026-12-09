@@ -30,6 +30,7 @@ mod input;
 mod mouse;
 mod moves;
 mod text;
+mod wrap;
 
 use self::history::{bytes_of, History};
 use self::text::{byte_at_column, column, piece_end, selection_counts, shown, visible, Eol, PIECE};
@@ -268,8 +269,12 @@ pub struct Editor {
     hcol: Cell<usize>,
     cols: Rc<Cell<usize>>,
     hrem: f32,
-    /// The lines drawn last, and where each one's top is on the screen.
-    drawn: Rc<RefCell<Vec<(usize, f32)>>>,
+    /// The rows drawn last: the line, its row (0 unless wrapped), and where its top is on the
+    /// screen.
+    drawn: Rc<RefCell<Vec<(usize, usize, f32)>>>,
+    /// Long lines wrap (Settings' `wrap_code`, as last drawn), and their rows at the width.
+    wrap: Cell<bool>,
+    wrapped: RefCell<Option<wrap::Wrapped>>,
     selecting: bool,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
     /// The find widget shows its replace row.
@@ -385,6 +390,8 @@ impl Editor {
             cols: Rc::new(Cell::new(0)),
             hrem: 0.0,
             drawn: Rc::new(RefCell::new(vec![])),
+            wrap: Cell::new(false),
+            wrapped: RefCell::new(None),
             selecting: false,
             find: None,
             replace_open: false,
@@ -599,11 +606,14 @@ impl Editor {
     /// Scrolls the caret's line into view, if it isn't: just far enough when it's next to the
     /// lines shown, else to the middle.
     fn reveal(&self) {
-        let l = self.cursor.0;
+        let l = self.row_index(self.cursor);
         let (lo, hi) = {
             let d = self.drawn.borrow();
-            let lo = d.iter().map(|(i, _)| *i).min();
-            (lo, d.iter().map(|(i, _)| *i).max())
+            let rows: Vec<usize> = d
+                .iter()
+                .map(|(i, k, _)| self.row_index_of_row(*i, *k))
+                .collect();
+            (rows.iter().min().copied(), rows.iter().max().copied())
         };
         let near = self.rows.get().max(1);
         let how = match (lo, hi) {
@@ -624,14 +634,15 @@ impl Editor {
     /// Scrolls the caret's line to the middle when it isn't in view (a match gone to).
     fn reveal_center(&self) {
         self.scroll
-            .scroll_to_item(self.cursor.0, ScrollStrategy::Center);
+            .scroll_to_item(self.row_index(self.cursor), ScrollStrategy::Center);
         self.reveal_x();
     }
 
     /// Scrolls sideways, if need be, so the caret is in view with a little room past it.
     fn reveal_x(&self) {
         let cols = self.cols.get();
-        if cols == 0 {
+        // Wrapped, every column is in view.
+        if cols == 0 || self.wrapping() {
             return;
         }
         let (l, b) = self.cursor;
@@ -650,7 +661,7 @@ impl Editor {
     /// Lines move sideways with the wheel or trackpad, as far as the widest line in view goes.
     fn wheel(&mut self, ev: &gpui::ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
         let dx: f32 = ev.delta.pixel_delta(window.line_height()).x.into();
-        if dx == 0.0 {
+        if dx == 0.0 || self.wrapping() {
             return;
         }
         self.hrem -= dx / self.char_w.get();
@@ -667,7 +678,7 @@ impl Editor {
                 .drawn
                 .borrow()
                 .iter()
-                .filter_map(|(l, _)| self.lines.get(*l))
+                .filter_map(|(l, _, _)| self.lines.get(*l))
                 .map(|s| column(s, s.len()))
                 .max()
                 .unwrap_or(0);
@@ -704,7 +715,15 @@ impl Render for Editor {
         );
         self.char_w.set(m.width.into());
         self.scale.set(window.scale_factor());
-        let n = self.lines.len();
+        let wrap = crate::settings::prefs_ref(cx).wrap_code;
+        if wrap != self.wrap.get() {
+            // From the left edge, wrapped or not, with the caret's row in view.
+            self.wrap.set(wrap);
+            self.hcol.set(0);
+            self.goal = None;
+            self.reveal();
+        }
+        let n = self.row_count();
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();
         let (text_at, rows, cols, char_w) = (
@@ -730,12 +749,17 @@ impl Render for Editor {
             .on_scroll_wheel(cx.listener(Self::wheel))
             .child(
                 canvas(
-                    move |b, _, _| {
+                    move |b, window, _| {
                         text_at.set(gpui::point(b.origin.x + px(GUTTER), b.origin.y));
                         let h: f32 = b.size.height.into();
                         rows.set((h / LINE_H) as usize);
                         let w: f32 = b.size.width.into();
-                        cols.set(((w - GUTTER) / char_w.get()).max(1.0) as usize);
+                        // A column short, for the caret at a wrapped row's end.
+                        let fit = ((w - GUTTER) / char_w.get() - 1.0).max(1.0) as usize;
+                        // A new width wraps the lines again: drawn again at once.
+                        if cols.replace(fit) != fit {
+                            window.refresh();
+                        }
                     },
                     |_, _, _, _| {},
                 )
@@ -759,7 +783,7 @@ impl Render for Editor {
                     "editor-lines",
                     n,
                     cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|i| this.row(i, cx)).collect::<Vec<_>>()
+                        range.map(|r| this.row_at(r, cx)).collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(self.scroll.clone())

@@ -109,8 +109,15 @@ impl EntityInputHandler for Editor {
     ) -> Option<Bounds<Pixels>> {
         let (l, b) = self.pos_of_utf16(range.start);
         let origin = self.text_at.get();
-        let x = (column(&self.lines[l], b) as f32 - self.hcol.get() as f32) * self.char_w.get();
-        let y = self.top_of(l).unwrap_or(origin.y.into());
+        // Columns from the row's start: the view's left edge, or a wrapped row's first column.
+        let from = if self.wrapping() {
+            let k = self.row_in_line((l, b));
+            self.rows_of_line(l).get(k).map_or(0, |r| r.1)
+        } else {
+            self.hcol.get()
+        };
+        let x = (column(&self.lines[l], b) as f32 - from as f32) * self.char_w.get();
+        let y = self.top_of((l, b)).unwrap_or(origin.y.into());
         Some(Bounds::new(
             gpui::point(origin.x + px(x), px(y)),
             gpui::size(px(2.), px(LINE_H)),

@@ -260,24 +260,114 @@ impl Pane {
                     p.edged = false;
                     p
                 });
-                // Edit in a book's preview opens it, as from the files.
-                cx.subscribe(&pv, |this, _, ev: &crate::preview::PreviewEvent, cx| {
-                    if let crate::preview::PreviewEvent::EditBook(p) = ev {
-                        this.open_book(p.clone(), cx)
-                    }
-                })
+                // Edit in a book's preview opens it, as from the files; ← and → go to the
+                // picture (or video) before or after it in its folder.
+                cx.subscribe(
+                    &pv,
+                    |this, pv, ev: &crate::preview::PreviewEvent, cx| match ev {
+                        crate::preview::PreviewEvent::EditBook(p) => this.open_book(p.clone(), cx),
+                        crate::preview::PreviewEvent::Step(by) => this.step_file_doc(&pv, *by, cx),
+                        _ => {}
+                    },
+                )
                 .detach();
                 pv
             }
         };
         let (key, dev) = (self.cache_key(), self.dev.clone());
         pv.update(cx, |p, cx| p.show(key, dev, Some(e.clone()), cx));
+        self.place_in_folder(&pv, &e, cx);
         // One file previewed at a time: the text file in the preview tab goes.
         if self.take_loose(cx).is_some() {
             self.doc_at = self.doc_at.min(self.docs.len().saturating_sub(1));
         }
         self.peek = Some((e, pv));
         self.peek_on = true;
+        cx.notify();
+    }
+
+    /// The files like `e` in its folder, as the tree lists them: pictures, or (`media`) videos
+    /// and sounds.
+    fn file_doc_kin(&self, e: &Entry, media: bool) -> Vec<Entry> {
+        let dir = dirname(&e.path);
+        let listed = if dir == self.path {
+            tree_order(if self.found.is_some() {
+                &self.entries
+            } else {
+                &self.all
+            })
+        } else {
+            match self.code_open.get(&dir) {
+                Some(Some(es)) => es.clone(),
+                _ => vec![],
+            }
+        };
+        listed
+            .into_iter()
+            .filter(|f| {
+                !f.dir
+                    && if media {
+                        crate::player::plays(&f.name)
+                    } else {
+                        crate::preview::is_picture(&f.name)
+                    }
+            })
+            .collect()
+    }
+
+    /// Tells preview `pv`, showing `e`, where it is among its folder's like it: the way past
+    /// the first or last is greyed.
+    fn place_in_folder(&self, pv: &Entity<Preview>, e: &Entry, cx: &mut Context<Self>) {
+        let media = crate::player::plays(&e.name);
+        let kin = self.file_doc_kin(e, media);
+        let place = kin
+            .iter()
+            .position(|f| f.path == e.path)
+            .map(|i| (i + 1, kin.len()));
+        pv.update(cx, |p, cx| p.set_near(vec![], place, (0, vec![]), cx));
+    }
+
+    /// ← or → in the preview tab or a file's own tab (`pv`): the picture, or video, before or
+    /// after it in its folder, in the same tab.
+    fn step_file_doc(&mut self, pv: &Entity<Preview>, by: isize, cx: &mut Context<Self>) {
+        let peek = self
+            .peek
+            .as_ref()
+            .filter(|(_, p)| p == pv)
+            .map(|(e, _)| e.clone());
+        let kept = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::File(_, p) if p == pv));
+        let Some(e) = peek.clone().or_else(|| match kept.map(|i| &self.docs[i]) {
+            Some(Doc::File(e, _)) => Some(e.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let kin = self.file_doc_kin(&e, pv.read(cx).showing_media());
+        let Some(at) = kin.iter().position(|f| f.path == e.path) else {
+            return;
+        };
+        let Some(next) = at.checked_add_signed(by).and_then(|i| kin.get(i)).cloned() else {
+            return;
+        };
+        // Already open in a tab of its own: that tab.
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d, Doc::File(f, _) if f.path == next.path))
+        {
+            return self.show_doc(i, cx);
+        }
+        let (key, dev) = (self.cache_key(), self.dev.clone());
+        pv.update(cx, |p, cx| p.show(key, dev, Some(next.clone()), cx));
+        self.place_in_folder(pv, &next, cx);
+        if peek.is_some() {
+            self.peek = Some((next, pv.clone()));
+        } else if let Some(i) = kept {
+            self.docs[i] = Doc::File(next, pv.clone());
+        }
         cx.notify();
     }
 
@@ -965,7 +1055,9 @@ impl Pane {
                     .pl_3()
                     .pr_1()
                     .h(px(32.))
-                    .max_w(px(240.))
+                    // As wide as its name, up to 200: a longer one is cut short.
+                    .flex_none()
+                    .max_w(px(200.))
                     .border_r_1()
                     .border_color(t.line)
                     .text_sm()
@@ -1019,7 +1111,9 @@ impl Pane {
                     .pl_3()
                     .pr_1()
                     .h(px(32.))
-                    .max_w(px(240.))
+                    // As wide as its name, up to 200: a longer one is cut short.
+                    .flex_none()
+                    .max_w(px(200.))
                     .border_r_1()
                     .border_color(t.line)
                     .text_sm()
