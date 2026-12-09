@@ -20,6 +20,8 @@ pub(super) struct Scripts {
     listening: Option<gpui::Subscription>,
     /// The new script's name.
     name: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
+    /// The name field is shown: + was clicked.
+    naming: bool,
 }
 
 /// Whether `k` can be a script's shortcut: one with ⌘, ⌃ or ⌥, or a function key, so typing
@@ -43,10 +45,14 @@ impl SettingsView {
                 f.set_hint("New script's name");
                 f
             });
-            let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| {
-                if let FieldEvent::Submit(_) = ev {
-                    this.new_script(cx)
+            let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(_) => this.new_script(cx),
+                FieldEvent::Cancel => {
+                    f.update(cx, |f, cx| f.set_text("", cx));
+                    this.scripts.naming = false;
+                    cx.notify();
                 }
+                FieldEvent::Changed(_) => {}
             });
             self.scripts.name = Some((f, sub));
         }
@@ -84,6 +90,7 @@ impl SettingsView {
         match scripts::new_script(&name, Some(&folder)) {
             Ok(path) => {
                 f.update(cx, |f, cx| f.set_text("", cx));
+                self.scripts.naming = false;
                 self.load_scripts(cx);
                 cx.emit(SettingsEvent::Edit(path));
             }
@@ -367,7 +374,8 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.guide(cx)),
                     )),
             )
-            // The heading, with a new script's name and Make on its right.
+            // The heading, with + on its right, which shows the field for a new script's name
+            // (Enter makes it).
             .child(
                 div()
                     .pt_4()
@@ -377,22 +385,39 @@ impl SettingsView {
                     .items_center()
                     .gap_1()
                     .child(div().flex_1().text_color(t.muted).child("Scripts"))
-                    .children(self.scripts.name.as_ref().map(|(f, _)| {
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(div().w(px(240.)).child(f.clone()))
-                            .child(icon_button(
-                                "scripts-new",
-                                Icon::Plus,
-                                "Make a script in the scripts folder and open it in the editor",
-                                !f.read(cx).text().trim().is_empty(),
-                                t,
-                                cx.listener(|this, _, _, cx| this.new_script(cx)),
-                            ))
-                    })),
+                    .children(
+                        self.scripts
+                            .name
+                            .as_ref()
+                            .filter(|_| self.scripts.naming)
+                            .map(|(f, _)| div().w(px(240.)).child(f.clone())),
+                    )
+                    .child(icon_button(
+                        "scripts-new",
+                        if self.scripts.naming {
+                            Icon::Close
+                        } else {
+                            Icon::Plus
+                        },
+                        if self.scripts.naming {
+                            "Don't make a script"
+                        } else {
+                            "New script: type its name, then Enter; it opens in the editor"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, window, cx| {
+                            this.scripts.naming = !this.scripts.naming;
+                            if let Some((f, _)) = &this.scripts.name {
+                                if this.scripts.naming {
+                                    window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+                                } else {
+                                    f.update(cx, |f, cx| f.set_text("", cx));
+                                }
+                            }
+                            cx.notify();
+                        }),
+                    )),
             );
         let body = match &self.scripts.found {
             None => div().text_color(t.muted).child("Looking for scripts…"),
@@ -425,18 +450,37 @@ impl SettingsView {
                                         .child(s.about.clone()),
                                 ),
                         )
-                        .child(word_button(
-                            ("script-key", i),
-                            None,
-                            if waiting {
-                                "Press a key…".to_string()
-                            } else {
-                                key.unwrap_or_else(|| "Add shortcut".into())
-                            },
-                            waiting,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.listen_script(at.clone(), cx)),
-                        ))
+                        // Its shortcut, clicked to change it; without one, a button to give it one.
+                        .map(|d| {
+                            let listen = cx
+                                .listener(move |this, _, _, cx| this.listen_script(at.clone(), cx));
+                            match (waiting, key) {
+                                (true, _) => d.child(word_button(
+                                    ("script-key", i),
+                                    None,
+                                    "Press a key…",
+                                    true,
+                                    t,
+                                    listen,
+                                )),
+                                (false, Some(k)) => d.child(word_button(
+                                    ("script-key", i),
+                                    None,
+                                    k,
+                                    false,
+                                    t,
+                                    listen,
+                                )),
+                                (false, None) => d.child(icon_button(
+                                    ("script-key", i),
+                                    Icon::Plus,
+                                    "Add a shortcut: press this, then the key",
+                                    true,
+                                    t,
+                                    listen,
+                                )),
+                            }
+                        })
                         .child(icon_button(
                             ("script-edit", i),
                             Icon::Edit,
