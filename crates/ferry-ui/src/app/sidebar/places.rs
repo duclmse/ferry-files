@@ -3,6 +3,26 @@
 use super::*;
 
 impl Ferry {
+    /// The first time, puts the computer's usual folders but the home folder (which is under
+    /// the computer's heading) at the top of Favourites, as favourites like any other.
+    pub(in crate::app) fn add_usual_favs(&mut self, cx: &mut Context<Self>) {
+        let mut p = prefs(cx);
+        if p.usual_favs {
+            return;
+        }
+        let home = crate::places::home();
+        let usual: Vec<String> = self
+            .places
+            .iter()
+            .map(|pl| pl.path.clone())
+            .filter(|path| *path != home && !self.favs.contains(path))
+            .collect();
+        self.favs.splice(0..0, usual);
+        p.usual_favs = true;
+        cx.set_global(p);
+        self.remember(cx);
+    }
+
     /// Favourites: folders kept, each opening out into its folders.
     pub(in crate::app) fn favs_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
@@ -13,10 +33,16 @@ impl Ferry {
                 "" => path.clone(),
                 n => n.to_string(),
             };
+            // The computer's usual folders, as they're named under its heading.
+            let usual = self.places.iter().find(|p| p.path == *path);
             let row = self.side_item(
                 format!("fav-{i}").into(),
-                Icon::Star,
-                name,
+                if usual.is_some() {
+                    Icon::Folder
+                } else {
+                    Icon::Star
+                },
+                usual.map_or(name, |p| p.name.clone()),
                 "mac".into(),
                 path.clone(),
                 0,
@@ -45,11 +71,17 @@ impl Ferry {
         favs
     }
 
-    /// The computer's places and disks.
+    /// The computer's home folder (its other usual folders are put in Favourites) and disks.
     pub(in crate::app) fn mac_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = theme(cx);
         let mut mac = div().flex().flex_col();
-        for (i, p) in self.places.iter().enumerate() {
+        let home = crate::places::home();
+        for (i, p) in self
+            .places
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.path == home)
+        {
             mac = mac.child(self.side_item(
                 format!("place-{i}").into(),
                 Icon::Folder,

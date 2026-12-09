@@ -105,6 +105,10 @@ pub struct Prefs {
     /// The sidebar opens the folders the active pane is in (Show the current folder).
     #[serde(default)]
     pub follow_folder: bool,
+    /// The computer's usual folders (Desktop, Documents…) were put in Favourites, once: taken
+    /// out, they stay out.
+    #[serde(default)]
+    pub usual_favs: bool,
     /// The list's columns after the name, in the order dragged to ("kind", "date", "size"),
     /// and the widths dragged on their left edges.
     #[serde(default)]
@@ -232,6 +236,7 @@ impl Default for Prefs {
             side_hidden: Default::default(),
             side_folded: Default::default(),
             follow_folder: false,
+            usual_favs: false,
             list_cols: vec![],
             list_w: Default::default(),
             sub_langs: String::new(),

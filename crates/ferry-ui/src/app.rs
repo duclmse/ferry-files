@@ -751,6 +751,7 @@ impl Ferry {
                     this.apply_now(w, &gone, window, cx);
                 }
                 this.started = true;
+                this.add_usual_favs(cx);
                 this.remember(cx);
             });
         })
