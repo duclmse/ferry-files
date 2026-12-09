@@ -54,7 +54,7 @@ impl Ferry {
         at: Option<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<Pane> {
         let side = self.active.min(self.panes.len() - 1);
         let (src, path) = at.unwrap_or_else(|| {
             let p = self.panes[side].read(cx);
@@ -78,8 +78,9 @@ impl Ferry {
         });
         self.watch(&tab, cx);
         let at = self.tab_on[side] + 1;
-        self.tabs[side].insert(at, tab);
+        self.tabs[side].insert(at, tab.clone());
         self.show_tab(side, at, window, cx);
+        tab
     }
 
     pub(super) fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -428,7 +429,7 @@ impl Ferry {
                 t,
                 cx.listener(move |this, _, window, cx| {
                     this.active = side;
-                    this.open_tab(None, window, cx)
+                    this.open_tab(None, window, cx);
                 }),
             ))
             // The strip's empty end: a tab dropped here goes last.

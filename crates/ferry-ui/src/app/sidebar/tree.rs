@@ -117,7 +117,7 @@ impl Ferry {
             .on_mouse_up(gpui::MouseButton::Middle, {
                 let (src, path) = (src.clone(), path.clone());
                 cx.listener(move |this, _, window, cx| {
-                    this.open_tab(Some((src.clone(), path.clone())), window, cx)
+                    this.open_tab(Some((src.clone(), path.clone())), window, cx);
                 })
             })
             .on_click(cx.listener(move |this, _, window, cx| {

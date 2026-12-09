@@ -208,7 +208,7 @@ change, Settings > Search's index) is the `fsd` feature, on by default here.
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep this crate building.
 
-`scripts/build-ferry.sh [--debug] [--rebuild-fsd]` (at the repo root; on Windows
+`scripts/build-ferry.sh [--debug] [--rebuild-fsd] [--zip]` (at the repo root; on Windows
 from Git Bash, or `scripts/build-ferry.ps1 [-Debug] [-RebuildFsd] [-Zip]` from
 PowerShell) builds
 the app and bundles it into `target/<profile>/bundle/` here: `Ferry.app` on

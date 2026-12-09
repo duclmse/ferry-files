@@ -92,6 +92,20 @@ impl Pane {
             return;
         }
         if crate::db::opens(&e.name) {
+            // In a tab of its own, so the folder stays here.
+            cx.emit(PaneEvent::OpenDbTab(e));
+            return;
+        }
+        if e.name.to_lowercase().ends_with(".epub") {
+            self.open_book(e.path, cx);
+            return;
+        }
+        self.open_other(e, cx);
+    }
+
+    /// Shows the database file `e` in this pane, in place of its files until it's closed.
+    pub(crate) fn open_db(&mut self, e: Entry, cx: &mut Context<Self>) {
+        {
             let (dev, mac) = (self.dev.clone(), self.src == "mac");
             let v = cx.new(|cx| {
                 crate::db::DbView::new(dev, self.st.mac.clone(), e.path.clone(), mac, cx)
@@ -107,12 +121,12 @@ impl Pane {
             self.dbv = Some((v.clone(), sub));
             cx.emit(PaneEvent::DbOpened(v, None));
             cx.notify();
-            return;
         }
-        if e.name.to_lowercase().ends_with(".epub") {
-            self.open_book(e.path, cx);
-            return;
-        }
+    }
+
+    /// Opens file `e`, not text, a database or a book: something to play in the pane, else in
+    /// the computer's app for it.
+    fn open_other(&mut self, e: Entry, cx: &mut Context<Self>) {
         if crate::player::plays(&e.name) {
             self.play(e, cx);
             return;

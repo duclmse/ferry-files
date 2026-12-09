@@ -160,6 +160,8 @@ struct Job {
     stop: Arc<AtomicBool>,
     /// What it copies or moves, to keep if Ferry quits before it's done (not an import).
     again: Option<crate::pane::Again>,
+    /// The bytes done at each moment shown lately, for its speed.
+    rate: std::cell::RefCell<transfers::Rate>,
 }
 
 /// How a server connection is doing, while it isn't connected.
@@ -1123,10 +1125,9 @@ impl Render for Ferry {
                                 }),
                         )
                     })
-                    .children(self.paused_rows(cx))
-                    .children(self.progress(cx))
-                    ,
             )
+            // Notifications float at the bottom right, under the settings when they're open.
+            .children(self.notifications(cx))
             .when_some(
                 self.settings.as_ref().map(|s| s.0.clone()),
                 |d, settings| {

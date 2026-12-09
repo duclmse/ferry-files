@@ -483,9 +483,21 @@ impl Pane {
                             .child(name)
                             // A press here is a click on the folder, not on the bar.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_place(&src, path.clone(), cx)
-                            })),
+                            .on_click({
+                                let path = path.clone();
+                                cx.listener(move |this, _, _, cx| {
+                                    this.open_place(&src, path.clone(), cx)
+                                })
+                            })
+                            // The folder's menu, as on the empty space of its column (going to
+                            // it first, when it's a folder above this one).
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.column_folder_menu(path.clone(), ev.position, cx)
+                                }),
+                            ),
                     )
             }))
     }

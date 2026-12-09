@@ -270,6 +270,7 @@ impl Ferry {
             doing: format!("Syncing into {}", crate::pane::folder_name(&to.2, &to.1)),
             progress: progress.clone(),
             stop: stop.clone(),
+            rate: Default::default(),
             again: None,
         });
         let opts = Opts {

@@ -50,7 +50,9 @@ echo "==> Done: target/release/fsd, target/release/fs"
 
 # ------------------------------------------------------------- install
 # install: the fs binaries, a default config, and (where available) an
-# OS service definition (systemd on Linux, launchd on macOS).
+# OS service definition (systemd on Linux, launchd on macOS). The binaries are
+# setup.sh build's, or those of the folder scripts/build-fs.sh bundles them in
+# (this script is in it, beside fsd), as setup.ps1 install does on Windows.
 #
 # Usage:
 #   scripts/fs/setup.sh install                 # user install (~/.local/bin, no sudo)
@@ -59,7 +61,16 @@ echo "==> Done: target/release/fsd, target/release/fs"
 #   scripts/fs/setup.sh install --system --uninstall
 cmd_install() {
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+# Where the programs come from: the bundle this script is in, else the repo's release build.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -x "$here/fsd" ]; then
+    FROM="$here"
+    SFTPD_FROM="$here/extensions/sftpd"
+else
+    cd "$here/../.."
+    FROM="target/release"
+    SFTPD_FROM=""
+fi
 
 SYSTEM=0
 UNINSTALL=0
@@ -133,23 +144,30 @@ fi
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
-if [ ! -x "target/release/fsd" ]; then
-    echo "target/release/fsd not found. Run scripts/fs/setup.sh build first." >&2
+if [ ! -x "$FROM/fsd" ]; then
+    echo "$FROM/fsd not found. Run scripts/fs/setup.sh build first." >&2
     exit 1
 fi
 
 echo "==> Installing binaries to $BIN_DIR"
 $SUDO mkdir -p "$BIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR"
-$SUDO cp target/release/fsd "$BIN_PATH"
+$SUDO cp "$FROM/fsd" "$BIN_PATH"
 $SUDO chmod 755 "$BIN_PATH"
-$SUDO cp target/release/fs "$CLIENT_PATH"
+$SUDO cp "$FROM/fs" "$CLIENT_PATH"
 $SUDO chmod 755 "$CLIENT_PATH"
 
-if [ -x target/release/fs-ext-sftpd ]; then
+if [ -n "$SFTPD_FROM" ]; then
+    SFTPD_BIN="$SFTPD_FROM/fs-ext-sftpd"
+    SFTPD_TOML="$SFTPD_FROM/extension.toml"
+else
+    SFTPD_BIN="target/release/fs-ext-sftpd"
+    SFTPD_TOML="crates/fs-ext-sftpd/extension.toml"
+fi
+if [ -x "$SFTPD_BIN" ]; then
     echo "==> Installing sftpd extension to $EXT_DIR/sftpd"
     $SUDO mkdir -p "$EXT_DIR/sftpd"
     $SUDO chmod 755 "$EXT_DIR" "$EXT_DIR/sftpd"
-    $SUDO cp target/release/fs-ext-sftpd crates/fs-ext-sftpd/extension.toml "$EXT_DIR/sftpd/"
+    $SUDO cp "$SFTPD_BIN" "$SFTPD_TOML" "$EXT_DIR/sftpd/"
     $SUDO chmod 755 "$EXT_DIR/sftpd/fs-ext-sftpd"
     $SUDO chmod 644 "$EXT_DIR/sftpd/extension.toml"
     echo "==> To enable it, set extensions_dir = \"$EXT_DIR\" and add an [extensions.sftpd] section (see crates/fs-ext-sftpd/config.toml)"

@@ -95,8 +95,8 @@ on Linux.
 
 ```sh
 cd crates/ferry-ui && cargo run --release   # run it
-scripts/build-ferry.sh [--debug]              # build and bundle it
-scriptsuild-ferry.ps1 [-Debug] [-Zip]        # the same on Windows, from PowerShell
+scripts/build-ferry.sh [--debug] [--zip]      # build and bundle it
+scripts\build-ferry.ps1 [-Debug] [-Zip]       # the same on Windows, from PowerShell
 cargo test -p ferry-core                      # backend tests (root)
 cd crates/ferry-ui && cargo test            # the app's tests
 ```

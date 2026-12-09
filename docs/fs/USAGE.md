@@ -63,6 +63,10 @@ scripts\build-fs.ps1 [-Zip]               # setup.ps1 build, then a folder (and 
 scripts/fs/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
 scripts/fs/setup.sh install               # user install (~/.local/bin), config, user service
 sudo scripts/fs/setup.sh install --system # system-wide, with a system service
+scripts/build-fs.sh [--zip]               # setup.sh build with sftpd, then a folder (and
+                                          # tarball) to install on another computer:
+                                          # target/release/bundle/fs, with setup.sh
+                                          # (run setup.sh install there)
 ```
 
 **Starting it by hand.** `scripts/fs/fsd.ps1 start` and

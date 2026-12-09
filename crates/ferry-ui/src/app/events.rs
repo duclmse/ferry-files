@@ -123,6 +123,19 @@ impl Ferry {
                     self.transfer_with(src, paths.clone(), other, None, false, true, false, cx);
                 }
             }
+            PaneEvent::OpenDbTab(e) => {
+                let src = pane.read(cx).src.clone();
+                let to = Some((src, ferry_core::device::dirname(&e.path)));
+                let (handle, me, e) = (self.window, cx.entity(), e.clone());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| {
+                            let tab = this.open_tab(to, window, cx);
+                            tab.update(cx, |p, cx| p.open_db(e, cx));
+                        })
+                    });
+                });
+            }
             PaneEvent::OpenTab(path) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, path.clone()));

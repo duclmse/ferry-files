@@ -499,23 +499,26 @@ impl Pane {
             .on_click(click)
     }
 
-    pub(in crate::pane) fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// The pane's notice, as a card for the stack of them at the window's bottom right.
+    pub(crate) fn notice_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let t = theme(cx);
         let line = |color: gpui::Rgba| {
-            // Edged in its colour, so it stands apart from the list under it.
+            // Edged in its colour, so it stands apart from the cards around it.
             let edge = gpui::Rgba { a: 0.45, ..color };
             div()
+                .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .mx_2()
-                .my_1()
                 .px_3()
-                .py_1p5()
+                .py_2()
                 .rounded(crate::theme::size::r8())
                 .border_1()
                 .border_color(edge)
+                .bg(t.overlay)
+                .shadow(t.floating())
+                .text_sm()
                 .text_color(color)
         };
         let dismiss = cx.listener(|this, _, _, cx| {
@@ -568,7 +571,6 @@ impl Pane {
                     .into_any_element()
             }
             Notice::Error(e) => line(t.danger)
-                .bg(t.danger_wash)
                 .child(div().flex_1().min_w_0().child(e.clone()))
                 .child(icon_button(
                     "dismiss",
@@ -582,7 +584,6 @@ impl Pane {
             Notice::Again(m, error, again) => {
                 let again = again.clone();
                 line(if *error { t.danger } else { t.muted })
-                    .when(*error, |d| d.bg(t.danger_wash))
                     .child(div().flex_1().min_w_0().child(m.clone()))
                     .child(
                         div()

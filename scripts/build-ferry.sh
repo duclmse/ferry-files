@@ -13,7 +13,10 @@
 # The bundle goes in crates/ferry-ui/target/<profile>/bundle: Ferry.app on macOS, a Ferry
 # folder elsewhere. On macOS, APPLE_SIGNING_IDENTITY signs it ("-" or unset: ad hoc).
 #
-# usage: scripts/build-ferry.sh [--debug] [--rebuild-fsd]
+# With --zip, the bundle is also packed beside it, as scripts/build-ferry.ps1 -Zip does:
+# Ferry-<version>-<os>-<arch>.zip (a .tar.gz on Linux, which keeps the execute bits).
+#
+# usage: scripts/build-ferry.sh [--debug] [--rebuild-fsd] [--zip]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 app_dir="$root/crates/ferry-ui"
@@ -21,11 +24,13 @@ libs="$root/libs"
 
 profile=release
 rebuild_fsd=0
+zip=0
 for a in "$@"; do
   case "$a" in
     --debug) profile=debug ;;
     --rebuild-fsd) rebuild_fsd=1 ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --zip) zip=1 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
@@ -251,4 +256,31 @@ else
   fi
   prune "$dir"
   report "$dir"
+fi
+
+if [ "$zip" = 1 ]; then
+  case "$(uname -m)" in
+    arm64|aarch64) arch=arm64 ;;
+    *) arch=x64 ;;
+  esac
+  case "$os" in
+    Darwin)
+      packed="$bundle/Ferry-$version-macos-$arch.zip"
+      rm -f "$packed"
+      # ditto keeps the app's signature, links and attributes, as the Finder's Compress does.
+      ditto -c -k --keepParent "$app" "$packed"
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      packed="$bundle/Ferry-$version-windows-$arch.zip"
+      rm -f "$packed"
+      powershell -NoProfile -Command \
+        "Compress-Archive -Path '$(cygpath -w "$dir")' -DestinationPath '$(cygpath -w "$packed")'"
+      ;;
+    *)
+      packed="$bundle/Ferry-$version-linux-$arch.tar.gz"
+      rm -f "$packed"
+      tar -czf "$packed" -C "$bundle" Ferry
+      ;;
+  esac
+  echo "Packed: $packed"
 fi

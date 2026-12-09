@@ -157,6 +157,8 @@ pub enum PaneEvent {
     Moved,
     /// Open this folder (on the same device) in a new tab.
     OpenTab(String),
+    /// Open this database file (on the same device) in a new tab, at its folder.
+    OpenDbTab(Entry),
     /// An action that can be undone was done: what it was, and how.
     Did(String, Undo),
     /// Compare the panes (again); with whether by content, when that changed.
@@ -974,7 +976,6 @@ impl Render for Pane {
                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Activated)),
                 )
                 .child(div().flex_1().min_h_0().child(pl))
-                .children(self.notice_line(cx))
                 .into_any_element();
         }
         // The Editor: the toolbar, then the tree and the tabs in place of the files and the
@@ -1032,8 +1033,6 @@ impl Render for Pane {
                         .child(self.code_view(cx))
                         .children(self.term_strip(cx)),
                 )
-                // Notices are at the bottom, over the status bar (the editor's here).
-                .children(self.notice_line(cx))
                 .children(self.tree_menu_view(cx))
                 .into_any_element();
         }
@@ -1167,8 +1166,6 @@ impl Render for Pane {
                     .child(self.files_row(files, cx))
                     .children(self.term_strip(cx)),
             )
-            // Notices are at the bottom, over the status bar.
-            .children(self.notice_line(cx))
             .child(self.status(cx))
             .children(self.context_menu(cx))
             .children(self.col_menu(cx))

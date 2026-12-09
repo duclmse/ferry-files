@@ -141,8 +141,6 @@ pub struct Theme {
     /// Text on `accent`.
     pub on_accent: Rgba,
     pub danger: Rgba,
-    /// The wash behind a danger notice.
-    pub danger_wash: Rgba,
     pub ok: Rgba,
     pub warn: Rgba,
     /// Behind a dialog: the window, dimmed.
@@ -188,7 +186,6 @@ impl Theme {
                     accent_pressed: rgb(pressed),
                     on_accent: rgb(pick.on(true)),
                     danger: rgb(0xff6b5e),
-                    danger_wash: at(0xff6b5e, 0.12),
                     ok: rgb(0x4cc38a),
                     warn: rgb(0xe0a040),
                     veil: at(0x000000, 0.55),
@@ -229,7 +226,6 @@ impl Theme {
                     accent_pressed: rgb(pressed),
                     on_accent: rgb(pick.on(false)),
                     danger: rgb(0xc4372b),
-                    danger_wash: at(0xc4372b, 0.10),
                     ok: rgb(0x1f8a4c),
                     warn: rgb(0xb36b00),
                     veil: at(0x000000, 0.32),

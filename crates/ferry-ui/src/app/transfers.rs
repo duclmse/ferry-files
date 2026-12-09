@@ -1,6 +1,7 @@
 //! Copies, moves and imports, run in the background with their progress and Stop.
 
 use super::*;
+use std::time::Instant;
 
 impl Ferry {
     /// Copies (or moves) `paths` on `src` into the folder `to` shows, in the background, with
@@ -76,6 +77,7 @@ impl Ferry {
             ),
             progress: progress.clone(),
             stop: stop.clone(),
+            rate: Default::default(),
             again: Some(crate::pane::Again {
                 src: src.clone(),
                 paths: paths.clone(),
@@ -220,17 +222,13 @@ impl Ferry {
                     if a.moving { "Moving" } else { "Copying" },
                     crate::pane::folder_name(ferry_core::platform::COMPUTER, &a.to.1)
                 );
-                div()
+                card(t)
                     .id(("paused", i))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .px_3()
-                    .h(px(30.))
-                    .border_t_1()
-                    .border_color(t.line)
-                    .child(div().flex_1().min_w_0().truncate().child(words))
+                    .child(div().flex_1().min_w_0().child(words))
                     .child(
                         div()
                             .id(("resume-tip", i))
@@ -308,49 +306,147 @@ impl Ferry {
         .detach();
     }
 
-    pub(super) fn progress(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let t = theme(cx);
-        let job = self.jobs.first()?;
-        let p = job.progress.lock().ok()?.clone();
-        let words = match &p {
-            Some(p) if p.files_total > 0 => {
-                let pct = if p.bytes_total > 0 {
-                    p.bytes_done as f64 * 100.0 / p.bytes_total as f64
-                } else {
-                    p.files_done as f64 * 100.0 / p.files_total as f64
-                };
-                format!(
-                    "{}: {} of {} files, {:.0}%  {}",
-                    job.doing, p.files_done, p.files_total, pct, p.current
-                )
+    /// The notifications, a stack at the window's bottom right, newest at the bottom, scrolled
+    /// when there are more than fit: the copies left unfinished at the last quit, each transfer
+    /// running, and each tab's notice (a tab not shown's too, so its work isn't lost from view).
+    pub(super) fn notifications(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::scrollbar::Scrollbars;
+        let mut cards: Vec<gpui::AnyElement> = vec![];
+        cards.extend(
+            self.paused_rows(cx)
+                .into_iter()
+                .map(|r| r.into_any_element()),
+        );
+        cards.extend(self.progress(cx));
+        let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
+        for (k, tab) in tabs.into_iter().enumerate() {
+            if let Some(note) = tab.update(cx, |p, cx| p.notice_line(cx)) {
+                // Each in its own id, as the panes' buttons are named alike.
+                cards.push(div().id(("note", k)).child(note).into_any_element());
             }
-            _ => format!("{}: looking at what to copy…", job.doing),
-        };
-        let more = self.jobs.len() - 1;
-        let stop = job.stop.clone();
+        }
+        if cards.is_empty() {
+            return None;
+        }
         Some(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .h(px(30.))
-                .border_t_1()
-                .border_color(t.line)
-                .child(div().flex_1().truncate().child(words))
-                .when(more > 0, |d| {
-                    d.child(div().text_color(t.muted).child(format!("and {more} more")))
-                })
-                .child(icon_button(
-                    "stop",
-                    Icon::Stop,
-                    "Stop after the file it's on now",
-                    true,
-                    t,
-                    move |_, _, _| stop.store(true, Ordering::Relaxed),
-                )),
+                .absolute()
+                .right(px(12.))
+                .bottom(px(36.))
+                .w(px(380.))
+                .max_w(gpui::relative(0.9))
+                .child(
+                    div()
+                        .id("notifications")
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_1()
+                        .children(cards)
+                        .scrollbars(),
+                )
+                .into_any_element(),
         )
+    }
+
+    /// A card for each transfer running: what it does, how far it is, its speed and the time
+    /// left, and Stop.
+    pub(super) fn progress(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let t = theme(cx);
+        self.jobs
+            .iter()
+            .map(|job| {
+                let p = job.progress.lock().ok().and_then(|p| p.clone());
+                let (words, frac, pace) = match &p {
+                    Some(p) if p.files_total > 0 => {
+                        let frac = if p.bytes_total > 0 {
+                            p.bytes_done as f64 / p.bytes_total as f64
+                        } else {
+                            p.files_done as f64 / p.files_total as f64
+                        };
+                        let speed = job.rate.borrow_mut().add(Instant::now(), p.bytes_done);
+                        let pace = speed.map(|s| {
+                            let left = p.bytes_total.saturating_sub(p.bytes_done);
+                            pace_words(s, left)
+                        });
+                        (
+                            format!(
+                                "{} of {} files, {:.0}%",
+                                p.files_done,
+                                p.files_total,
+                                frac * 100.0
+                            ),
+                            frac.clamp(0.0, 1.0) as f32,
+                            pace.map(|w| (w, p.current.clone())),
+                        )
+                    }
+                    _ => ("Looking at what to copy…".to_string(), 0.0, None),
+                };
+                let stop = job.stop.clone();
+                card(t)
+                    .id(("job", job.id as usize))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .child(job.doing.clone()),
+                            )
+                            .child(icon_button(
+                                ("stop", job.id as usize),
+                                Icon::Stop,
+                                "Stop after the file it's on now",
+                                true,
+                                t,
+                                move |_, _, _| stop.store(true, Ordering::Relaxed),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .w_full()
+                            .rounded(px(2.))
+                            .bg(t.hover_strong)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui::relative(frac))
+                                    .rounded(px(2.))
+                                    .bg(t.accent),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(div().flex_none().child(words))
+                            .children(
+                                pace.as_ref()
+                                    .map(|(w, _)| div().flex_none().child(w.clone())),
+                            )
+                            .children(
+                                pace.map(|(_, now)| div().flex_1().min_w_0().truncate().child(now)),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Runs an import as a transfer, telling the active pane how it went.
@@ -387,6 +483,7 @@ impl Ferry {
             ),
             progress: progress.clone(),
             stop: stop.clone(),
+            rate: Default::default(),
             again: None,
         });
         let opts = Opts {
@@ -478,5 +575,101 @@ impl Ferry {
         if ticking {
             Self::tick(cx);
         }
+    }
+}
+
+/// A notification's card in the stack at the window's bottom right.
+pub(super) fn card(t: crate::theme::Theme) -> gpui::Div {
+    div()
+        .w_full()
+        .px_3()
+        .py_2()
+        .rounded(crate::theme::size::r8())
+        .border_1()
+        .border_color(t.line)
+        .bg(t.overlay)
+        .shadow(t.floating())
+        .text_sm()
+}
+
+/// The bytes a transfer had done at the moments it was shown lately: its speed is over these.
+#[derive(Default)]
+pub(super) struct Rate {
+    seen: std::collections::VecDeque<(Instant, u64)>,
+}
+
+/// The speed is over this many seconds back, so it follows the transfer as it changes.
+const RATE_SPAN: f64 = 4.0;
+
+impl Rate {
+    /// Adds `bytes` done at `now`; the speed (bytes a second) once it's been seen for a moment.
+    pub(super) fn add(&mut self, now: Instant, bytes: u64) -> Option<f64> {
+        // Bytes done going down: a new pass (a retry); the speed starts again.
+        if self.seen.back().is_some_and(|&(_, b)| b > bytes) {
+            self.seen.clear();
+        }
+        self.seen.push_back((now, bytes));
+        while self
+            .seen
+            .front()
+            .is_some_and(|&(at, _)| now.duration_since(at).as_secs_f64() > RATE_SPAN)
+            && self.seen.len() > 2
+        {
+            self.seen.pop_front();
+        }
+        let (&(t0, b0), &(t1, b1)) = (self.seen.front()?, self.seen.back()?);
+        let dt = t1.duration_since(t0).as_secs_f64();
+        (dt >= 0.5).then(|| (b1 - b0) as f64 / dt)
+    }
+}
+
+/// The speed, and the time left for `left` bytes at it: "12.5 MB/s, about 3 min left".
+pub(super) fn pace_words(speed: f64, left: u64) -> String {
+    let per = format!("{}/s", crate::folder::human_size(speed as u64));
+    if speed < 1.0 || left == 0 {
+        return per;
+    }
+    let secs = (left as f64 / speed).ceil() as u64;
+    let when = match secs {
+        0..=59 => format!("{secs} s left"),
+        60..=3599 => format!("about {} min left", secs.div_ceil(60)),
+        _ => format!("about {} h {} min left", secs / 3600, (secs % 3600) / 60),
+    };
+    format!("{per}, {when}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_speed_is_over_the_last_few_seconds() {
+        let start = Instant::now();
+        let mut r = Rate::default();
+        assert_eq!(r.add(start, 0), None);
+        // Too soon to tell.
+        assert_eq!(r.add(start + Duration::from_millis(250), 1000), None);
+        let s = r.add(start + Duration::from_secs(1), 4_000_000).unwrap();
+        assert!((s - 4_000_000.0).abs() < 1.0);
+        // Long after, only the last seconds count: 1 MB a second now.
+        r.add(start + Duration::from_secs(10), 10_000_000);
+        let s = r.add(start + Duration::from_secs(12), 12_000_000).unwrap();
+        assert!((s - 1_000_000.0).abs() < 1.0, "{s}");
+        // Done going down starts again.
+        assert_eq!(r.add(start + Duration::from_secs(13), 5), None);
+    }
+
+    #[test]
+    fn the_time_left_is_said_roughly() {
+        assert_eq!(pace_words(1024.0 * 1024.0, 0), "1.0 MB/s");
+        assert_eq!(
+            pace_words(1024.0 * 1024.0, 30 * 1024 * 1024),
+            "1.0 MB/s, 30 s left"
+        );
+        assert_eq!(
+            pace_words(1024.0 * 1024.0, 150 * 1024 * 1024),
+            "1.0 MB/s, about 3 min left"
+        );
     }
 }
