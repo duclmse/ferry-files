@@ -260,11 +260,14 @@ impl PlayerView {
                 }),
             ));
         }
+        // The note is as wide as the menu its items make (no width of its own, at least all of
+        // the menu's), so it neither widens the menu nor wraps narrower than it.
         let m = m.child(crate::widgets::separator(t)).child(
             div()
+                .w_0()
+                .min_w_full()
                 .px_2()
                 .py_1()
-                .max_w(px(260.))
                 .text_xs()
                 .text_color(t.muted)
                 .child("Up to two at once: the second shows at the top. Those in the video take a moment to read."),
