@@ -410,10 +410,17 @@ impl Pane {
         self.preview_on = !self.preview_on;
         // Hidden, what it plays stops: there'd be no way to see or pause it.
         if !self.preview_on {
-            self.preview.update(cx, |p, cx| p.pause_media(cx));
+            self.preview.update(cx, |p, cx| {
+                p.pause_media(cx);
+                p.focus_shown = false;
+            });
         }
         cx.emit(PaneEvent::Moved);
         self.show_preview(cx);
+        // Opened, what it shows takes the keyboard (Space plays a video, arrows step pictures).
+        if self.preview_on {
+            self.preview.update(cx, |p, cx| p.focus_when_shown(cx));
+        }
         cx.notify();
     }
 }

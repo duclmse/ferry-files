@@ -13,6 +13,9 @@ impl Preview {
         if std::mem::take(&mut self.refocus_text) {
             window.focus(&self.focus);
         }
+        if self.focus_shown {
+            self.focus_content(window, cx);
+        }
         if std::mem::take(&mut self.leave_os_full) && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -123,6 +126,42 @@ impl Preview {
                 let z = self.current_zoom(cx);
                 self.pan = clamp_pan(self.pan, (n.0 * z, n.1 * z), self.room);
             }
+        }
+    }
+}
+
+impl Preview {
+    /// What's shown takes the keyboard once it's there (`settle` asks each frame until it is):
+    /// the player, the PDF, the book, the table or bytes, else the picture or text, which the
+    /// preview's own focus is on.
+    pub fn focus_when_shown(&mut self, cx: &mut Context<Self>) {
+        self.focus_shown = true;
+        cx.notify();
+    }
+
+    fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::Focusable;
+        let handle = match &self.shown {
+            // Still being read or made: asked again next frame.
+            Shown::Loading(_)
+            | Shown::ToBytes(_)
+            | Shown::ToEpub(_)
+            | Shown::ToOffice(..)
+            | Shown::Opened(..)
+            | Shown::FontBytes(..)
+            | Shown::ToPlayer(_) => return,
+            Shown::Player(_, v) => Some(v.read(cx).focus.clone()),
+            Shown::Pdf(_, v) => Some(v.focus_handle(cx)),
+            Shown::Epub(_, v) => Some(v.focus_handle(cx)),
+            Shown::Office(_, v) => Some(v.focus_handle(cx)),
+            Shown::Bytes(_, v) => Some(v.focus_handle(cx)),
+            Shown::Picture(..) | Shown::Text { .. } | Shown::Compare(_) => Some(self.focus.clone()),
+            // Nothing there takes the keyboard: the files keep it.
+            _ => None,
+        };
+        self.focus_shown = false;
+        if let Some(h) = handle {
+            window.focus(&h);
         }
     }
 }

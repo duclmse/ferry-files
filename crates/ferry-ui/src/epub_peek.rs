@@ -698,6 +698,12 @@ impl EpubPeek {
     }
 }
 
+impl gpui::Focusable for EpubPeek {
+    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for EpubPeek {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::books::free_all(&mut self.retired, window, cx);

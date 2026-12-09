@@ -387,6 +387,8 @@ pub struct Preview {
     find: find::TextFind,
     lines_scroll: gpui::UniformListScrollHandle,
     refocus_text: bool,
+    /// The preview was just opened: what it shows takes the keyboard once it's there.
+    pub focus_shown: bool,
 }
 
 impl Preview {
@@ -447,6 +449,7 @@ impl Preview {
             find: find::TextFind::new(cx),
             lines_scroll: Default::default(),
             refocus_text: false,
+            focus_shown: false,
         }
     }
 

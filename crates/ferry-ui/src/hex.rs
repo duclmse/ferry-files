@@ -365,6 +365,12 @@ impl HexView {
     }
 }
 
+impl gpui::Focusable for HexView {
+    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for HexView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);

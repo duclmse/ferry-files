@@ -509,6 +509,12 @@ pub struct OpenedPdf(Source);
 
 impl EventEmitter<PdfPrefs> for PdfView {}
 
+impl gpui::Focusable for PdfView {
+    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for PdfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
