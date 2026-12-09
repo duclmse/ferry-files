@@ -164,10 +164,13 @@ const PAD_W: f32 = 12.0;
 const COL_MIN: f32 = 36.0;
 const COL_MAX: f32 = 420.0;
 const COL_DEFAULT: f32 = 72.0;
+/// The widest a column is dragged to (wider than it's laid out at, for long text).
+const COL_GRAB_MAX: f32 = 2000.0;
+
+/// A column's edge being dragged in a sheet.
+struct SheetColGrip;
 
 struct SheetState {
-    /// Where each column starts, in pixels from the first (one more than there are columns).
-    col_x: Vec<f32>,
     /// The merges reaching each row.
     merges: HashMap<usize, Vec<office::Merge>>,
 }
@@ -178,6 +181,12 @@ type At = (usize, usize);
 struct SheetsView {
     book: Rc<Workbook>,
     states: Rc<Vec<SheetState>>,
+    /// Each sheet's columns: where each starts, in pixels from the first (one more than there
+    /// are columns). Replaced, not changed, when one is dragged wider, as the rows drawn last
+    /// still hold the old one.
+    cols: Vec<Rc<Vec<f32>>>,
+    /// The column whose edge is being dragged: it, where the pointer started and its width then.
+    resizing: Option<(usize, f32, f32)>,
     at: usize,
     /// Pixels scrolled sideways, and the width of the grid, measured at the last frame.
     x: f32,
@@ -191,10 +200,19 @@ struct SheetsView {
 
 impl SheetsView {
     fn new(wb: Workbook) -> Self {
-        let states = wb.sheets.iter().map(layout).collect();
+        let (cols, states) = wb
+            .sheets
+            .iter()
+            .map(|s| {
+                let (col_x, st) = layout(s);
+                (Rc::new(col_x), st)
+            })
+            .unzip();
         SheetsView {
             book: Rc::new(wb),
             states: Rc::new(states),
+            cols,
+            resizing: None,
             at: 0,
             x: 0.0,
             width: Rc::new(Cell::new(900.0)),
@@ -209,7 +227,20 @@ impl SheetsView {
     }
 
     fn total_width(&self) -> f32 {
-        self.states[self.at].col_x.last().copied().unwrap_or(0.0)
+        self.cols[self.at].last().copied().unwrap_or(0.0)
+    }
+
+    /// Column `c` of the sheet shown made `w` wide; those after it move along.
+    fn set_col_width(&mut self, c: usize, w: f32) {
+        let mut col_x = (*self.cols[self.at]).clone();
+        if c + 1 >= col_x.len() {
+            return;
+        }
+        let by = w - (col_x[c + 1] - col_x[c]);
+        for x in &mut col_x[c + 1..] {
+            *x += by;
+        }
+        self.cols[self.at] = Rc::new(col_x);
     }
 
     fn switch(&mut self, i: usize) {
@@ -240,7 +271,7 @@ impl SheetsView {
 }
 
 /// Column positions from the sheet's widths, or from what's in the columns, and the merges by row.
-fn layout(s: &Sheet) -> SheetState {
+fn layout(s: &Sheet) -> (Vec<f32>, SheetState) {
     let mut col_x = vec![0.0];
     for c in 0..s.cols.max(1) {
         let w = match s.widths.get(c).copied().flatten() {
@@ -275,7 +306,7 @@ fn layout(s: &Sheet) -> SheetState {
             merges.entry(r).or_default().push(*m);
         }
     }
-    SheetState { col_x, merges }
+    (col_x, SheetState { merges })
 }
 
 /// The cells in a selection as text for pasting: tabs between columns, a line for each row.
@@ -356,8 +387,10 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
     let x = x.min(max_x);
 
     // The header: the column letters.
+    let col_xs = v.cols[at].clone();
+    let resizing = v.resizing.map(|r| r.0);
     let head_cells: Vec<AnyElement> = {
-        let col_x = &states[at].col_x;
+        let col_x = &col_xs;
         let (first, last) = visible(col_x, x, width.get());
         (first..last.min(n_cols))
             .map(|c| {
@@ -379,7 +412,32 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                     .border_r_1()
                     .border_color(t.line)
                     .cursor_pointer()
+                    .relative()
                     .child(col_name(c))
+                    // Its right edge, dragged, makes it wider or narrower.
+                    .child(
+                        div()
+                            .id(("col-grip", c))
+                            .absolute()
+                            .top_0()
+                            .right(px(-3.))
+                            .h_full()
+                            .w(px(6.))
+                            .cursor(gpui::CursorStyle::ResizeColumn)
+                            .when(resizing == Some(c), |d| d.bg(t.accent))
+                            .hover(|s| s.bg(t.accent))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    if let Body::Sheets(v) = &mut this.body {
+                                        v.resizing = Some((c, f32::from(ev.position.x), w));
+                                    }
+                                    // Not the column's click: picking it.
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_drag(SheetColGrip, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         window.focus(&this.focus);
                         if let Body::Sheets(v) = &mut this.body {
@@ -396,6 +454,28 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
     };
     let header = div()
         .flex_none()
+        .on_drag_move(
+            cx.listener(|this, ev: &gpui::DragMoveEvent<SheetColGrip>, _, cx| {
+                if let Body::Sheets(v) = &mut this.body {
+                    if let Some((c, x0, w0)) = v.resizing {
+                        let w =
+                            (w0 + f32::from(ev.event.position.x) - x0).clamp(COL_MIN, COL_GRAB_MAX);
+                        v.set_col_width(c, w);
+                        cx.notify();
+                    }
+                }
+            }),
+        )
+        .on_mouse_up(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if let Body::Sheets(v) = &mut this.body {
+                    if v.resizing.take().is_some() {
+                        cx.notify();
+                    }
+                }
+            }),
+        )
         .h(px(ROW_H))
         .w_full()
         .relative()
@@ -422,6 +502,7 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
     let rows = {
         let book = book.clone();
         let states = states.clone();
+        let col_xs = col_xs.clone();
         let width = width.clone();
         crate::scrollbar::uniform(
             uniform_list(
@@ -431,10 +512,10 @@ fn sheets_view(me: &OfficeView, t: Theme, cx: &mut Context<OfficeView>) -> AnyEl
                     let t = theme(cx);
                     let sheet = &book.sheets[at];
                     let st = &states[at];
-                    let (first, last) = visible(&st.col_x, x, width.get());
+                    let (first, last) = visible(&col_xs, x, width.get());
                     let last = last.min(sheet.cols);
                     range
-                        .map(|r| row(r, sheet, st, (first, last), x, sel, t, cx))
+                        .map(|r| row(r, sheet, st, &col_xs, (first, last), x, sel, t, cx))
                         .collect()
                 }),
             )
@@ -757,6 +838,7 @@ fn row(
     r: usize,
     sheet: &Sheet,
     st: &SheetState,
+    col_x: &[f32],
     (first, last): (usize, usize),
     x: f32,
     sel: Option<(At, At)>,
@@ -783,7 +865,7 @@ fn row(
             Some(m) => (m.c1 + 1, m.r0 == r && m.c0 == c),
             None => (c + 1, true),
         };
-        let w = st.col_x[c_end.min(st.col_x.len() - 1)] - st.col_x[c];
+        let w = col_x[c_end.min(col_x.len() - 1)] - col_x[c];
         let cell = sheet.rows.get(r).and_then(|row| row.get(c));
         let on = in_sel(r, c);
         let mut d = div()
@@ -800,7 +882,7 @@ fn row(
             .border_r_1()
             .border_b_1()
             .border_color(t.line)
-            .when(c == first, |d| d.ml(px(GUTTER + st.col_x[first] - x)))
+            .when(c == first, |d| d.ml(px(GUTTER + col_x[first] - x)))
             .when(on, |d| d.bg(t.selected))
             .when(m.is_some() && !on, |d| d.bg(t.hover));
         if origin {
@@ -902,9 +984,9 @@ mod tests {
         assert_eq!(col_name(0), "A");
         assert_eq!(col_name(25), "Z");
         assert_eq!(col_name(26), "AA");
-        let st = layout(&sheet());
-        assert_eq!(st.col_x.len(), 3);
-        let (first, last) = visible(&st.col_x, 0.0, 10_000.0);
+        let (col_x, _) = layout(&sheet());
+        assert_eq!(col_x.len(), 3);
+        let (first, last) = visible(&col_x, 0.0, 10_000.0);
         assert_eq!((first, last), (0, 2));
         assert_eq!(with_commas(1234567), "1,234,567");
     }
