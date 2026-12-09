@@ -195,23 +195,9 @@ impl BookView {
         }
     }
 
-    /// The side panel: its tabs, and the one picked.
+    /// The side panel: the one picked by the bar's Contents and Find.
     pub(super) fn pane_view(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let tab = |id: &'static str, label: &'static str, of: Pane, cx: &mut Context<Self>| {
-            let on = self.pane == of;
-            div()
-                .id(id)
-                .px_2()
-                .py_0p5()
-                .rounded(crate::theme::size::r6())
-                .text_xs()
-                .text_color(if on { t.text } else { t.muted })
-                .when(on, |d| d.bg(t.selected))
-                .hover(|s| s.bg(t.hover))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.open_pane(of, cx)))
-        };
         div()
             .id("book-pane")
             .w_full()
@@ -221,18 +207,6 @@ impl BookView {
             .flex_col()
             .border_r_1()
             .border_color(t.line)
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_1()
-                    .px_1()
-                    .py_1()
-                    .child(tab("book-pane-contents", "Contents", Pane::Contents, cx))
-                    .child(tab("book-pane-find", "Find and replace", Pane::Find, cx)),
-            )
             .child(div().flex_1().min_h_0().child(match self.pane {
                 Pane::Contents => self.contents_view(cx),
                 Pane::Find => self.find_view(window, cx),

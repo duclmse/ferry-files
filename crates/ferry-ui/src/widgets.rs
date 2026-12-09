@@ -105,32 +105,6 @@ fn icon_button_in(
         })
 }
 
-/// [`icon_button`] that stays marked while `on`: a mode or a panel that's showing.
-pub fn icon_toggle(
-    id: impl Into<ElementId>,
-    i: Icon,
-    label: impl Into<SharedString>,
-    on: bool,
-    t: Theme,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let label: SharedString = label.into();
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(size::CTL_SM))
-        .rounded(size::r8())
-        .when(on, |d| d.bg(t.selected).border_1().border_color(t.accent))
-        .child(icon(i, if on { t.text } else { t.muted }))
-        .tooltip(move |_, cx| Tip::view(label.clone(), cx))
-        .hover(|s| s.bg(t.hover_strong).text_color(t.text))
-        .active(|s| s.bg(t.line_strong))
-        .on_click(on_click)
-}
-
 /// One button of a [`button_group`]: its icon, its tooltip, whether it can be used now, and what
 /// a click does.
 pub struct GroupButton {

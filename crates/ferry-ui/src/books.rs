@@ -8,7 +8,7 @@ use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, icon_toggle, toggle_button, word_button};
+use crate::widgets::{icon, icon_button, toggle_button, word_button};
 use ferry_core::books::batch::Info;
 use ferry_core::books::epub::{
     media_guess, Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry,
@@ -496,14 +496,14 @@ impl BookView {
         cx.notify();
     }
 
-    /// Shows the side panel on the tab it had, or hides it.
-    fn toggle_side(&mut self, cx: &mut Context<Self>) {
-        if self.side {
+    /// Shows the side panel on `p`, or hides it when it's showing `p` already.
+    fn flip_pane(&mut self, p: Pane, cx: &mut Context<Self>) {
+        if self.side && self.pane == p {
             self.side = false;
             self.renaming = None;
             cx.notify();
         } else {
-            self.open_pane(self.pane, cx);
+            self.open_pane(p, cx);
         }
     }
 
@@ -517,18 +517,25 @@ impl Render for BookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         free_all(&mut self.retired, window, cx);
         let t = theme(cx);
-        let tab =
-            |id: &'static str, i: Icon, label: &'static str, m: Mode, cx: &mut Context<Self>| {
-                icon_toggle(
-                    id,
-                    i,
-                    label,
-                    self.mode == m,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.flip_mode(m, cx)),
-                )
-                .into_any_element()
-            };
+        use crate::widgets::{button_group, group_button};
+        let tab = |i: Icon, label: &'static str, m: Mode, cx: &mut Context<Self>| {
+            group_button(
+                i,
+                label,
+                true,
+                cx.listener(move |this, _, _, cx| this.flip_mode(m, cx)),
+            )
+            .on(self.mode == m)
+        };
+        let side = |i: Icon, label: &'static str, p: Pane, cx: &mut Context<Self>| {
+            group_button(
+                i,
+                label,
+                true,
+                cx.listener(move |this, _, _, cx| this.flip_pane(p, cx)),
+            )
+            .on(self.side && self.pane == p)
+        };
         let dirty = self.dirty(cx);
         let body = match &self.error {
             Some(e) => div()
@@ -574,13 +581,21 @@ impl Render for BookView {
                     .py_1()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon_toggle(
+                    .child(button_group(
                         "book-side",
-                        Icon::Sidebar,
-                        "Contents and Find",
-                        self.side,
+                        vec![
+                            side(Icon::Contents, "Contents", Pane::Contents, cx),
+                            side(
+                                Icon::Search,
+                                crate::pane::keys(
+                                    "Find and replace (⌘F)",
+                                    "Find and replace (Ctrl+F)",
+                                ),
+                                Pane::Find,
+                                cx,
+                            ),
+                        ],
                         t,
-                        cx.listener(|this, _, _, cx| this.toggle_side(cx)),
                     ))
                     // Raw content's own find (⌘F), in the chapter being edited.
                     .when_some(
@@ -617,9 +632,9 @@ impl Render for BookView {
                             self.chapters.len()
                         )))
                     })
-                    .child(crate::widgets::prev_next(
+                    .child(crate::widgets::prev_next_stacked(
                         "book-chapters",
-                        (Icon::Prev, Icon::Next),
+                        (Icon::PrevMatch, Icon::NextMatch),
                         ("Previous chapter", "Next chapter"),
                         (self.at > 0, self.at + 1 < self.chapters.len()),
                         t,
@@ -658,19 +673,13 @@ impl Render for BookView {
                             },
                         ))
                     })
-                    .child(tab(
-                        "book-source",
-                        Icon::Code,
-                        "Raw content",
-                        Mode::Source,
-                        cx,
-                    ))
-                    .child(tab(
-                        "book-info",
-                        Icon::Info,
-                        "Info and check",
-                        Mode::Info,
-                        cx,
+                    .child(button_group(
+                        "book-modes",
+                        vec![
+                            tab(Icon::Code, "Raw content", Mode::Source, cx),
+                            tab(Icon::Info, "Info and check", Mode::Info, cx),
+                        ],
+                        t,
                     ))
                     .child(
                         div()

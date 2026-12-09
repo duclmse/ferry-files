@@ -69,10 +69,11 @@ impl Pane {
                 d.child(icon_button(
                     "preview",
                     Icon::Preview,
-                    if self.preview_on {
-                        "Hide the preview"
-                    } else {
-                        "Show the preview"
+                    match (self.preview_on, cfg!(target_os = "macos")) {
+                        (true, true) => "Hide the preview (⌘P)",
+                        (true, false) => "Hide the preview (Ctrl+P)",
+                        (false, true) => "Show the preview (⌘P)",
+                        (false, false) => "Show the preview (Ctrl+P)",
                     },
                     true,
                     t,

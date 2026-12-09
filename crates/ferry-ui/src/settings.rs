@@ -274,7 +274,7 @@ const KEYS: &[(&str, &str, &str)] = &[
     ("Open", "↩, ⌘↓", "Enter, Ctrl+Down"),
     ("Up a folder", "⌘↑, ⌫", "Ctrl+Up, Backspace"),
     ("Back, Forward", "⌘[ ⌘]", "Alt+Left, Alt+Right"),
-    ("Show or hide the preview", "Space", "Space"),
+    ("Show or hide the preview", "⌘P, Space", "Ctrl+P, Space"),
     (
         "Filter this folder; Enter searches the subfolders",
         "⌘F, /",

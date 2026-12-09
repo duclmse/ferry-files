@@ -115,7 +115,7 @@ impl Ferry {
             act(
                 "Here",
                 "Show or hide the preview",
-                "Space",
+                k("⌘P", "Ctrl+P"),
                 Box::new(p::TogglePreview),
             ),
             act(

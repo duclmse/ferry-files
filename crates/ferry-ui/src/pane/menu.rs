@@ -237,6 +237,9 @@ impl Pane {
         if !crate::preview::is_log(&name) {
             ways.push((Some(As::Log), Icon::FileText, "A log"));
         }
+        // A video or sound with a name that doesn't say so (no extension, a download's
+        // `.part`): played anyway.
+        let unplayed = !crate::player::plays(&name);
         let mut sub = menu_box(t)
             .id("preview-sub")
             .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {
@@ -252,7 +255,19 @@ impl Pane {
                         this.preview_as(how, cx)
                     }),
                 )
-            }));
+            }))
+            .when(unplayed, |d| {
+                d.child(act_item(
+                    "m-as-video",
+                    Icon::Play,
+                    "A video",
+                    "",
+                    true,
+                    Box::new(OpenAsVideo),
+                    t,
+                    cx,
+                ))
+            });
         // The column view opens a ZIP's folders as more columns; any file can be tried as one
         // (an EPUB, an Office file), as in the Tauri app.
         if self.view == View::Columns && !crate::preview::is_zip(&name) {
@@ -581,24 +596,6 @@ impl Pane {
                     "",
                     true,
                     Box::new(EditText),
-                    cx,
-                )));
-            }
-            // A video or sound with a name that doesn't say so (no extension, a download's
-            // `.part`): played anyway.
-            let one_unplayed = one_file
-                && self
-                    .chosen()
-                    .first()
-                    .is_some_and(|e| !crate::player::plays(&e.name));
-            if one_unplayed {
-                parts.push(Some(item(
-                    "m-as-video",
-                    Icon::Play,
-                    "Open as video",
-                    "",
-                    true,
-                    Box::new(OpenAsVideo),
                     cx,
                 )));
             }

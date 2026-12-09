@@ -104,6 +104,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-delete", DeleteForever, c),
         KeyBinding::new("shift-backspace", DeleteForever, c),
         KeyBinding::new("secondary-l", TypePath, c),
+        KeyBinding::new("secondary-p", TogglePreview, c),
         KeyBinding::new("secondary-1", ViewList, c),
         KeyBinding::new("secondary-2", ViewThumbs, c),
         KeyBinding::new("secondary-3", ViewColumns, c),
