@@ -136,6 +136,8 @@ impl Pane {
     ) -> impl IntoElement {
         let files_min = self.files_min();
         let preview_shown = self.preview_shown();
+        // Filling the pane: the files are kept, hidden, so they come back as they were.
+        let max = preview_shown && self.preview.read(cx).max;
         let row_w = self.row_w.clone();
         div()
             .relative()
@@ -167,6 +169,7 @@ impl Pane {
                     .min_w(px(files_min))
                     .flex()
                     .flex_row()
+                    .when(max, |d| d.hidden())
                     .child(files),
             )
             .on_drag_move(
@@ -181,7 +184,7 @@ impl Pane {
             )
             .on_drop(cx.listener(|_, _: &PreviewEdge, _, cx| cx.emit(PaneEvent::Moved)))
             .when(preview_shown, |d| {
-                let wide = self.preview.read(cx).wide;
+                let wide = self.preview.read(cx).wide || max;
                 let w = crate::settings::prefs(cx).preview_w;
                 d.child(
                     div()

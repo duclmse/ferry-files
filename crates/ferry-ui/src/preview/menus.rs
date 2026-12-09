@@ -1,8 +1,57 @@
-//! The preview's Open As and language menus.
+//! The preview's Open As, language and width menus.
 
 use super::*;
 
 impl Preview {
+    /// The width button's menu: beside the files, as wide as them, or filling the pane.
+    pub(super) fn size_menu_view(
+        &self,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let at = self.size_menu?;
+        let current = if self.max {
+            2
+        } else if self.wide {
+            1
+        } else {
+            0
+        };
+        let labels: Vec<SharedString> = vec![
+            "Narrow, beside the files".into(),
+            "As wide as the files".into(),
+            "Fill the pane (hide the files)".into(),
+        ];
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::dropdown(
+            "preview-size-menu",
+            at,
+            labels,
+            current,
+            t,
+            3,
+            move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.size_menu = None;
+                    this.set_size(i == 1, i == 2, cx);
+                });
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.size_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
+    /// Wide beside the files, or filling the pane (the pane reads these as it's drawn).
+    pub(super) fn set_size(&mut self, wide: bool, max: bool, cx: &mut Context<Self>) {
+        self.wide = wide;
+        self.max = max;
+        cx.notify();
+    }
+
     /// The ways the file can be shown, the first its own.
     pub(super) fn ways(&self) -> Vec<(Option<As>, String)> {
         let name = self

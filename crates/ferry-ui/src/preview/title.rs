@@ -67,7 +67,7 @@ impl Preview {
             ),
             _ => (String::new(), String::new()),
         };
-        let wide = self.wide;
+        let (wide, max) = (self.wide, self.max);
         let is_text = matches!(self.shown, Shown::Text { .. });
         let title = title?;
         Some(
@@ -206,21 +206,38 @@ impl Preview {
                         cx.notify();
                     }),
                 ))
-                .child(crate::widgets::icon_button(
-                    "preview-wide",
-                    Icon::FitWidth,
-                    if wide {
-                        "Make the preview narrower"
-                    } else {
-                        "Make the preview wider"
-                    },
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| {
-                        this.wide = !this.wide;
-                        cx.notify();
-                    }),
-                ))
+                // Clicked, narrower or wider; right-clicked, those and filling the pane.
+                .child(
+                    div()
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                this.size_menu = Some(ev.position);
+                                cx.notify();
+                            }),
+                        )
+                        .child(crate::widgets::icon_button(
+                            "preview-wide",
+                            Icon::FitWidth,
+                            if max {
+                                "Show the files again (right-click for more)"
+                            } else if wide {
+                                "Make the preview narrower (right-click for more)"
+                            } else {
+                                "Make the preview wider (right-click for more)"
+                            },
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                let (wide, max) = if this.max {
+                                    (false, false)
+                                } else {
+                                    (!this.wide, false)
+                                };
+                                this.set_size(wide, max, cx);
+                            }),
+                        )),
+                )
                 .into_any_element(),
         )
     }

@@ -288,6 +288,10 @@ impl gpui::EventEmitter<PreviewEvent> for Preview {}
 pub struct Preview {
     /// Shown as wide as the list (the pane watches this), rather than narrow beside it.
     pub wide: bool,
+    /// Filling the pane, the files hidden (the pane watches this too).
+    pub max: bool,
+    /// The width button's menu (right-clicked), where it was opened.
+    size_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Its left edge drawn as a line: off where what holds it draws one already (the Editor's
     /// tree).
     pub edged: bool,
@@ -408,6 +412,8 @@ impl Preview {
             zip_showing: None,
             zip_from: None,
             wide: false,
+            max: false,
+            size_menu: None,
             edged: true,
             shown: Shown::Nothing,
             asked: 0,
@@ -659,6 +665,7 @@ impl Render for Preview {
             .children(title)
             .child(body)
             .children(self.open_as_menu(t, cx))
+            .children(self.size_menu_view(t, cx))
             .children(self.language_menu(t, cx))
     }
 }
