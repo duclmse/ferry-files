@@ -779,6 +779,24 @@ impl Preview {
                                 cx.notify();
                             }),
                         ),
+                        group_button(
+                            Icon::Mirror,
+                            "Mirror",
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.turns = ferry_core::preview::photo::mirror(this.turns);
+                                cx.notify();
+                            }),
+                        ),
+                        group_button(
+                            Icon::FlipV,
+                            "Flip upside down",
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.turns = ferry_core::preview::photo::flip(this.turns);
+                                cx.notify();
+                            }),
+                        ),
                     ],
                     t,
                 ))
@@ -901,13 +919,15 @@ pub(super) fn kept_bar(room: Option<f32>, gif: f32) -> (bool, bool, bool) {
     const ZOOM: f32 = 96.;
     const ONE: f32 = 26.;
     const TWO: f32 = 50.;
+    // The turns: left, right, mirror and flip.
+    const FOUR: f32 = 98.;
     const TOOLS_MORE: f32 = 48.;
     let Some(room) = room else {
         return (true, true, true);
     };
     let base = PAD + ZOOM + GAP + ONE + GAP + ONE + if gif > 0. { GAP + gif } else { 0. };
     let with_tools = base + TOOLS_MORE;
-    if with_tools + 2. * (TWO + GAP) <= room {
+    if with_tools + (TWO + GAP) + (FOUR + GAP) <= room {
         (true, true, true)
     } else if with_tools + TWO + GAP <= room {
         (true, false, true)

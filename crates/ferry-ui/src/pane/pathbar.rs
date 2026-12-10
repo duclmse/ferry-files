@@ -257,9 +257,23 @@ impl Pane {
         self.path_ui.picked = None;
     }
 
-    /// ↑ ↓ through the list.
+    /// What's typed, to search for, when the list offers that instead of folders (none start
+    /// with it): its one line, picked as a folder's would be.
+    fn search_offer(&self, cx: &App) -> Option<String> {
+        let (field, _) = self.typing.as_ref()?;
+        let text = field.read(cx).text().to_string();
+        (self.path_ui.shown.is_empty()
+            && self.path_ui.names.is_some()
+            && searchable(&text, self.src == "pc"))
+        .then(|| text.trim().to_string())
+    }
+
+    /// ↑ ↓ through the list: its folders, or the search it offers.
     pub(super) fn path_step(&mut self, down: bool, cx: &mut Context<Self>) {
-        let n = self.path_ui.shown.len();
+        let n = match self.search_offer(cx) {
+            Some(_) => 1,
+            None => self.path_ui.shown.len(),
+        };
         if n == 0 {
             return;
         }
@@ -283,7 +297,7 @@ impl Pane {
         let expanded = self.expanded(&text);
         let (folder, prefix) = split_typed(&expanded);
         let shown = &self.path_ui.shown;
-        let (word, whole_name) = match self.path_ui.picked {
+        let (word, whole_name) = match self.path_ui.picked.filter(|&i| i < shown.len()) {
             Some(i) => (shown[i].clone(), true),
             None if shown.len() == 1 => (shown[0].clone(), true),
             None => {
@@ -378,6 +392,13 @@ impl Pane {
 
     /// Opens the folder `i` in the list as a place, as Enter does.
     pub(super) fn path_pick(&mut self, i: usize, cx: &mut Context<Self>) {
+        // The search offered, picked.
+        if let Some(q) = self.search_offer(cx) {
+            self.path_close();
+            self.search_typed(q, cx);
+            cx.notify();
+            return;
+        }
         let Some(name) = self.path_ui.shown.get(i) else {
             return;
         };
@@ -598,12 +619,9 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = theme(cx);
-        // No folder to go on to and words typed: Enter searches for them here.
-        let text = field.read(cx).text().to_string();
-        let search = (self.path_ui.shown.is_empty()
-            && self.path_ui.names.is_some()
-            && searchable(&text, self.src == "pc"))
-        .then(|| text.trim().to_string());
+        // No folder to go on to and words typed: Enter (or ↑/↓ then Enter) searches for them.
+        let search = self.search_offer(cx);
+        let search_on = search.is_some() && self.path_ui.picked == Some(0);
         let list = (!self.path_ui.shown.is_empty() || search.is_some()).then(|| {
             deferred(
                 div()
@@ -647,6 +665,7 @@ impl Pane {
                     .children(search.map(|q| {
                         div()
                             .id("path-search")
+                            .when(search_on, |d| d.bg(t.selected))
                             .flex()
                             .flex_row()
                             .items_center()

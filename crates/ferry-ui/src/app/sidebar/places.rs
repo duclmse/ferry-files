@@ -76,7 +76,57 @@ impl Ferry {
             ));
             favs = favs.children(self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx));
         }
-        favs
+        // The room under the list, where folders dragged from a list are added: a line of
+        // room always, and while something is dragged a box saying so (a favourite itself
+        // takes what's dropped on it into its folder).
+        let dragging = cx.has_active_drag();
+        favs.child(
+            div()
+                .id("fav-add")
+                .mx(px(SIDE_MX))
+                .when(!dragging, |d| d.h(px(6.)))
+                .when(dragging, |d| {
+                    d.my_1()
+                        .pl(side_icon_pl(1) - px(SIDE_MX))
+                        .pr_2()
+                        .h(px(crate::theme::size::row()))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(crate::theme::size::r8())
+                        .border_1()
+                        .border_dashed()
+                        .border_color(t.line_strong)
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .child(icon(Icon::Star, t.subtle))
+                        .child("Drop a folder here to add it")
+                })
+                .drag_over::<crate::pane::Dragged>(move |s, _, _, cx| {
+                    let t = theme(cx);
+                    s.bg(t.selected).border_color(t.accent)
+                })
+                .on_drop(cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx))),
+        )
+    }
+
+    /// Adds the folders among `d`, dragged from a list on the computer, to the Favourites.
+    pub(in crate::app) fn add_favs(&mut self, d: &crate::pane::Dragged, cx: &mut Context<Self>) {
+        if d.src != "pc" {
+            return;
+        }
+        let mut added = false;
+        for p in &d.paths {
+            let folder = ferry_core::platform::native(p).is_dir();
+            if folder && !self.favs.contains(p) {
+                self.favs.push(p.clone());
+                added = true;
+            }
+        }
+        if added {
+            self.remember(cx);
+            cx.notify();
+        }
     }
 
     /// The computer's home folder (its other usual folders are put in Favourites) and disks.

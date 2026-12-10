@@ -191,7 +191,8 @@ impl Ferry {
         for key in section_order(&prefs.side_order) {
             // Hidden from the headings' menu; Favourites and Sync pairs show once there are some.
             let empty = match key {
-                "favs" => self.favs.is_empty(),
+                // Something being dragged may be a folder to add: the heading is there for it.
+                "favs" => self.favs.is_empty() && !cx.has_active_drag(),
                 "pairs" => self.pairs.is_empty(),
                 _ => false,
             };
@@ -264,6 +265,13 @@ impl Ferry {
             .relative()
             .group(SharedString::from(format!("section-{key}")))
             .children(buttons.map(|b| on_hover(format!("section-{key}"), b, t)))
+            // Folders from a list dropped on Favourites' heading are added to it.
+            .when(key == "favs", |d| {
+                d.drag_over::<crate::pane::Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
+                    .on_drop(
+                        cx.listener(|this, d: &crate::pane::Dragged, _, cx| this.add_favs(d, cx)),
+                    )
+            })
             .on_drag(
                 DraggedSection(key, title),
                 |d: &DraggedSection, _, _, cx| cx.new(|_| d.clone()),
