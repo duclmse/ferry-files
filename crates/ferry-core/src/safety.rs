@@ -3,9 +3,13 @@
 use crate::device::{self, Device, WriteResult};
 use serde::Serialize;
 
-/// The backups, newest first.
+/// The backups, newest first. The index loses the lines of backups no longer there.
 pub fn backups() -> Vec<Backup> {
-    list_backups(&device::backup_dir())
+    let dir = device::backup_dir();
+    if let Err(e) = device::BackupNote::tidy(&dir) {
+        eprintln!("Couldn't tidy the backups' index: {e}");
+    }
+    list_backups(&dir)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -75,7 +79,7 @@ pub fn backup_name(file: &str) -> String {
 
 /// Puts the backup `file` (an app path in the backups folder) back at `path` on `dev`. A file
 /// there now is replaced, and backed up first like any other replaced file. An SQLite database
-/// on the computer (`mac`) goes back with its journal files gone, or SQLite would apply the newer
+/// on the computer (`pc`) goes back with its journal files gone, or SQLite would apply the newer
 /// ones to the older file. Slow: on a background thread.
 pub fn restore(dev: &Device, mac: bool, file: &str, path: &str) -> Result<WriteResult, String> {
     let msg = |e: device::DevError| e.to_string();
@@ -91,7 +95,7 @@ pub fn restore(dev: &Device, mac: bool, file: &str, path: &str) -> Result<WriteR
     let parent = device::dirname(path);
     if !dev.stat(&parent).map_err(msg)?.is_some_and(|e| e.dir) {
         return Err(format!(
-            "The folder {parent} isn't there any more. Restore it into another folder."
+            "The folder {parent} isn't there any more. Use Restore to… to put it in another folder."
         ));
     }
     if sqlite {
@@ -105,6 +109,44 @@ pub fn restore(dev: &Device, mac: bool, file: &str, path: &str) -> Result<WriteR
     let now = dev.version(path).map_err(msg)?;
     dev.write_from(path, &f, now.as_deref(), now.is_none())
         .map_err(msg)
+}
+
+/// Puts the backup `file` into folder `dir` on `dev` as a new file, under the name it had (`name`),
+/// or "name (restored).ext", "name (restored 2).ext"… when that's taken: nothing there is
+/// replaced. For a backup whose folder is gone, or whose device isn't connected. Returns the
+/// path it went to. Slow: on a background thread.
+pub fn restore_to(dev: &Device, file: &str, dir: &str, name: &str) -> Result<String, String> {
+    let msg = |e: device::DevError| e.to_string();
+    let backups = device::backup_dir();
+    let f = crate::platform::native(file);
+    if f.parent() != Some(backups.as_path()) {
+        return Err("That isn't one of the app's backups.".into());
+    }
+    if !f.is_file() {
+        return Err(format!("Can't find the backup {file}."));
+    }
+    if !dev.stat(dir).map_err(msg)?.is_some_and(|e| e.dir) {
+        return Err(format!("The folder {dir} isn't there."));
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    for n in 0..1000 {
+        let tried = match n {
+            0 => name.to_string(),
+            1 => format!("{stem} (restored){ext}"),
+            n => format!("{stem} (restored {n}){ext}"),
+        };
+        let path = device::join(dir, &tried);
+        if dev.stat(&path).map_err(msg)?.is_some() {
+            continue;
+        }
+        // Made new: if a file got there meanwhile, it's refused rather than replaced.
+        dev.write_from(&path, &f, None, true).map_err(msg)?;
+        return Ok(path);
+    }
+    Err(format!("Every name like {name} is taken in {dir}."))
 }
 
 /// Whether the file starts as an SQLite database does.
@@ -158,10 +200,46 @@ mod tests {
                 note.path.as_str(),
                 note.reason.as_str()
             ),
-            ("mac", f.as_str(), "replaced")
+            ("pc", f.as_str(), "replaced")
         );
         assert_eq!(mine.name, "note.txt");
+        assert_eq!(note.ident, None);
+
+        // Restore to…: beside the file, under a name that isn't taken.
+        let to = super::restore_to(
+            &mac,
+            &mine.file,
+            &crate::platform::app_path(&dir),
+            "note.txt",
+        )
+        .unwrap();
+        assert!(to.ends_with("/note (restored).txt"), "{to}");
+        assert_eq!(std::fs::read(crate::platform::native(&to)).unwrap(), b"one");
         std::fs::remove_file(&b).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_index_loses_gone_backups_and_repeats() {
+        let dir = std::env::temp_dir().join(format!("ferry-index-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), "a").unwrap();
+        let index = "a\tmac\t/a\treplaced\n\
+                     gone\tmac\t/g\tdeleted\n\
+                     a\tmac\t/a\treplaced\n\
+                     a\tadb:Pixel 7\t/b\tdeleted\tSERIAL\n";
+        std::fs::write(dir.join("index.tsv"), index).unwrap();
+        crate::device::BackupNote::tidy(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("index.tsv")).unwrap(),
+            "a\tmac\t/a\treplaced\na\tadb:Pixel 7\t/b\tdeleted\tSERIAL\n"
+        );
+        let notes = crate::device::BackupNote::read_all(&dir);
+        assert_eq!(notes["a"].ident.as_deref(), Some("SERIAL"));
+        // Noted when the computer was "mac": it's "pc" now.
+        std::fs::write(dir.join("index.tsv"), "a\tmac\t/a\treplaced\n").unwrap();
+        assert_eq!(crate::device::BackupNote::read_all(&dir)["a"].place, "pc");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

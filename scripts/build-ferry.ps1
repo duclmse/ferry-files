@@ -9,11 +9,12 @@ The bundle is a Ferry folder in crates/ferry-ui/target/<profile>/bundle, holding
 - ferry-fsd.exe, the search daemon, where fsd_service.rs looks first. It's built from the
   workspace's fs-daemon into libs/fsd, so it speaks the app's protocol version, and built again
   only when it's missing or its crates have changed since. -Fsd C:\path\fsd.exe (or FERRY_FSD)
-  bundles that one instead. The build has fs-daemon's ipc feature alone (the named pipe Ferry
-  asks on); -FsdFeatures rest,grpc adds others (fsd's HTTP and gRPC servers), and libs/fsd's is
-  built again when it has other features. Ferry's settings for its service still turn those
-  servers off: set rest_enabled = true (or grpc_enabled) under [api] in its config.toml
-  (%LOCALAPPDATA%\ferry-files\fsd) to use them.
+  bundles that one instead. The build has fs-daemon's ipc feature (the named pipe Ferry asks on)
+  and http (fsd's HTTP server, which Ferry's settings for its service turn on); -FsdFeatures
+  LIST names the others instead of http (http,grpc adds the gRPC server, none leaves ipc
+  alone), and libs/fsd's is built again when it has other features. Ferry's settings turn
+  gRPC off: set grpc_enabled = true under [api] in its config.toml
+  (%LOCALAPPDATA%\ferry-files\fsd) to use it.
 - pdfium.dll, a prebuilt PDFium (bblanchon/pdfium-binaries), and ffmpeg, an LGPL build
   (BtbN/FFmpeg-Builds), fetched into libs/pdfium and libs/ffmpeg by fetch-libs.ps1 when missing.
 - licenses, PDFium's, ffmpeg's and UnRAR's.
@@ -30,8 +31,8 @@ param(
     [switch]$RebuildFsd,
     # Bundle this fsd.exe instead of building one.
     [string]$Fsd = $env:FERRY_FSD,
-    # fs-daemon's features for the fsd built, besides ipc: rest, grpc (comma-separated).
-    [string]$FsdFeatures = '',
+    # fs-daemon's features for the fsd built, besides ipc: http, grpc (comma-separated), or none.
+    [string]$FsdFeatures = 'http',
     # Zip the bundle too.
     [switch]$Zip,
     # build-ferry.sh's spellings (--debug, --rebuild-fsd, --fsd-features LIST, --zip), read as
@@ -48,15 +49,17 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
         '^--?fsd-?features=(.*)$' { $FsdFeatures = $Matches[1] }
         '^--?fsd-?features$' {
             $i++
-            if ($i -ge $Rest.Count) { throw "--fsd-features needs a list, as --fsd-features rest,grpc." }
+            if ($i -ge $Rest.Count) { throw "--fsd-features needs a list, as --fsd-features http,grpc." }
             $FsdFeatures = $Rest[$i]
         }
-        default { throw "Unknown option $arg. The options are -Debug, -RebuildFsd, -Fsd C:\path\fsd.exe, -FsdFeatures rest,grpc and -Zip." }
+        default { throw "Unknown option $arg. The options are -Debug, -RebuildFsd, -Fsd C:\path\fsd.exe, -FsdFeatures http,grpc and -Zip." }
     }
 }
 # ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
+$fsdFeaturesGiven = $PSBoundParameters.ContainsKey('FsdFeatures') -or
+    [bool]($Rest | Where-Object { $_ -match '^--?fsd-?features' })
 $FsdFeatures = ((@('ipc') + ($FsdFeatures -split '[,\s]+')) |
-    Where-Object { $_ } | Select-Object -Unique) -join ','
+    Where-Object { $_ -and $_ -ne 'none' } | Select-Object -Unique) -join ','
 # -Debug is PowerShell's own switch (it asks before every step), so it's read as the build's.
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugBuild = $true; $DebugPreference = 'SilentlyContinue' }
 
@@ -97,7 +100,7 @@ function Test-FsdStale([string]$built) {
 if ($Fsd) {
     if (-not (Test-Path $Fsd -PathType Leaf)) { throw "The fsd given ($Fsd) isn't a file." }
     Write-Host "fsd: using $Fsd"
-    if ($FsdFeatures -ne 'ipc') { Write-Warning "fsd: -FsdFeatures is for a build of fsd, not the one given: left out" }
+    if ($fsdFeaturesGiven) { Write-Warning "fsd: -FsdFeatures is for a build of fsd, not the one given: left out" }
 } else {
     $Fsd = Join-Path $libs 'fsd\bin\fsd.exe'
     if ($RebuildFsd -or (Test-FsdStale $Fsd)) {

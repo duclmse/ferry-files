@@ -14,7 +14,7 @@ impl Pane {
         sql_dir: String,
         cx: &mut Context<Self>,
     ) {
-        let mac = self.st.mac.clone();
+        let mac = self.st.pc.clone();
         let v = cx.new(|cx| {
             crate::db::DbView::from_session(mac, session, allow, title, driver, sql_dir, cx)
         });
@@ -50,8 +50,8 @@ impl Pane {
     /// Edits `path`, a file of the computer's, in the pane, showing its folder.
     pub fn edit_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
-        if self.src != "mac" || self.path != dir {
-            self.go("mac", dir, cx);
+        if self.src != "pc" || self.path != dir {
+            self.go("pc", dir, cx);
         }
         self.open_editor(path, cx);
     }
@@ -60,8 +60,8 @@ impl Pane {
     /// that was changed.
     pub fn preview_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
-        if self.src != "mac" || self.path != dir {
-            self.go("mac", dir, cx);
+        if self.src != "pc" || self.path != dir {
+            self.go("pc", dir, cx);
         }
         self.preview_text(path, cx);
     }
@@ -86,7 +86,7 @@ impl Pane {
         }
         if self.term.is_none() {
             let (dev, path, label) = (self.dev.clone(), self.path.clone(), self.label.clone());
-            let on_computer = self.src == "mac";
+            let on_computer = self.on_disk();
             let v = cx.new(|cx| TermView::new(dev, path, label, on_computer, cx));
             let sub = cx.subscribe_in(&v, window, |this, _, ev: &TermEvent, window, cx| match ev {
                 TermEvent::Hide => {
@@ -295,7 +295,10 @@ impl Pane {
                         });
                         let sub = cx.subscribe(&ed, |this, ed, ev: &EditorEvent, cx| match ev {
                             EditorEvent::Closed => this.drop_doc(&ed, cx),
-                            EditorEvent::Saved => this.changed(cx),
+                            EditorEvent::Saved => {
+                                this.timeline.stale();
+                                this.changed(cx)
+                            }
                         });
                         // A file opened from the list starts the tree at its folder again.
                         if this.docs.is_empty() && this.peek.is_none() {
@@ -337,14 +340,14 @@ impl Pane {
         if !self.preview_on {
             return;
         }
-        let (src, mac) = (self.src.clone(), self.st.mac.clone());
+        let (src, mac) = (self.src.clone(), self.st.pc.clone());
         self.preview.update(cx, |p, _| p.media_from(src, mac));
         if let Some(z) = from_zip {
-            let mac = self.st.mac.clone();
+            let mac = self.st.pc.clone();
             let (key, dev) = (self.cache_key(), self.dev.clone());
             self.preview.update(cx, |p, cx| match z {
                 ZipShown::Copy(e, context) => {
-                    p.show("mac".into(), mac, Some(e), cx);
+                    p.show("pc".into(), mac, Some(e), cx);
                     p.set_context(Some(context), cx);
                 }
                 ZipShown::InPlace(f) => {

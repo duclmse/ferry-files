@@ -66,7 +66,7 @@ impl Ferry {
         let st = self.st.clone();
         let view = self.panes[side].read(cx).view;
         let tab = cx.new(|cx| {
-            let mac = src == "mac";
+            let mac = src == "pc";
             let start = if mac {
                 path.clone()
             } else {

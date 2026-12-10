@@ -1,5 +1,5 @@
 //! What this app remembers between runs: the favourite folders, and the panes as they were left
-//! (their folders, views and whether there were two). Kept in `gpui.json` with the app's data;
+//! (their folders, views and whether there were two). Kept in `ferry.settings.json` with the app's data;
 //! the Tauri app keeps its own in the web view's storage.
 //!
 //! Only the computer's folders are remembered: a phone or server gets a new id each time it's
@@ -134,16 +134,60 @@ impl SavedPane {
     }
 }
 
+/// The settings file, `ferry.settings.json` in the app's data. It was `gpui.json` before: one
+/// still there takes the new name, once.
 pub fn file() -> PathBuf {
-    dirs::data_dir()
+    let dir = dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("ferry-files")
-        .join("gpui.json")
+        .join("ferry-files");
+    let at = dir.join("ferry.settings.json");
+    let old = dir.join("gpui.json");
+    if !at.exists() && old.is_file() {
+        if let Err(e) = std::fs::rename(&old, &at) {
+            eprintln!("Couldn't rename {} to {}: {e}", old.display(), at.display());
+            return old;
+        }
+    }
+    at
+}
+
+impl Saved {
+    /// The computer's files were "mac" before they were "pc", on every system: what was saved
+    /// then names them the new way.
+    fn computer_was_mac(&mut self) {
+        let pc = |s: &mut String| {
+            if s == "mac" {
+                *s = "pc".into();
+            }
+        };
+        for p in &mut self.pairs {
+            pc(&mut p.from);
+            pc(&mut p.to);
+        }
+        for a in &mut self.unfinished {
+            pc(&mut a.src);
+            pc(&mut a.to.0);
+        }
+        let p = &mut self.prefs;
+        p.side_order.iter_mut().for_each(pc);
+        for set in [&mut p.side_hidden, &mut p.side_folded] {
+            if set.remove("mac") {
+                set.insert("pc".into());
+            }
+        }
+        self.last = std::mem::take(&mut self.last)
+            .into_iter()
+            .map(|(k, v)| match k.strip_suffix("|mac") {
+                Some(side) => (format!("{side}|pc"), v),
+                None => (k, v),
+            })
+            .collect();
+    }
 }
 
 /// What was remembered, or nothing (a first run). A file that can't be read is kept as
-/// `gpui.json.bak` (or `.bak2`, ..., never over an older copy), so the next save can't lose it,
-/// and `warning` says so.
+/// `ferry.settings.json.bak` (or `.bak2`, ..., never over an older copy), so the next save
+/// can't lose it, and `warning` says so.
 pub fn load(at: &Path) -> Saved {
     let bytes = match std::fs::read(at) {
         Ok(b) => b,
@@ -158,8 +202,11 @@ pub fn load(at: &Path) -> Saved {
             }
         }
     };
-    match serde_json::from_slice(&bytes) {
-        Ok(saved) => saved,
+    match serde_json::from_slice::<Saved>(&bytes) {
+        Ok(mut saved) => {
+            saved.computer_was_mac();
+            saved
+        }
         Err(e) => {
             let kept = (1..)
                 .map(|n| match n {
@@ -239,7 +286,7 @@ mod tests {
     #[test]
     fn what_was_left_comes_back() {
         let dir = std::env::temp_dir().join(format!("ferry-ui-store-{}", std::process::id()));
-        let at = dir.join("gpui.json");
+        let at = dir.join("ferry.settings.json");
         assert_eq!(load(&at), Saved::default());
         let saved = Saved {
             favs: vec!["/C:/Users/me/Photos".into()],
@@ -266,9 +313,9 @@ mod tests {
             session: None,
             workspaces: vec![],
             unfinished: vec![crate::pane::Again {
-                src: "mac".into(),
+                src: "pc".into(),
                 paths: vec!["/C:/Users/me/Photos/a.jpg".into()],
-                to: ("mac".into(), "/D:/Backup".into()),
+                to: ("pc".into(), "/D:/Backup".into()),
                 moving: false,
                 replace: true,
             }],
@@ -280,21 +327,56 @@ mod tests {
     }
 
     #[test]
+    fn what_named_the_computer_mac_names_it_pc() {
+        let dir = std::env::temp_dir().join(format!("ferry-ui-mac-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("ferry.settings.json");
+        let json = r#"{
+            "pairs": [{"from": "mac", "from_dir": "/a", "to": "adb:Pixel 7", "to_dir": "/b", "mode": "copy"}],
+            "unfinished": [{"src": "mac", "paths": ["/a/x"], "to": ["mac", "/b"], "moving": false, "replace": false}],
+            "prefs": {"side_order": ["favs", "mac"], "side_hidden": ["mac"], "side_folded": []},
+            "last": {"0|mac": "/a", "1|adb:Pixel 7": "/sdcard"}
+        }"#;
+        std::fs::write(&at, json).unwrap();
+        let got = load(&at);
+        assert_eq!(
+            (got.pairs[0].from.as_str(), got.pairs[0].to.as_str()),
+            ("pc", "adb:Pixel 7")
+        );
+        assert_eq!(got.unfinished[0].src, "pc");
+        assert_eq!(got.unfinished[0].to.0, "pc");
+        assert_eq!(got.prefs.side_order, ["favs", "pc"]);
+        assert!(got.prefs.side_hidden.contains("pc") && !got.prefs.side_hidden.contains("mac"));
+        assert_eq!(got.last.get("0|pc").map(String::as_str), Some("/a"));
+        assert!(got.last.contains_key("1|adb:Pixel 7"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_file_that_cant_be_read_is_kept_not_replaced() {
         let dir = std::env::temp_dir().join(format!("ferry-ui-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let at = dir.join("gpui.json");
+        let at = dir.join("ferry.settings.json");
         std::fs::write(&at, b"{").unwrap();
         let got = load(&at);
         assert_eq!(got.favs, Saved::default().favs);
-        assert!(got.warning.unwrap().contains("gpui.json.bak"));
+        assert!(got.warning.unwrap().contains("ferry.settings.json.bak"));
         assert!(!at.exists());
-        assert_eq!(std::fs::read(dir.join("gpui.json.bak")).unwrap(), b"{");
+        assert_eq!(
+            std::fs::read(dir.join("ferry.settings.json.bak")).unwrap(),
+            b"{"
+        );
         // A second bad file doesn't take the first one's place.
         std::fs::write(&at, b"[").unwrap();
         assert!(load(&at).warning.is_some());
-        assert_eq!(std::fs::read(dir.join("gpui.json.bak")).unwrap(), b"{");
-        assert_eq!(std::fs::read(dir.join("gpui.json.bak2")).unwrap(), b"[");
+        assert_eq!(
+            std::fs::read(dir.join("ferry.settings.json.bak")).unwrap(),
+            b"{"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("ferry.settings.json.bak2")).unwrap(),
+            b"["
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

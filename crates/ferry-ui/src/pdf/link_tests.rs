@@ -74,7 +74,7 @@ fn a_click_on_a_link_goes_to_its_page(cx: &mut TestAppContext) {
     let dev = Arc::new(ferry_core::device::Device::new(Box::new(
         ferry_core::local::Local,
     )));
-    let opened = PdfView::open("mac", dev, &path, meta.len(), 0);
+    let opened = PdfView::open("pc", dev, &path, meta.len(), 0);
     let _ = std::fs::remove_file(&file);
     let (o, sizes, outline) = opened.expect("a PDF").expect("opened");
     cx.update(|cx| {
@@ -171,7 +171,7 @@ fn pages_are_drawn_sharp_again_in_a_wider_reader(cx: &mut TestAppContext) {
     let dev = Arc::new(ferry_core::device::Device::new(Box::new(
         ferry_core::local::Local,
     )));
-    let opened = PdfView::open("mac", dev, &path, meta.len(), 0);
+    let opened = PdfView::open("pc", dev, &path, meta.len(), 0);
     let _ = std::fs::remove_file(&file);
     let (o, sizes, outline) = opened.expect("a PDF").expect("opened");
     cx.update(|cx| {

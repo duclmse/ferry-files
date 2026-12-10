@@ -129,7 +129,7 @@ impl Preview {
         let Some((key, dev, _)) = self.last.clone() else {
             return;
         };
-        let allowed = key == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
+        let allowed = key == "pc" || crate::settings::prefs_ref(cx).phone_thumbs;
         let wanted: Vec<Entry> = self.tools.strip.1[self.strip_window()]
             .iter()
             .filter(|e| !self.tools.strip_thumbs.contains_key(&e.path))

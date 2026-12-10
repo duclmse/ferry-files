@@ -39,7 +39,7 @@ pub struct Devices {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Info {
-    /// "mac", or the id ("d1", ...) that commands take as `src`.
+    /// "pc", or the id ("d1", ...) that commands take as `src`.
     pub id: String,
     pub usb: Option<String>,
     pub serial: Option<String>,
@@ -265,6 +265,8 @@ pub fn check_new(
 /// Adds a device just opened to the connected ones, with its own id ("d1", "d2", ...).
 pub fn add(st: &AppState, dev: Device, usb: Option<String>, serial: Option<String>) -> Info {
     let id = format!("d{}", st.next_dev.fetch_add(1, Ordering::Relaxed));
+    // Its serial number, else where it is ("sftp:me@host"): noted with its backups.
+    let dev = dev.with_ident(serial.clone().or_else(|| usb.clone()));
     let conn = Conn {
         dev: Arc::new(dev),
         usb,
@@ -349,10 +351,10 @@ pub fn connections(st: &AppState) -> Vec<Info> {
     out
 }
 
-/// A connected device, or with `src` "mac", the computer's own files.
+/// A connected device, or with `src` "pc", the computer's own files.
 pub fn info(st: &AppState, src: &str) -> Option<Info> {
     match src {
-        "mac" => Some(info_of("mac", None, &st.mac)),
+        "pc" => Some(info_of("pc", None, &st.pc)),
         id => st.devs().get(id).map(|c| info_of(id, Some(c), &c.dev)),
     }
 }

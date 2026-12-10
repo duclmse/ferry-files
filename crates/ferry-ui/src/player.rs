@@ -4,7 +4,7 @@
 //! second asked for. The pictures follow the clock, which starts when the sound does.
 //!
 //! Also as there: the keys (Space or K, ← or J, → or L, M, F for full screen, C for subtitles),
-//! going on from where each file was stopped (`resume.json`, beside `gpui.json`), the subtitle
+//! going on from where each file was stopped (`resume.json`, beside `ferry.settings.json`), the subtitle
 //! files beside a video (`subs::beside`), and a window of its own (pop-out). On the picture: click
 //! to play or pause, hold (or hold → or L) to play faster (Settings > Video), double-click the
 //! left side to go back and the right side to go forward. A video can be turned by quarters.
@@ -129,7 +129,7 @@ pub struct Media {
     pub mtime: i64,
     pub on_computer: bool,
     pub name: String,
-    /// Where it is (a pane's source key, "mac" for the computer), and the computer, for
+    /// Where it is (a pane's source key, "pc" for the computer), and the computer, for
     /// subtitle files dropped from either.
     pub src: String,
     pub mac: Arc<Device>,
@@ -774,7 +774,7 @@ impl Render for PlayerView {
                     .iter()
                     .map(|p| ferry_core::platform::app_path(p))
                     .collect();
-                this.take_drop("mac", &paths, cx)
+                this.take_drop("pc", &paths, cx)
             }))
             .when(self.full, |d| d.w(vp.width).h(vp.height))
             .when(!self.full, |d| d.size_full())

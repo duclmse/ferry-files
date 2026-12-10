@@ -53,7 +53,7 @@ impl ImportView {
 impl Render for ImportView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let phone = self.from.0 != "mac";
+        let phone = self.from.0 != "pc";
         let (_, dir, _) = &self.targets[self.target];
         let sub = match PATTERNS[self.pattern] {
             ("none", _) => String::new(),

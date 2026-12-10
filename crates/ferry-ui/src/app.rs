@@ -493,7 +493,7 @@ pub struct Ferry {
 pub const SECTIONS: [(&str, &str); 6] = [
     ("workspaces", "Workspaces"),
     ("favs", "Favourites"),
-    ("mac", ferry_core::platform::COMPUTER),
+    ("pc", ferry_core::platform::COMPUTER),
     ("pairs", "Sync pairs"),
     ("devices", "Devices"),
     ("servers", "Servers"),
@@ -747,8 +747,8 @@ impl Ferry {
                     };
                     let Some(p) = this.panes.get(i) else { continue };
                     p.update(cx, |p, cx| {
-                        if p.src == "mac" && p.path == *path {
-                            p.go("mac", places::home(), cx);
+                        if p.src == "pc" && p.path == *path {
+                            p.go("pc", places::home(), cx);
                         }
                     });
                 }
@@ -1284,16 +1284,16 @@ mod tests {
         let o = super::section_order(&stored);
         assert_eq!(
             o,
-            ["servers", "favs", "workspaces", "mac", "pairs", "devices"]
+            ["servers", "favs", "workspaces", "pc", "pairs", "devices"]
         );
         // Dropped on a heading below, it goes there and that one moves up; above, it moves down.
         assert_eq!(
-            super::moved_section(&o, "servers", "mac"),
-            ["favs", "workspaces", "mac", "servers", "pairs", "devices"]
+            super::moved_section(&o, "servers", "pc"),
+            ["favs", "workspaces", "pc", "servers", "pairs", "devices"]
         );
         assert_eq!(
             super::moved_section(&o, "devices", "favs"),
-            ["servers", "devices", "favs", "workspaces", "mac", "pairs"]
+            ["servers", "devices", "favs", "workspaces", "pc", "pairs"]
         );
         assert_eq!(super::moved_section(&o, "gone", "favs"), o);
     }

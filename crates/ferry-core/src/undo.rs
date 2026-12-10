@@ -115,7 +115,7 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                 let Some(file) = backup else {
                     return Err(format!("There's no backup of {}.", basename(path)));
                 };
-                crate::safety::restore(&d, src == "mac", file, path)?;
+                crate::safety::restore(&d, src == "pc", file, path)?;
             }
             Ok(match items.as_slice() {
                 [(path, _, _)] => format!("Put {} back.", basename(path)),
@@ -185,13 +185,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ferry-undo-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let st = AppState::default();
-        let mac: &Device = &st.mac;
+        let mac: &Device = &st.pc;
         let top = crate::platform::app_path(&dir);
         let a = join(&top, "a.txt");
         mac.write(&a, b"hi", None, true).unwrap();
         let b = mac.rename(&a, "b.txt").unwrap();
         let u = Undo::Renames {
-            src: "mac".into(),
+            src: "pc".into(),
             items: vec![(b.clone(), "a.txt".into())],
         };
         assert_eq!(run(&st, &u).unwrap(), "Renamed back to a.txt.");
@@ -201,7 +201,7 @@ mod tests {
         let made = join(&top, "made");
         mac.mkdir(&made).unwrap();
         let u = Undo::Create {
-            src: "mac".into(),
+            src: "pc".into(),
             path: made.clone(),
             folder: true,
         };

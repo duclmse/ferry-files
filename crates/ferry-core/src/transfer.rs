@@ -158,7 +158,7 @@ impl Spooled {
         stop: &std::sync::atomic::AtomicBool,
         read: &mut dyn FnMut(u64),
     ) -> Result<Spooled, String> {
-        if a.kind() == "mac" {
+        if a.kind() == "pc" && !crate::inside::is_inside(path) {
             return Ok(Spooled {
                 path: crate::platform::native(path),
                 temp: false,

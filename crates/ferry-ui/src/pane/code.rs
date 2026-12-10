@@ -107,6 +107,19 @@ fn doc_tab(
         .child(div().min_w_0().truncate().child(name))
 }
 
+/// An archive shown as a folder in the tree (`code_rows`) as the file it is, for its menu and
+/// for dragging it; anything else as it is.
+fn archive_file(e: &Entry) -> Entry {
+    match e.path.strip_suffix('!') {
+        Some(file) if e.dir && ferry_core::inside::is_inside(&e.path) => Entry {
+            dir: false,
+            path: file.to_string(),
+            ..e.clone()
+        },
+        _ => e.clone(),
+    }
+}
+
 /// Folders first, then by name.
 fn tree_order(es: &[Entry]) -> Vec<Entry> {
     let mut es = es.to_vec();
@@ -479,13 +492,36 @@ impl Pane {
                 e.path = p;
             }
         }
+        let mut histories = vec![];
         for ed in self.editors() {
             ed.update(cx, |e, cx| {
                 if let Some(p) = moved(&e.path) {
+                    let from = e.history_of();
                     e.path = p;
+                    // Its local history goes with it.
+                    histories.extend(from.zip(e.history_of()));
                     cx.notify();
                 }
             });
+        }
+        if !histories.is_empty() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        for (from, to) in histories {
+                            if let Err(e) = ferry_core::local_history::moved(&from, &to) {
+                                eprintln!("Couldn't move {}'s local history: {e}", from.path);
+                            }
+                        }
+                    })
+                    .await;
+                // Listed again once moved.
+                let _ = this.update(cx, |this, cx| {
+                    this.timeline.stale();
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         self.code_rows = None;
         let was_open = self.code_open.contains_key(old);
@@ -534,7 +570,7 @@ impl Pane {
     pub(super) fn tree_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, on) = self.tree_menu.clone()?;
         let t = theme(cx);
-        let mac = self.src == "mac";
+        let mac = self.on_disk();
         let show_in = format!("Show in {}", platform::FILE_MANAGER);
         let mut m = menu_box(t);
         match on {
@@ -850,6 +886,16 @@ impl Pane {
             open: &HashMap<String, Option<Vec<Entry>>>,
         ) {
             for e in es {
+                // An archive is a folder of its files here too.
+                let e = &if !e.dir && ferry_core::inside::is_archive(&e.name) {
+                    Entry {
+                        dir: true,
+                        path: ferry_core::inside::folder_of(&e.path),
+                        ..e.clone()
+                    }
+                } else {
+                    e.clone()
+                };
                 out.push((e.clone(), depth));
                 if let Some(Some(kids)) = open.get(&e.path).filter(|_| e.dir) {
                     add(out, kids, depth + 1, open);
@@ -871,6 +917,7 @@ impl Pane {
 
     pub(super) fn code_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
+        self.follow_timeline(cx);
         // The preview tab's file, once changed, is kept: saved, it isn't replaced either.
         if self.loose.as_ref().is_some_and(|e| e.read(cx).is_dirty()) {
             self.loose = None;
@@ -900,7 +947,7 @@ impl Pane {
             let path = e.path.clone();
             let dragged = Dragged {
                 src: self.src.clone(),
-                paths: vec![e.path.clone()],
+                paths: vec![archive_file(&e).path],
             };
             let tip: SharedString = if text {
                 self.shown_path(&e.path).into()
@@ -947,7 +994,8 @@ impl Pane {
                         }))
                 })
                 .on_mouse_down(MouseButton::Right, {
-                    let e = e.clone();
+                    // An archive's menu is the archive file's, not its folder's.
+                    let e = archive_file(&e);
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.tree_menu = Some((ev.position, Some(e.clone())));
@@ -1022,6 +1070,7 @@ impl Pane {
                     )
                     .scrollbars(),
             )
+            .children(self.timeline_view(cx))
             .child(
                 crate::split::with_tip(div().id("tree-edge"))
                     .absolute()

@@ -277,10 +277,12 @@ impl Preview {
         let Some((key, dev, _)) = self.last.clone() else {
             return;
         };
-        let system = key == "mac" && ferry_core::platform::SYSTEM_THUMBS;
+        let system = key == "pc"
+            && !ferry_core::inside::is_inside(&e.path)
+            && ferry_core::platform::SYSTEM_THUMBS;
         let wanted =
             system || (!e.dir && e.size <= thumbs::MAX_SOURCE && thumbs::supported(&e.path));
-        let allowed = key == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
+        let allowed = key == "pc" || crate::settings::prefs_ref(cx).phone_thumbs;
         if !wanted || !allowed || self.about_thumb.as_ref().is_some_and(|t| t.0 == e.path) {
             return;
         }
@@ -505,7 +507,7 @@ pub(super) fn heif(key: &str, dev: &Device, e: Entry) -> Shown {
     if e.size > thumbs::PREVIEW_MAX || !ferry_core::preview::ffmpeg::available() {
         return Shown::About(e);
     }
-    let local = key == "mac";
+    let local = key == "pc" && !ferry_core::inside::is_inside(&e.path);
     let data = match dev.read_range(
         &e.path,
         0,
@@ -536,7 +538,7 @@ fn read_original(dev: &Device, e: &Entry) -> Result<Pic, String> {
     if is_heif(&e.name) {
         let data;
         let native = ferry_core::platform::native(&e.path);
-        let photo = if dev.kind() == "mac" {
+        let photo = if dev.kind() == "pc" && !ferry_core::inside::is_inside(&e.path) {
             thumbs::Photo::File(&native)
         } else {
             data = dev

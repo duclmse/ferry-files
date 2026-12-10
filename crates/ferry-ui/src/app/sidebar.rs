@@ -136,7 +136,7 @@ impl Ferry {
                 .into_any_element(),
             ),
             (
-                "mac",
+                "pc",
                 div()
                     .flex()
                     .flex_row()
@@ -182,7 +182,7 @@ impl Ferry {
             ("favs", self.favs_section(cx)),
             ("workspaces", self.workspaces_section(cx)),
             ("pairs", self.pairs_section(cx)),
-            ("mac", self.mac_section(cx)),
+            ("pc", self.mac_section(cx)),
             ("devices", self.devices_section(cx)),
             ("servers", self.servers_section(cx)),
         ]);

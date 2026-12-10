@@ -93,7 +93,7 @@ fn entry(path: &str, m: &fs::Metadata) -> Entry {
 
 impl Transport for Local {
     fn kind(&self) -> &'static str {
-        "mac"
+        "pc"
     }
 
     fn label(&self) -> String {

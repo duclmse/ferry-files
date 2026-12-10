@@ -51,7 +51,7 @@ impl Ferry {
                     let p = pane.read(cx);
                     (p.src.clone(), p.path.clone())
                 };
-                if src == "mac" && self.recent.first() != Some(&path) {
+                if src == "pc" && self.recent.first() != Some(&path) {
                     self.recent.retain(|r| *r != path);
                     self.recent.insert(0, path);
                     self.recent.truncate(RECENT_MAX);
@@ -185,7 +185,7 @@ impl Ferry {
                 let n = paths.len();
                 let src = pane.read(cx).src.clone();
                 // Finder gets the computer's files; for a phone's, their names.
-                let mac = if src == "mac" { paths.clone() } else { vec![] };
+                let mac = if src == "pc" { paths.clone() } else { vec![] };
                 let names = paths
                     .iter()
                     .map(|p| ferry_core::device::basename(p))
@@ -216,7 +216,7 @@ impl Ferry {
                 // Files copied in Finder since the app's last Copy come first.
                 let finder = system_files();
                 if !finder.is_empty() && finder != self.wrote {
-                    self.transfer_with("mac".into(), finder, pane, into, false, false, false, cx);
+                    self.transfer_with("pc".into(), finder, pane, into, false, false, false, cx);
                     return;
                 }
                 let Some(clip) = self.clip.as_ref() else {
@@ -293,11 +293,11 @@ fn moved_on_computer(u: &ferry_core::undo::Undo) -> Vec<(String, String)> {
     let dir_of = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     let name_of = |p: &str| p.rsplit_once('/').map_or(p, |(_, n)| n).to_string();
     match u {
-        Undo::Renames { src, items } if src == "mac" => items
+        Undo::Renames { src, items } if src == "pc" => items
             .iter()
             .map(|(now, was)| (join(&dir_of(now), was), now.clone()))
             .collect(),
-        Undo::Move { from, to, back } if from == "mac" && to == "mac" => back
+        Undo::Move { from, to, back } if from == "pc" && to == "pc" => back
             .iter()
             .map(|(now, dir)| (join(dir, &name_of(now)), now.clone()))
             .collect(),
@@ -333,7 +333,7 @@ mod follow_tests {
             "/Users/a/workshop".to_string(),
         ];
         let renamed = Undo::Renames {
-            src: "mac".into(),
+            src: "pc".into(),
             items: vec![("/Users/a/job".into(), "work".into())],
         };
         for (old, new) in moved_on_computer(&renamed) {
@@ -344,8 +344,8 @@ mod follow_tests {
             ["/Users/a/job", "/Users/a/job/notes", "/Users/a/workshop"]
         );
         let moved = Undo::Move {
-            from: "mac".into(),
-            to: "mac".into(),
+            from: "pc".into(),
+            to: "pc".into(),
             back: vec![("/Users/a/old/job".into(), "/Users/a".into())],
         };
         for (old, new) in moved_on_computer(&moved) {

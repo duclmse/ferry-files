@@ -41,12 +41,25 @@ impl Editor {
             self.saved_text(),
             self.version.clone(),
         );
+        // Kept in the file's local history too, once written.
+        let history = self
+            .history_of()
+            .filter(|_| crate::settings::prefs(cx).local_history);
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()
                 .spawn(async move {
                     let base = check.then_some(version.as_str());
-                    dev.write(&path, text.as_bytes(), base, false)
+                    let done = dev.write(&path, text.as_bytes(), base, false);
+                    if let (Ok(_), Some(r)) = (&done, history) {
+                        let limits = ferry_core::local_history::Limits::default();
+                        if let Err(e) =
+                            ferry_core::local_history::record(&r, text.as_bytes(), "Saved", limits)
+                        {
+                            eprintln!("Couldn't keep {path} in the local history: {e}");
+                        }
+                    }
+                    done
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -82,6 +95,44 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    /// Where the file's local history is kept: None for text not saved to a file of its own (a
+    /// book's chapter, a text box).
+    pub fn history_of(&self) -> Option<ferry_core::local_history::Resource> {
+        (self.save_to.is_none() && !self.bare).then(|| {
+            ferry_core::local_history::Resource::new(
+                &self.dev.place(),
+                self.dev.ident(),
+                &self.path,
+            )
+        })
+    }
+
+    /// Puts back `text`, a save from the local history (from `when`), as one change: Undo
+    /// brings back what was here, and it's written only when saved.
+    pub fn put_back(&mut self, text: String, when: &str, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let text = text
+            .strip_prefix('\u{feff}')
+            .map(str::to_string)
+            .unwrap_or(text);
+        let (text, _, _) = to_lf(text);
+        self.anchor = None;
+        self.before_edit(0, self.lines.len() - 1, history::Kind::Other);
+        self.lines = text.split('\n').map(str::to_string).collect();
+        self.cursor = text::clamp_pos(&self.lines, self.cursor);
+        self.after_edit(cx);
+        self.history.seal();
+        self.note = Some((
+            format!(
+                "Put back the save from {when}. Save to keep it; Undo brings back what was here."
+            ),
+            false,
+        ));
+        cx.notify();
     }
 
     /// After a conflict: reads the file again as it is on the device, leaving the changes made

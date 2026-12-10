@@ -25,11 +25,11 @@ pub struct AppState {
     pub devs: Mutex<HashMap<String, Conn>>,
     pub next_dev: AtomicU32,
     /// The computer's own files, always available.
-    pub mac: Arc<Device>,
+    pub pc: Arc<Device>,
     /// Open EPUBs by id. protocol.rs serves their files to the chapter view.
     pub books: Mutex<HashMap<u32, Book>>,
     pub next_book: AtomicU32,
-    /// Where each open book came from ("device" or "mac"), so it's saved back there.
+    /// Where each open book came from ("device" or "pc"), so it's saved back there.
     pub book_src: Mutex<HashMap<u32, String>>,
     /// The device and folder each pane is showing. Thumbnails for other device folders aren't made.
     pub viewing: Mutex<HashMap<u32, (String, String)>>,
@@ -48,7 +48,7 @@ impl Default for AppState {
         AppState {
             devs: Mutex::default(),
             next_dev: AtomicU32::new(1),
-            mac: Arc::new(Device::new(Box::new(local::Local))),
+            pc: Arc::new(Device::new(Box::new(local::Local))),
             books: Mutex::default(),
             next_book: AtomicU32::default(),
             book_src: Mutex::default(),
@@ -62,10 +62,11 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// The files to work on: "mac" for the computer's own, or a connected device's id.
+    /// The files to work on: "pc" for the computer's own, or a connected device's id.
     pub fn source(&self, src: Option<&str>) -> Result<Arc<Device>, String> {
         match src {
-            Some("mac") => Ok(self.mac.clone()),
+            // "mac" is the computer's old name, which scripts may still use.
+            Some("pc" | "mac") => Ok(self.pc.clone()),
             Some(id) => self
                 .devs()
                 .get(id)

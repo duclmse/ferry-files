@@ -96,7 +96,7 @@ impl Ferry {
                     format!("srv-{id}").into(),
                     Icon::Server,
                     name,
-                    "mac".into(),
+                    "pc".into(),
                     m.path.clone(),
                     0,
                     false,

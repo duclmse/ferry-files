@@ -1,5 +1,5 @@
 //! Settings (the Tauri app's Settings: `src/app/sidebar.rs` and the files it opens): the app's
-//! choices (`Prefs`, a GPUI global kept in `gpui.json` with the rest of `store`), the app's
+//! choices (`Prefs`, a GPUI global kept in `ferry.settings.json` with the rest of `store`), the app's
 //! folders on the computer with how much they hold (ferry-core's `settings`), and the keyboard
 //! shortcuts.
 
@@ -58,6 +58,9 @@ pub struct Prefs {
     /// The text preview numbers its lines.
     #[serde(default = "yes")]
     pub line_numbers: bool,
+    /// Each save from the editor is kept in the file's local history (`ferry_core::local_history`).
+    #[serde(default = "yes")]
+    pub local_history: bool,
     /// PDFs drawn light on dark.
     #[serde(default)]
     pub pdf_night: bool,
@@ -221,6 +224,7 @@ impl Default for Prefs {
             wrap_text: true,
             wrap_code: false,
             line_numbers: true,
+            local_history: true,
             pdf_night: false,
             verify: false,
             auto_connect: true,
@@ -540,6 +544,13 @@ impl SettingsView {
                 cx,
             ))
             .child(check(
+                "p-local-history",
+                p.local_history,
+                "Keep each save from the editor in the file's local history",
+                |p| p.local_history = !p.local_history,
+                cx,
+            ))
+            .child(check(
                 "p-verify",
                 p.verify,
                 "Check copies by reading them back",
@@ -631,7 +642,7 @@ impl SettingsView {
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation()
                             })
-                            .when(matches!(which, "thumbs" | "opened"), |d| {
+                            .when(matches!(which, "thumbs" | "opened" | "history"), |d| {
                                 d.child(crate::widgets::danger_icon_button(
                                     SharedString::from(format!("clear-{which}")),
                                     Icon::Clear,

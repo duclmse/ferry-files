@@ -65,7 +65,7 @@ pub(super) fn open_fn(lua: &Lua, cx: Arc<Ctx>) -> mlua::Result<mlua::Function> {
         if e.dir {
             return Err(fail(format!("{path} is a folder, not a database.")));
         }
-        let mac = cx.dev.kind() == "mac";
+        let mac = cx.dev.kind() == "pc";
         // A trial changes nothing, so it reads.
         let write = write && cx.pretend.is_none();
         let (local, copy) = if mac {

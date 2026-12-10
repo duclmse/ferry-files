@@ -394,7 +394,7 @@ Three APIs serve the same index:
 | REST | `127.0.0.1:7700`                        | `api.rest_enabled` |
 | gRPC | `127.0.0.1:7701`                        | `api.grpc_enabled` |
 
-Each also needs fsd built with its cargo feature (`ipc`, `rest`, `grpc`; all on
+Each also needs fsd built with its cargo feature (`ipc`, `http`, `grpc`; all on
 by default). A build without one logs that at startup.
 
 ### 9.1 Tokens

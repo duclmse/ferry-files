@@ -445,7 +445,10 @@ impl Preview {
         if self.context.is_some() || self.zip_showing.is_some() {
             return None;
         }
-        self.last.clone().filter(|l| !l.2.dir)
+        // A picture in an archive opened as a folder can't be changed either.
+        self.last
+            .clone()
+            .filter(|l| !l.2.dir && !ferry_core::inside::is_inside(&l.2.path))
     }
 
     /// Whether the picture shown can be turned and saved: a JPEG (its EXIF orientation alone
@@ -507,7 +510,7 @@ impl Preview {
 
     /// Whether the picture can be the desktop picture: a file on the computer.
     pub(super) fn can_set_wallpaper(&self) -> bool {
-        self.own_file().is_some_and(|l| l.0 == "mac")
+        self.own_file().is_some_and(|l| l.0 == "pc")
     }
 
     /// Makes the picture the desktop picture.

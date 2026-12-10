@@ -122,7 +122,7 @@ impl Ferry {
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // A phone or server: where this side was last in it.
-                if depth == 0 && src != "mac" {
+                if depth == 0 && src != "pc" {
                     this.go_device(&src, path.clone(), cx);
                     this.active_pane().read(cx).focus(window);
                 } else {
@@ -297,7 +297,7 @@ impl Ferry {
             .filter(|((s, _), _)| *s == src)
             .flat_map(|(_, k)| k.iter().flatten().map(|(_, p)| p.clone()))
             .collect();
-        if src == "mac" {
+        if src == "pc" {
             shown.extend(self.favs.iter().cloned());
             shown.extend(self.places.iter().map(|p| p.path.clone()));
             shown.extend(self.devices.drives.iter().map(|d| d.1.clone()));

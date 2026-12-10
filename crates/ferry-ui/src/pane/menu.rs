@@ -5,7 +5,7 @@ use super::*;
 impl Pane {
     /// Upload: files picked on the computer are copied into this folder on the device.
     pub(super) fn upload(&mut self, _: &Upload, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src == "mac" || self.global.is_some() {
+        if self.src == "pc" || self.global.is_some() {
             return;
         }
         let picked = crate::browse::paths(
@@ -43,7 +43,7 @@ impl Pane {
         let Some(e) = self.chosen().into_iter().next().filter(|e| !e.dir) else {
             return;
         };
-        if self.src == "mac" || self.selected.len() != 1 {
+        if self.src == "pc" || self.selected.len() != 1 {
             return;
         }
         let home = dirs::download_dir()
@@ -539,7 +539,7 @@ impl Pane {
                     cx,
                 )));
             }
-            if self.src != "mac" && one_file {
+            if self.src != "pc" && one_file {
                 parts.push(Some(item(
                     "m-download",
                     Icon::Save,
@@ -709,7 +709,7 @@ impl Pane {
                     Box::new(OpenInTab),
                     cx,
                 )));
-                if self.src == "mac" {
+                if self.src == "pc" {
                     parts.push(Some(item(
                         "m-fav-item",
                         Icon::Star,
@@ -722,7 +722,7 @@ impl Pane {
                 }
             }
             parts.push(None);
-            if self.src == "mac" && one {
+            if self.on_disk() && one {
                 parts.push(Some(item(
                     "m-info",
                     Icon::Info,
@@ -781,7 +781,7 @@ impl Pane {
                         Box::new(NewTextFile),
                         cx,
                     ))
-                    .when(self.src != "mac", |m| {
+                    .when(self.src != "pc", |m| {
                         m.child(item(
                             "m-upload",
                             Icon::Upload,
@@ -839,7 +839,7 @@ impl Pane {
                     Icon::Info,
                     PROPERTIES,
                     keys("⌘I", "Ctrl+I"),
-                    self.src == "mac",
+                    self.on_disk(),
                     Box::new(GetInfo),
                     cx,
                 ))
@@ -848,7 +848,7 @@ impl Pane {
                     Icon::Star,
                     "Add this folder to Favourites",
                     "",
-                    self.src == "mac",
+                    self.src == "pc",
                     Box::new(AddFav),
                     cx,
                 ))

@@ -31,7 +31,7 @@ impl Ferry {
             }
         }
         SavedPane {
-            path: if p.src == "mac" {
+            path: if p.src == "pc" {
                 p.path.clone()
             } else {
                 places::home()

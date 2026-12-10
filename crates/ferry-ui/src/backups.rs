@@ -8,6 +8,7 @@ use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon_button, word_button};
+use ferry_core::device::BackupNote;
 use ferry_core::safety::{self, Backup};
 use ferry_core::state::AppState;
 use gpui::{
@@ -16,15 +17,27 @@ use gpui::{
 };
 use std::sync::Arc;
 
-/// The id of the one device whose place is `place`; "mac" is always there. `devs` is (id, place).
-fn match_place(devs: &[(String, String)], place: &str) -> Result<Option<String>, String> {
-    if place == "mac" {
-        return Ok(Some("mac".into()));
+/// The id of the one device a backup came from; "pc" is always there. `devs` is (id, place,
+/// ident). A note with the device's `ident` (its serial number, a server's address) finds that
+/// device alone; an older one, with only the place, the one device of that place.
+fn match_place(
+    devs: &[(String, String, Option<String>)],
+    place: &str,
+    ident: Option<&str>,
+) -> Result<Option<String>, String> {
+    if place == "pc" {
+        return Ok(Some("pc".into()));
     }
-    let mut found = devs.iter().filter(|(_, p)| p == place);
+    if let Some(ident) = ident {
+        return Ok(devs
+            .iter()
+            .find(|(_, p, i)| p == place && i.as_deref() == Some(ident))
+            .map(|(id, ..)| id.clone()));
+    }
+    let mut found = devs.iter().filter(|(_, p, _)| p == place);
     match (found.next(), found.next()) {
         (None, _) => Ok(None),
-        (Some((id, _)), None) => Ok(Some(id.clone())),
+        (Some((id, ..)), None) => Ok(Some(id.clone())),
         _ => Err(format!(
             "More than one connected device is called {place}, so it can't tell which this came from. Disconnect the others, then restore it."
         )),
@@ -109,24 +122,30 @@ impl BackupsView {
         cx.notify();
     }
 
-    /// The connected device a backup came from, by its place ("mac", "adb:Pixel 7"). Err when
-    /// that place fits two connected devices (the note holds only the kind and name, so two
-    /// phones of one model can't be told apart): it isn't guessed.
-    fn source_of(&self, place: &str) -> Result<Option<String>, String> {
-        let devs: Vec<(String, String)> = self
+    /// The connected device a backup came from, by its place ("pc", "adb:Pixel 7") and, noted
+    /// since, which device that was. Err when an older note's place fits two connected devices
+    /// (two phones of one model can't be told apart by it): it isn't guessed.
+    fn source_of(&self, note: &BackupNote) -> Result<Option<String>, String> {
+        let devs: Vec<(String, String, Option<String>)> = self
             .st
             .devs()
             .iter()
-            .map(|(id, c)| (id.clone(), format!("{}:{}", c.dev.kind(), c.dev.label())))
+            .map(|(id, c)| {
+                (
+                    id.clone(),
+                    format!("{}:{}", c.dev.kind(), c.dev.label()),
+                    c.dev.ident().map(String::from),
+                )
+            })
             .collect();
-        match_place(&devs, place)
+        match_place(&devs, &note.place, note.ident.as_deref())
     }
 
     fn restore(&mut self, b: Backup, cx: &mut Context<Self>) {
         let Some(note) = b.note.clone() else {
             return;
         };
-        let src = match self.source_of(&note.place) {
+        let src = match self.source_of(&note) {
             Ok(Some(src)) => src,
             Err(e) => {
                 self.note = Some((e, true));
@@ -136,7 +155,7 @@ impl BackupsView {
             Ok(None) => {
                 self.note = Some((
                     format!(
-                        "It came from {}, which isn't connected. Connect it, then restore it.",
+                        "It came from {}, which isn't connected. Connect it, then restore it, or Restore to… a folder of the computer's.",
                         note.place
                     ),
                     true,
@@ -155,7 +174,7 @@ impl BackupsView {
         };
         self.note = Some((format!("Restoring {}…", b.name), false));
         cx.notify();
-        let (file, path, mac) = (b.file.clone(), note.path.clone(), src == "mac");
+        let (file, path, mac) = (b.file.clone(), note.path.clone(), src == "pc");
         cx.spawn(async move |this, cx| {
             let (f, p) = (file.clone(), path.clone());
             let done = cx
@@ -179,6 +198,61 @@ impl BackupsView {
                             dir: ferry_core::device::dirname(&path),
                         });
                         this.load(cx);
+                    }
+                    Err(e) => this.note = Some((e, true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Restore to…: the backup goes into a folder picked on the computer, as a new file under
+    /// its name (or "name (restored).ext" when that's taken), for one whose folder is gone or
+    /// whose device isn't connected.
+    fn restore_to(&mut self, b: Backup, cx: &mut Context<Self>) {
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Restore here".into()),
+            },
+        );
+        let mac = self.st.pc.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(dirs))) = picked.await else {
+                return;
+            };
+            let Some(dir) = dirs.into_iter().next() else {
+                return;
+            };
+            let dir = ferry_core::platform::app_path(&dir);
+            let _ = this.update(cx, |this, cx| {
+                this.note = Some((format!("Restoring {}…", b.name), false));
+                cx.notify();
+            });
+            let (file, name, to) = (b.file.clone(), b.name.clone(), dir.clone());
+            let done = cx
+                .background_executor()
+                .spawn(async move { safety::restore_to(&mac, &file, &to, &name) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(path) => {
+                        this.note = Some((
+                            format!(
+                                "Restored {} to {}.",
+                                b.name,
+                                ferry_core::platform::shown_on("pc", &path)
+                            ),
+                            false,
+                        ));
+                        cx.emit(BackupsEvent::Restored {
+                            src: "pc".into(),
+                            dir,
+                        });
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -326,7 +400,7 @@ impl Render for BackupsView {
                                                 "Replaced at"
                                             },
                                             ferry_core::platform::shown_on(&n.place, &n.path)
-                                        ) + &if n.place == "mac" {
+                                        ) + &if n.place == "pc" {
                                             String::new()
                                         } else {
                                             format!(" ({})", n.place)
@@ -369,10 +443,25 @@ impl Render for BackupsView {
                                             .child(crate::folder::human_size(b.size)),
                                     )
                                     .child(icon_button(
+                                        ("restore-to", i),
+                                        Icon::RestoreHere,
+                                        "Restore to…",
+                                        true,
+                                        t,
+                                        cx.listener({
+                                            let b = b.clone();
+                                            move |this, _, _, cx| this.restore_to(b.clone(), cx)
+                                        }),
+                                    ))
+                                    .child(icon_button(
                                         ("restore", i),
                                         Icon::Restore,
-                                        "Restore",
-                                        true,
+                                        if can {
+                                            "Restore where it was"
+                                        } else {
+                                            "Where it came from isn't known: Restore to… a folder"
+                                        },
+                                        can,
                                         t,
                                         cx.listener(move |this, _, _, cx| {
                                             if can {
@@ -407,15 +496,21 @@ mod tests {
 
     #[test]
     fn a_place_fitting_two_devices_isnt_guessed() {
-        let d = |id: &str, p: &str| (id.to_string(), p.to_string());
+        let d = |id: &str, p: &str, i: &str| (id.to_string(), p.to_string(), Some(i.to_string()));
         let devs = [
-            d("1", "adb:Pixel 7"),
-            d("2", "adb:Pixel 7"),
-            d("3", "adb:Moto"),
+            d("1", "adb:Pixel 7", "AAA"),
+            d("2", "adb:Pixel 7", "BBB"),
+            d("3", "adb:Moto", "CCC"),
         ];
-        assert_eq!(match_place(&devs, "mac"), Ok(Some("mac".into())));
-        assert_eq!(match_place(&devs, "adb:Moto"), Ok(Some("3".into())));
-        assert_eq!(match_place(&devs, "adb:Nope"), Ok(None));
-        assert!(match_place(&devs, "adb:Pixel 7").is_err());
+        assert_eq!(match_place(&devs, "pc", None), Ok(Some("pc".into())));
+        assert_eq!(match_place(&devs, "adb:Moto", None), Ok(Some("3".into())));
+        assert_eq!(match_place(&devs, "adb:Nope", None), Ok(None));
+        assert!(match_place(&devs, "adb:Pixel 7", None).is_err());
+        // Noted with which phone it was: that one, or none when it isn't connected.
+        assert_eq!(
+            match_place(&devs, "adb:Pixel 7", Some("BBB")),
+            Ok(Some("2".into()))
+        );
+        assert_eq!(match_place(&devs, "adb:Pixel 7", Some("ZZZ")), Ok(None));
     }
 }

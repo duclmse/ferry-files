@@ -145,22 +145,16 @@ fn the_columns_start_at_the_place_opened() {
     let root = |s: &str, r: &str| Some((s.to_string(), r.to_string()));
     // Down inside it, and at it: kept.
     assert_eq!(
-        next_root(root("mac", "/a"), "mac", "/a/b/c"),
-        root("mac", "/a")
+        next_root(root("pc", "/a"), "pc", "/a/b/c"),
+        root("pc", "/a")
     );
-    assert_eq!(next_root(root("mac", "/a"), "mac", "/a"), root("mac", "/a"));
+    assert_eq!(next_root(root("pc", "/a"), "pc", "/a"), root("pc", "/a"));
     // Above it, or beside it ("/ab" isn't in "/a"): starts where that is.
-    assert_eq!(
-        next_root(root("mac", "/a/b"), "mac", "/a"),
-        root("mac", "/a")
-    );
-    assert_eq!(
-        next_root(root("mac", "/a"), "mac", "/ab"),
-        root("mac", "/ab")
-    );
+    assert_eq!(next_root(root("pc", "/a/b"), "pc", "/a"), root("pc", "/a"));
+    assert_eq!(next_root(root("pc", "/a"), "pc", "/ab"), root("pc", "/ab"));
     // The top holds everything.
-    assert_eq!(next_root(root("mac", "/"), "mac", "/x/y"), root("mac", "/"));
+    assert_eq!(next_root(root("pc", "/"), "pc", "/x/y"), root("pc", "/"));
     // Another device, or none opened: from the top.
-    assert_eq!(next_root(root("mac", "/a"), "phone", "/a/b"), None);
-    assert_eq!(next_root(None, "mac", "/a"), None);
+    assert_eq!(next_root(root("pc", "/a"), "phone", "/a/b"), None);
+    assert_eq!(next_root(None, "pc", "/a"), None);
 }

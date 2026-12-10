@@ -1,4 +1,4 @@
-//! Archive Service: the registry of indexed ZIPs and, with the `rest`
+//! Archive Service: the registry of indexed ZIPs and, with the `http`
 //! feature, its HTTP routes.
 //!
 //! Routes (mounted only when archive_service.enabled = true):
@@ -9,10 +9,10 @@
 //!        for stored entries and deflate entries with a `.dzx` sidecar
 //!   GET  /archive/{id}/search?q=&limit=&offset= - archive-scoped search
 
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 mod http;
 mod registry;
 
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 pub use http::router;
 pub use registry::{archive_id, ArchiveRegistry, ArchiveSummary};

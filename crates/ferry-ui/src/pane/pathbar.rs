@@ -128,7 +128,7 @@ const CRUMB_EXTRA: f32 = 12. + 16. + 2.;
 impl Pane {
     /// A folder of the pane as the field shows it: native on the computer.
     pub(in crate::pane) fn shown_path(&self, app: &str) -> String {
-        if self.src == "mac" {
+        if self.src == "pc" {
             platform::native(app).display().to_string()
         } else {
             app.to_string()
@@ -138,7 +138,7 @@ impl Pane {
     /// What's typed with `~` and variables filled in on the computer.
     fn expanded(&self, text: &str) -> String {
         let text = text.trim_start();
-        if self.src == "mac" {
+        if self.src == "pc" {
             platform::expand(text)
         } else {
             text.to_string()
@@ -278,7 +278,7 @@ impl Pane {
         };
         let mut done = self.shown_path(&join(&parent, &word));
         if whole_name {
-            done.push(if self.src == "mac" {
+            done.push(if self.src == "pc" {
                 std::path::MAIN_SEPARATOR
             } else {
                 '/'
@@ -361,7 +361,7 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = theme(cx);
-        let top = if self.src == "mac" {
+        let top = if self.src == "pc" {
             platform::COMPUTER.to_string()
         } else {
             self.label.clone()
@@ -371,7 +371,7 @@ impl Pane {
         let mut at = String::new();
         for name in self.bar_path().split('/').filter(|s| !s.is_empty()) {
             at = format!("{at}/{name}");
-            folders.push((name.to_string(), at.clone()));
+            folders.push((ferry_core::inside::shown_name(name).to_string(), at.clone()));
         }
         // Each button takes its name's width as drawn (text_sm), its padding and the arrow before
         // it, and room is kept for a "…".

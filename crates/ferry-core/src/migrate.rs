@@ -1,6 +1,7 @@
-//! One-time moves from the app's old name, yomi-files, to Ferry Files. Runs at startup, before
-//! the window (and so its web view) exists. Nothing is deleted: settings are copied, and the
-//! cache folder (backups included) is moved, merging into the new one if both exist.
+//! One-time moves at startup, before the window exists: from the app's old name, yomi-files, to
+//! Ferry Files, and the backups out of the cache folder on macOS, where the system may clear it
+//! and Time Machine skips it. Nothing is deleted: settings are copied, and folders are moved,
+//! merging into the new one if both exist.
 
 // Only macOS builds were ever called yomi-files.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -27,6 +28,19 @@ pub fn run() {
         let caches = home.join("Library/Caches");
         if let Err(e) = move_or_merge(&caches.join("yomi-files"), &caches.join("ferry-files")) {
             eprintln!("Couldn't move ~/Library/Caches/yomi-files to ferry-files: {e}");
+        }
+        let (old, new) = (
+            caches.join("ferry-files/backups"),
+            crate::platform::backup_dir(),
+        );
+        if old != new {
+            if let Err(e) = new
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|_| move_or_merge(&old, &new))
+            {
+                eprintln!("Couldn't move the backups to {}: {e}", new.display());
+            }
         }
     }
 }

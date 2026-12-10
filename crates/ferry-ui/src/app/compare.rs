@@ -84,10 +84,10 @@ impl Ferry {
         }
     }
 
-    /// A device as a sync pair keeps it: "mac", or its kind and name.
+    /// A device as a sync pair keeps it: "pc", or its kind and name.
     pub(super) fn place_key(&self, src: &str) -> String {
-        if src == "mac" {
-            return "mac".into();
+        if src == "pc" {
+            return "pc".into();
         }
         self.st
             .source(Some(src))
@@ -97,8 +97,8 @@ impl Ferry {
 
     /// The connected device a sync pair names, by its id.
     pub(super) fn src_for(&self, key: &str) -> Option<(String, String)> {
-        if key == "mac" {
-            return Some(("mac".into(), self.st.mac.label()));
+        if key == "pc" {
+            return Some(("pc".into(), self.st.pc.label()));
         }
         self.st
             .devs()
@@ -168,7 +168,7 @@ impl Ferry {
                 return;
             }
         };
-        if to.0 != "mac" && b.kind() == "everything" {
+        if to.0 != "pc" && b.kind() == "everything" {
             tell.update(cx, |p, cx| {
                 p.tell(
                     "Files on an Everything server can only be read: sync the other way round."

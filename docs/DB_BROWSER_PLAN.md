@@ -183,7 +183,7 @@ User data comes first, as everywhere else in Ferry.
     file's size and modification time against the backup's, as `Device::write`
     checks versions. If they differ, stop and ask. `Device::backup` and
     `BackupNote::append` are private to `device.rs`, so this needs a new public
-    function there that makes the copy and notes it (`place` "mac", `reason`
+    function there that makes the copy and notes it (`place` "pc", `reason`
     "replaced"). Restoring from the Backups panel puts back the main file only;
     it must also remove a stale `-wal` and `-shm` beside it, or SQLite replays
     the old WAL over the restored file.
@@ -323,7 +323,7 @@ in `src/api.rs`.
        ureq and ftp already use.
      - **SQLite backups.** `Device::backup` and `BackupNote::append` are private
        to `device.rs`. Write the signature of the public function that copies a
-       database with the backup API and notes it (`place` "mac", `reason`
+       database with the backup API and notes it (`place` "pc", `reason`
        "replaced"), and how the Backups panel's restore removes a stale `-wal`
        and `-shm`.
      - **Open decisions 1 and 2.** Decide them, or say which phase needs the
@@ -440,7 +440,7 @@ new public function makes the copy with a closure, which keeps rusqlite out of
 impl Device {
     /// Backs up the SQLite database at `path` before it's changed in place. `copy` writes a
     /// consistent copy to the path it's given (SQLite's online backup, so a database in WAL mode
-    /// is copied whole). The copy is named and noted like any other backup ("mac", "replaced").
+    /// is copied whole). The copy is named and noted like any other backup ("pc", "replaced").
     /// Refused anywhere but on this computer.
     pub fn backup_with(&self, path: &str, copy: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf>;
 }

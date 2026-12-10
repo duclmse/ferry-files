@@ -22,7 +22,9 @@ pub struct Listing {
     pub total: u64,
 }
 
-pub const LIST_MAX: usize = 5000;
+/// Items listed of an archive: enough for an archive opened as a folder (`inside`) to show
+/// everything in all but the biggest.
+pub const LIST_MAX: usize = 200_000;
 /// The biggest central directory read.
 const DIR_MAX: u64 = 32 * 1024 * 1024;
 /// End-of-directory record (22 bytes) and a comment of up to 64 KB.

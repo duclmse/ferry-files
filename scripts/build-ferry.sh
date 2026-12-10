@@ -4,10 +4,11 @@
 #   It's built from the workspace's fs-daemon into libs/fsd, so it speaks the app's protocol
 #   version, and built again only when it's missing or its crates have changed since.
 #   FERRY_FSD=/path/to/fsd bundles that one instead. The build has fs-daemon's ipc feature
-#   alone (the local socket Ferry asks on); --fsd-features rest,grpc adds others (fsd's HTTP and
-#   gRPC servers), and libs/fsd's is built again when it has other features. Ferry's
-#   settings for its service still turn those servers off: set rest_enabled = true (or
-#   grpc_enabled) under [api] in its config.toml (Settings > Search's folder) to use them.
+#   (the local socket Ferry asks on) and http (fsd's HTTP server, which Ferry's settings for
+#   its service turn on); --fsd-features LIST names the others instead of http (http,grpc adds
+#   the gRPC server, none leaves ipc alone), and libs/fsd's is built again when it has other
+#   features. Ferry's settings turn gRPC off: set grpc_enabled = true under [api] in its
+#   config.toml (Settings > Search's folder) to use it.
 # - PDFium (scripts/fetch-libs.sh), fetched when missing.
 # - On macOS, libmtp and libusb from Homebrew (scripts/bundle-libmtp.sh), when installed.
 # - An LGPL ffmpeg (scripts/fetch-libs.sh), when missing: fetched on Linux and Windows, its
@@ -28,24 +29,25 @@ libs="$root/libs"
 
 profile=release
 rebuild_fsd=0
-fsd_features=""
+fsd_features="http"
+fsd_features_given=0
 zip=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) profile=debug ;;
     --rebuild-fsd) rebuild_fsd=1 ;;
     --fsd-features)
-      [ $# -ge 2 ] || { echo "--fsd-features needs a list, as --fsd-features rest,grpc" >&2; exit 2; }
-      fsd_features="$2"; shift ;;
-    --fsd-features=*) fsd_features="${1#*=}" ;;
+      [ $# -ge 2 ] || { echo "--fsd-features needs a list, as --fsd-features http,grpc" >&2; exit 2; }
+      fsd_features="$2"; fsd_features_given=1; shift ;;
+    --fsd-features=*) fsd_features="${1#*=}"; fsd_features_given=1 ;;
     --zip) zip=1 ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 # ipc always (Ferry asks fsd over it), then the ones asked for, without repeats or spaces.
-fsd_features="$(printf 'ipc,%s' "$fsd_features" | tr ' ' ',' | tr ',' '\n' | sed '/^$/d' |
+fsd_features="$(printf 'ipc,%s' "$fsd_features" | tr ' ' ',' | tr ',' '\n' | sed '/^$/d;/^none$/d' |
   awk '!seen[$0]++' | paste -sd, -)"
 
 # A folder with something in it (a fetch that failed can leave an empty one).
@@ -68,7 +70,7 @@ if [ -n "${FERRY_FSD:-}" ]; then
   fsd="$FERRY_FSD"
   [ -x "$fsd" ] || { echo "FERRY_FSD ($fsd) isn't a program." >&2; exit 1; }
   echo "fsd: using $fsd"
-  [ "$fsd_features" = ipc ] || echo "fsd: --fsd-features is for a build of fsd, not FERRY_FSD's: left out" >&2
+  [ "$fsd_features_given" = 0 ] || echo "fsd: --fsd-features is for a build of fsd, not FERRY_FSD's: left out" >&2
 else
   fsd="$libs/fsd/bin/fsd$ext"
   if [ "$rebuild_fsd" = 1 ] || fsd_stale "$fsd"; then

@@ -318,13 +318,24 @@ pub fn join(dir: &str, name: &str) -> String {
 }
 
 /// One line of the backups index (`index.tsv` in the backups folder): the backup's file name,
-/// where the file was ("mac" or "adb:Pixel 7"), its path there, and "replaced" or "deleted".
+/// where the file was ("pc" or "adb:Pixel 7"), its path there, "replaced" or "deleted", and
+/// which device that was (`Device::ident`), so two phones of one model are told apart. Lines
+/// written before that have four columns, and no `ident`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BackupNote {
     pub file: String,
     pub place: String,
     pub path: String,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ident: Option<String>,
+}
+
+/// Held while the index is written: a line appended while it's tidied would be lost.
+static INDEX_LOCK: Mutex<()> = Mutex::new(());
+
+fn index_lock() -> std::sync::MutexGuard<'static, ()> {
+    INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 const INDEX: &str = "index.tsv";
@@ -339,13 +350,18 @@ impl BackupNote {
     fn append(&self, dir: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write;
         let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let line = format!(
-            "{}\t{}\t{}\t{}\n",
+        let mut line = format!(
+            "{}\t{}\t{}\t{}",
             clean(&self.file),
             clean(&self.place),
             clean(&self.path),
             clean(&self.reason)
         );
+        if let Some(id) = &self.ident {
+            line = format!("{line}\t{}", clean(id));
+        }
+        line.push('\n');
+        let _g = index_lock();
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -363,13 +379,49 @@ impl BackupNote {
                 let mut c = l.split('\t');
                 let n = BackupNote {
                     file: c.next()?.into(),
-                    place: c.next()?.into(),
+                    // The computer was "mac" before it was "pc".
+                    place: match c.next()? {
+                        "mac" => "pc".into(),
+                        p => p.into(),
+                    },
                     path: c.next()?.into(),
                     reason: c.next()?.into(),
+                    ident: c.next().filter(|s| !s.is_empty()).map(Into::into),
                 };
                 Some((n.file.clone(), n))
             })
             .collect()
+    }
+
+    /// Rewrites the index without the lines of backups that aren't in `dir` any more (cleared,
+    /// or deleted by hand) and without repeated lines, when it has any. Written to a temporary
+    /// file and swapped in, so a cut-short tidy leaves the old index whole.
+    pub fn tidy(dir: &std::path::Path) -> std::io::Result<()> {
+        let _g = index_lock();
+        let index = dir.join(INDEX);
+        let text = match std::fs::read_to_string(&index) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut seen = std::collections::HashSet::new();
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                let file = l.split('\t').next().unwrap_or("");
+                !file.is_empty()
+                    && !file.contains(['/', '\\'])
+                    && dir.join(file).is_file()
+                    && seen.insert(*l)
+            })
+            .collect();
+        if kept.len() == text.lines().count() {
+            return Ok(());
+        }
+        let part = dir.join(".index.tsv.partial");
+        let body: String = kept.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&part, body)?;
+        std::fs::rename(&part, &index)
     }
 }
 
@@ -388,6 +440,11 @@ pub struct WriteResult {
 pub struct Device {
     t: Box<dyn Transport>,
     op: Mutex<()>,
+    /// The archives opened as folders lately (`inside`).
+    pub(crate) inside: crate::inside::Kept,
+    /// Which device this is, beyond its kind and name: a phone's USB serial number, a server's
+    /// address (`connect::add`). Noted with its backups.
+    ident: Option<String>,
 }
 
 /// The order `Device::listdir` gives: folders first, then by name, ignoring case.
@@ -400,7 +457,21 @@ impl Device {
         Device {
             t,
             op: Mutex::new(()),
+            inside: Default::default(),
+            ident: None,
         }
+    }
+
+    /// The device, known as `ident` (see `Device::ident`).
+    pub fn with_ident(mut self, ident: Option<String>) -> Self {
+        self.ident = ident;
+        self
+    }
+
+    /// Which device this is beyond its `place`: a phone's USB serial number, a server's address;
+    /// None for the computer.
+    pub fn ident(&self) -> Option<&str> {
+        self.ident.as_deref()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -446,6 +517,9 @@ impl Device {
             Ok(d) => d,
             Err(e) => return Some(Err(e)),
         };
+        if crate::inside::is_inside(&dir) {
+            return None;
+        }
         let _g = self.lock();
         self.t.search(&dir, text, regex, case, typed, max)
     }
@@ -457,6 +531,9 @@ impl Device {
 
     pub fn listdir(&self, path: &str) -> Result<Vec<Entry>> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::listdir(self, archive, inner);
+        }
         let _g = self.read_lock();
         let mut entries = self.t.listdir(&path)?;
         sort_listing(&mut entries);
@@ -474,7 +551,9 @@ impl Device {
         sort: (&str, bool),
     ) -> Result<(Vec<Entry>, u64)> {
         let norm_path = norm(path)?;
-        let paged = {
+        let paged = if crate::inside::is_inside(&norm_path) {
+            None
+        } else {
             let _g = self.lock();
             self.t.listdir_page(&norm_path, offset, count, sort)
         };
@@ -491,6 +570,7 @@ impl Device {
     /// See `Transport::shell`.
     pub fn shell(&self, dir: &str) -> Option<Result<std::process::Command>> {
         match norm(dir) {
+            Ok(dir) if crate::inside::is_inside(&dir) => None,
             Ok(dir) => self.t.shell(&dir).map(Ok),
             Err(e) => Some(Err(e)),
         }
@@ -498,12 +578,18 @@ impl Device {
 
     pub fn stat(&self, path: &str) -> Result<Option<Entry>> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::stat(self, archive, inner);
+        }
         let _g = self.read_lock();
         self.t.stat(&path)
     }
 
     pub fn read(&self, path: &str) -> Result<(Vec<u8>, String)> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::read(self, archive, inner);
+        }
         let _g = self.read_lock();
         self.t.read(&path)
     }
@@ -513,6 +599,9 @@ impl Device {
     /// long copy. (MTP still takes turns inside libmtp.)
     pub fn read_range(&self, path: &str, start: u64, len: u64) -> Result<Vec<u8>> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::read_range(self, archive, inner, start, len);
+        }
         self.t.read_range(&path, start, len)
     }
 
@@ -525,6 +614,13 @@ impl Device {
         stop: &AtomicBool,
     ) -> Result<String> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            let got = crate::inside::read_to(self, archive, inner, to, read, stop);
+            if got.is_err() {
+                let _ = std::fs::remove_file(to);
+            }
+            return got;
+        }
         let _g = self.lock();
         let got = self.t.read_to(&path, to, read, stop);
         if got.is_err() {
@@ -569,6 +665,9 @@ impl Device {
         put: impl FnOnce(&dyn Transport, &str, bool) -> Result<String>,
     ) -> Result<WriteResult> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let _g = self.lock();
         let st = self.t.stat(&path)?;
         if st.as_ref().is_some_and(|e| e.dir) {
@@ -610,6 +709,9 @@ impl Device {
     /// Deletes a file (backed up first) or an empty folder. Returns the backup path.
     pub fn remove(&self, path: &str) -> Result<Option<String>> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let _g = self.lock();
         let Some(st) = self.t.stat(&path)? else {
             return err(format!("No such file or folder: {path}"));
@@ -633,6 +735,9 @@ impl Device {
     /// when `to` is taken. Ok(false): it can't be done that way here, and nothing changed.
     pub fn move_to(&self, from: &str, to: &str) -> Result<bool> {
         let (from, to) = (norm(from)?, norm(to)?);
+        if crate::inside::is_inside(&from) || crate::inside::is_inside(&to) {
+            return err(crate::inside::READ_ONLY);
+        }
         if to == from || to.starts_with(&format!("{from}/")) {
             return err("A folder can't go inside itself.");
         }
@@ -661,6 +766,9 @@ impl Device {
     /// for it, and nothing changed.
     pub fn trash(&self, path: &str) -> Result<bool> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let _g = self.lock();
         if self.t.stat(&path)?.is_none() {
             return err(format!("No such file or folder: {path}"));
@@ -673,6 +781,9 @@ impl Device {
     /// user asked for by name and confirmed.
     pub fn remove_forever(&self, path: &str) -> Result<()> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let phone = is_phone(self.t.kind());
         // A phone's storages are its top folders.
         if phone && dirname(&path) == "/" {
@@ -703,6 +814,9 @@ impl Device {
 
     pub fn mkdir(&self, path: &str) -> Result<()> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let _g = self.lock();
         if self.t.stat(&path)?.is_some() {
             return err(format!("{path} already exists."));
@@ -717,6 +831,9 @@ impl Device {
     /// Renames a file or folder in place. Refuses if the new name is taken. Returns the new path.
     pub fn rename(&self, path: &str, new_name: &str) -> Result<String> {
         let path = norm(path)?;
+        if crate::inside::is_inside(&path) {
+            return err(crate::inside::READ_ONLY);
+        }
         let new_name = new_name.trim();
         if new_name.is_empty() || new_name.contains('/') || new_name == "." || new_name == ".." {
             return err("Enter a name without /.");
@@ -747,11 +864,11 @@ impl Device {
         self.t.max_file_size(dir)
     }
 
-    /// "mac" for the Mac, otherwise the transport and device name ("adb:Pixel 7"), as the
+    /// "pc" for the Mac, otherwise the transport and device name ("adb:Pixel 7"), as the
     /// frontend names places.
     pub fn place(&self) -> String {
         match self.t.kind() {
-            "mac" => "mac".into(),
+            "pc" => "pc".into(),
             k => format!("{k}:{}", self.t.label()),
         }
     }
@@ -759,6 +876,9 @@ impl Device {
     /// The current version of a file, or None if there's no file there.
     pub fn version(&self, path: &str) -> Result<Option<String>> {
         let path = norm(path)?;
+        if let Some((archive, inner)) = crate::inside::split(&path) {
+            return crate::inside::version(self, archive, inner);
+        }
         let _g = self.lock();
         self.t.version(&path)
     }
@@ -771,7 +891,7 @@ impl Device {
         path: &str,
         copy: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
-        if self.t.kind() != "mac" {
+        if self.t.kind() != "pc" {
             return err("Only files on the computer are backed up this way.");
         }
         let path = norm(path)?;
@@ -816,6 +936,7 @@ impl Device {
             place: self.place(),
             path: path.to_string(),
             reason: reason.into(),
+            ident: self.ident.clone(),
         };
         let _ = line.append(&dir);
         Ok(dest)

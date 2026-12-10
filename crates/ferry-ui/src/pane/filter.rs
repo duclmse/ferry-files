@@ -70,7 +70,7 @@ impl Pane {
                 })
                 .detach();
             }
-            Reopen::DbFile(path) if self.src == "mac" => {
+            Reopen::DbFile(path) if self.src == "pc" => {
                 let name = basename(&path).to_string();
                 self.open_file(
                     Entry {
@@ -92,7 +92,7 @@ impl Pane {
                 }
                 let title = saved.title();
                 self.notice = Some(Notice::Working(format!("Connecting to “{title}” again")));
-                let mac = self.st.mac.clone();
+                let mac = self.st.pc.clone();
                 cx.spawn(async move |this, cx| {
                     let s = saved.clone();
                     let got = cx

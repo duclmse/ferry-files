@@ -11,11 +11,11 @@ path = "src/main.rs"
 # The APIs fsd serves. A build without one ignores its `[api]` switch and says
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
-default = ["rest", "grpc", "ipc"]
-rest    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http", "os-login"]
+default = ["http", "grpc", "ipc"]
+http    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http", "os-login"]
 grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
-# Part of rest and grpc: signing in with an account of the computer (api.os_login).
+# Part of http and grpc: signing in with an account of the computer (api.os_login).
 os-login = ["dep:base64", "dep:libloading", "dep:libc"]
 
 [dependencies]
@@ -154,11 +154,11 @@ harness = false
 [[bench]]
 name    = "memory_search"
 harness = false
-required-features = ["rest", "ipc"]
+required-features = ["http", "ipc"]
 
 [[test]]
 name = "integration"
-required-features = ["rest"]
+required-features = ["http"]
 
 [[bench]]
 name    = "archive"

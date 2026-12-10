@@ -226,7 +226,7 @@ impl Ferry {
             go(
                 &mut out,
                 "Favourite",
-                "mac",
+                "pc",
                 f,
                 format!("{} on {pc}", name(f)),
             );
@@ -235,13 +235,13 @@ impl Ferry {
             go(
                 &mut out,
                 "Place",
-                "mac",
+                "pc",
                 &pl.path,
                 format!("{} on {pc}", pl.name),
             );
         }
         for (n, path) in &self.devices.drives {
-            go(&mut out, "Disk", "mac", path, n.clone());
+            go(&mut out, "Disk", "pc", path, n.clone());
         }
         for c in &self.conns {
             go(
@@ -262,7 +262,7 @@ impl Ferry {
             }
         }
         for r in &self.recent {
-            go(&mut out, "Recent", "mac", r, format!("{} ({r})", name(r)));
+            go(&mut out, "Recent", "pc", r, format!("{} ({r})", name(r)));
         }
         for (i, c) in prefs(cx).db_conns.iter().enumerate() {
             out.push(Choice {
@@ -316,7 +316,7 @@ impl Ferry {
                     pane.update(cx, |p, cx| p.open_place(src, path.clone(), cx))
                 }
                 PaletteEvent::Run(Cmd::Show(path)) => {
-                    pane.update(cx, |p, cx| p.show_file("mac", path.clone(), cx))
+                    pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx))
                 }
                 PaletteEvent::OpenTab {
                     query,
@@ -325,7 +325,7 @@ impl Ferry {
                 } => {
                     this.panel = None;
                     this.history_on = false;
-                    this.open_tab(Some(("mac".into(), places::home())), window, cx);
+                    this.open_tab(Some(("pc".into(), places::home())), window, cx);
                     let (q, f, c) = (query.clone(), found.clone(), *complete);
                     this.active_pane()
                         .update(cx, |p, cx| p.show_found(q, f, c, cx));

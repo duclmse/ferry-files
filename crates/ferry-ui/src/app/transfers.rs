@@ -197,7 +197,7 @@ impl Ferry {
             .iter()
             .chain(self.jobs.iter().filter_map(|j| j.again.as_ref()))
         {
-            if a.src == "mac" && a.to.0 == "mac" && !v.contains(a) {
+            if a.src == "pc" && a.to.0 == "pc" && !v.contains(a) {
                 v.push(a.clone());
             }
         }

@@ -43,7 +43,7 @@ impl Ferry {
                     Icon::Star
                 },
                 usual.map_or(name, |p| p.name.clone()),
-                "mac".into(),
+                "pc".into(),
                 path.clone(),
                 0,
                 true,
@@ -66,7 +66,7 @@ impl Ferry {
                 ),
                 t,
             ));
-            favs = favs.children(self.side_kids(&format!("fav-{i}"), "mac", path, 0, cx));
+            favs = favs.children(self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx));
         }
         favs
     }
@@ -86,13 +86,13 @@ impl Ferry {
                 format!("place-{i}").into(),
                 Icon::Folder,
                 p.name.clone(),
-                "mac".into(),
+                "pc".into(),
                 p.path.clone(),
                 0,
                 true,
                 cx,
             ));
-            mac = mac.children(self.side_kids(&format!("place-{i}"), "mac", &p.path, 0, cx));
+            mac = mac.children(self.side_kids(&format!("place-{i}"), "pc", &p.path, 0, cx));
         }
         for (i, (name, path)) in self.devices.drives.iter().enumerate() {
             let ejectable = self.devices.ejectable.contains(path);
@@ -101,7 +101,7 @@ impl Ferry {
                 format!("drive-{i}").into(),
                 Icon::Drive,
                 name.clone(),
-                "mac".into(),
+                "pc".into(),
                 path.clone(),
                 0,
                 true,
@@ -125,7 +125,7 @@ impl Ferry {
             } else {
                 row
             });
-            mac = mac.children(self.side_kids(&format!("drive-{i}"), "mac", path, 0, cx));
+            mac = mac.children(self.side_kids(&format!("drive-{i}"), "pc", path, 0, cx));
         }
         mac
     }
@@ -232,7 +232,7 @@ impl Ferry {
     pub(in crate::app) fn place_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, row, src, path) = self.place_menu.clone()?;
         let t = theme(cx);
-        let mac = src == "mac";
+        let mac = src == "pc";
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.place_menu = None;
             cx.notify();

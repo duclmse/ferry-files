@@ -66,7 +66,7 @@ fn previews_dir() -> PathBuf {
         .join("ferry-files/previews")
 }
 
-/// `src` ("mac" or names the device) is part of the key: the same path can be on several. `px`
+/// `src` ("pc" or names the device) is part of the key: the same path can be on several. `px`
 /// is the size made, so a change to it makes new ones.
 fn key(src: &str, path: &str, size: u64, mtime: i64, px: u32) -> String {
     // "2": made upright since; the ones made before may be on their side. "3" on Windows, where
@@ -692,7 +692,7 @@ pub fn cover_in(data: &[u8], name: &str) -> Option<(Vec<u8>, String)> {
 /// The thumbnail the system shows for one of this computer's files (on Windows), shrunk to fit.
 fn system(src: &str, path: &str) -> Option<DynamicImage> {
     #[cfg(windows)]
-    if src == "mac" {
+    if src == "pc" && !crate::inside::is_inside(path) {
         let img = crate::platform::system_thumb(&crate::platform::native(path), SIZE)?;
         return Some(shrunk(&img, SIZE));
     }

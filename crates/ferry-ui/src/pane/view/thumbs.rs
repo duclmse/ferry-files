@@ -31,7 +31,7 @@ impl Pane {
         if self.thumbs_hold || self.thumbs.contains(&e.path) {
             return;
         }
-        let system = self.src == "mac" && platform::SYSTEM_THUMBS;
+        let system = self.on_disk() && platform::SYSTEM_THUMBS;
         let ext = e
             .name
             .rsplit_once('.')
@@ -41,7 +41,7 @@ impl Pane {
             && (system
                 || (e.size <= ferry_core::preview::thumbs::MAX_SOURCE
                     && THUMB_EXTS.contains(&ext.as_str())));
-        let allowed = self.src == "mac" || crate::settings::prefs_ref(cx).phone_thumbs;
+        let allowed = self.src == "pc" || crate::settings::prefs_ref(cx).phone_thumbs;
         if !wanted || !allowed {
             return;
         }
@@ -63,7 +63,7 @@ impl Pane {
                 self.st.clone(),
                 self.dev.clone(),
                 self.cache_key(),
-                self.src != "mac",
+                !self.on_disk(),
             );
             let svg = cx.svg_renderer();
             cx.spawn(async move |this, cx| {

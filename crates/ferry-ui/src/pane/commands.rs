@@ -369,7 +369,7 @@ impl Pane {
         if items.is_empty() {
             return;
         }
-        let mac = self.src == "mac";
+        let mac = self.on_disk();
         let (title, body) = match (items.as_slice(), mac) {
             ([e], true) => (
                 format!("Move “{}” to the {}?", e.name, trash_name()),
@@ -408,7 +408,7 @@ impl Pane {
     /// computer to the Trash (a file that can't go there is left, not deleted), elsewhere, as on
     /// a phone: files backed up first, folders only when empty (`Device::remove`).
     pub(super) fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
-        let (dev, mac, place) = (self.dev.clone(), self.src == "mac", self.label.clone());
+        let (dev, mac, place) = (self.dev.clone(), self.on_disk(), self.label.clone());
         let src = self.src.clone();
         let n = items.len();
         let meter = Meter::new(n);
@@ -583,7 +583,7 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.src != "mac" && !ferry_core::device::is_phone(self.dev.kind()) {
+        if self.src != "pc" && !ferry_core::device::is_phone(self.dev.kind()) {
             self.tell(
                 "A server's files can't be deleted permanently: Delete keeps a backup of them."
                     .into(),
@@ -596,7 +596,7 @@ impl Pane {
         if items.is_empty() {
             return;
         }
-        let mac = self.src == "mac";
+        let mac = self.on_disk();
         let title = match items.as_slice() {
             [e] => format!("Delete “{}” permanently?", e.name),
             _ => format!("Delete {} items permanently?", items.len()),
@@ -687,7 +687,7 @@ impl Pane {
         if e.dir {
             return;
         }
-        let (dev, mac) = (self.dev.clone(), self.src == "mac");
+        let (dev, mac) = (self.dev.clone(), self.on_disk());
         if !mac {
             self.notice = Some(Notice::Working(format!("Copying {} to open it", e.name)));
             cx.notify();
@@ -742,7 +742,7 @@ impl Pane {
 
     /// `paths` on the system's clipboard, one to a line, as `copy_path` writes them.
     pub(super) fn copy_paths(&self, paths: &[String], cx: &mut Context<Self>) {
-        let mac = self.src == "mac";
+        let mac = self.src == "pc";
         let shown: Vec<String> = paths
             .iter()
             .map(|p| {
@@ -759,7 +759,7 @@ impl Pane {
     /// The system's window about the item picked (or the folder shown): Get Info, Properties.
     /// Only for the computer's files.
     pub(super) fn get_info(&mut self, _: &GetInfo, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src != "mac" {
+        if !self.on_disk() {
             return;
         }
         let path = match self.chosen().as_slice() {
@@ -860,7 +860,7 @@ impl Pane {
 
     /// Adds the selected folder (or, with none, the folder shown) to the Favourites.
     pub(super) fn add_fav(&mut self, _: &AddFav, _: &mut Window, cx: &mut Context<Self>) {
-        if self.src != "mac" {
+        if self.src != "pc" {
             return;
         }
         let path = match self.chosen().as_slice() {

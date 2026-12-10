@@ -180,6 +180,8 @@ pub fn folder_name(label: &str, path: &str) -> SharedString {
     if path == "/" {
         label.to_string().into()
     } else {
-        basename(path).to_string().into()
+        ferry_core::inside::shown_name(basename(path))
+            .to_string()
+            .into()
     }
 }

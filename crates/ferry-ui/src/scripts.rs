@@ -170,7 +170,7 @@ impl ScriptsView {
 
     /// Takes scripts from the folder shown in the pane too.
     fn add_place(&mut self, cx: &mut Context<Self>) {
-        if self.target.on.src != "mac" {
+        if self.target.on.src != "pc" {
             self.note = Some((
                 "Scripts are taken from folders on this computer: open one in the pane first."
                     .into(),

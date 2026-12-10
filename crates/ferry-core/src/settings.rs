@@ -14,11 +14,16 @@ pub struct Folder {
 }
 
 /// The folders shown in Settings > Files, in order, with what each is called and holds.
-pub const FOLDERS: [(&str, &str, &str); 5] = [
+pub const FOLDERS: [(&str, &str, &str); 6] = [
     (
         "backups",
         "Backups",
         "Files from before they were replaced or deleted",
+    ),
+    (
+        "history",
+        "Local history",
+        "Each save from the editor, kept per file (the Editor's Timeline)",
     ),
     ("thumbs", "Thumbnail cache", "Safe to clear"),
     (
@@ -34,12 +39,14 @@ pub const FOLDERS: [(&str, &str, &str); 5] = [
     ),
 ];
 
-/// The folders the app keeps on the computer: "backups", "thumbs" (the thumbnail cache),
+/// The folders the app keeps on the computer: "backups", "history" (the editor's local
+/// history), "thumbs" (the thumbnail cache),
 /// "opened" (copies of phone files opened in the computer's apps), "scripts", "db-drivers", or
 /// "fsd" (the fsd service's settings, index and logs).
 pub fn app_folder(which: &str) -> Result<PathBuf, String> {
     match which {
         "backups" => Ok(device::backup_dir()),
+        "history" => Ok(crate::local_history::root()),
         "thumbs" => Ok(crate::preview::thumbs::cache_dir()),
         "opened" => Ok(crate::files::opened_dir()),
         "scripts" => Ok(crate::platform::scripts_dir()),
@@ -95,9 +102,13 @@ pub fn made_folder(which: &str) -> Result<String, String> {
     Ok(crate::platform::app_path(&dir))
 }
 
-/// Empties the thumbnail cache (made again when shown) or the copies of opened phone files.
-/// Backups are cleared from the Backups panel instead (`safety::clear_backups`), to the Trash.
+/// Empties the thumbnail cache (made again when shown) or the copies of opened phone files; the
+/// local history goes to the Trash. Backups are cleared from the Backups panel instead
+/// (`safety::clear_backups`), to the Trash too.
 pub fn clear_cache(which: &str) -> Result<(), String> {
+    if which == "history" {
+        return crate::local_history::clear();
+    }
     if !matches!(which, "thumbs" | "opened") {
         return Err(format!("{which:?} can't be cleared."));
     }

@@ -44,13 +44,14 @@ impl Preview {
         let (src, mac) = self
             .media_src
             .clone()
-            .unwrap_or_else(|| ("mac".into(), dev.clone()));
+            .unwrap_or_else(|| ("pc".into(), dev.clone()));
+        let on_computer = key == "pc" && !ferry_core::inside::is_inside(&e.path);
         let m = Media {
             dev,
             path: e.path,
             size: e.size,
             mtime: e.mtime,
-            on_computer: key == "mac",
+            on_computer,
             name: e.name,
             src,
             mac,

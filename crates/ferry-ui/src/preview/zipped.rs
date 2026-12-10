@@ -227,7 +227,7 @@ impl Preview {
         let (src, mac) = self
             .media_src
             .clone()
-            .unwrap_or_else(|| ("mac".into(), dev.clone()));
+            .unwrap_or_else(|| ("pc".into(), dev.clone()));
         cx.spawn(async move |this, cx| {
             let span = {
                 let (dev, zip, inner) = (dev.clone(), f.zip.clone(), f.path.clone());

@@ -34,7 +34,7 @@ pub fn mode_of(m: &str) -> SyncMode {
 /// A folder: (device id, folder, the device's name).
 pub type Place = (String, String, String);
 
-/// A sync kept in the sidebar. Devices are kept by kind and name ("mac", "adb:Pixel 7"), as a
+/// A sync kept in the sidebar. Devices are kept by kind and name ("pc", "adb:Pixel 7"), as a
 /// phone gets a new id each time it's connected.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pair {

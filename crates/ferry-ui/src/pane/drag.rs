@@ -74,7 +74,7 @@ impl Pane {
             return;
         }
         cx.emit(PaneEvent::Drop {
-            src: "mac".into(),
+            src: "pc".into(),
             paths,
             to_dir: dir,
             moving: false,

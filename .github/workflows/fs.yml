@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           cargo clippy -p fs-daemon --all-targets --no-default-features -- -D warnings
-          for api in rest grpc ipc; do
+          for api in http grpc ipc; do
             cargo clippy -p fs-daemon --all-targets --no-default-features --features "$api" -- -D warnings
           done
       - name: Test

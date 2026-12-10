@@ -107,7 +107,7 @@ impl Drop for Spool {
 /// copy made a piece at a time in the temporary folder (a phone is slow at the many small reads
 /// PDFium makes). Never the whole file in memory.
 pub fn reader_of(dev: &crate::Device, path: &str) -> Result<Input, String> {
-    if dev.kind() == "mac" {
+    if dev.kind() == "pc" && !crate::inside::is_inside(path) {
         let f = std::fs::File::open(crate::platform::native(path))
             .map_err(|e| format!("Couldn't read {path}: {e}"))?;
         return Ok(Input::Reader(Box::new(std::io::BufReader::new(f))));

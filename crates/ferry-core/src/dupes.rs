@@ -89,7 +89,7 @@ fn split(
         for (fi, (at, e)) in g.iter().enumerate() {
             if let Some(p) = part(e) {
                 let job = (gi, fi, p);
-                if devs[*at].0.kind() == "mac" {
+                if devs[*at].0.kind() == "pc" {
                     here.push(job);
                 } else {
                     there.push(job);
@@ -155,7 +155,7 @@ fn one_path_each(
     group
         .into_iter()
         .filter(|(at, e)| {
-            if devs[*at].0.kind() != "mac" {
+            if devs[*at].0.kind() != "pc" {
                 return true;
             }
             match crate::platform::file_id(&crate::platform::native(&e.path)) {
@@ -180,7 +180,7 @@ fn from_index(
     emit: &impl Fn(String),
 ) -> Option<Vec<Entry>> {
     let [(dev, dir)] = devs else { return None };
-    if hidden || dev.kind() != "mac" {
+    if hidden || dev.kind() != "pc" {
         return None;
     }
     emit("Asking Ferry Service for files of the same size…".into());

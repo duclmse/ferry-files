@@ -55,7 +55,7 @@ impl Ferry {
                                 Changed::All => true,
                                 Changed::Some(dirs) => dirs.contains(&p.path),
                             };
-                            if p.src == "mac" && hit {
+                            if p.src == "pc" && hit {
                                 p.reload(shown, cx);
                             }
                         });
@@ -410,8 +410,8 @@ impl Ferry {
         for p in &self.every() {
             let (path, home) = (path.clone(), home.clone());
             p.update(cx, |p, cx| {
-                if p.src == "mac" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
-                    p.go("mac", home, cx);
+                if p.src == "pc" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
+                    p.go("pc", home, cx);
                 }
             });
         }
@@ -449,8 +449,8 @@ impl Ferry {
         for p in &self.every() {
             let (path, home) = (path.clone(), home.clone());
             p.update(cx, |p, cx| {
-                if p.src == "mac" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
-                    p.go("mac", home, cx);
+                if p.src == "pc" && (p.path == path || p.path.starts_with(&format!("{path}/"))) {
+                    p.go("pc", home, cx);
                 }
             });
         }

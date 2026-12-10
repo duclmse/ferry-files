@@ -145,7 +145,7 @@ disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`.
   (`#[cfg(target_os = "windows")]`).
 - `tonic` / `prost` - gRPC. Uses a bundled `protoc`; stubs
   regenerate during `cargo build` via `build.rs`.
-- fs-daemon's APIs are cargo features, all on by default: `rest` (axum,
+- fs-daemon's APIs are cargo features, all on by default: `http` (axum,
   also the archive routes and `/fs/*`), `grpc` (tonic, protoc) and `ipc`.
   Code for one goes behind `#[cfg(feature = "...")]`; the indexer, stores
   and `ArchiveRegistry` must build with none. CI lints each alone and none.

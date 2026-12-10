@@ -60,7 +60,7 @@ fn copies_dir() -> PathBuf {
 /// on another device.
 #[cfg(feature = "archive")]
 fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
-    if dev.kind() == "mac" {
+    if dev.kind() == "pc" && !crate::inside::is_inside(path) {
         return Ok(crate::platform::native(path));
     }
     use std::hash::{Hash, Hasher};
@@ -103,7 +103,8 @@ fn forget_old(dir: &Path) {
 /// The archive read by its path, when it's on the computer.
 #[cfg(feature = "archive")]
 fn on_computer(dev: &Device, path: &str) -> Option<PathBuf> {
-    (dev.kind() == "mac").then(|| crate::platform::native(path))
+    // One in another archive is read through the device.
+    (dev.kind() == "pc" && !crate::inside::is_inside(path)).then(|| crate::platform::native(path))
 }
 
 /// A reader of the archive at `path` on another device, a range at a time. Headers read a file

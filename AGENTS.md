@@ -40,8 +40,9 @@ ways building without warnings.
 `scripts/build-ferry.sh` bundles fsd as `ferry-fsd`: it builds it from
 `crates/fs-daemon` into `libs/fsd` only when missing or older than its crates
 (`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build;
-`--fsd-features rest,grpc` builds it with fsd's HTTP or gRPC server besides
-`ipc`, rebuilding when the features differ; `fsd --version` names the commit it
+it has `ipc` and fsd's HTTP server, `http`, and `--fsd-features LIST` names
+the others instead of `http` (`http,grpc` adds the gRPC server, `none` leaves
+`ipc` alone), rebuilding when the features differ; `fsd --version` names the commit it
 was built from, "-dirty" when fsd's crates had changes: `build/version.rs`,
 which `fs` and `fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then
 puts it in `Ferry.app/Contents/MacOS` on macOS or beside the program in the
@@ -112,6 +113,13 @@ isn't the user's own session.
   in plain language that name the line.
 - **Slow device or zip work** runs off the UI thread, so the window stays
   responsive.
+- **Archives open as folders.** `/a/b.zip!/docs/c.txt` is a file in an
+  archive: `Device` lists, stats and reads such paths through
+  `crates/ferry-core/src/inside.rs` (streamed from the archive, a compressed
+  file unpacked into this run's scratch folder) and refuses changes there.
+  Code that opens one of the computer's files by its native path must check
+  `inside::is_inside` first (the pane's `on_disk`), or it looks for a file that
+  isn't on the disk.
 - **libmtp** is loaded at runtime with libloading, using hand-written struct
   layouts for libmtp 1.1.x on 64-bit macOS and Linux. Check the libmtp headers
   before changing them. On Windows, `devices/wpd.rs` is compiled as the `mtp`

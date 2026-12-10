@@ -74,7 +74,7 @@ impl EventEmitter<DupesEvent> for DupesView {}
 /// The copy to keep in a group: one on the computer, else the oldest.
 fn keeper(g: &[Dupe], folders: &[Place]) -> usize {
     (0..g.len())
-        .min_by_key(|&i| (folders[g[i].at].0 != "mac", g[i].mtime, i))
+        .min_by_key(|&i| (folders[g[i].at].0 != "pc", g[i].mtime, i))
         .unwrap_or(0)
 }
 

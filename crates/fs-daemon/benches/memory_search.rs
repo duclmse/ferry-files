@@ -229,6 +229,13 @@ fn bench_ipc(
             tokio::sync::watch::channel(false).0,
             Arc::new(Default::default()),
             fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
+            fs_daemon::indexer::tidy::Tidier::new(
+                Arc::clone(cfg),
+                Arc::clone(store),
+                Arc::clone(tantivy),
+                IndexMetrics::new(),
+                Default::default(),
+            ),
             false,
             Arc::new(Default::default()),
             tokio_util::sync::CancellationToken::new(),

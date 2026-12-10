@@ -138,12 +138,12 @@ impl PlayerView {
         }
     }
 
-    /// Subtitle files dropped on the player, from `src` ("mac" for the computer): added and
+    /// Subtitle files dropped on the player, from `src` ("pc" for the computer): added and
     /// shown.
     pub(super) fn take_drop(&mut self, src: &str, paths: &[String], cx: &mut Context<Self>) {
         let dev = if src == self.media.src {
             self.media.dev.clone()
-        } else if src == "mac" {
+        } else if src == "pc" {
             self.media.mac.clone()
         } else {
             self.sub_error =

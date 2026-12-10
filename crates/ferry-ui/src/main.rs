@@ -55,6 +55,8 @@ actions!(ferry, [Quit]);
 fn main() {
     // Run by ssh to ask for a saved password (an SFTP connection's): it prints it and exits.
     ferry_core::servers::secrets::askpass();
+    // Before anything reads the backups: they move out of the cache folder once.
+    ferry_core::migrate::run();
     // `ferry-ui [folder]`: opens that folder of the computer, else the home folder.
     let start = std::env::args_os()
         .nth(1)
@@ -84,7 +86,11 @@ fn main() {
             // (`AppState::close_all`): an MTP phone stays busy otherwise.
             cx.on_app_quit(move |_| {
                 let st = for_quit.clone();
-                async move { st.close_all() }
+                async move {
+                    st.close_all();
+                    // Files unpacked from archives opened as folders.
+                    let _ = std::fs::remove_dir_all(ferry_core::inside::scratch());
+                }
             })
             .detach();
             // The app ends with its window, as the web view's does on Windows and Linux.

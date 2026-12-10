@@ -72,7 +72,7 @@ impl Ferry {
     /// connection to show, and whether to connect with it at once.
     pub(super) fn open_databases(&mut self, at: Option<(usize, bool)>, cx: &mut Context<Self>) {
         let saved = prefs(cx).db_conns;
-        let mac = self.st.mac.clone();
+        let mac = self.st.pc.clone();
         let v = cx.new(|cx| {
             let mut v = crate::db::connect::ConnectView::new(mac, saved, cx);
             if let Some((i, connect)) = at {
@@ -295,9 +295,9 @@ impl Ferry {
             }
         }
         let pics = (
-            "mac".to_string(),
+            "pc".to_string(),
             ferry_core::device::join(&places::home(), "Pictures"),
-            self.st.mac.label(),
+            self.st.pc.label(),
         );
         if !targets
             .iter()
@@ -336,7 +336,7 @@ impl Ferry {
             BackupsEvent::Show(dir) => {
                 this.panel = None;
                 let pane = this.active_pane();
-                pane.update(cx, |p, cx| p.go("mac", dir.clone(), cx));
+                pane.update(cx, |p, cx| p.go("pc", dir.clone(), cx));
                 cx.notify();
             }
             BackupsEvent::Restored { src, dir } => {
@@ -432,7 +432,7 @@ impl Ferry {
                 }
                 SettingsEvent::ShowFolder(path) => {
                     this.close_settings(window, cx);
-                    this.go("mac".into(), path.clone(), window, cx);
+                    this.go("pc".into(), path.clone(), window, cx);
                 }
             },
         );

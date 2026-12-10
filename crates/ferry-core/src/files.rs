@@ -26,7 +26,8 @@ pub fn remove_all(dev: &Device, path: &str) -> Result<u32, String> {
 /// The file as a path on the computer: itself for the computer's files; device files are copied to
 /// the app's cache first (`files::opened_dir`), so changes made to them don't go back to the device.
 pub fn local_copy(dev: &Device, mac: bool, path: &str) -> Result<std::path::PathBuf, String> {
-    if mac {
+    // A file in an archive is copied out, as a phone's is.
+    if mac && !crate::inside::is_inside(path) {
         return Ok(crate::platform::native(path));
     }
     use std::hash::{Hash, Hasher};

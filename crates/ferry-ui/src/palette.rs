@@ -314,7 +314,7 @@ impl PaletteView {
                 return;
             };
             cx.emit(PaletteEvent::Run(if e.dir {
-                Cmd::Go("mac".into(), e.path.clone())
+                Cmd::Go("pc".into(), e.path.clone())
             } else {
                 Cmd::Show(e.path.clone())
             }));

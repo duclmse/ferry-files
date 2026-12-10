@@ -15,7 +15,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 use axum::{
     extract::{ConnectInfo, Request, State},
     http::{
@@ -31,7 +31,7 @@ use tokio::sync::RwLock;
 
 use crate::api::os_login::{Login, LoginError, Settings, LOGINS};
 use crate::api::privacy::Hidden;
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 use crate::api::rest::{AppState, ErrorResponse};
 #[cfg(feature = "grpc")]
 use crate::config::Config;
@@ -113,7 +113,7 @@ impl Denied {
         }
     }
 
-    #[cfg(feature = "rest")]
+    #[cfg(feature = "http")]
     fn status(&self) -> StatusCode {
         match self {
             Denied::NoTokenConfigured | Denied::NotLoopback | Denied::NotAdmin => {
@@ -283,7 +283,7 @@ fn may_change(s: &AuthSettings, caller: &Caller) -> Result<(), Denied> {
 /// The REST routes a limited user may call: searching and reading the
 /// state of the index. Reading or opening files is left out, as fsd may
 /// read what the user can't.
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 fn limited_user_may(method: &Method, path: &str) -> bool {
     method == Method::GET
         && matches!(
@@ -292,7 +292,7 @@ fn limited_user_may(method: &Method, path: &str) -> bool {
         )
 }
 
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 fn deny_rest(s: &AuthSettings, denied: Denied) -> Response {
     let status = denied.status();
     let body = ErrorResponse {
@@ -315,7 +315,7 @@ fn deny_rest(s: &AuthSettings, denied: Denied) -> Response {
 /// Finds out who is calling, refuses whom `api.auth_mode` keeps out, keeps
 /// limited users to their routes, and leaves the `Caller` in the request
 /// for the handlers. On every route but `/health`.
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 pub async fn identify_caller(
     State(state): State<AppState>,
     mut request: Request,
@@ -353,7 +353,7 @@ pub async fn identify_caller(
 
 /// Guards routes that change files, the watch paths or the config, whatever
 /// `api.auth_mode` is: the token or an administrator.
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 pub async fn require_token(
     State(state): State<AppState>,
     request: Request,
@@ -615,7 +615,7 @@ mod tests {
         assert!(!user(false, false).hidden().is_none());
     }
 
-    #[cfg(feature = "rest")]
+    #[cfg(feature = "http")]
     #[test]
     fn a_limited_user_may_only_search_and_read_the_index_state() {
         for path in ["/search", "/stats", "/metrics", "/watch_paths", "/events"] {
@@ -629,7 +629,7 @@ mod tests {
         assert!(!limited_user_may(&Method::POST, "/watch_paths"));
     }
 
-    #[cfg(feature = "rest")]
+    #[cfg(feature = "http")]
     #[test]
     fn a_refusal_asks_for_basic_only_when_signing_in_is_on() {
         let on = deny_rest(&settings(AuthMode::All, true), Denied::Missing);

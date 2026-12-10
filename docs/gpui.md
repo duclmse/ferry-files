@@ -67,11 +67,11 @@ feature. The root `AGENTS.md` applies here too.
   paste, copy or move to the other pane, drag and drop, with progress and Stop
   (Retry when stopped or failed; a copy between the computer's folders not
   finished at a quit is offered under the panes at the next launch, with Resume
-  and Dismiss: `unfinished` in `gpui.json`); Quick Look, Open in default app,
+  and Dismiss: `unfinished` in `ferry.settings.json`); Quick Look, Open in default app,
   Copy name, Copy path and Get Info. Undo, and the list of what can be undone.
   From the context menu, the palette (⇧⌘P) and keys, which can be changed in
   Settings > Keyboard, where + gives a command more keys (`more_keys` in
-  `gpui.json`).
+  `ferry.settings.json`).
 - **Preview** beside the list, its width dragged at its left edge and
   remembered: pictures (big photos shrunk) with zoom, turns and ‹ › (or ← →) to
   the picture before or after, and full screen; text and code in colour; the PDF
@@ -184,7 +184,7 @@ Things to know:
 - **Notices are at the bottom**, over the status bar: the pane's notice line,
   and the notes of the database view, books, the Library, Search, Duplicates,
   Backups and Settings. Form messages stay beside their buttons.
-- **Lists are kept in `gpui.json`** with the app's data (favourites, panes and
+- **Lists are kept in `ferry.settings.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
   `connections.json`.
 - **Saving fsd's results as `.efu`** is a button in the pane's line that says
@@ -285,7 +285,7 @@ it back to the workspace.
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`                | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic)), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, and the Library panel, `library`), a database (and the connection panel).                                                                      |
 | `terminal.rs`                                                                         | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                            |
 | `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes: Backups, Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                                                                                                                                                                                                                                                                    |
-| `settings.rs`, `settings/`                                                            | Settings, the dialog (`Prefs`, a global kept in `gpui.json`): General (look, accent colour), Files, Search (fsd), Keyboard.                                                                                                                                                                                                                                                                           |
+| `settings.rs`, `settings/`                                                            | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard.                                                                                                                                                                                                                                                                           |
 | `keys.rs`                                                                             | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                             |
 | `search.rs`                                                                           | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                        |
 | `palette.rs`                                                                          | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                                                                                                                                                                                                                                         |
@@ -293,7 +293,7 @@ it back to the workspace.
 | `servers.rs`                                                                          | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                    |
 | `text_field.rs`                                                                       | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                    |
 | `widgets.rs`, `icons.rs`, `theme.rs`                                                  | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |
-| `folder.rs`, `places.rs`, `store.rs`                                                  | Reading and sorting a folder and its words; the usual folders; `gpui.json`. No GPUI in them, so they're unit-tested.                                                                                                                                                                                                                                                                                  |
+| `folder.rs`, `places.rs`, `store.rs`                                                  | Reading and sorting a folder and its words; the usual folders; `ferry.settings.json`. No GPUI in them, so they're unit-tested.                                                                                                                                                                                                                                                                                  |
 
 ### The window, panes and what goes where
 
@@ -320,7 +320,7 @@ it back to the workspace.
   back to the active pane.
 - **Settings** are `Prefs`, a GPUI global (`prefs(cx)`); change it with
   `cx.set_global(p)` and `remember` saves it. Add a field with
-  `#[serde(default)]` so older `gpui.json` files still load.
+  `#[serde(default)]` so older `ferry.settings.json` files still load.
 - **Undo**: anything that can be taken back pushes `(what, Undo)` onto
   `Ferry::undos` (from a pane through `PaneEvent::Did`). `ferry_core::undo` does
   the taking back, after checking things are still as they were left.

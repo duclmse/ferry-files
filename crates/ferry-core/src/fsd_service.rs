@@ -304,7 +304,8 @@ const USUAL_SKIP: &[&str] = &[
 ];
 
 /// Ferry's settings for fsd: `roots` (`usual_roots`), by name only (no file contents until Settings >
-/// Search turns on reading text, nothing inside zips), over the local socket or pipe alone, without the web and gRPC APIs.
+/// Search turns on reading text, nothing inside zips), over the local socket or pipe and fsd's HTTP API
+/// (on this computer only, `127.0.0.1:7700`), without gRPC.
 fn config_text(roots: &[PathBuf], dir: &Path) -> String {
     let path = |p: &Path| toml_str(&p.to_string_lossy());
     format!(
@@ -322,9 +323,10 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          [archive_index]\n\
          enabled = false\n\
          \n\
-         # Ferry Files asks over the local socket (a named pipe on Windows) only.\n\
+         # Ferry Files asks over the local socket (a named pipe on Windows); the HTTP API is\n\
+         # for other programs on this computer.\n\
          [api]\n\
-         rest_enabled = false\n\
+         rest_enabled = true\n\
          grpc_enabled = false\n",
         roots = roots.iter().map(|r| path(r)).collect::<Vec<_>>().join(", "),
         skip = USUAL_SKIP
@@ -1042,7 +1044,7 @@ mod tests {
     // Unix paths: on Windows a full path starts with a drive.
     #[cfg(not(windows))]
     #[test]
-    fn config_has_the_home_folder_and_no_web_api() {
+    fn config_has_the_home_folder_and_the_web_api_alone() {
         let text = config_text(
             &["/Users/me".into()],
             Path::new("/Users/me/Library/Application Support/ferry-files/fsd"),
@@ -1053,7 +1055,7 @@ mod tests {
             parsed["data_dir"].as_str(),
             Some("/Users/me/Library/Application Support/ferry-files/fsd/index")
         );
-        assert_eq!(parsed["api"]["rest_enabled"].as_bool(), Some(false));
+        assert_eq!(parsed["api"]["rest_enabled"].as_bool(), Some(true));
         assert_eq!(parsed["api"]["grpc_enabled"].as_bool(), Some(false));
         assert_eq!(parsed["archive_index"]["enabled"].as_bool(), Some(false));
     }
@@ -1131,7 +1133,7 @@ mod tests {
         // Comments and the other settings keep their place.
         assert!(out.starts_with("# fsd's settings, written by Ferry Files"));
         assert!(out.contains("# Ferry Files searches by name"));
-        assert!(out.contains("rest_enabled = false"));
+        assert!(out.contains("rest_enabled = true"));
         assert!(
             out.contains("watch_paths = [\n    \"/Users/me\",\n    \"/Volumes/Photos\",\n]"),
             "{out}"

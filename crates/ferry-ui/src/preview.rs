@@ -120,13 +120,8 @@ pub(crate) fn is_media(name: &str) -> bool {
 /// Whether a file of this name is shown as a ZIP's contents: a ZIP, or a RAR, 7z or tar
 /// (`packed`).
 pub(crate) fn is_zip(name: &str) -> bool {
-    ZIP_EXTS.contains(&loading::ext(name).as_str()) || ferry_core::preview::packed::is_packed(name)
+    ferry_core::inside::is_archive(name)
 }
-
-/// Packed files' names that make a file shown as a ZIP's contents.
-const ZIP_EXTS: &[&str] = &[
-    "zip", "apk", "jar", "cbz", "xapk", "ipa", "aar", "war", "whl", "vsix", "nupkg",
-];
 
 /// A ZIP's contents as shown: its tree, the folders opened, and the rows in view.
 pub(crate) struct ZipTree {
@@ -546,7 +541,7 @@ impl Preview {
         self.load(cx);
     }
 
-    /// Shows `e` from `dev` (`key` names the device for the caches: "mac" or "adb:Pixel 7"), or
+    /// Shows `e` from `dev` (`key` names the device for the caches: "pc" or "adb:Pixel 7"), or
     /// nothing.
     pub fn show(
         &mut self,

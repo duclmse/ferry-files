@@ -17,15 +17,15 @@ use crate::api::archive::ArchiveRegistry;
 use crate::api::grpc::{self, FileSearchService};
 #[cfg(feature = "ipc")]
 use crate::api::ipc_server::run_ipc_server;
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 use crate::api::rest::AppState;
 use crate::config;
-#[cfg(any(feature = "rest", feature = "grpc"))]
+#[cfg(any(feature = "http", feature = "grpc"))]
 use crate::config::AuthMode;
 use crate::error::AppError;
 use crate::indexer::crawler::{crawl_roots, process_events, IndexEvent, IndexMetrics, Scope};
 use crate::indexer::exclusions::ExclusionEngine;
-#[cfg(feature = "rest")]
+#[cfg(feature = "http")]
 use crate::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
 use crate::store::{tantivy_store::TantivyStore, FileStore};
 use crate::watcher;
@@ -144,7 +144,7 @@ pub async fn run_with_shutdown(
 }
 
 /// A server the config turns on but this build of fsd left out.
-#[cfg(not(all(feature = "rest", feature = "grpc", feature = "ipc")))]
+#[cfg(not(all(feature = "http", feature = "grpc", feature = "ipc")))]
 fn not_built(name: &str, feature: &str, enabled: bool, _opts: RunOptions) {
     if enabled {
         tracing::warn!(
@@ -441,14 +441,14 @@ pub async fn run_with_options(
     }
 
     // ── 15. REST server ────────────────────────────────────────────────────
-    #[cfg(not(feature = "rest"))]
+    #[cfg(not(feature = "http"))]
     not_built(
         "REST",
-        "rest",
+        "http",
         shared_cfg.read().await.api.rest_enabled,
         opts,
     );
-    #[cfg(feature = "rest")]
+    #[cfg(feature = "http")]
     {
         let api_cfg = shared_cfg.read().await.api.clone();
         if api_cfg.rest_enabled {

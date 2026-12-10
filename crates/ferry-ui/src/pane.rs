@@ -43,6 +43,7 @@ mod shown;
 mod strip;
 mod terminal;
 mod thumbcache;
+mod timeline;
 mod view;
 mod words;
 
@@ -89,7 +90,7 @@ pub enum View {
 /// (`AppState::thumb_lock`). The computer's take a core each, all but one (3 to 8): decoding a
 /// 12-megapixel JPEG is about 60 ms of one core.
 fn thumb_workers(src: &str) -> usize {
-    if src != "mac" {
+    if src != "pc" {
         return 3;
     }
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -246,7 +247,7 @@ impl Notice {
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A copy or move to run again: its items on `src`, into the folder `to` (device, folder). Kept
-/// in `gpui.json` when it wasn't finished at a quit (`Saved::unfinished`).
+/// in `ferry.settings.json` when it wasn't finished at a quit (`Saved::unfinished`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Again {
     pub src: String,
@@ -288,7 +289,7 @@ impl Meter {
 
 pub struct Pane {
     st: Arc<AppState>,
-    /// "mac", or a connected device's id.
+    /// "pc", or a connected device's id.
     pub src: String,
     dev: Arc<Device>,
     /// What the device is called, for messages.
@@ -365,6 +366,8 @@ pub struct Pane {
     /// the list takes its place, until it's changed or kept open (double-clicked).
     loose: Option<Entity<Editor>>,
     code_open: HashMap<String, Option<Vec<Entry>>>,
+    /// The Editor view's Timeline: the saves kept of the file shown.
+    timeline: timeline::Timeline,
     /// The tree's rows, kept until the files or the open folders change (`code_rows`).
     code_rows: Option<Rc<Vec<(Entry, usize)>>>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
@@ -538,7 +541,7 @@ impl Pane {
     }
 
     fn make(st: Arc<AppState>, path: String, list: bool, cx: &mut Context<Self>) -> Self {
-        let dev = st.mac.clone();
+        let dev = st.pc.clone();
         let preview = cx.new(Preview::new);
         // The preview widened or narrowed is drawn again with the pane.
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
@@ -559,7 +562,7 @@ impl Pane {
             label: dev.label(),
             dev,
             st,
-            src: "mac".into(),
+            src: "pc".into(),
             path,
             got: 0,
             total: 0,
@@ -592,6 +595,7 @@ impl Pane {
             peek_on: false,
             loose: None,
             code_open: HashMap::new(),
+            timeline: Default::default(),
             code_rows: None,
             tree_menu: None,
             term: None,
@@ -675,10 +679,16 @@ impl Pane {
         this
     }
 
-    /// The device's key for the caches (thumbnails, previews): "mac", or its kind and name.
+    /// Whether the folder shown is one of the computer's on its disk, where the system's own
+    /// tools (Get Info, the Trash, a terminal) work: not an archive opened as a folder.
+    pub(super) fn on_disk(&self) -> bool {
+        self.src == "pc" && !ferry_core::inside::is_inside(&self.path)
+    }
+
+    /// The device's key for the caches (thumbnails, previews): "pc", or its kind and name.
     fn cache_key(&self) -> String {
-        if self.src == "mac" {
-            "mac".into()
+        if self.src == "pc" {
+            "pc".into()
         } else {
             format!("{}:{}", self.dev.kind(), self.dev.label())
         }
@@ -731,7 +741,7 @@ impl Pane {
     pub fn col_root(&self) -> Option<String> {
         self.col_root
             .as_ref()
-            .filter(|(s, _)| s == "mac" && self.src == "mac")
+            .filter(|(s, _)| s == "pc" && self.src == "pc")
             .map(|r| r.1.clone())
     }
 
@@ -801,7 +811,7 @@ impl Pane {
         self.back.retain(|(s, _)| s != src);
         self.forward.retain(|(s, _)| s != src);
         if self.src == src {
-            self.switch("mac", home, cx);
+            self.switch("pc", home, cx);
         }
     }
 
@@ -918,7 +928,7 @@ impl Pane {
     /// computer, after the device's name elsewhere), else its name.
     pub fn tab_tip(&self, cx: &App) -> SharedString {
         match self.kind() {
-            TabKind::Files if self.src == "mac" => self.shown_path(&self.path).into(),
+            TabKind::Files if self.src == "pc" => self.shown_path(&self.path).into(),
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
             _ => self.tab_name(cx),
         }

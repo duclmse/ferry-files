@@ -195,7 +195,7 @@ impl Ferry {
             tabs.iter()
                 .position(|p| {
                     let p = p.read(cx);
-                    p.src == "mac" && p.path == dir
+                    p.src == "pc" && p.path == dir
                 })
                 .map(|i| (side, i))
         });
@@ -204,7 +204,7 @@ impl Ferry {
                 self.show_tab(side, i, window, cx);
                 self.tabs[side][i].clone()
             }
-            None => self.open_tab(Some(("mac".into(), dir)), window, cx),
+            None => self.open_tab(Some(("pc".into(), dir)), window, cx),
         };
         pane.update(cx, |p, cx| p.preview_file(path, cx));
     }

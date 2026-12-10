@@ -55,7 +55,7 @@ impl Pane {
         let Some(e) = self.entries.get(i).cloned() else {
             return;
         };
-        if self.src != "mac" {
+        if !self.on_disk() {
             self.open_now(e, cx);
             return;
         }
@@ -84,6 +84,12 @@ impl Pane {
         if e.dir {
             let src = self.src.clone();
             self.go(&src, e.path, cx);
+            return;
+        }
+        // An archive opens as a folder of its files.
+        if crate::preview::is_zip(&e.name) {
+            let src = self.src.clone();
+            self.go(&src, ferry_core::inside::folder_of(&e.path), cx);
             return;
         }
         self.open_file(e, cx);
@@ -120,10 +126,9 @@ impl Pane {
     /// Shows the database file `e` in this pane, in place of its files until it's closed.
     pub(crate) fn open_db(&mut self, e: Entry, cx: &mut Context<Self>) {
         {
-            let (dev, mac) = (self.dev.clone(), self.src == "mac");
-            let v = cx.new(|cx| {
-                crate::db::DbView::new(dev, self.st.mac.clone(), e.path.clone(), mac, cx)
-            });
+            let (dev, mac) = (self.dev.clone(), self.on_disk());
+            let v = cx
+                .new(|cx| crate::db::DbView::new(dev, self.st.pc.clone(), e.path.clone(), mac, cx));
             let sub = cx.subscribe(&v, |this, _, ev: &crate::db::DbEvent, cx| {
                 if !matches!(ev, crate::db::DbEvent::Close) {
                     return;
@@ -197,10 +202,10 @@ impl Pane {
             path: e.path.clone(),
             size: e.size,
             mtime: e.mtime,
-            on_computer: self.src == "mac",
+            on_computer: self.on_disk(),
             name: e.name.clone(),
             src: self.src.clone(),
-            mac: self.st.mac.clone(),
+            mac: self.st.pc.clone(),
             part: None,
         };
         let v = cx.new(|cx| crate::player::PlayerView::new(m, None, false, cx));
@@ -230,7 +235,7 @@ impl Pane {
 
     /// Opens file `e` in the computer's app for it.
     pub(super) fn open_outside(&mut self, e: Entry, cx: &mut Context<Self>) {
-        let (dev, mac) = (self.dev.clone(), self.src == "mac");
+        let (dev, mac) = (self.dev.clone(), self.on_disk());
         self.work_quiet(
             format!("Opening {}", e.name),
             move || {

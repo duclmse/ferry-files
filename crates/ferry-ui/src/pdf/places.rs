@@ -1,4 +1,4 @@
-//! Where each PDF was left, kept in `pdf-places.json` beside `gpui.json`: the page, how far down
+//! Where each PDF was left, kept in `pdf-places.json` beside `ferry.settings.json`: the page, how far down
 //! and across it, the zoom and the turns, to open it there next time. No GPUI here, so it's
 //! tested.
 
@@ -51,10 +51,17 @@ pub(super) fn file() -> PathBuf {
 }
 
 pub(super) fn load_from(at: &Path) -> Vec<Place> {
-    std::fs::read(at)
+    let mut all: Vec<Place> = std::fs::read(at)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // The computer's PDFs were kept as "mac" before it was "pc".
+    for p in &mut all {
+        if let Some(rest) = p.key.strip_prefix("mac\n") {
+            p.key = format!("pc\n{rest}");
+        }
+    }
+    all
 }
 
 /// Where the PDF `key` was left, if it was.
@@ -103,9 +110,9 @@ mod tests {
 
     #[test]
     fn a_pdf_changed_has_another_key() {
-        assert_ne!(key("mac", "/a.pdf", 10, 1), key("mac", "/a.pdf", 11, 1));
-        assert_ne!(key("mac", "/a.pdf", 10, 1), key("mac", "/a.pdf", 10, 2));
-        assert_ne!(key("mac", "/a.pdf", 10, 1), key("usb", "/a.pdf", 10, 1));
+        assert_ne!(key("pc", "/a.pdf", 10, 1), key("pc", "/a.pdf", 11, 1));
+        assert_ne!(key("pc", "/a.pdf", 10, 1), key("pc", "/a.pdf", 10, 2));
+        assert_ne!(key("pc", "/a.pdf", 10, 1), key("usb", "/a.pdf", 10, 1));
     }
 
     #[test]

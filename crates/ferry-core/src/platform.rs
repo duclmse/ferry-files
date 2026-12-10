@@ -81,25 +81,21 @@ pub const ADB_INSTALL: &str = if cfg!(target_os = "macos") {
     "Install it with your package manager (adb on Debian and Ubuntu, android-tools on Fedora and Arch)."
 };
 
-/// Where backups of replaced and deleted files go. On macOS it's the folder yomi-files.py uses
-/// too, so backups from both are in one place. Elsewhere it's with the app's data rather than
-/// its cache, since a cache may be cleared by the system.
+/// Where backups of replaced and deleted files go: with the app's data rather than its cache,
+/// since a cache may be cleared by the system (and Time Machine skips macOS's): Application
+/// Support on macOS, `~/.local/share` (`$XDG_DATA_HOME`) on Linux, `%LOCALAPPDATA%` on Windows
+/// (not the roaming folder, which a domain account copies to every PC it signs in on). Ferry
+/// once kept them in `~/Library/Caches` on macOS: `migrate` moves them.
 pub fn backup_dir() -> PathBuf {
     // The tests' replaced and deleted scratch files are backed up too: in a folder of their
     // own, not among the user's backups (which Settings > Files and Restore list).
     if cfg!(test) {
         return std::env::temp_dir().join("ferry-test-backups");
     }
-    if cfg!(target_os = "macos") {
-        dirs::home_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Library/Caches/ferry-files/backups")
-    } else {
-        dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("ferry-files")
-            .join("backups")
-    }
+    dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ferry-files")
+        .join("backups")
 }
 
 /// Extension database drivers (`ferry-db-*` executables, Settings > Databases).
@@ -313,7 +309,7 @@ pub fn shown(path: &str) -> String {
 /// A path on device `src` for showing: the computer's as it writes them (`shown`), another
 /// device's as it is.
 pub fn shown_on(src: &str, path: &str) -> String {
-    if src == "mac" {
+    if src == "pc" {
         shown(path)
     } else {
         path.to_string()
