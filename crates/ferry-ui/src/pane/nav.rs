@@ -48,9 +48,9 @@ impl Pane {
         TEXT_EXTS.contains(&x.as_str())
     }
 
-    /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, as
-    /// the Tauri app does, so changes don't go back to the phone). A link on the computer (a
-    /// symlink, an alias, a Windows shortcut) opens what it leads to.
+    /// Opens a folder here; a file in the computer's app for it (a phone's file: a copy of it, so
+    /// changes don't go back to the phone). A link on the computer (a symlink, an alias, a Windows
+    /// shortcut) opens what it leads to.
     pub(super) fn open_entry(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(e) = self.entries.get(i).cloned() else {
             return;

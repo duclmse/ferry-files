@@ -1,6 +1,6 @@
-//! The Find duplicates panel (the Tauri app's `src/app/dupes.rs`): files with the same content
-//! under one or two folders (on any devices), in groups, to pick the extra copies and delete them
-//! (backed up first). The search is ferry-core's (`dupes`).
+//! The Find duplicates panel: files with the same content under one or two folders (on any
+//! devices), in groups, to pick the extra copies and delete them (backed up first). The search is
+//! ferry-core's (`dupes`).
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

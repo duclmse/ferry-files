@@ -1,6 +1,4 @@
-//! Ferry Files drawn with GPUI in place of the web view. The backend is the Tauri app's
-//! (`crates/ferry-core`). Most of the Tauri app is here; what isn't yet is listed in
-//! `docs/gpui.md` ("Not ported yet").
+//! Ferry, drawn with GPUI. The work is ferry-core's; this crate shows it (`docs/gpui.md`).
 
 // A release build on Windows opens no console window beside its own. (Child programs run
 // without one too: `platform::command`, and the terminal's ConPTY.)
@@ -83,8 +81,8 @@ fn main() {
                 name: "Ferry".into(),
                 items: vec![MenuItem::action("Quit Ferry", Quit)],
             }]);
-            // Phones' sessions are closed when the app quits, as the Tauri app does
-            // (`AppState::close_all`): an MTP phone stays busy otherwise.
+            // Phones' sessions are closed when the app quits (`AppState::close_all`): an MTP phone
+            // stays busy otherwise.
             cx.on_app_quit(move |_| {
                 let st = for_quit.clone();
                 async move {
@@ -94,7 +92,7 @@ fn main() {
                 }
             })
             .detach();
-            // The app ends with its window, as the web view's does on Windows and Linux.
+            // The app ends with its window.
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit();

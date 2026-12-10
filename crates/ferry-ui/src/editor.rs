@@ -1,7 +1,7 @@
-//! The text editor (the Tauri app's `src/app/editor.rs`): a text file on any device, edited in a
-//! pane, with code in colour (ferry-core's `preview::highlight`), line numbers, find and replace,
-//! undo, and Save, which writes through `Device::write` with the version the file was opened at,
-//! so a file changed meanwhile on the device isn't written over, and the old one is backed up.
+//! The text editor: a text file on any device, edited in a pane, with code in colour (ferry-core's
+//! `preview::highlight`), line numbers, find and replace, undo, and Save, which writes through
+//! `Device::write` with the version the file was opened at, so a file changed meanwhile on the
+//! device isn't written over, and the old one is backed up.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
@@ -97,7 +97,7 @@ const REPLACE_CONTEXT: &str = "EditorReplace";
 const FIND_MAX: usize = 10_000;
 const LINE_H: f32 = 20.0;
 const GUTTER: f32 = 56.0;
-/// Text files bigger than this open as downloads instead, as in the Tauri app (`TEXT_MAX`).
+/// Text files bigger than this open as downloads instead.
 pub const TEXT_MAX: u64 = 5 * 1024 * 1024;
 /// Code is coloured up to this size; bigger files are plain.
 const COLOUR_MAX: usize = 1024 * 1024;

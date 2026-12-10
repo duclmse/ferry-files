@@ -427,9 +427,9 @@ pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) ->
     if e.size > thumbs::PREVIEW_MAX {
         return Shown::About(e);
     }
-    // Big photos come shrunk, as the Tauri app's preview has them (and cached alike); all
-    // come decoded here, off the UI thread, but those GPUI draws itself. The file is read once:
-    // its width and height come from the same bytes (a shrunk copy's would be smaller).
+    // Big photos come shrunk (and cached); all come decoded here, off the UI thread, but those GPUI
+    // draws itself. The file is read once: its width and height come from the same bytes (a shrunk
+    // copy's would be smaller).
     let got = if matches!(format, ImageFormat::Svg | ImageFormat::Tiff) {
         dev.read_range(&e.path, 0, e.size)
             .map(|b| {

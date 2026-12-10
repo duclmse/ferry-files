@@ -1,6 +1,6 @@
-//! A PDF's page count and outline (its bookmarks), for the bar above the PDF preview; finding
-//! text in it, for the preview's Search tab; and each page's text, to select. All read by PDFium
-//! (`pdfium.rs`): without it there's none of these, and the preview shows the web view's viewer.
+//! A PDF's page count and outline (its bookmarks), for the bar above the PDF preview; finding text
+//! in it, for the preview's Search tab; and each page's text, to select. All read by PDFium
+//! (`pdfium.rs`): without it there's none of these, and no PDF preview.
 
 use crate::books::epub::{find_all, snippet, Book, Found, Hit, Query};
 use serde::Serialize;

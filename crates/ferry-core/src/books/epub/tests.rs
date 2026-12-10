@@ -364,27 +364,10 @@ fn finds_across_formatting_and_keeps_entities() {
 }
 
 #[test]
-fn visual_and_body() {
+fn body_and_source() {
     let mut b = sample();
     let path = "OEBPS/text/ch 1.xhtml";
-    let html = b
-        .visual_html(path, "ferry://localhost/book/1/OEBPS/text/")
-        .unwrap();
-    assert!(html.starts_with("\n<!DOCTYPE html>"), "{html}");
-    assert!(
-        html.contains(
-            r#"<head><base href="ferry://localhost/book/1/OEBPS/text/"><title></title><link"#
-        ),
-        "{html}"
-    );
-    assert!(html.contains(r#"<a id="p1"></a>"#) && html.contains(r#"alt=""/>"#));
     assert!(b.body_inner(path).unwrap().starts_with("<p>The cat"));
-    b.set_body(path, "<p>New</p>").unwrap();
-    assert!(b
-        .text(path)
-        .unwrap()
-        .contains(r#"<body class="c"><p>New</p></body>"#));
-    assert!(b.set_body(path, "<p>broken").is_err());
     assert!(b.set_source(path, "<html><body>").is_err());
 }
 
@@ -482,18 +465,6 @@ fn lists_chapters_from_a_few_files() {
         (ch[0].path.as_str(), ch[0].label.as_str()),
         ("OEBPS/text/ch 1.xhtml", "Chapter One")
     );
-
-    let html = Book::chapter_alone(
-        "OEBPS/text/ch2.xhtml",
-        CH2.as_bytes().to_vec(),
-        "ferry://localhost/inzip/x/1/b.epub/OEBPS/text/",
-    )
-    .unwrap();
-    assert!(
-        html.contains(r#"<base href="ferry://localhost/inzip/x/1/b.epub/OEBPS/text/">"#),
-        "{html}"
-    );
-    assert!(html.contains("Concatenate the cat."));
 }
 
 #[test]

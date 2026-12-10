@@ -434,7 +434,7 @@ impl PlayerView {
                 }),
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 window_min_size: Some(gpui::size(px(240.), px(180.))),
-                // Above the other windows, as the Tauri app's was.
+                // Above the other windows.
                 kind: gpui::WindowKind::PopUp,
                 ..Default::default()
             },

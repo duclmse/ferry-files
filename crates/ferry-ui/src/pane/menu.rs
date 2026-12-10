@@ -352,8 +352,8 @@ impl Pane {
                     }),
                 )
             }));
-        // The column view opens a ZIP's folders as more columns; any file can be tried as one
-        // (an EPUB, an Office file), as in the Tauri app.
+        // The column view opens a ZIP's folders as more columns; any file can be tried as one (an
+        // EPUB, an Office file).
         if self.view == View::Columns && !crate::preview::is_zip(&name) {
             sub = sub.child(separator(t)).child(act_item(
                 "m-as-zip",
@@ -413,10 +413,10 @@ impl Pane {
         self.beside(trigger, sub)
     }
 
-    /// Run script ▸, as in the Tauri app: the scripts, each run on what's picked with a click
-    /// or tried (changing nothing) with the eye at its end, then Scripts… for the panel. The
-    /// scripts open to the side on hover. With `at`, they run in that folder (a folder
-    /// right-clicked alone) rather than on what's picked.
+    /// Run script ▸: the scripts, each run on what's picked with a click or tried (changing
+    /// nothing) with the eye at its end, then Scripts… for the panel. The scripts open to the side
+    /// on hover. With `at`, they run in that folder (a folder right-clicked alone) rather than on
+    /// what's picked.
     fn script_menu(
         &self,
         id: &'static str,

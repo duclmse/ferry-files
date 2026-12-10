@@ -1,7 +1,6 @@
-//! A small web server on 127.0.0.1, for ffmpeg and the player: it sends ffmpeg a file on a phone
-//! or server (`/in/…`, a part at a time as ffmpeg asks, as it does for a file on the computer),
-//! and sends the player ffmpeg's MP4 as ffmpeg makes it (`/out/…?t=`). The app's own `ferry://`
-//! can't do either: it answers with whole responses, and ffmpeg can't read it.
+//! A small web server on 127.0.0.1 that sends the ffmpeg program a file on a phone or server
+//! (`/in/…`, a part at a time as ffmpeg asks, as it does for a file on the computer). ffmpeg's
+//! libraries in this program (`libav`) read the same files through `input_at`, without HTTP.
 //!
 //! A phone's file is read a piece at a time, each from a multiple of `PIECE`, and the last
 //! `PIECES` read are kept: ffprobe, then ffmpeg for the first picture, then each seek-bar
@@ -9,18 +8,14 @@
 //! again, which would otherwise be read from the phone each time.
 //!
 //! Each file gets a token of 128 random bits, and only the last `KEEP` are known, so another
-//! program on the computer can't ask for anything it wasn't given. Starting a new `/out/` for a
-//! file stops the one before (the player seeks by starting again), and ffmpeg is stopped when the
-//! player hangs up.
+//! program on the computer can't ask for anything it wasn't given.
 
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tiny_http::{Header, Request, Response, Server as Http, StatusCode};
 
-use super::Plan;
 use crate::device::Device;
 
 /// How many files are known at once.
@@ -150,14 +145,9 @@ pub enum Input {
     Part(Arc<Device>, String, u64, u64),
 }
 
-/// The ffmpeg sending a file now, stopped when another starts.
-type Running = Arc<Mutex<Option<Child>>>;
-
 struct Entry {
     token: String,
     input: Arc<Input>,
-    plan: Option<Plan>,
-    running: Running,
 }
 
 pub struct Server {
@@ -225,24 +215,13 @@ impl Server {
         };
         let mut files = self.files();
         if files.len() >= KEEP {
-            let gone = files.remove(0);
-            stop(&gone.running);
+            files.remove(0);
         }
         files.push(Entry {
             token: token.clone(),
             input: Arc::new(input),
-            plan: None,
-            running: Arc::new(Mutex::new(None)),
         });
         (token, what)
-    }
-
-    /// Sets how the file with `token` is played, and gives the player's address for it.
-    pub fn add_output(&self, token: &str, plan: Plan) -> String {
-        if let Some(e) = self.files().iter_mut().find(|e| e.token == token) {
-            e.plan = Some(plan);
-        }
-        format!("{}/out/{token}", self.base())
     }
 
     /// The phone's or server's file behind an address `add_input` gave, for a reader in this
@@ -257,18 +236,11 @@ impl Server {
             .map(|e| e.input.clone())
     }
 
-    fn get(&self, token: &str) -> Option<(Arc<Input>, Option<Plan>, Running)> {
+    fn get(&self, token: &str) -> Option<Arc<Input>> {
         self.files()
             .iter()
             .find(|e| e.token == token)
-            .map(|e| (e.input.clone(), e.plan.clone(), e.running.clone()))
-    }
-}
-
-fn stop(running: &Mutex<Option<Child>>) {
-    if let Some(mut c) = running.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = c.kill();
-        let _ = c.wait();
+            .map(|e| e.input.clone())
     }
 }
 
@@ -279,40 +251,21 @@ fn header(k: &str, v: &str) -> Header {
 fn plain(req: Request, code: u16, text: &str) {
     let r = Response::from_string(text)
         .with_status_code(StatusCode(code))
-        .with_header(header("Content-Type", "text/plain; charset=utf-8"))
-        .with_header(header("Access-Control-Allow-Origin", "*"));
+        .with_header(header("Content-Type", "text/plain; charset=utf-8"));
     let _ = req.respond(r);
 }
 
 fn handle(req: Request) {
     let url = req.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let path = url.split_once('?').map_or(url.as_str(), |(p, _)| p);
     let Ok(server) = server() else { return };
-    let (kind, token) = match path.strip_prefix("/in/") {
-        Some(t) => ("in", t),
-        None => match path.strip_prefix("/out/") {
-            Some(t) => ("out", t),
-            None => return plain(req, 404, "Not here."),
-        },
+    let Some(token) = path.strip_prefix("/in/") else {
+        return plain(req, 404, "Not here.");
     };
-    let Some((input, plan, running)) = server.get(token) else {
+    let Some(input) = server.get(token) else {
         return plain(req, 404, "This file isn't open any more. Open it again.");
     };
-    match kind {
-        "in" => send_input(req, &input),
-        _ => {
-            let Some(plan) = plan else {
-                return plain(req, 404, "Not ready yet.");
-            };
-            let at = query
-                .split('&')
-                .find_map(|kv| kv.strip_prefix("t="))
-                .and_then(|t| t.parse::<f64>().ok())
-                .filter(|t| t.is_finite() && *t >= 0.0)
-                .unwrap_or(0.0);
-            send_output(req, &input, &plan, at, &running, server);
-        }
-    }
+    send_input(req, &input);
 }
 
 /// `bytes=a-b` or `bytes=a-` of a file of `size` bytes, as (start, end inclusive).
@@ -436,98 +389,6 @@ fn send_input(req: Request, input: &Input) {
             &format!("bytes {start}-{end}/{size}"),
         ));
     }
-    let _ = req.respond(r);
-}
-
-/// ffmpeg's output; ffmpeg is stopped when it's let go of (the player hung up, or a new start).
-struct Output {
-    out: ChildStdout,
-    running: Running,
-    pid: u32,
-}
-
-impl Read for Output {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.out.read(buf)
-    }
-}
-
-impl Drop for Output {
-    fn drop(&mut self) {
-        let mut r = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        // Only this one's ffmpeg: a newer start has its own.
-        if r.as_ref().is_some_and(|c| c.id() == self.pid) {
-            if let Some(mut c) = r.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-        }
-    }
-}
-
-fn send_output(
-    req: Request,
-    input: &Input,
-    plan: &Plan,
-    at: f64,
-    running: &Running,
-    server: &Server,
-) {
-    let Some(tools) = super::tools() else {
-        return plain(req, 500, super::NO_FFMPEG);
-    };
-    let what = match input {
-        Input::File(p) => p.to_string_lossy().into_owned(),
-        Input::Device(..) | Input::Part(..) => {
-            let token = req.url().trim_start_matches("/out/");
-            let token = token.split('?').next().unwrap_or_default();
-            format!("{}/in/{token}", server.base())
-        }
-    };
-    stop(running);
-    let start = super::start_of(plan, &what, at);
-    let spawned = crate::platform::command(&tools.ffmpeg)
-        .args(super::args(plan, &what, at))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(c) => c,
-        Err(e) => return plain(req, 500, &format!("Couldn't run ffmpeg: {e}")),
-    };
-    let (Some(out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        return plain(req, 500, "Couldn't read ffmpeg's output.");
-    };
-    // What ffmpeg says goes to the app's log; read, so ffmpeg never waits on it.
-    std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err.read_to_string(&mut s);
-        for line in s.lines().filter(|l| !l.trim().is_empty()).take(20) {
-            eprintln!("ffmpeg: {line}");
-        }
-    });
-    let pid = child.id();
-    *running.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-    let body = Output {
-        out,
-        running: running.clone(),
-        pid,
-    };
-    let r = Response::new(
-        StatusCode(200),
-        vec![
-            header("Content-Type", "video/mp4"),
-            header("Cache-Control", "no-store"),
-            header("Access-Control-Allow-Origin", "*"),
-            header("Access-Control-Expose-Headers", "X-Start"),
-            header("X-Start", &format!("{start:.6}")),
-        ],
-        body,
-        None,
-        None,
-    );
     let _ = req.respond(r);
 }
 

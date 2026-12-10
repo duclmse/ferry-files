@@ -1,8 +1,8 @@
-//! The Editor view (the Tauri app's `src/app/code.rs`): the pane's folder as a tree beside the
-//! text files open in tabs. It's one of the pane's views, picked in the status bar; a text file
-//! opened from another view shows it too, and closing its last tab goes back to that view. As in
-//! VS Code, a file opened from the tree or the list goes in the preview tab (in italics), in place
-//! of the one there, until it's changed or double-clicked.
+//! The Editor view: the pane's folder as a tree beside the text files open in tabs. It's one of the
+//! pane's views, picked in the status bar; a text file opened from another view shows it too, and
+//! closing its last tab goes back to that view. As in VS Code, a file opened from the tree or the
+//! list goes in the preview tab (in italics), in place of the one there, until it's changed or
+//! double-clicked.
 
 use super::*;
 use crate::scrollbar::Scrollbars;
@@ -567,7 +567,7 @@ impl Pane {
         .into_any_element()
     }
 
-    /// The tree's menu (the Tauri app's `tree_items`): for an item, or for the tree's folder.
+    /// The tree's menu: for an item, or for the tree's folder.
     pub(super) fn tree_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, on) = self.tree_menu.clone()?;
         let t = theme(cx);

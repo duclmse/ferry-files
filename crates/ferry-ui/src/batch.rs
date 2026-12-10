@@ -1,7 +1,6 @@
-//! Renaming several items at once (the Tauri app's `src/app/batch.rs`; F2 with more than one
-//! picked): finds and replaces, one after another, a name pattern with numbering and dates, and case. The preview shows
-//! each new name and anything wrong with it before anything is renamed. The rules are
-//! ferry-core's (`rename`).
+//! Renaming several items at once (F2 with more than one picked): finds and replaces, one after
+//! another, a name pattern with numbering and dates, and case. The preview shows each new name and
+//! anything wrong with it before anything is renamed. The rules are ferry-core's (`rename`).
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

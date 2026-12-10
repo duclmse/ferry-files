@@ -1,8 +1,7 @@
-//! The terminal under a pane (the Tauri app's `src/app/terminal.rs`): a shell in a
-//! pseudo-terminal on the pane's device (this computer, a phone over adb, an SFTP server over
-//! ssh), through ferry-core's `terminal`. `vt100` keeps the screen and 5,000 lines of
-//! scrollback; each row is drawn as runs of characters with the same colours. Hiding the
-//! terminal keeps the shell running.
+//! The terminal under a pane: a shell in a pseudo-terminal on the pane's device (this computer, a
+//! phone over adb, an SFTP server over ssh), through ferry-core's `terminal`. `vt100` keeps the
+//! screen and 5,000 lines of scrollback; each row is drawn as runs of characters with the same
+//! colours. Hiding the terminal keeps the shell running.
 
 use crate::icons::Icon;
 use crate::theme::{theme, Theme, MONO};
@@ -752,7 +751,7 @@ fn key_bytes(k: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The 16 colours, as the web view's `--ansi-*` tokens have them.
+/// The 16 colours.
 fn ansi(dark: bool) -> [u32; 16] {
     if dark {
         [

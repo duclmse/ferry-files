@@ -1,6 +1,5 @@
-//! Finding in a text, and what Replace puts in place of a match: plain text or a regular
-//! expression (the `regex` crate's), any case or not, whole words or not. The Tauri app's editor
-//! has its own copy (`src/app/find.rs`, in the web view); this one is for the GPUI app.
+//! Finding in a text, and what Replace puts in place of a match: plain text or a regular expression
+//! (the `regex` crate's), any case or not, whole words or not.
 
 use crate::rename::{keep_case, whole_word};
 use regex::{Regex, RegexBuilder};
@@ -212,9 +211,9 @@ fn expand(with: &str, group: Group) -> String {
     out
 }
 
-/// Which names a filter box lets through, as the Tauri app's pane filters them: text the name
-/// contains (any case unless Match case), a pattern for the whole name when it has * or ? (any
-/// run of characters, one), else what the find options say.
+/// Which names a filter box lets through: text the name contains (any case unless Match case), a
+/// pattern for the whole name when it has * or ? (any run of characters, one), else what the find
+/// options say.
 pub enum NameFilter {
     All,
     Text(String),

@@ -1,7 +1,6 @@
-//! Settings (the Tauri app's Settings: `src/app/sidebar.rs` and the files it opens): the app's
-//! choices (`Prefs`, a GPUI global kept in `ferry.settings.json` with the rest of `store`), the app's
-//! folders on the computer with how much they hold (ferry-core's `settings`), and the keyboard
-//! shortcuts.
+//! Settings: the app's choices (`Prefs`, a GPUI global kept in `ferry.settings.json` with the rest
+//! of `store`), the app's folders on the computer with how much they hold (ferry-core's
+//! `settings`), and the keyboard shortcuts.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -85,8 +84,8 @@ pub struct Prefs {
     /// Keys given to commands in Settings > Keyboard: command id (`keys::COMMANDS`) → key.
     #[serde(default)]
     pub keys: std::collections::BTreeMap<String, String>,
-    /// Further keys for a command besides that one (Settings > Keyboard's Add key), as the Tauri
-    /// app allowed: command id → keys.
+    /// Further keys for a command besides that one (Settings > Keyboard's Add key): command id →
+    /// keys.
     #[serde(default)]
     pub more_keys: std::collections::BTreeMap<String, Vec<String>>,
     /// Database connections used before (passwords in the keychain).
@@ -190,7 +189,7 @@ pub fn preview_width(w: f32, room: f32) -> f32 {
     w.min(room - 240.).max(220.)
 }
 
-/// The Editor view's tree: from 140 px to all but 300 px of the pane, as in the Tauri app.
+/// The Editor view's tree: from 140 px to all but 300 px of the pane.
 pub fn tree_width(w: f32, room: f32) -> f32 {
     w.min(room - 300.).max(140.)
 }

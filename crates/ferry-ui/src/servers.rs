@@ -1,7 +1,6 @@
-//! The form that adds or changes a server connection (the web view's `src/app/connections.rs`):
-//! its type, address, folder and how it logs in. The window keeps the list and connects
-//! (`app::Ferry`, with ferry-core's `servers::conns`); a password typed here goes to the system's
-//! keychain, never to the list.
+//! The form that adds or changes a server connection: its type, address, folder and how it logs in.
+//! The window keeps the list and connects (`app::Ferry`, with ferry-core's `servers::conns`); a
+//! password typed here goes to the system's keychain, never to the list.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -43,7 +42,7 @@ pub struct ServerForm {
 
 impl EventEmitter<FormEvent> for ServerForm {}
 
-/// The ways each type of connection can log in, as the web view offers them.
+/// The ways each type of connection can log in.
 fn auth_choices(kind: ConnKind) -> &'static [(Auth, &'static str)] {
     match kind {
         ConnKind::Sftp => &[

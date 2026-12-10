@@ -102,7 +102,7 @@ impl Ferry {
     }
 
     /// Keeps `c` (new or changed), with `password` saved in the keychain when one was typed, and
-    /// connects it, as the Tauri app's `save_conn` does.
+    /// connects it.
     pub(super) fn save_server(
         &mut self,
         form: Entity<ServerForm>,

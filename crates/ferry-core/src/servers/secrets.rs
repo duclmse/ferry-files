@@ -1,6 +1,6 @@
 //! Passwords saved for connections, kept in the system's keychain (Keychain on macOS, Credential
-//! Manager on Windows, the Secret Service on Linux) under the connection's id. The frontend sends
-//! a password only to save it; nothing gives one back to it.
+//! Manager on Windows, the Secret Service on Linux) under the connection's id. The UI sends a
+//! password only to save it; nothing gives one back to it.
 //!
 //! `ssh` gets a password from an askpass program: the app runs itself with `ASKPASS_ENV` set to
 //! the connection's id, and `askpass` prints the saved password and exits. So the password is

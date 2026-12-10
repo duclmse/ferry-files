@@ -4,7 +4,7 @@ use super::*;
 
 /// Opens a file in its default app, or a folder in the file manager.
 pub fn open(path: &Path) -> Result<(), String> {
-    // As Tauri's opener plugin did: a missing file is an error, not a dialog from the system.
+    // A missing file is an error, not a dialog from the system.
     path.metadata()
         .and_then(|_| open::that_detached(path))
         .map_err(|e| format!("Can't open {}: {e}", path.display()))

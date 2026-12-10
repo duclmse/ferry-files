@@ -3,7 +3,7 @@ name = "ferry-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Ferry's backend, shared by its UIs: devices, servers, previews, books, databases and transfers"
+description = "Ferry's backend: devices, servers, previews, books, databases and transfers"
 
 [features]
 # Searches of the computer from the index of fsd (the fs project's search daemon), and folders
@@ -34,7 +34,7 @@ toml_edit = "0.25"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
-# Opening files and addresses in their default apps (what Tauri's opener plugin uses).
+# Opening files and addresses in their default apps.
 open = { version = "5", features = ["shellexecute-on-windows"] }
 zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 # Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.

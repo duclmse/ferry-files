@@ -21,9 +21,9 @@ impl Ferry {
         }
     }
 
-    /// The bar down the window's left edge, as in the Tauri app (and VS Code): the files (again
-    /// to show or hide the sidebar), Developer and the commands at the top; backups,
-    /// history and settings at the bottom.
+    /// The bar down the window's left edge, as in VS Code: the files (again to show or hide the
+    /// sidebar), Developer and the commands at the top; backups, history and settings at the
+    /// bottom.
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = self.tool_on();

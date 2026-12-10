@@ -1,6 +1,6 @@
-//! Undo: how to take back a file action (the web view keeps its own in `src/app/undo.rs`), and
-//! doing it. Each undo first checks that things are still as the action left them; if not, it
-//! says what changed and does nothing. Devices are named by their ids in `AppState`.
+//! Undo: how to take back a file action, and doing it. Each undo first checks that things are still
+//! as the action left them; if not, it says what changed and does nothing. Devices are named by
+//! their ids in `AppState`.
 
 use crate::device::{basename, dirname, join};
 use crate::state::AppState;

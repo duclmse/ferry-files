@@ -1,7 +1,6 @@
-//! Settings > Connections (the Tauri app's `ConnectionsSettings` in `src/app/connections.rs`):
-//! the servers in the sidebar, found by name, each with how it is, what it logs in with, Edit and
-//! Remove; an address typed that none matches starts a new one. The form is the app's own
-//! (`app/servers.rs`), shown over Settings.
+//! Settings > Connections: the servers in the sidebar, found by name, each with how it is, what it
+//! logs in with, Edit and Remove; an address typed that none matches starts a new one. The form is
+//! the app's own (`app/servers.rs`), shown over Settings.
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};

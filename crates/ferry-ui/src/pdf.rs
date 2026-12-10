@@ -1,14 +1,13 @@
 //! The PDF reader in the preview, drawn by PDFium through ferry-core (`preview::pdfium`,
-//! `preview::pdf`), as the Tauri app's (`src/app/preview/pdf_view.rs`) is: every page, drawn as
-//! many pixels across as it takes on the screen when it comes into view (roughly at once, sharp
-//! once the reader stops, and for a page zoomed far in only the piece in view); zoom (as wide as
-//! the preview, a whole page, actual size, in and out, panning across when wider than the
-//! preview); the outline; finding text (match case, whole word, regex), going from match to
-//! match, with the matches marked on the pages and listed in the Search panel; links, to their page
-//! or (web and mail addresses only) the browser; going to a page; turning the pages; night
-//! (light pages on dark, for every PDF); the Info panel; selecting the pages' text with the pointer
-//! (a word, a line, everything), to copy (⌘C); and where each PDF was left, found again when it's
-//! opened.
+//! `preview::pdf`): every page, drawn as many pixels across as it takes on the screen when it comes
+//! into view (roughly at once, sharp once the reader stops, and for a page zoomed far in only the
+//! piece in view); zoom (as wide as the preview, a whole page, actual size, in and out, panning
+//! across when wider than the preview); the outline; finding text (match case, whole word, regex),
+//! going from match to match, with the matches marked on the pages and listed in the Search panel;
+//! links, to their page or (web and mail addresses only) the browser; going to a page; turning the
+//! pages; night (light pages on dark, for every PDF); the Info panel; selecting the pages' text
+//! with the pointer (a word, a line, everything), to copy (⌘C); and where each PDF was left, found
+//! again when it's opened.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};

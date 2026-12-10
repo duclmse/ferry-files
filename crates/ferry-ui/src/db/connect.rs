@@ -1,7 +1,7 @@
-//! Connecting to a database (the Tauri app's Databases view's connection form): each driver's
-//! form (SQLite, Postgres, the extension drivers that are on), the password kept in the system's
-//! keychain, an optional SSH server to go through, and turning the extension drivers in the
-//! app's folder on and off. ferry-core's `db::connect` does the work.
+//! Connecting to a database: each driver's form (SQLite, Postgres, the extension drivers that are
+//! on), the password kept in the system's keychain, an optional SSH server to go through, and
+//! turning the extension drivers in the app's folder on and off. ferry-core's `db::connect` does
+//! the work.
 //!
 //! The connections kept are managed here too: listed on the left, each can be picked to change
 //! it, named, tested, duplicated or forgotten (with its password).

@@ -404,9 +404,9 @@ impl Pane {
         .show(cx);
     }
 
-    /// Deletes each item in turn, stopping at the first error, as the Tauri app does: on the
-    /// computer to the Trash (a file that can't go there is left, not deleted), elsewhere, as on
-    /// a phone: files backed up first, folders only when empty (`Device::remove`).
+    /// Deletes each item in turn, stopping at the first error: on the computer to the Trash (a file
+    /// that can't go there is left, not deleted), elsewhere, as on a phone: files backed up first,
+    /// folders only when empty (`Device::remove`).
     pub(super) fn delete_now(&mut self, items: Vec<Entry>, cx: &mut Context<Self>) {
         let (dev, mac, place) = (self.dev.clone(), self.on_disk(), self.label.clone());
         let src = self.src.clone();

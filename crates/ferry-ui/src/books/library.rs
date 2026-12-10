@@ -1,7 +1,7 @@
-//! The Library panel (the Tauri app's `src/app/books.rs`): every EPUB under the pane's folder,
-//! with its title and authors, filtered by what's typed; Check, Make smaller and Open on one, and
-//! on the books picked, one after another: Check, Change info… and Make smaller…, until done or
-//! stopped. Changes go through `Device::write`, which backs each book up first.
+//! The Library panel: every EPUB under the pane's folder, with its title and authors, filtered by
+//! what's typed; Check, Make smaller and Open on one, and on the books picked, one after another:
+//! Check, Change info… and Make smaller…, until done or stopped. Changes go through
+//! `Device::write`, which backs each book up first.
 
 use super::*;
 use crate::scrollbar::Scrollbars;

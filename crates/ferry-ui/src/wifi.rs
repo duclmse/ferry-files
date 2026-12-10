@@ -1,7 +1,7 @@
-//! The Connect over Wi-Fi panel (the Tauri app's `src/app/wifi.rs`): phones on the network with
-//! Wireless debugging open, pairing one with its code, connecting by address, and the addresses
-//! connected before. The adb work is ferry-core's (`devices::wifi`); once adb is connected the
-//! window connects the app to the phone, as for a USB one.
+//! The Connect over Wi-Fi panel: phones on the network with Wireless debugging open, pairing one
+//! with its code, connecting by address, and the addresses connected before. The adb work is
+//! ferry-core's (`devices::wifi`); once adb is connected the window connects the app to the phone,
+//! as for a USB one.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

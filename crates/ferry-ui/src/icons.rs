@@ -1,6 +1,5 @@
-//! The icons: the web view's 16×16 line drawings (`src/app/icons.rs`), so both UIs look alike,
-//! served to GPUI's SVG renderer by name. GPUI draws an SVG as a mask in the element's text
-//! colour.
+//! The icons: 16×16 line drawings, served to GPUI's SVG renderer by name. GPUI draws an SVG as a
+//! mask in the element's text colour.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;

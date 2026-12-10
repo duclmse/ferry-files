@@ -1,6 +1,6 @@
-//! Settings > Databases (the Tauri app's `DriverSettings` in `src/app/db/drivers.rs`): the
-//! extension drivers in the app's drivers folder (ferry-core's `db::ext`), each turned on or off.
-//! The Databases view's connection form turns them on and off too.
+//! Settings > Databases: the extension drivers in the app's drivers folder (ferry-core's
+//! `db::ext`), each turned on or off. The Databases view's connection form turns them on and off
+//! too.
 
 use super::*;
 use crate::widgets::check_box;

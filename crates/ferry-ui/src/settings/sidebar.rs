@@ -1,6 +1,5 @@
-//! Settings > Sidebar (the Tauri app's `SidebarSettings` in `src/app/connections.rs`): the
-//! sidebar's sections in their order, each shown or hidden and moved up or down (or dragged to
-//! its place), and whether the sidebar follows the active pane's folder.
+//! Settings > Sidebar: the sidebar's sections in their order, each shown or hidden and moved up or
+//! down (or dragged to its place), and whether the sidebar follows the active pane's folder.
 
 use super::*;
 use crate::app::{section_order, SECTIONS};

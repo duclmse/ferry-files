@@ -1,7 +1,7 @@
-//! PostgreSQL, through tokio-postgres with rustls. Each session has a task of its own on Tauri's
-//! tokio runtime that owns the `Client` and does the session's requests in turn, sent to it over
-//! a channel, so typed SQL's results can be read a page at a time from a portal that lives in the
-//! task's transaction.
+//! PostgreSQL, through tokio-postgres with rustls. Each session has a task of its own on the
+//! backend's tokio runtime (`runtime`) that owns the `Client` and does the session's requests in
+//! turn, sent to it over a channel, so typed SQL's results can be read a page at a time from a
+//! portal that lives in the task's transaction.
 //!
 //! Sessions are read-only unless the connection allows changes. A read-only one tells the server
 //! so (`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`), and besides, everything runs in a

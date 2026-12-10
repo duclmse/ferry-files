@@ -347,9 +347,8 @@ impl PdfView {
 /// How far the pointer may move between pressing and letting go for it to be a click.
 const CLICK_SLOP: f64 = 4.0;
 
-/// A pixel's colours turned round and its hue turned back, as the Tauri app's CSS
-/// `invert(1) hue-rotate(180deg)`: white paper goes black, and pictures keep their colours
-/// roughly.
+/// A pixel's colours turned round and its hue turned back, as CSS's `invert(1) hue-rotate(180deg)`
+/// does: white paper goes black, and pictures keep their colours roughly.
 pub(super) fn night_pixel([r, g, b]: [u8; 3]) -> [u8; 3] {
     let (r, g, b) = (255.0 - r as f32, 255.0 - g as f32, 255.0 - b as f32);
     let c = |v: f32| v.round().clamp(0.0, 255.0) as u8;

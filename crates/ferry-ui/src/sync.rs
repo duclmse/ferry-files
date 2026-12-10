@@ -1,8 +1,7 @@
-//! Syncing one folder into another (the Tauri app's sync notice in `src/app/pane.rs`): what it
-//! would do, from ferry-core's `transfer::compare_report`, in one of three ways (copy what's
-//! missing, update what differs too, or mirror: remove what's only in the target too), then Sync,
-//! which the window runs as a transfer (`transfer::run_sync`), or Save, which keeps the pair in
-//! the sidebar to run again.
+//! Syncing one folder into another: what it would do, from ferry-core's `transfer::compare_report`,
+//! in one of three ways (copy what's missing, update what differs too, or mirror: remove what's
+//! only in the target too), then Sync, which the window runs as a transfer (`transfer::run_sync`),
+//! or Save, which keeps the pair in the sidebar to run again.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

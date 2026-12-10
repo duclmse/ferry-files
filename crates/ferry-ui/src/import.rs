@@ -1,6 +1,6 @@
-//! The Import photos panel (the Tauri app's `src/app/import.rs`): copies (or moves) the photos
-//! and videos under a folder into folders by the date each was taken. The window runs it as a
-//! transfer, with ferry-core's `import::run_import`.
+//! The Import photos panel: copies (or moves) the photos and videos under a folder into folders by
+//! the date each was taken. The window runs it as a transfer, with ferry-core's
+//! `import::run_import`.
 
 use crate::icons::Icon;
 use crate::theme::theme;

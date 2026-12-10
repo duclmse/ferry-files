@@ -2,9 +2,8 @@
 //!
 //! The preview reads a file a piece at a time, so the parser's state at the end of a piece is kept
 //! (a few files' worth) and the next piece goes on from it: a comment or string that spans two
-//! pieces stays coloured. Each piece comes back as runs of (kind, bytes); the frontend makes a
-//! `<span>` per run, so nothing from the file is ever read as HTML. Kinds are classes, coloured by
-//! CSS tokens that follow light and dark mode, not by a fixed theme.
+//! pieces stays coloured. Each piece comes back as runs of (kind, bytes), and the UI colours each
+//! kind from its theme, so the colours follow light and dark mode.
 //!
 //! To stay quick: lines longer than `LONG_LINE` are left plain (minified files), colours stop after
 //! `COLOUR_MAX` bytes or when a piece takes longer than `BUDGET`.
@@ -31,7 +30,7 @@ const BUDGET: Duration = Duration::from_millis(400);
 /// How many files' states are kept for their next piece.
 const KEPT: usize = 8;
 
-/// What a run of text is. Its number is what the frontend gets (`tok-…` classes there).
+/// What a run of text is, for the UI to colour.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Kind {

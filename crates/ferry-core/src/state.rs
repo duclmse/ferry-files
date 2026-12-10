@@ -1,8 +1,7 @@
-//! What the backend holds while the app runs: the connected devices and servers, open books and
-//! databases, the folders shown and the transfers running. Each UI keeps one (`AppState`) and
-//! hands its commands the device a call names (`source`).
+//! What the backend holds while the app runs: the connected devices and servers, open databases and
+//! the transfers running. The UI keeps one (`AppState`) and hands its commands the device a call
+//! names (`source`).
 
-use crate::books::epub::Book;
 use crate::db;
 use crate::device::Device;
 use crate::devices;
@@ -26,16 +25,9 @@ pub struct AppState {
     pub next_dev: AtomicU32,
     /// The computer's own files, always available.
     pub pc: Arc<Device>,
-    /// Open EPUBs by id. protocol.rs serves their files to the chapter view.
-    pub books: Mutex<HashMap<u32, Book>>,
-    pub next_book: AtomicU32,
-    /// Where each open book came from ("device" or "pc"), so it's saved back there.
-    pub book_src: Mutex<HashMap<u32, String>>,
-    /// The device and folder each pane is showing. Thumbnails for other device folders aren't made.
-    pub viewing: Mutex<HashMap<u32, (String, String)>>,
     /// Held while a thumbnail is being made, so they're made one at a time.
     pub thumb_lock: Mutex<()>,
-    /// Cancel flags of running transfers, by job number (chosen by the frontend).
+    /// Cancel flags of running transfers, by job number (chosen by the UI).
     pub jobs: Mutex<HashMap<u32, Arc<std::sync::atomic::AtomicBool>>>,
     /// Connected devices not on USB at the last look, by id: gone at the second (see `devices`).
     pub missing: Mutex<HashSet<String>>,
@@ -49,10 +41,6 @@ impl Default for AppState {
             devs: Mutex::default(),
             next_dev: AtomicU32::new(1),
             pc: Arc::new(Device::new(Box::new(local::Local))),
-            books: Mutex::default(),
-            next_book: AtomicU32::default(),
-            book_src: Mutex::default(),
-            viewing: Mutex::default(),
             thumb_lock: Mutex::default(),
             jobs: Mutex::default(),
             missing: Mutex::default(),
@@ -104,23 +92,11 @@ impl AppState {
                 .map(|c| c.dev)
                 .collect()
         };
-        self.viewing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (s, _)| !ids.contains(s));
         self.missing
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|id| !ids.contains(id));
         let_go(devs, std::time::Duration::from_secs(5));
-    }
-
-    pub fn is_viewing(&self, src: &str, dir: &str) -> bool {
-        self.viewing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|(s, d)| s == src && d == dir)
     }
 }
 

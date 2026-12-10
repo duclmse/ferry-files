@@ -61,18 +61,19 @@ fn main() {
             println!("  {} — {}", c.path, c.label);
         }
 
-        // Every chapter: build the visual page, then put its body back unchanged.
+        // Every chapter: its body is found, and storing its own source back changes nothing.
         let (mut shown, mut broken) = (0, vec![]);
         for c in &chapters {
-            match book.visual_html(&c.path, "ferry://localhost/book/1/") {
-                Ok(_) => {
-                    let before = book.text(&c.path).unwrap();
-                    let inner = book.body_inner(&c.path).unwrap();
-                    book.set_body(&c.path, &inner).unwrap();
+            let before = book.text(&c.path).unwrap();
+            match book
+                .body_inner(&c.path)
+                .and_then(|_| book.set_source(&c.path, &before))
+            {
+                Ok(()) => {
                     assert_eq!(
                         book.text(&c.path).unwrap(),
                         before,
-                        "body round trip changed {}",
+                        "source round trip changed {}",
                         c.path
                     );
                     shown += 1;
@@ -81,7 +82,7 @@ fn main() {
             }
         }
         println!(
-            "visual view: {shown} chapters OK, {} not well-formed {:?}",
+            "chapters: {shown} OK, {} not well-formed {:?}",
             broken.len(),
             broken
         );

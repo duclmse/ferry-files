@@ -1,7 +1,6 @@
-//! Settings > Video (the Tauri app's video settings in `src/app/sidebar.rs`): whether the preview
-//! plays a video when it's selected, the speed held to play at, whether the controls turn with a
-//! video turned on its side, the languages of the subtitles the player shows first, and how
-//! subtitles look.
+//! Settings > Video: whether the preview plays a video when it's selected, the speed held to play
+//! at, whether the controls turn with a video turned on its side, the languages of the subtitles
+//! the player shows first, and how subtitles look.
 
 use super::*;
 use crate::text_field::{FieldEvent, TextField};

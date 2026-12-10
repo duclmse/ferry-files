@@ -1,6 +1,5 @@
 //! Phones and tablets: adb (over USB and Wi-Fi), MTP, iPhones and iPads, and the computer's USB
-//! list. Connecting and watching for them is the UI's (`devices::connect` and `watch` in
-//! src-tauri).
+//! list. Finding and connecting them is `devices::connect`.
 
 pub mod adb;
 pub mod connect;

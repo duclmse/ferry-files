@@ -894,8 +894,8 @@ impl Device {
         self.t.max_file_size(dir)
     }
 
-    /// "pc" for the Mac, otherwise the transport and device name ("adb:Pixel 7"), as the
-    /// frontend names places.
+    /// "pc" for the Mac, otherwise the transport and device name ("adb:Pixel 7"), as the UI names
+    /// places.
     pub fn place(&self) -> String {
         match self.t.kind() {
             "pc" => "pc".into(),

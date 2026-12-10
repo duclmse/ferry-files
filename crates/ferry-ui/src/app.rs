@@ -803,8 +803,7 @@ impl Ferry {
         this.reconnect_wifi(cx);
         #[cfg(feature = "fsd")]
         this.follow_fsd(cx);
-        // The servers are connected again at launch, as the Tauri app does; shares stay as the
-        // system has them.
+        // The servers are connected again at launch; shares stay as the system has them.
         for c in this.servers.clone() {
             if !c.kind.mounted() {
                 this.connect_server(c, false, cx);

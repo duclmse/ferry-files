@@ -66,7 +66,7 @@ const TILE_W: f32 = 120.0;
 /// The most folders shown to the left in the column view (a path that deep is rare), and how
 /// wide each column is.
 const COLUMNS: usize = 64;
-/// A page of a folder listed a page at a time, as the Tauri app reads it.
+/// A page of a folder listed a page at a time.
 const PAGE: u64 = 1000;
 /// How near the end of what's listed the next page is read.
 const MORE_NEAR: usize = 40;
@@ -87,7 +87,7 @@ pub enum View {
     Thumbs,
     /// The folders it's in to the left, a column each, then its own files.
     Columns,
-    /// The Editor (the Tauri app's Code view): the folder as a tree beside text files in tabs.
+    /// The Editor: the folder as a tree beside text files in tabs.
     Code,
 }
 

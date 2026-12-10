@@ -1,11 +1,8 @@
-//! The list of server connections a UI keeps (Settings > Connections in the Tauri app): SFTP,
-//! WebDAV, FTP, Everything and fsd servers, S3 buckets, SMB shares and NFS exports. Each has a
-//! type, an address and how it logs in; a password is kept in the system's keychain under the
-//! connection's id (`secrets`), never here.
+//! The list of server connections (Settings > Connections): SFTP, WebDAV, FTP, Everything and fsd
+//! servers, S3 buckets, SMB shares and NFS exports. Each has a type, an address and how it logs in;
+//! a password is kept in the system's keychain under the connection's id (`secrets`), never here.
 //!
-//! The model is the web view's (`src/app/servers.rs`), which keeps its list in the web view's
-//! storage; a UI without a web view keeps it in a file (`load`, `save`). `connect` connects one,
-//! or mounts a share, whichever UI asks.
+//! The list is kept in a file (`load`, `save`). `connect` connects one, or mounts a share.
 
 use crate::devices::connect::Info;
 use crate::servers::smb::SmbMount;
@@ -284,8 +281,8 @@ impl Conn {
     }
 
     /// A new connection from an address typed in Settings > Connections ("me@box:2222",
-    /// "smb://nas/Photos", "https://cloud/remote.php/dav", "nas:/export/photos"): its type
-    /// guessed from it, and its parts filled in (the Tauri app's `start` in `connections.rs`).
+    /// "smb://nas/Photos", "https://cloud/remote.php/dav", "nas:/export/photos"): its type guessed
+    /// from it, and its parts filled in.
     pub fn from_address(text: &str) -> Conn {
         let (kind, tls) = kind_and_tls(text);
         let mut c = Conn::new(kind);
@@ -449,7 +446,7 @@ pub fn connect(st: &AppState, c: &Conn) -> Result<Connected, String> {
     Ok(Connected::Device(info))
 }
 
-/// Where a UI without a web view keeps its connections: with the app's data.
+/// Where the connections are kept: with the app's data.
 pub fn file() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)

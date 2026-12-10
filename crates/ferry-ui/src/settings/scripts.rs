@@ -1,6 +1,6 @@
-//! Settings > Scripts (the Tauri app's `ScriptSettings` in `src/app/scripts.rs`): the scripts
-//! folder, the script files and folders added, and the scripts found, each with its shortcut,
-//! which runs it on what's picked in the active pane (`App`'s key interceptor).
+//! Settings > Scripts: the scripts folder, the script files and folders added, and the scripts
+//! found, each with its shortcut, which runs it on what's picked in the active pane (`App`'s key
+//! interceptor).
 
 use super::keyboard::keys_of;
 use super::*;

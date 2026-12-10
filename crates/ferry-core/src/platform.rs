@@ -42,14 +42,6 @@ pub const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
     "Files"
 };
 
-/// Where the web view reaches the app's `ferry` scheme: Windows' web view (WebView2) only loads
-/// it over http, at `http://ferry.localhost/`. The page's `os::served` does the same.
-pub const SCHEME_ORIGIN: &str = if cfg!(windows) {
-    "http://ferry.localhost"
-} else {
-    "ferry://localhost"
-};
-
 /// A command that runs without flashing a console window on Windows.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]
@@ -148,10 +140,10 @@ pub fn protected_dirs() -> Vec<PathBuf> {
 ///
 /// On macOS that's Ferry's own copy in `fsd_dir()`, which only installing again replaces. macOS
 /// lets a program into folders by its exact build (fsd isn't signed with a certificate), so the
-/// service can't run fsd from where it's built or updated: each `cargo tauri dev`, or an update
-/// of the app, would have macOS ask about every folder again and forget its Full Disk Access.
-/// A Mac app opened from a disk image, or moved aside by macOS because it came from the
-/// internet, has to be moved to Applications first, since that's where it would be updated.
+/// service can't run fsd from where it's built or updated: each `cargo run`, or an update of the
+/// app, would have macOS ask about every folder again and forget its Full Disk Access. A Mac app
+/// opened from a disk image, or moved aside by macOS because it came from the internet, has to be
+/// moved to Applications first, since that's where it would be updated.
 ///
 /// An AppImage's programs are only there while it runs, so on Linux one from inside it is
 /// copied too.

@@ -1,6 +1,6 @@
 //! Fixed words and lists: names that differ by system, and the kinds of file the pane opens.
 
-/// Kinds of file that open in the editor, as in the Tauri app (`src/app/util.rs`), with code.
+/// Kinds of file that open in the editor, with code.
 pub(super) const TEXT_EXTS: &[&str] = &[
     "txt",
     "md",
@@ -53,8 +53,8 @@ pub(super) const TEXT_EXTS: &[&str] = &[
     "ps1",
     "gradle",
 ];
-/// Files bigger than this get no thumbnail (unless the system makes it), as in the Tauri app.
-/// Thumbnails a pane keeps before it starts over.
+/// Files bigger than this get no thumbnail (unless the system makes it). Thumbnails a pane keeps
+/// before it starts over.
 pub(super) const THUMBS_KEPT: usize = 300;
 pub(super) const THUMB_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "epub"];
 

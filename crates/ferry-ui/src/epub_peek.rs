@@ -1,8 +1,8 @@
-//! An EPUB in the preview (the Tauri app's `src/app/preview/epub.rs`): its cover and contents,
-//! or its chapters one at a time, as text. Only the book's contents list, its cover and the
-//! chapter shown are read (`ferry_core::preview::peek`), not the whole book; opening it in a pane
-//! (`books.rs`) is for editing. Find searches every chapter's text, read by range from the book,
-//! and lists the matches beside the page; the chapter shown marks them.
+//! An EPUB in the preview: its cover and contents, or its chapters one at a time, as text. Only the
+//! book's contents list, its cover and the chapter shown are read (`ferry_core::preview::peek`),
+//! not the whole book; opening it in a pane (`books.rs`) is for editing. Find searches every
+//! chapter's text, read by range from the book, and lists the matches beside the page; the chapter
+//! shown marks them.
 
 use crate::books::Picture;
 use crate::icons::Icon;

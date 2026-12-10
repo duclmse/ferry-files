@@ -29,8 +29,8 @@ const APPS: &str = "/Apps";
 /// Bytes per read or write when copying.
 const PIECE: usize = 1 << 20;
 
-/// What to tell someone whose iPhone hasn't trusted this computer yet. The frontend retries on
-/// "tap Trust" (`needs_access`).
+/// What to tell someone whose iPhone hasn't trusted this computer yet. The UI retries on "tap
+/// Trust" (`needs_access`).
 pub const TRUST_HINT: &str = "Unlock the iPhone and tap Trust when it asks, then it connects.";
 
 fn runtime() -> Result<tokio::runtime::Runtime> {

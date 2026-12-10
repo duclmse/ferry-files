@@ -1,8 +1,8 @@
-//! The Databases view's backend (docs/DB_BROWSER_PLAN.md): drivers and the sessions open on them.
-//! Each driver is a `Driver`; what it opens is a `Session`, so the UI's commands never ask which
-//! database they're talking to. There are SQLite (a file) and
-//! PostgreSQL (a server). Both open read-only unless the connection allows changes; a database
-//! file copied from a phone or server is always read-only.
+//! The Databases view's backend (docs/databases.md): drivers and the sessions open on them. Each
+//! driver is a `Driver`; what it opens is a `Session`, so the UI's commands never ask which
+//! database they're talking to. There are SQLite (a file) and PostgreSQL (a server). Both open
+//! read-only unless the connection allows changes; a database file copied from a phone or server is
+//! always read-only.
 
 pub mod ext;
 pub mod guard;
@@ -78,15 +78,6 @@ pub trait Session: Send + Sync {
     fn file(&self) -> Option<PathBuf> {
         None
     }
-}
-
-/// The confirmation a statement that destroys data needs.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Warning {
-    /// What it destroys, a sentence each.
-    pub what: Vec<String>,
-    /// Ferry backs the database up before changing it (SQLite on the computer).
-    pub backup: bool,
 }
 
 /// The built-in drivers.

@@ -1,7 +1,6 @@
 //! The database view beyond the rows: a table's structure, the diagram of the tables and their
-//! foreign keys, exporting what's shown (CSV, JSON or SQL, into Downloads), and changing rows
-//! where changes are allowed (a cell, a new row, deleting one), as the Tauri app's Databases
-//! view does.
+//! foreign keys, exporting what's shown (CSV, JSON or SQL, into Downloads), and changing rows where
+//! changes are allowed (a cell, a new row, deleting one).
 
 use super::*;
 use ferry_core::db::{export::Format, Diagram, Edit, Structure};

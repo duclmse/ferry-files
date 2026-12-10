@@ -1,6 +1,6 @@
-//! Decoding with ffmpeg for a UI that draws the frames and plays the sound itself (the GPUI app;
-//! the web view gets an MP4 from `serve` instead): what's in a file, its pictures as raw BGRA
-//! frames at a fixed rate, and its sound as 16-bit stereo samples, each from any second on.
+//! Decoding with ffmpeg for the player, which draws the frames and plays the sound itself: what's
+//! in a file, its pictures as raw BGRA frames at a fixed rate, and its sound as 16-bit stereo
+//! samples, each from any second on.
 
 use super::{probe, serve, tools, NO_FFMPEG};
 use crate::device::Device;

@@ -1,8 +1,8 @@
-//! A book's Contents (the Tauri app's `src/epub/contents.rs`): the chapters in reading order,
-//! each with the entries of the table of contents that point into it, indented by their level.
-//! A click picks a row and shows its chapter; a double click reads it. A right-click opens the
-//! row's menu: read it, rename it (in its place), move a chapter up or down, move an entry a
-//! level in or out, take an entry out of the contents, remove a chapter from the book.
+//! A book's Contents: the chapters in reading order, each with the entries of the table of contents
+//! that point into it, indented by their level. A click picks a row and shows its chapter; a double
+//! click reads it. A right-click opens the row's menu: read it, rename it (in its place), move a
+//! chapter up or down, move an entry a level in or out, take an entry out of the contents, remove a
+//! chapter from the book.
 
 use super::{BookView, Mode};
 use crate::icons::Icon;

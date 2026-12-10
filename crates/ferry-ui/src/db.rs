@@ -1,8 +1,7 @@
-//! A database file opened in a pane (the Tauri app's Databases view, `src/app/db.rs`, for
-//! SQLite files): its tables, a table's rows a page at a time, and SQL to run. It opens read-only;
-//! Allow changes reopens a file of the computer's for changes, each statement that destroys
-//! something confirmed first, and the file backed up before its first change. A phone's or
-//! server's file is a copy, which isn't changed. The sessions are ferry-core's (`db`).
+//! A database file opened in a pane: its tables, a table's rows a page at a time, and SQL to run.
+//! It opens read-only; Allow changes reopens a file of the computer's for changes, each statement
+//! that destroys something confirmed first, and the file backed up before its first change. A
+//! phone's or server's file is a copy, which isn't changed. The sessions are ferry-core's (`db`).
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

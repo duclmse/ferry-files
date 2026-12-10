@@ -1,7 +1,7 @@
-//! The player (the Tauri app's `src/app/video.rs`), in a pane in place of the files: a video or
-//! a sound file decoded by ffmpeg (ferry-core's `ffmpeg::decode`), its pictures drawn as frames
-//! and its sound played through the system's output (rodio). Seeking starts ffmpeg again at the
-//! second asked for. The pictures follow the clock, which starts when the sound does.
+//! The player, in a pane in place of the files: a video or a sound file decoded by ffmpeg
+//! (ferry-core's `ffmpeg::decode`), its pictures drawn as frames and its sound played through the
+//! system's output (rodio). Seeking starts ffmpeg again at the second asked for. The pictures
+//! follow the clock, which starts when the sound does.
 //!
 //! Also as there: the keys (Space or K, ← or J, → or L, M, F for full screen, C for subtitles),
 //! going on from where each file was stopped (`resume.json`, beside `ferry.settings.json`), the subtitle
@@ -67,7 +67,7 @@ actions!(
 /// The key context the pane has while it shows the player.
 pub const CONTEXT: &str = "Player";
 
-/// The Tauri app's media keys (`keymap.rs`): K, J, L and M, as in video sites.
+/// The media keys: K, J, L and M, as in video sites.
 pub fn bind_keys(cx: &mut App) {
     let at = Some(CONTEXT);
     cx.bind_keys([

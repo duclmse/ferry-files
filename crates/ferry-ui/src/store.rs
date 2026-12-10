@@ -1,6 +1,6 @@
 //! What this app remembers between runs: the favourite folders, and the panes as they were left
-//! (their folders, views and whether there were two). Kept in `ferry.settings.json` with the app's data;
-//! the Tauri app keeps its own in the web view's storage.
+//! (their folders, views and whether there were two). Kept in `ferry.settings.json` with the app's
+//! data.
 //!
 //! Only the computer's folders are remembered: a phone or server gets a new id each time it's
 //! connected, so a folder on one can't be found again by it.

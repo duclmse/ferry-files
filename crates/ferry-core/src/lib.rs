@@ -1,8 +1,8 @@
-//! Ferry's backend, shared by its UIs (the Tauri app in `src-tauri`, and the GPUI experiment in
-//! `crates/ferry-ui`): every place files live (`device`, `local`, `devices`, `servers`), what
-//! reads and shows them (`preview`, `books`, `db`), moving them (`transfer`) and the app's state
-//! (`state`), and with the `fsd` feature, searching the computer through fsd (`fsd`). Nothing here knows which UI calls it: a UI's commands wrap these functions, run the
-//! slow ones off its UI thread and pass progress on as it likes.
+//! Ferry's backend, used by the app in `crates/ferry-ui`: every place files live (`device`,
+//! `local`, `devices`, `servers`), what reads and shows them (`preview`, `books`, `db`), moving
+//! them (`transfer`) and the app's state (`state`), and with the `fsd` feature, searching the
+//! computer through fsd (`fsd`). Nothing here knows the UI: its commands wrap these functions, run
+//! the slow ones off its UI thread and pass progress on as it likes.
 
 pub mod books;
 pub mod db;

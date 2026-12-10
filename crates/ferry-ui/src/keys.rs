@@ -1,8 +1,8 @@
-//! The keyboard shortcuts that can be changed in Settings > Keyboard (the Tauri app's
-//! `src/app/keymap.rs`): each command, where it works, and its key. The changes are kept in
-//! `Prefs::keys` (by command), and `bind_all` binds every module's keys again with them: the
-//! command's own key is turned off where it worked, and the new one bound there instead. A
-//! command can have more keys besides (`Prefs::more_keys`), bound there too.
+//! The keyboard shortcuts that can be changed in Settings > Keyboard: each command, where it works,
+//! and its key. The changes are kept in `Prefs::keys` (by command), and `bind_all` binds every
+//! module's keys again with them: the command's own key is turned off where it worked, and the new
+//! one bound there instead. A command can have more keys besides (`Prefs::more_keys`), bound there
+//! too.
 
 use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
 use std::collections::BTreeMap;

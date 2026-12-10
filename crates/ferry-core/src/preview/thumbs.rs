@@ -180,8 +180,8 @@ fn picture(path: &str, data: &[u8]) -> Option<DynamicImage> {
     }
 }
 
-/// Turned (or flipped) the way EXIF orientation `o` says the camera was held, as the web view
-/// shows the file itself.
+/// Turned (or flipped) the way EXIF orientation `o` says the camera was held, as the preview shows
+/// the file itself.
 pub(crate) fn upright(mut img: DynamicImage, o: u8) -> DynamicImage {
     if let Some(o) = Orientation::from_exif(o) {
         img.apply_orientation(o);
@@ -681,12 +681,6 @@ pub fn cover(dev: &Device, path: &str, size: u64) -> Result<Option<(Vec<u8>, Str
 fn cover_of(book: &Book) -> Option<(Vec<u8>, String)> {
     let at = book.cover_path()?;
     book.file(&at).map(|d| (d.to_vec(), book.media_type(&at)))
-}
-
-/// The cover of the EPUB whose bytes are `data`, and its type. `name` is the book's name, for
-/// messages.
-pub fn cover_in(data: &[u8], name: &str) -> Option<(Vec<u8>, String)> {
-    cover_of(&Book::open(data, name.to_string(), String::new()).ok()?)
 }
 
 /// The thumbnail the system shows for one of this computer's files (on Windows), shrunk to fit.

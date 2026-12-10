@@ -1,7 +1,6 @@
-//! The reading page (the Tauri app's `src/app/reading.rs`): quiet colours of its own, in light
-//! or dark with the app, and scrolling on past the end of a chapter (or back before its start)
-//! into the next (or previous) one. ← and → turn the chapter too; Page Down and Space scroll a
-//! page, and turn at the end.
+//! The reading page: quiet colours of its own, in light or dark with the app, and scrolling on past
+//! the end of a chapter (or back before its start) into the next (or previous) one. ← and → turn
+//! the chapter too; Page Down and Space scroll a page, and turn at the end.
 
 use super::{picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{

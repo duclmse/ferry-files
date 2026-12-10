@@ -404,7 +404,7 @@ impl Pane {
         self.find(&Find, window, cx);
     }
 
-    /// Opens the filter box (or goes back to it), as ⌘F does in the Tauri app.
+    /// Opens the filter box (or goes back to it), as ⌘F does.
     pub(super) fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((f, _)) = &self.filter {
             window.focus(&f.focus_handle(cx));
@@ -518,9 +518,9 @@ impl Pane {
         self.search(q, cx);
     }
 
-    /// Searches the folder and its subfolders for names with `text` in them (* and ? match any
-    /// run of characters and any one): an Everything server's own index when it has one, else by
-    /// walking the folders (ferry-core's `files::find`, as the Tauri app's library does).
+    /// Searches the folder and its subfolders for names with `text` in them (* and ? match any run
+    /// of characters and any one): an Everything server's own index when it has one, else by
+    /// walking the folders (ferry-core's `files::find`).
     pub(super) fn search(&mut self, text: String, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;

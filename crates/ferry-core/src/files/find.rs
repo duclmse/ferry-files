@@ -51,8 +51,7 @@ impl Query {
     }
 }
 
-/// The filter's kinds: (label, the extensions of its files; "/" for folders). The web view has
-/// the same in `src/app/util.rs`.
+/// The filter's kinds: (label, the extensions of its files; "/" for folders).
 pub const KINDS: &[(&str, &[&str])] = &[
     ("Any kind", &[]),
     ("Folders", &["/"]),

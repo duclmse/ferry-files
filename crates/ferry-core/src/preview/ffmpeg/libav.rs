@@ -997,11 +997,9 @@ pub(super) fn streams(url: &str) -> Option<Result<(f64, Vec<Stream>), String>> {
                         width: size(off::PAR_WIDTH).filter(|_| video).map(|v| v as u32),
                         height: size(off::PAR_HEIGHT).filter(|_| video).map(|v| v as u32),
                         disposition: super::Disposition {
-                            default: (disp & AV_DISPOSITION_DEFAULT != 0) as u8,
                             attached_pic: (disp & AV_DISPOSITION_ATTACHED_PIC != 0) as u8,
                         },
                         tags,
-                        ..Default::default()
                     }
                 })
                 .collect();

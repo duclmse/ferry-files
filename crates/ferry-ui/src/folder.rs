@@ -1,5 +1,5 @@
-//! A folder's files: reading it (through ferry-core's `Device`, as the Tauri app does), sorting
-//! it and the words shown for each file. Nothing here touches GPUI, so it's tested on its own.
+//! A folder's files: reading it (through ferry-core's `Device`), sorting it and the words shown for
+//! each file. Nothing here touches GPUI, so it's tested on its own.
 
 pub use ferry_core::device::Entry;
 use ferry_core::device::{natural_lower, Device};
@@ -203,7 +203,7 @@ pub fn kind(e: &Entry) -> String {
     }
 }
 
-/// A size in words, as the web view's UI writes it ("1.5 MB").
+/// A size in words ("1.5 MB").
 pub fn human_size(n: u64) -> String {
     let mut v = n as f64;
     for unit in ["B", "KB", "MB", "GB"] {

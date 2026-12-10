@@ -2,8 +2,7 @@
 
 use super::*;
 
-/// Source files' languages, by name, then by extension (the Tauri app's `util.rs`), for the
-/// status bar.
+/// Source files' languages, by name, then by extension, for the status bar.
 const CODE_NAMES: &[(&str, &str)] = &[
     ("makefile", "Makefile"),
     ("gnumakefile", "Makefile"),

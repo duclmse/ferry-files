@@ -1,8 +1,7 @@
-//! What a palette's `:` sends fsd: the text as typed, in fsd's search syntax, with the Match
-//! case, Whole word and Regular expression buttons turned into fsd's modifiers, or the text to
-//! find inside files. This reads the text the way fsd's parser does (fs-daemon's
-//! `query/parser`), only as far as it needs to. The Tauri app's web view has its own copy
-//! (`src/app/palette/query.rs`); this one is for the GPUI app.
+//! What a palette's `:` sends fsd: the text as typed, in fsd's search syntax, with the Match case,
+//! Whole word and Regular expression buttons turned into fsd's modifiers, or the text to find
+//! inside files. This reads the text the way fsd's parser does (fs-daemon's `query/parser`), only
+//! as far as it needs to.
 
 use crate::find::FindOpts;
 

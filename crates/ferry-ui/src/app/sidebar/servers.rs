@@ -40,7 +40,7 @@ impl Ferry {
             };
             let group = format!("srv-row-{id}");
             if let Some(info) = self.server_info(c) {
-                // An index of all its drives: searched from the top, as the Tauri app does.
+                // An index of all its drives: searched from the top.
                 let buttons = if matches!(info.transport, "everything" | "fsd") {
                     let src = info.id.clone();
                     div()

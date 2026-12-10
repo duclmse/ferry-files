@@ -1,6 +1,6 @@
-//! Run script (the Tauri app's `src/app/scripts.rs`): the Lua scripts in the scripts folder and
-//! the places added, each with Run and Try (which changes nothing and says what it would do).
-//! A script run goes in a sheet at the bottom of the pane (`script_run`).
+//! Run script: the Lua scripts in the scripts folder and the places added, each with Run and Try
+//! (which changes nothing and says what it would do). A script run goes in a sheet at the bottom of
+//! the pane (`script_run`).
 
 use crate::icons::Icon;
 use crate::script_run::RunOn;

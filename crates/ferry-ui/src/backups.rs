@@ -1,7 +1,6 @@
-//! The Backups tab of the History and Backups panel (the Tauri app's `src/app/safety.rs`): every
-//! file backed up before it was replaced or deleted, newest first, where it came from, and
-//! Restore, which puts it back where it was (replacing what's there now, which is backed up in
-//! turn), through ferry-core's `safety`.
+//! The Backups tab of the History and Backups panel: every file backed up before it was replaced or
+//! deleted, newest first, where it came from, and Restore, which puts it back where it was
+//! (replacing what's there now, which is backed up in turn), through ferry-core's `safety`.
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;

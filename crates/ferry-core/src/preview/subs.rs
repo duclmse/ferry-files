@@ -1,6 +1,6 @@
 //! Subtitles for the video player: finding the files beside a video with a name like it, and
-//! turning SubRip (.srt), MicroDVD and SubViewer (.sub) files into WebVTT, which the web view
-//! shows. VobSub's .sub holds pictures, not text, and isn't shown.
+//! turning SubRip (.srt), MicroDVD and SubViewer (.sub) files into WebVTT, whose cues the player
+//! draws (`cues`). VobSub's .sub holds pictures, not text, and isn't shown.
 
 /// The extensions of subtitle files.
 pub const EXTS: &[&str] = &["srt", "sub", "vtt"];

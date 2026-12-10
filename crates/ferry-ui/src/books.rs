@@ -1,8 +1,8 @@
-//! Books (the Tauri app's `src/app/books.rs`, `reading.rs` and `src/epub/`): the Library panel,
-//! every EPUB under the pane's folder with its title and authors, Check and Make smaller; and a
-//! book opened in a pane, its chapters to read (as text: GPUI can't show a book's HTML), each
-//! one's XHTML to edit, its info, Check, Find and replace in the whole book, and Save. The books
-//! are ferry-core's (`books`); edits splice the original text, and Save backs up the old file.
+//! Books: the Library panel, every EPUB under the pane's folder with its title and authors, Check
+//! and Make smaller; and a book opened in a pane, its chapters to read (as text: GPUI can't show a
+//! book's HTML), each one's XHTML to edit, its info, Check, Find and replace in the whole book, and
+//! Save. The books are ferry-core's (`books`); edits splice the original text, and Save backs up
+//! the old file.
 
 use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;

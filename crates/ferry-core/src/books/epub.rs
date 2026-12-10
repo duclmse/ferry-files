@@ -318,13 +318,6 @@ pub fn media_guess(path: &str) -> &'static str {
     })
 }
 
-/// Elements that can't have content in HTML. Others written as <x/> must become <x></x>
-/// before the chapter is parsed as HTML in the visual editor.
-const VOID: &[&str] = &[
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
-    "track", "wbr",
-];
-
 /// Non-overlapping matches of `needle` in `hay`, as byte ranges. A space in `needle` matches
 /// any run of white space (a line break and indent in the XHTML shows as one space).
 pub fn find_all(
@@ -522,19 +515,6 @@ impl Book {
             rev: 0,
         };
         book.body_inner(path)
-    }
-
-    /// A chapter as `visual_html` makes it, from its own bytes alone.
-    pub fn chapter_alone(path: &str, data: Vec<u8>, base: &str) -> Result<String> {
-        let book = Book {
-            files: vec![(path.to_string(), data)],
-            opf: String::new(),
-            source: String::new(),
-            version: String::new(),
-            dirty: false,
-            rev: 0,
-        };
-        book.visual_html(path, base)
     }
 
     pub fn file(&self, path: &str) -> Option<&[u8]> {

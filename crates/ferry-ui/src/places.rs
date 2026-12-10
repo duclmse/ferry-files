@@ -1,5 +1,5 @@
-//! The computer's usual folders for the sidebar, as app paths (ferry-core's `platform`), so they're
-//! the Tauri app's places too. The disks come from `devices::connect::look`, with the phones.
+//! The computer's usual folders for the sidebar, as app paths (ferry-core's `platform`). The disks
+//! come from `devices::connect::look`, with the phones.
 
 use ferry_core::platform;
 

@@ -7,8 +7,8 @@
 //!
 //! The scratch folder is made in the system's temp folder and deleted afterwards. Each run reads
 //! the folder (`Local::listdir`: one entry and one metadata call per item), sorts it the way
-//! `Device::listdir` does, and encodes it as JSON, which is what the web view is sent. Times are
-//! with the file cache warm after the warm-up.
+//! `Device::listdir` does, and encodes it as JSON. Times are with the file cache warm after the
+//! warm-up.
 use ferry_core::device::{sort_listing, Entry, Transport};
 use ferry_core::local::Local;
 use ferry_core::platform::app_path;
