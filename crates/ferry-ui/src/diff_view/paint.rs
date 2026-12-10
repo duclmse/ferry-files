@@ -91,6 +91,8 @@ pub struct Looks<'a> {
     pub found: &'a [(Range<usize>, bool)],
     /// The words changed are marked in this.
     pub strong: gpui::Rgba,
+    /// What's selected with the mouse.
+    pub chosen: Option<Range<usize>>,
 }
 
 /// `text` drawn with its looks, each tab as four spaces.
@@ -109,6 +111,9 @@ pub fn styled(text: &str, l: Looks, t: &Theme) -> StyledText {
     for (r, now) in l.found {
         let c = if *now { t.accent } else { t.warn };
         layers.push((r.clone(), bg(gpui::Rgba { a: 0.45, ..c })));
+    }
+    if let Some(r) = l.chosen {
+        layers.push((r, bg(t.text_sel)));
     }
     let shown = text.replace('\t', "    ");
     let layers: Vec<(Range<usize>, HighlightStyle)> = layers

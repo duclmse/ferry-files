@@ -8,9 +8,13 @@
 
 mod find;
 mod paint;
+mod select;
 mod source;
 
-pub use find::bind_keys;
+pub fn bind_keys(cx: &mut App) {
+    find::bind_keys(cx);
+    select::bind_keys(cx);
+}
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -163,6 +167,12 @@ pub struct DiffView {
     /// Buttons for Show as text (a patch file) and Close (two files compared).
     as_text: bool,
     closable: bool,
+    /// The file chooser's list, open where it was clicked.
+    file_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// The text selected, whether the mouse is selecting, and where each line is on screen.
+    sel: Option<select::Sel>,
+    selecting: bool,
+    spots: select::Spots,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -212,6 +222,10 @@ impl DiffView {
             source: None,
             as_text: false,
             closable: false,
+            file_menu: None,
+            sel: None,
+            selecting: false,
+            spots: Rc::default(),
         };
         v.lay_out();
         v
@@ -284,6 +298,9 @@ impl DiffView {
         self.heads = heads;
         self.row_item = row_item;
         self.at = None;
+        // The items are others now: a selection's places would be wrong.
+        self.sel = None;
+        self.selecting = false;
     }
 
     fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
@@ -512,7 +529,7 @@ impl DiffView {
             ))
             .child(mode(
                 "diff-split",
-                Icon::Columns,
+                Icon::Split,
                 "Side by side",
                 self.split,
                 true,
@@ -650,27 +667,66 @@ struct Draw<'a> {
     cur: Option<usize>,
     num_w: gpui::Pixels,
     t: Theme,
+    sel: Option<select::Sel>,
+    spots: &'a select::Spots,
+}
+
+/// `text` drawn, with where it is on screen kept for the mouse (item `i`, `side`).
+fn spot(
+    text: gpui::StyledText,
+    i: usize,
+    side: select::SideNo,
+    spots: &select::Spots,
+) -> gpui::AnyElement {
+    let layout = text.layout().clone();
+    let spots = spots.clone();
+    div()
+        .relative()
+        .cursor_text()
+        .child(text)
+        .child(
+            gpui::canvas(
+                move |b, _, _| {
+                    spots.borrow_mut().insert((i, side), (b, layout));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 impl Draw<'_> {
-    /// Row `r`'s text, coloured, its changed words marked in `strong` and its matches marked.
-    fn text(&self, r: usize, text: &str, strong: gpui::Rgba) -> gpui::StyledText {
+    /// Row `r`'s text (item `i`'s, on `side`), coloured, its changed words marked in `strong`,
+    /// its matches and what's selected marked.
+    fn text(
+        &self,
+        r: usize,
+        text: &str,
+        strong: gpui::Rgba,
+        i: usize,
+        side: select::SideNo,
+    ) -> gpui::AnyElement {
         let (first, on) = find::Find::on_row(self.hits, self.f, r);
         let found: Vec<(Range<usize>, bool)> = on
             .iter()
             .enumerate()
             .map(|(k, h)| (h.2.clone(), self.cur == Some(first + k)))
             .collect();
-        paint::styled(
+        let chosen = self.sel.and_then(|s| s.range(i, side, text.len()));
+        let styled = paint::styled(
             text,
             paint::Looks {
                 syntax: self.file.syntax.get(&r).map(Vec::as_slice),
                 words: self.file.words.get(&r).map(Vec::as_slice),
                 found: &found,
                 strong,
+                chosen,
             },
             &self.t,
-        )
+        );
+        spot(styled, i, side, self.spots)
     }
 }
 
@@ -684,7 +740,7 @@ fn look(kind: &Kind, t: Theme) -> (&'static str, Option<gpui::Rgba>, gpui::Rgba)
 }
 
 /// One side's line: its number, its sign and its text, in its colour.
-fn half(d: &Draw, row: Option<usize>, old_side: bool) -> gpui::Div {
+fn half(d: &Draw, row: Option<usize>, old_side: bool, i: usize) -> gpui::Div {
     let t = d.t;
     let base = div()
         .flex_1()
@@ -717,7 +773,7 @@ fn half(d: &Draw, row: Option<usize>, old_side: bool) -> gpui::Div {
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(d.text(r, text, strong)),
+                .child(d.text(r, text, strong, i, if old_side { 0 } else { 1 })),
         )
 }
 
@@ -729,6 +785,8 @@ impl Render for DiffView {
         let t = theme(cx);
         let hits = self.find.hits.clone();
         let cur_hit = self.find.cur;
+        let (sel, spots) = (self.sel, self.spots.clone());
+        spots.borrow_mut().clear();
         let states: Option<Vec<ferry_core::diff::apply::State>> =
             self.source.as_ref().and_then(|s| s.states.clone());
         let openable: Vec<bool> = (0..self.doc.files.len())
@@ -765,6 +823,8 @@ impl Render for DiffView {
                     cur: cur_hit,
                     num_w,
                     t,
+                    sel,
+                    spots: &spots,
                 };
                 range
                     .map(|i| {
@@ -781,11 +841,32 @@ impl Render for DiffView {
                                 d.border_l_2().border_color(t.accent)
                             });
                         match items[i] {
-                            Item::Intro(n) => row
-                                .px_3()
-                                .font_family(crate::theme::MONO)
-                                .text_color(t.muted)
-                                .child(doc.intro[n].replace('\t', "    ")),
+                            Item::Intro(n) => {
+                                let text = &doc.intro[n];
+                                let chosen = sel.and_then(|s| s.range(i, 0, text.len()));
+                                let styled = paint::styled(
+                                    text,
+                                    paint::Looks {
+                                        syntax: None,
+                                        words: None,
+                                        found: &[],
+                                        strong: t.hover,
+                                        chosen,
+                                    },
+                                    &t,
+                                );
+                                row.px_3()
+                                    .font_family(crate::theme::MONO)
+                                    .text_color(t.muted)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(spot(styled, i, 0, &spots)),
+                                    )
+                            }
                             Item::File(f) => {
                                 let file = &doc.files[f];
                                 let (letter, colour, what) = badge(&file.status, t);
@@ -886,9 +967,9 @@ impl Render for DiffView {
                             }
                             Item::Side(f, Side::Pair(l, r)) => {
                                 let d = draw(f);
-                                row.child(half(&d, l, true))
+                                row.child(half(&d, l, true, i))
                                     .child(div().w(px(1.)).h_full().bg(t.line))
-                                    .child(half(&d, r, false))
+                                    .child(half(&d, r, false, i))
                             }
                         }
                     })
@@ -896,8 +977,10 @@ impl Render for DiffView {
             }),
         )
         .track_scroll(self.scroll.clone())
-        .flex_1()
-        .scrollbars();
+        .flex_1();
+        // The view's own handle, so Next change and the file at the top follow the list (a
+        // bar made without it would track the list with one of its own).
+        let list = crate::scrollbar::uniform(list, Some(&self.scroll));
         div()
             .id("diff-view")
             .key_context(find::CONTEXT)
@@ -906,6 +989,8 @@ impl Render for DiffView {
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::close_find_key))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::select_all))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -918,6 +1003,33 @@ impl Render for DiffView {
             .bg(t.bg)
             .child(self.bar(cx))
             .children(self.source_bar(cx))
+            .children(self.file_menu.map(|at| {
+                let names: Vec<SharedString> = self
+                    .doc
+                    .files
+                    .iter()
+                    .map(|f| f.name.clone().into())
+                    .collect();
+                let now = self.file_at(self.top()).unwrap_or(0);
+                let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+                crate::widgets::dropdown(
+                    "diff-file-menu",
+                    at,
+                    names,
+                    now,
+                    t,
+                    3,
+                    move |f, _, cx| {
+                        let _ = me.update(cx, |this, cx| this.go_file(f, cx));
+                    },
+                    move |_, cx| {
+                        let _ = me2.update(cx, |this, cx| {
+                            this.file_menu = None;
+                            cx.notify();
+                        });
+                    },
+                )
+            }))
             .children(self.find_bar(cx))
             .child(
                 div()
@@ -928,7 +1040,31 @@ impl Render for DiffView {
                     .when(self.list_shown && files_n > 1, |d| {
                         d.child(self.file_list(cx))
                     })
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(list)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    this.press(ev.position, ev.modifiers.shift, cx)
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                                this.drag(ev.position, cx)
+                            }))
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.release(cx)),
+                            )
+                            .on_mouse_up_out(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.release(cx)),
+                            )
+                            .child(list),
+                    ),
             )
     }
 }
@@ -965,6 +1101,6 @@ fn unified(d: &Draw, r: usize, i: usize) -> gpui::Stateful<gpui::Div> {
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(d.text(r, text, strong)),
+                .child(d.text(r, text, strong, i, 0)),
         )
 }

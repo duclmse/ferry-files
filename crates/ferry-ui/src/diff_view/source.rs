@@ -308,7 +308,20 @@ impl DiffView {
         let ready = !s.busy && s.writable && s.states.is_some();
         let whole_on = s.whole_on;
         let folder = ferry_core::device::basename(&s.dir).to_string();
-        let tip: SharedString = s.dir.clone().into();
+        let local = s.local;
+        let tip: SharedString = if local {
+            format!("{}\nClick to check against another folder", s.dir).into()
+        } else {
+            s.dir.clone().into()
+        };
+        // The file at the top of the changes, for the file chooser.
+        let files = &self.doc.files;
+        let now = self.file_at(self.top()).unwrap_or(0);
+        let now_name = files
+            .get(now)
+            .map(|f| f.name.rsplit('/').next().unwrap_or(&f.name).to_string())
+            .unwrap_or_default();
+        let many = files.len() > 1;
         Some(
             div()
                 .flex_none()
@@ -321,24 +334,50 @@ impl DiffView {
                 .border_b_1()
                 .border_color(t.line)
                 .text_xs()
-                .child(icon(Icon::Folder, t.muted))
+                // The folder the patch applies to; on the computer, a click picks another.
                 .child(
                     div()
                         .id("diff-folder")
-                        .max_w(px(220.))
-                        .truncate()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_1()
+                        .h(px(24.))
+                        .rounded(crate::theme::size::r6())
+                        .max_w(px(240.))
                         .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                        .child(folder),
+                        .when(local, |d| {
+                            d.cursor_pointer()
+                                .hover(|s| s.bg(t.hover_strong))
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx)))
+                        })
+                        .child(icon(Icon::Folder, t.muted))
+                        .child(div().min_w_0().truncate().child(folder)),
                 )
-                .when(s.local, |d| {
-                    d.child(crate::widgets::word_button(
-                        "diff-pick-folder",
-                        None,
-                        "Folder…",
-                        false,
-                        t,
-                        cx.listener(|this, _, _, cx| this.pick_folder(cx)),
-                    ))
+                // The file chooser: the file at the top now, a click lists them all to go to.
+                .when(many, |d| {
+                    d.child(div().text_color(t.subtle).child("/")).child(
+                        div()
+                            .id("diff-file-chooser")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .h(px(24.))
+                            .rounded(crate::theme::size::r6())
+                            .max_w(px(240.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.hover_strong))
+                            .tooltip(|_, cx| crate::widgets::Tip::view("Go to a file".into(), cx))
+                            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                                this.file_menu = Some(ev.position());
+                                cx.notify();
+                            }))
+                            .child(icon(Icon::ChevDown, t.muted))
+                            .child(div().min_w_0().truncate().child(now_name)),
+                    )
                 })
                 .child(
                     div()
