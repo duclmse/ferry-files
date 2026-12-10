@@ -82,6 +82,9 @@ impl Preview {
         if !is_zip(&name) {
             v.push((Some(As::Zip), "As a ZIP".into()));
         }
+        if !ferry_core::diff::patch::is_patch(&name) {
+            v.push((Some(As::Patch), "As changes (a patch)".into()));
+        }
         v
     }
 

@@ -72,7 +72,7 @@ fn path_of(s: &str, git: bool) -> Option<String> {
 }
 
 /// `@@ -12,5 +12,6 @@ …`: where the hunk starts on each side and how many lines it has.
-fn hunk_head(line: &str) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn hunk_head(line: &str) -> Option<(usize, usize, usize, usize)> {
     let rest = line.strip_prefix("@@ -")?;
     let (ranges, _) = rest.split_once(" @@")?;
     let (old, new) = ranges.split_once(" +")?;
@@ -218,7 +218,11 @@ pub fn parse(text: &str) -> Patch {
                 open = Some(Open::default());
             }
             let o = open.as_mut().expect("just made");
-            let git_names = git || (line[4..].starts_with("a/") && lines[i][4..].starts_with("b/"));
+            // a/ and b/ before the names (or /dev/null for one of them): git's way of naming.
+            let (a, b) = (&line[4..], &lines[i][4..]);
+            let git_names = git
+                || ((a.starts_with("a/") || a.starts_with("/dev/null"))
+                    && (b.starts_with("b/") || b.starts_with("/dev/null")));
             o.old = path_of(&line[4..], git_names);
             o.new = path_of(&lines[i][4..], git_names);
             i += 1;

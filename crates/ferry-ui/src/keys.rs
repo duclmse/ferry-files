@@ -376,6 +376,7 @@ pub fn bind_all(
     crate::editor::bind_keys(cx);
     crate::pdf::bind_keys(cx);
     crate::preview::bind_keys(cx);
+    crate::diff_view::bind_keys(cx);
     crate::epub_peek::bind_keys(cx);
     crate::books::bind_keys(cx);
     crate::terminal::bind_keys(cx);

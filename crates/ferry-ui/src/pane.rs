@@ -733,7 +733,7 @@ impl Pane {
             Ev::Prefs => cx.emit(PaneEvent::Moved),
             Ev::EditBook(p) => self.open_book(p.clone(), cx),
             Ev::OpenOutside(e) => self.open_outside(e.clone(), cx),
-            Ev::OpenDb(e) => self.open_file(e.clone(), cx),
+            Ev::OpenDb(e) | Ev::OpenFile(e) => self.open_file(e.clone(), cx),
         }
     }
 

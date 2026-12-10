@@ -28,6 +28,7 @@ use std::sync::Arc;
 mod ahead;
 mod body;
 mod compare;
+mod diffs;
 mod find;
 mod fonts;
 mod frame;
@@ -48,6 +49,7 @@ use self::photo_tools::{checkerboard, Backdrop, Tools};
 use self::pictures::is_heif;
 use self::pictures::{turn, turned_size, Pic};
 use self::text::text;
+pub(crate) use diffs::comparable;
 pub use find::bind_keys;
 pub use pictures::is_picture;
 pub(crate) use text::style_of;
@@ -73,6 +75,8 @@ pub enum As {
     /// A video or sound whose name doesn't say so (no extension, a download's `.part`), in the
     /// preview's player.
     Video,
+    /// A patch's changes, whatever its name.
+    Patch,
 }
 
 /// Whether a file of this name is an EPUB book.
@@ -193,7 +197,7 @@ enum Shown {
     ToOffice(String, Box<office::Parsed>),
     Office(String, gpui::Entity<office::OfficeView>),
     /// A patch file's changes (`diff_view.rs`), read, and its view once made on the UI thread.
-    ToPatch(String, Box<crate::diff_view::DiffDoc>),
+    ToPatch(String, Box<diffs::DiffShown>),
     Patch(String, gpui::Entity<crate::diff_view::DiffView>),
     Zip {
         name: String,
@@ -253,6 +257,8 @@ pub enum PreviewEvent {
     OpenDb(Entry),
     /// Open this file in the computer's app for it.
     OpenOutside(Entry),
+    /// Open this file as a double-click would (a file a patch changes).
+    OpenFile(Entry),
     /// Show the picture at this place among the folder's pictures (from 1).
     GoTo(usize),
     /// A file in the folder was changed or added here: the listing is read again.

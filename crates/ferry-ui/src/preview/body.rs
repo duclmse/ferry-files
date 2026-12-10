@@ -52,6 +52,22 @@ impl Preview {
                             cx.listener(|this, _, _, cx| this.start_compare(cx)),
                         ))
                         .into_any_element()
+                } else if self.can_compare_text() {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(state)
+                        .child(crate::widgets::word_button(
+                            "preview-compare-text",
+                            Some(Icon::Compare),
+                            "Compare the two files",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| this.start_text_compare(cx)),
+                        ))
+                        .into_any_element()
                 } else {
                     state.into_any_element()
                 }

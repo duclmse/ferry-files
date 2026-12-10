@@ -364,12 +364,14 @@ impl Pane {
             let picked = self.chosen();
             let bytes = picked.iter().filter(|e| !e.dir).map(|e| e.size).sum();
             let n = picked.len();
-            // Two to four pictures can be compared side by side.
-            let compare = ((2..=4).contains(&n)
+            // Two to four pictures can be compared side by side, and two text files line by line.
+            let pictures = (2..=4).contains(&n)
                 && picked
                     .iter()
-                    .all(|e| !e.dir && crate::preview::is_picture(&e.name)))
-            .then(|| (self.cache_key(), self.dev.clone(), picked.clone()));
+                    .all(|e| !e.dir && crate::preview::is_picture(&e.name));
+            let texts = n == 2 && crate::preview::comparable(&picked[0], &picked[1]);
+            let compare =
+                (pictures || texts).then(|| (self.cache_key(), self.dev.clone(), picked.clone()));
             self.preview
                 .update(cx, |p, cx| p.several(n, bytes, compare, cx));
             return;

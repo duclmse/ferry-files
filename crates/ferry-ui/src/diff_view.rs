@@ -2,7 +2,15 @@
 //! against the text now. Unified (lines gone, then those added) or side by side, with the words
 //! changed in a line marked; Previous and Next change (F7, ⇧F7) and, for a patch of several
 //! files, a list of them, Previous and Next file (⌥↑, ⌥↓) and each file folded away by its
-//! heading. The rows come from `ferry_core::diff`.
+//! heading. The rows come from `ferry_core::diff`. Code is coloured as in the editor
+//! (`paint`), Find (⌘F) searches every line (`find`), and a patch file is checked against the
+//! folder it applies to, shown whole, and applied or taken out there (`source`).
+
+mod find;
+mod paint;
+mod source;
+
+pub use find::bind_keys;
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -13,8 +21,7 @@ use ferry_core::diff::sides::{self, Side};
 use ferry_core::diff::{Diff, Kind, Row};
 use gpui::{
     div, prelude::*, px, uniform_list, App, Context, EventEmitter, FocusHandle, Focusable,
-    HighlightStyle, KeyDownEvent, ScrollStrategy, SharedString, StyledText,
-    UniformListScrollHandle, Window,
+    KeyDownEvent, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -31,6 +38,8 @@ pub struct DocFile {
     sides: Vec<Side>,
     words: HashMap<usize, Vec<Range<usize>>>,
     starts: HashSet<usize>,
+    /// Each line's code colours, by row.
+    syntax: HashMap<usize, Vec<(Range<usize>, u8)>>,
 }
 
 impl DocFile {
@@ -39,6 +48,7 @@ impl DocFile {
             sides: sides::side_by_side(&rows),
             words: sides::changed_words(&rows),
             starts: sides::change_starts(&rows).into_iter().collect(),
+            syntax: paint::syntax(&name, &rows),
             name,
             status,
             added,
@@ -67,6 +77,14 @@ impl DiffDoc {
                 .map(|f: FilePatch| DocFile::of(f.name, f.status, f.rows, f.added, f.gone))
                 .collect(),
             headings: true,
+        }
+    }
+
+    fn of_files(intro: Vec<String>, files: Vec<DocFile>, headings: bool) -> Self {
+        DiffDoc {
+            intro,
+            files,
+            headings,
         }
     }
 
@@ -109,10 +127,20 @@ enum Item {
 pub enum DiffEvent {
     /// Unified or side by side was picked: kept with the settings.
     Prefs,
+    /// Show as text was clicked (a patch file).
+    AsText,
+    /// Close was clicked.
+    Close,
+    /// A file the patch changes is to be opened: its path.
+    Open(String),
+    /// Files were changed (the patch put in or taken out).
+    Changed,
 }
 
 pub struct DiffView {
+    /// What's shown: the changes as given, or (a patch's) the files whole.
     doc: Rc<DiffDoc>,
+    hunks: Rc<DiffDoc>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     /// Files folded away under their heading.
@@ -126,6 +154,15 @@ pub struct DiffView {
     /// The change gone to last (an index in `changes`), for "3 of 12".
     at: Option<usize>,
     split: bool,
+    /// Each line's item, by (file, row): where Find goes.
+    row_item: HashMap<(usize, usize), usize>,
+    find: find::Find,
+    /// The keys go back to the view once drawn (the find bar closed).
+    refocus: bool,
+    source: Option<source::Source>,
+    /// Buttons for Show as text (a patch file) and Close (two files compared).
+    as_text: bool,
+    closable: bool,
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
@@ -139,16 +176,6 @@ impl Focusable for DiffView {
 /// A colour faint enough to lay text over.
 fn tint(c: gpui::Rgba, a: f32) -> gpui::Rgba {
     gpui::Rgba { a, ..c }
-}
-
-/// The text with each tab as four spaces, and `marks` moved to match.
-fn detab(text: &str, marks: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    if !text.contains('\t') {
-        return (text.to_string(), marks.to_vec());
-    }
-    let at = |pos: usize| pos + 3 * text[..pos].matches('\t').count();
-    let out = text.replace('\t', "    ");
-    (out, marks.iter().map(|r| at(r.start)..at(r.end)).collect())
 }
 
 /// A status as one letter and its colour.
@@ -166,8 +193,10 @@ impl DiffView {
     pub fn new(doc: DiffDoc, cx: &mut Context<Self>) -> Self {
         let split = crate::settings::prefs(cx).diff_split;
         let list_shown = doc.files.len() > 1;
+        let doc = Rc::new(doc);
         let mut v = DiffView {
-            doc: Rc::new(doc),
+            hunks: doc.clone(),
+            doc,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             folded: HashSet::new(),
@@ -177,15 +206,34 @@ impl DiffView {
             heads: vec![],
             at: None,
             split,
+            row_item: HashMap::new(),
+            find: find::Find::new(cx),
+            refocus: false,
+            source: None,
+            as_text: false,
+            closable: false,
         };
         v.lay_out();
         v
+    }
+
+    /// With a Show as text button.
+    pub fn with_as_text(mut self) -> Self {
+        self.as_text = true;
+        self
+    }
+
+    /// With a Close button.
+    pub fn closable(mut self) -> Self {
+        self.closable = true;
+        self
     }
 
     /// The rows as drawn, from the files, how they're shown, and which are folded.
     fn lay_out(&mut self) {
         let mut items = vec![];
         let (mut changes, mut heads) = (vec![], vec![]);
+        let mut row_item = HashMap::new();
         items.extend((0..self.doc.intro.len()).map(Item::Intro));
         for (f, file) in self.doc.files.iter().enumerate() {
             if self.doc.headings {
@@ -209,6 +257,16 @@ impl DiffView {
                     if start && !changes.last().is_some_and(|&c| c + 1 == items.len()) {
                         changes.push(items.len());
                     }
+                    match *s {
+                        Side::Pair(l, r) => {
+                            for i in [l, r].into_iter().flatten() {
+                                row_item.insert((f, i), items.len());
+                            }
+                        }
+                        Side::Across(r) => {
+                            row_item.insert((f, r), items.len());
+                        }
+                    }
                     items.push(Item::Side(f, *s));
                 }
             } else {
@@ -216,6 +274,7 @@ impl DiffView {
                     if file.starts.contains(&i) {
                         changes.push(items.len());
                     }
+                    row_item.insert((f, i), items.len());
                     items.push(Item::Row(f, i));
                 }
             }
@@ -223,6 +282,7 @@ impl DiffView {
         self.items = Rc::new(items);
         self.changes = changes;
         self.heads = heads;
+        self.row_item = row_item;
         self.at = None;
     }
 
@@ -465,6 +525,34 @@ impl DiffView {
                 self.split,
                 true,
             ))
+            .child(icon_button(
+                "diff-find",
+                Icon::Search,
+                "Find (⌘F)",
+                true,
+                t,
+                cx.listener(|this, _, window, cx| this.open_find(&find::FindInDiff, window, cx)),
+            ))
+            .when(self.as_text, |d| {
+                d.child(icon_button(
+                    "diff-as-text",
+                    Icon::FileText,
+                    "Show as text",
+                    true,
+                    t,
+                    cx.listener(|_, _, _, cx| cx.emit(DiffEvent::AsText)),
+                ))
+            })
+            .when(self.closable, |d| {
+                d.child(icon_button(
+                    "diff-close",
+                    Icon::Close,
+                    "Close the comparison",
+                    true,
+                    t,
+                    cx.listener(|_, _, _, cx| cx.emit(DiffEvent::Close)),
+                ))
+            })
     }
 
     /// The list of files beside the changes.
@@ -486,7 +574,16 @@ impl DiffView {
                     Some((d, b)) => (d.to_string(), b.to_string()),
                     None => (String::new(), file.name.clone()),
                 };
-                let tip: SharedString = format!("{}\n{what}", file.name).into();
+                let state = self
+                    .source
+                    .as_ref()
+                    .and_then(|s| s.states.as_ref()?.get(f))
+                    .map(|s| source::state_mark(s, t));
+                let tip: SharedString = match &state {
+                    Some((_, _, how)) => format!("{}\n{what}\n{how}", file.name),
+                    None => format!("{}\n{what}", file.name),
+                }
+                .into();
                 div()
                     .id(("diff-file", f))
                     .mx_1()
@@ -504,6 +601,9 @@ impl DiffView {
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                     .on_click(cx.listener(move |this, _, _, cx| this.go_file(f, cx)))
                     .child(div().w(px(12.)).text_xs().text_color(colour).child(letter))
+                    .when_some(state, |d, (mark, c, _)| {
+                        d.child(div().w(px(12.)).text_xs().text_color(c).child(mark))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -544,24 +644,50 @@ fn number(n: Option<usize>, w: gpui::Pixels, t: Theme) -> gpui::Div {
         .child(n.map(|n| n.to_string()).unwrap_or_default())
 }
 
-/// A line's text, its changed words marked in `strong`.
-fn text_of(text: &str, marks: Option<&Vec<Range<usize>>>, strong: gpui::Rgba) -> StyledText {
-    let (text, marks) = detab(text, marks.map(Vec::as_slice).unwrap_or(&[]));
-    let style = HighlightStyle {
-        background_color: Some(strong.into()),
-        ..Default::default()
-    };
-    StyledText::new(text).with_highlights(marks.into_iter().map(|r| (r, style)))
+/// What a file's lines are drawn with.
+struct Draw<'a> {
+    file: &'a DocFile,
+    f: usize,
+    hits: &'a [find::Hit],
+    cur: Option<usize>,
+    num_w: gpui::Pixels,
+    t: Theme,
+}
+
+impl Draw<'_> {
+    /// Row `r`'s text, coloured, its changed words marked in `strong` and its matches marked.
+    fn text(&self, r: usize, text: &str, strong: gpui::Rgba) -> gpui::StyledText {
+        let (first, on) = find::Find::on_row(self.hits, self.f, r);
+        let found: Vec<(Range<usize>, bool)> = on
+            .iter()
+            .enumerate()
+            .map(|(k, h)| (h.2.clone(), self.cur == Some(first + k)))
+            .collect();
+        paint::styled(
+            text,
+            paint::Looks {
+                syntax: self.file.syntax.get(&r).map(Vec::as_slice),
+                words: self.file.words.get(&r).map(Vec::as_slice),
+                found: &found,
+                strong,
+            },
+            &self.t,
+        )
+    }
+}
+
+/// A line's sign, background and the colour its changed words are marked in.
+fn look(kind: &Kind, t: Theme) -> (&'static str, Option<gpui::Rgba>, gpui::Rgba) {
+    match kind {
+        Kind::Same => (" ", None, t.hover),
+        Kind::Gone => ("−", Some(tint(t.danger, 0.12)), tint(t.danger, 0.35)),
+        Kind::Added => ("+", Some(tint(t.ok, 0.12)), tint(t.ok, 0.35)),
+    }
 }
 
 /// One side's line: its number, its sign and its text, in its colour.
-fn half(
-    file: &DocFile,
-    row: Option<usize>,
-    old_side: bool,
-    num_w: gpui::Pixels,
-    t: Theme,
-) -> gpui::Div {
+fn half(d: &Draw, row: Option<usize>, old_side: bool) -> gpui::Div {
+    let t = d.t;
     let base = div()
         .flex_1()
         .min_w_0()
@@ -570,23 +696,22 @@ fn half(
         .flex_row()
         .items_center()
         .font_family(crate::theme::MONO);
-    let Some(Row::Line {
-        kind,
-        old,
-        new,
-        text,
-    }) = row.and_then(|i| file.rows.get(i))
+    let (
+        Some(r),
+        Some(Row::Line {
+            kind,
+            old,
+            new,
+            text,
+        }),
+    ) = (row, row.and_then(|i| d.file.rows.get(i)))
     else {
         return base.bg(t.side);
     };
-    let (sign, bg, strong) = match kind {
-        Kind::Same => (" ", None, t.hover),
-        Kind::Gone => ("−", Some(tint(t.danger, 0.12)), tint(t.danger, 0.35)),
-        Kind::Added => ("+", Some(tint(t.ok, 0.12)), tint(t.ok, 0.35)),
-    };
+    let (sign, bg, strong) = look(kind, t);
     let n = if old_side { *old } else { *new };
     base.when_some(bg, |d, bg| d.bg(bg))
-        .child(number(n, num_w, t))
+        .child(number(n, d.num_w, t))
         .child(div().w(px(14.)).flex_none().text_color(t.muted).child(sign))
         .child(
             div()
@@ -594,13 +719,23 @@ fn half(
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(text_of(text, row.and_then(|i| file.words.get(&i)), strong)),
+                .child(d.text(r, text, strong)),
         )
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.refocus) {
+            window.focus(&self.focus);
+        }
         let t = theme(cx);
+        let hits = self.find.hits.clone();
+        let cur_hit = self.find.cur;
+        let states: Option<Vec<ferry_core::diff::apply::State>> =
+            self.source.as_ref().and_then(|s| s.states.clone());
+        let openable: Vec<bool> = (0..self.doc.files.len())
+            .map(|f| self.source.as_ref().and_then(|s| s.path_of(f)).is_some())
+            .collect();
         let items = self.items.clone();
         let doc = self.doc.clone();
         let files_n = doc.files.len();
@@ -625,6 +760,14 @@ impl Render for DiffView {
             items.len(),
             cx.processor(move |_, range: Range<usize>, _, cx| {
                 let t = theme(cx);
+                let draw = |f: usize| Draw {
+                    file: &doc.files[f],
+                    f,
+                    hits: &hits,
+                    cur: cur_hit,
+                    num_w,
+                    t,
+                };
                 range
                     .map(|i| {
                         let row = div()
@@ -672,6 +815,32 @@ impl Render for DiffView {
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .child(file.name.clone()),
                                     )
+                                    .when_some(states.as_ref().and_then(|v| v.get(f)), |d, s| {
+                                        let (mark, c, how) = source::state_mark(s, t);
+                                        d.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(c)
+                                                .child(format!("{mark} {how}")),
+                                        )
+                                    })
+                                    .when(openable.get(f).copied().unwrap_or(false), |d| {
+                                        d.child(icon_button(
+                                            ("diff-open", f),
+                                            Icon::OpenOut,
+                                            "Open the file",
+                                            true,
+                                            t,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                let path =
+                                                    this.source.as_ref().and_then(|s| s.path_of(f));
+                                                if let Some(p) = path {
+                                                    cx.emit(DiffEvent::Open(p));
+                                                }
+                                            }),
+                                        ))
+                                    })
                                     .when(!matches!(file.status, Status::Changed), |d| {
                                         d.child(div().text_xs().text_color(t.muted).child(what))
                                     })
@@ -691,7 +860,7 @@ impl Render for DiffView {
                             Item::Row(f, r) | Item::Side(f, Side::Across(r)) => {
                                 let file = &doc.files[f];
                                 match &file.rows[r] {
-                                    Row::Line { .. } => unified(file, r, num_w, t, i)
+                                    Row::Line { .. } => unified(&draw(f), r, i)
                                         .when(current == Some(i), |d| {
                                             d.border_l_2().border_color(t.accent)
                                         }),
@@ -718,10 +887,10 @@ impl Render for DiffView {
                                 }
                             }
                             Item::Side(f, Side::Pair(l, r)) => {
-                                let file = &doc.files[f];
-                                row.child(half(file, l, true, num_w, t))
+                                let d = draw(f);
+                                row.child(half(&d, l, true))
                                     .child(div().w(px(1.)).h_full().bg(t.line))
-                                    .child(half(file, r, false, num_w, t))
+                                    .child(half(&d, r, false))
                             }
                         }
                     })
@@ -733,7 +902,12 @@ impl Render for DiffView {
         .scrollbars();
         div()
             .id("diff-view")
+            .key_context(find::CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::find_next))
+            .on_action(cx.listener(Self::find_previous))
+            .on_action(cx.listener(Self::close_find_key))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -745,6 +919,8 @@ impl Render for DiffView {
             .flex_col()
             .bg(t.bg)
             .child(self.bar(cx))
+            .children(self.source_bar(cx))
+            .children(self.find_bar(cx))
             .child(
                 div()
                     .flex_1()
@@ -760,27 +936,18 @@ impl Render for DiffView {
 }
 
 /// A line unified: its old and new numbers, its sign and its text.
-fn unified(
-    file: &DocFile,
-    r: usize,
-    num_w: gpui::Pixels,
-    t: Theme,
-    i: usize,
-) -> gpui::Stateful<gpui::Div> {
+fn unified(d: &Draw, r: usize, i: usize) -> gpui::Stateful<gpui::Div> {
+    let t = d.t;
     let Row::Line {
         kind,
         old,
         new,
         text,
-    } = &file.rows[r]
+    } = &d.file.rows[r]
     else {
         return div().id(("diff-row", i));
     };
-    let (sign, bg, strong) = match kind {
-        Kind::Same => (" ", None, t.hover),
-        Kind::Gone => ("−", Some(tint(t.danger, 0.12)), tint(t.danger, 0.35)),
-        Kind::Added => ("+", Some(tint(t.ok, 0.12)), tint(t.ok, 0.35)),
-    };
+    let (sign, bg, strong) = look(kind, t);
     div()
         .id(("diff-row", i))
         .h(px(ROW))
@@ -791,8 +958,8 @@ fn unified(
         .font_family(crate::theme::MONO)
         .text_sm()
         .when_some(bg, |d, bg| d.bg(bg))
-        .child(number(*old, num_w, t))
-        .child(number(*new, num_w, t))
+        .child(number(*old, d.num_w, t))
+        .child(number(*new, d.num_w, t))
         .child(div().w(px(14.)).flex_none().text_color(t.muted).child(sign))
         .child(
             div()
@@ -800,18 +967,6 @@ fn unified(
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .child(text_of(text, file.words.get(&r), strong)),
+                .child(d.text(r, text, strong)),
         )
-}
-
-#[cfg(test)]
-#[allow(clippy::single_range_in_vec_init)]
-mod tests {
-    use super::detab;
-
-    #[test]
-    fn tabs_become_spaces_and_marks_follow() {
-        assert_eq!(detab("a\tb", &[2..3]), ("a    b".to_string(), vec![5..6]));
-        assert_eq!(detab("ab", &[0..1]), ("ab".to_string(), vec![0..1]));
-    }
 }

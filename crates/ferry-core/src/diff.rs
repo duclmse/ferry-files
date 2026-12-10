@@ -4,6 +4,7 @@
 //! into the same rows (`patch`), and both are drawn side by side with the words changed in a
 //! line marked (`sides`).
 
+pub mod apply;
 pub mod patch;
 pub mod sides;
 

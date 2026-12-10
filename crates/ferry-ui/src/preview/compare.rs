@@ -36,9 +36,9 @@ pub(super) struct CompareView {
 impl Preview {
     /// Whether the pictures picked can be compared.
     pub(super) fn can_compare(&self) -> bool {
-        self.compare_set
-            .as_ref()
-            .is_some_and(|c| (2..=4).contains(&c.2.len()))
+        self.compare_set.as_ref().is_some_and(|c| {
+            (2..=4).contains(&c.2.len()) && c.2.iter().all(|e| is_picture(&e.name))
+        })
     }
 
     /// Shows the pictures picked side by side, reading them one after the other.

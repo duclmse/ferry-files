@@ -285,6 +285,9 @@ impl Pane {
         if !crate::preview::is_zip(&name) {
             ways.push((Some(As::Zip), Icon::Columns, "A ZIP"));
         }
+        if !ferry_core::diff::patch::is_patch(&name) {
+            ways.push((Some(As::Patch), Icon::Compare, "Changes (a patch)"));
+        }
         let mut sub = menu_box(t)
             .id("preview-sub")
             .children(ways.into_iter().enumerate().map(|(n, (how, i, label))| {

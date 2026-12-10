@@ -102,16 +102,7 @@ impl Preview {
                         None => Shown::Nothing,
                     },
                     Shown::ToOffice(name, parsed) => office::built(name, *parsed, cx),
-                    Shown::ToPatch(name, doc) => {
-                        let view = cx.new(|cx| crate::diff_view::DiffView::new(*doc, cx));
-                        this.view_sub = Some(cx.subscribe(
-                            &view,
-                            |_, _, _: &crate::diff_view::DiffEvent, cx| {
-                                cx.emit(PreviewEvent::Prefs)
-                            },
-                        ));
-                        Shown::Patch(name, view)
-                    }
+                    Shown::ToPatch(name, d) => this.built_diff(name, *d, cx),
                     Shown::ToPlayer(e) => this.open_player(e, cx),
                     Shown::FontBytes(e, bytes) => this.load_font(e, bytes, cx),
                     other => other,
@@ -376,6 +367,12 @@ pub(super) fn read(
         Some(As::Table) => return office::table(&dev, &e),
         Some(As::Video) if ferry_core::preview::ffmpeg::available() => return Shown::ToPlayer(e),
         Some(As::Video) => return Shown::NoFfmpeg(e),
+        Some(As::Patch) => {
+            return match diffs::read_patch(&dev, &e, true) {
+                Some(shown) => shown,
+                None => text(&dev, e, colour, true),
+            }
+        }
         None => {}
     }
     if is_zip(&e.name) {
@@ -416,24 +413,14 @@ pub(super) fn read(
     if is_heif(&e.name) {
         return heif(key, &dev, e);
     }
-    if ferry_core::diff::patch::is_patch(&e.name) && e.size <= PATCH_MAX {
-        if let Ok(b) = dev.read_range(&e.path, 0, e.size) {
-            let p = ferry_core::diff::patch::parse(&String::from_utf8_lossy(&b));
-            // Not a patch after all (no file in it): shown as text.
-            if !p.files.is_empty() {
-                let doc = crate::diff_view::DiffDoc::of_patch(p);
-                return Shown::ToPatch(e.name, Box::new(doc));
-            }
-        }
+    if let Some(shown) = diffs::read_patch(&dev, &e, false) {
+        return shown;
     }
     if let Some(format) = picture_format(&e.name) {
         return picture(key, &dev, e, format);
     }
     text(&dev, e, colour, false)
 }
-
-/// Patches bigger than this are shown as text.
-const PATCH_MAX: u64 = 32 << 20;
 
 /// A picture file as `format`: shrunk when big (cached), with its size from the header.
 pub(super) fn picture(key: &str, dev: &Device, e: Entry, format: ImageFormat) -> Shown {
