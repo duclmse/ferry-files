@@ -145,7 +145,27 @@ pub fn router(state: AppState) -> Router {
         crate::api::auth::identify_caller,
     ))
     .route("/health", get(health_handler))
+    .fallback(web_page)
     .with_state(state)
+}
+
+/// The paths no API route takes: a file of `api.web_dir`, `index.html` for a
+/// folder. Read from the config each time, so a change of folder applies at
+/// once. Outside the token layer, as a page loads before it can send one. `..`
+/// can't leave the folder (`ServeDir` refuses it), but a link inside it is
+/// followed: what's in the folder is the operator's to choose.
+async fn web_page(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    let dir = state.config.read().await.api.web_dir.clone();
+    let Some(dir) = dir else {
+        return api_error(StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    match tower::ServiceExt::oneshot(tower_http::services::ServeDir::new(dir), request).await {
+        Ok(r) => r.into_response(),
+        Err(never) => match never {},
+    }
 }
 
 /// Builds the CORS policy from `api.rest_cors_origins`. An empty list adds no

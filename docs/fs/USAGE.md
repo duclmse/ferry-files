@@ -495,6 +495,25 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 `api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:
 `/fs/read` needs no token in `"writes"` mode.
 
+**Your own pages.** `api.web_dir` names a folder (an absolute path) that REST
+serves at every path no API route takes: `index.html` at `/`, and the rest by
+their paths in the folder, so `/js/app.js` is `<web_dir>/js/app.js`. A page
+served this way has fsd's own origin, so its calls to the API need no CORS
+setting.
+
+- The pages need no token in any `auth_mode`: a browser loads a page before
+  it can send one. The API calls a page makes need the token as anyone's do.
+  Put nothing in the folder you wouldn't show everyone who can reach the port.
+- `..` can't leave the folder, but links inside it are followed.
+- A change of folder (`fs config set api.web_dir …`, or the file and a
+  reload) applies at once. While the folder is missing, its paths answer 404.
+- Ferry sets it in Settings > Search > Web pages.
+
+```toml
+[api]
+web_dir = "/opt/fsd/web"   # Windows: 'C:\fsd\web'
+```
+
 ```sh
 curl "localhost:7700/search?q=*.rs%20dm:today&limit=20"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \

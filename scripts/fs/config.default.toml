@@ -109,6 +109,10 @@ rest_bind = "127.0.0.1"
 # needs no token, so any website could read local files.
 rest_cors_origins = []
 
+# A folder of your own web pages, served at the paths no API route takes
+# (index.html at /). No token is needed for them. Absolute path.
+# web_dir = "/opt/fsd/web"
+
 # gRPC (with reflection).
 grpc_port = 7701
 grpc_bind = "127.0.0.1"

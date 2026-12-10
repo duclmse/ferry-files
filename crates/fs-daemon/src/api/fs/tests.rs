@@ -933,3 +933,63 @@ async fn a_signed_in_user_only_searches_and_an_administrator_does_anything() {
     let off = signed_in_status(state, "GET", "/stats", "fs-test-admin", here).await;
     assert_eq!(off, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
+    use tower::ServiceExt;
+    let site = tempfile::tempdir().unwrap();
+    std::fs::write(site.path().join("index.html"), "<h1>search</h1>").unwrap();
+    std::fs::create_dir(site.path().join("js")).unwrap();
+    std::fs::write(site.path().join("js/app.js"), "go()").unwrap();
+    let outside = site.path().parent().unwrap().join("fsd-web-outside.txt");
+    std::fs::write(&outside, "secret").unwrap();
+
+    let state = make_test_state();
+    let config = std::sync::Arc::clone(&state.config);
+    let app = crate::api::rest::router(state);
+    let get = |uri: &str| {
+        let app = app.clone();
+        let request = axum::http::Request::builder()
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let kind = response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .map(|v| v.to_str().unwrap().to_string());
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, kind, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+
+    // No folder: nothing but the API.
+    assert_eq!(get("/").await.0, StatusCode::NOT_FOUND);
+    config.write().await.api.web_dir = Some(site.path().to_path_buf());
+
+    let (status, kind, body) = get("/").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "<h1>search</h1>"));
+    assert!(kind.unwrap().starts_with("text/html"));
+    assert_eq!(get("/js/app.js").await.2, "go()");
+    assert_eq!(get("/nothing.html").await.0, StatusCode::NOT_FOUND);
+    // The folder can't be left.
+    let (status, _, body) = get("/../fsd-web-outside.txt").await;
+    assert_ne!(body, "secret");
+    assert_ne!(status, StatusCode::OK);
+    let (status, _, body) = get("/%2e%2e/fsd-web-outside.txt").await;
+    assert_ne!(body, "secret");
+    assert_ne!(status, StatusCode::OK);
+    // The API keeps its routes and its token.
+    assert!(get("/health").await.2.contains("ok"));
+    assert_eq!(get("/config").await.0, StatusCode::UNAUTHORIZED);
+    // Another folder is followed at once.
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("index.html"), "other").unwrap();
+    config.write().await.api.web_dir = Some(other.path().to_path_buf());
+    assert_eq!(get("/").await.2, "other");
+    std::fs::remove_file(outside).unwrap();
+}

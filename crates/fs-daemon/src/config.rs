@@ -374,6 +374,14 @@ pub struct ApiConfig {
     #[serde(default = "default_cors_origins")]
     pub rest_cors_origins: Vec<String>,
 
+    /// A folder of web pages REST serves at the paths no API route takes:
+    /// `index.html` at `/`, and the rest by their paths in it. Served without
+    /// a token whatever `auth_mode` is, as a page loads before it can send
+    /// one; the API calls it makes need the token as any other caller's do.
+    /// Followed as it changes.
+    #[serde(default)]
+    pub web_dir: Option<PathBuf>,
+
     /// Enable the REST HTTP API (default: true).
     #[serde(default = "default_true")]
     pub rest_enabled: bool,
@@ -456,6 +464,7 @@ impl Default for ApiConfig {
             grpc_bind: default_grpc_bind(),
             ipc_path: default_ipc_path(),
             rest_cors_origins: default_cors_origins(),
+            web_dir: None,
             rest_enabled: true,
             grpc_enabled: true,
             ipc_enabled: true,
@@ -812,6 +821,16 @@ pub fn validate(cfg: &Config) -> Vec<String> {
             "api.auth_mode = \"all\" requires api.auth_token_hash or api.os_login = true".into(),
         );
     }
+    if let Some(dir) = &cfg.api.web_dir {
+        if !dir.is_absolute() {
+            errors.push(format!(
+                "api.web_dir must be an absolute path: {}",
+                dir.display()
+            ));
+        } else if dir.exists() && !dir.is_dir() {
+            errors.push(format!("api.web_dir is not a folder: {}", dir.display()));
+        }
+    }
     if cfg.api.os_login && cfg.api.pam_service.trim().is_empty() {
         errors.push("api.pam_service is empty: name a PAM service, such as \"login\"".into());
     }
@@ -1123,6 +1142,32 @@ log_dir     = "{dir}/logs"
         let cfg = load(f.path()).unwrap();
         assert_eq!(cfg.api.auth_mode, AuthMode::Writes);
         assert_eq!(cfg.api.auth_token_hash.as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn web_dir_is_an_absolute_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = load(write_config(&minimal_config_toml(dir.path())).path()).unwrap();
+        let errs = |cfg: &Config| {
+            validate(cfg)
+                .into_iter()
+                .filter(|e| e.contains("web_dir"))
+                .count()
+        };
+        cfg.api.web_dir = Some(dir.path().to_path_buf());
+        assert_eq!(errs(&cfg), 0);
+        cfg.api.web_dir = Some(dir.path().join("not there yet"));
+        assert_eq!(
+            errs(&cfg),
+            0,
+            "a missing folder is logged at startup, not refused"
+        );
+        cfg.api.web_dir = Some(PathBuf::from("web"));
+        assert_eq!(errs(&cfg), 1);
+        let file = dir.path().join("page.html");
+        std::fs::write(&file, "x").unwrap();
+        cfg.api.web_dir = Some(file);
+        assert_eq!(errs(&cfg), 1);
     }
 
     #[test]
