@@ -71,6 +71,9 @@ const PAGE: u64 = 1000;
 /// How near the end of what's listed the next page is read.
 const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
+/// How far a row's highlight is set in from its list's sides: the list's and the column view's
+/// rows, their group headings and the list's column header, which all line up.
+const ROW_INSET: f32 = 4.0;
 /// The room above and below a column's items, where a right-click opens its folder's menu.
 const COL_ROOM: f32 = 10.0;
 /// The picture, a name of up to two lines and a line of its kind and size.
@@ -395,6 +398,8 @@ pub struct Pane {
     /// Each left column's rows, grouped as the folder shown is (`folder::group_order`); and
     /// the picked folder's column's.
     col_rows: Vec<Rc<Vec<Row>>>,
+    /// The groups closed in each column but the shown folder's, by its folder.
+    col_folded: HashMap<String, std::collections::HashSet<String>>,
     next_rows: Rc<Vec<Row>>,
     /// The column view's first column, (device, folder), when a place was opened (a folder in
     /// the path or the sidebar): the columns start there rather than at the top. Going above it
@@ -626,6 +631,7 @@ impl Pane {
             columns_stale: false,
             col_scrolls: vec![],
             col_rows: vec![],
+            col_folded: HashMap::new(),
             next_rows: Rc::default(),
             col_strip: gpui::ScrollHandle::new(),
             col_ws: HashMap::new(),

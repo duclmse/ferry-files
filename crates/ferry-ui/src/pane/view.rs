@@ -207,14 +207,14 @@ impl Pane {
             });
         let mark = self.mark_of(e);
         // Under a group's heading (the list or column grouped): set in so each item's icon
-        // starts right under the heading's name, 32px in (`head_row`: inset 6, padding 6,
-        // arrow 16, gap 4). An icon is at 6 + 8 (the row's insets) + this + 8 (the gap).
+        // starts right under the heading's name (`head_row`: inset, padding 4, arrow 16,
+        // gap 4). An icon is at the inset + 8 (the row's padding) + this + 8 (the gap).
         let grouped = matches!(self.view, View::List | View::Columns)
             && !self.tree_on()
             && self.group != crate::folder::Group::None;
         // In the tree: a folder's arrow (or room for one), indented by its depth.
         let twisty = if grouped {
-            Some(div().flex_none().w(px(10.)))
+            Some(div().flex_none().w(px(8.)))
         } else {
             None
         };
@@ -358,7 +358,7 @@ impl Pane {
         div()
             .w_full()
             .h(px(row_h()))
-            .px_1p5()
+            .px(px(ROW_INSET))
             .child(inner)
             .into_any_element()
     }

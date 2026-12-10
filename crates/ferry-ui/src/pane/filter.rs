@@ -301,6 +301,7 @@ impl Pane {
     pub(super) fn set_group(&mut self, g: Group, cx: &mut Context<Self>) {
         self.group = g;
         self.folded.0.clear();
+        self.col_folded.clear();
         self.rearrange();
         self.group_columns();
         cx.emit(PaneEvent::Moved);

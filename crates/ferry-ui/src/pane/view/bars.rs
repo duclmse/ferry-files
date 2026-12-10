@@ -134,7 +134,7 @@ impl Pane {
             .flex_row()
             .h(px(row_h() - 4.))
             .flex_none()
-            .px_1p5()
+            .px(px(ROW_INSET))
             .items_center()
             .text_xs()
             .text_color(t.subtle)

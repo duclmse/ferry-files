@@ -22,40 +22,49 @@ pub(super) fn head_row(
     div()
         .w_full()
         .h(px(row_h()))
-        .px_1p5()
+        .px(px(ROW_INSET))
         .child(
             div()
                 .id(("group", ix))
                 .size_full()
-                .px_1p5()
+                // Its arrow 4 in from the highlight's edge, left of the items' icons.
+                .pl_1()
+                .pr_1p5()
                 .flex()
                 .flex_row()
                 .items_end()
                 .pb_1()
-                .gap_1()
                 .text_xs()
                 .rounded(crate::theme::size::r8())
                 .cursor_pointer()
                 .hover(|s| s.bg(t.hover))
                 .child(
                     div()
-                        .size(px(16.))
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .child(crate::widgets::sized_icon(
-                            if open { Icon::ChevDown } else { Icon::Forward },
-                            12.,
-                            t.muted,
-                        )),
+                        .gap_1()
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .child(crate::widgets::sized_icon(
+                                    if open { Icon::ChevDown } else { Icon::Forward },
+                                    12.,
+                                    t.muted,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.muted)
+                                .child(name),
+                        )
+                        .child(div().text_color(t.subtle).child(grouped(count as u64))),
                 )
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(t.muted)
-                        .child(name),
-                )
-                .child(div().text_color(t.subtle).child(grouped(count as u64)))
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                     // The end of a rectangle drawn from here, not a click.
                     if this.banding() {

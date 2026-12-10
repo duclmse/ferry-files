@@ -252,7 +252,28 @@ impl Pane {
                                     let e = match e {
                                         Ok(e) => e,
                                         Err((h, n)) => {
-                                            return col_head(("col-head", c * 100_000 + i), h, n, t)
+                                            let open = !this
+                                                .col_folded
+                                                .get(&dir)
+                                                .is_some_and(|s| s.contains(&h));
+                                            let (dir, name) = (dir.clone(), h.clone());
+                                            return col_head(
+                                                ("col-head", c * 100_000 + i),
+                                                h,
+                                                n,
+                                                open,
+                                                t,
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, ev: &ClickEvent, _, cx| {
+                                                    this.toggle_col_group(
+                                                        dir.clone(),
+                                                        name.clone(),
+                                                        ev.modifiers().alt,
+                                                        cx,
+                                                    )
+                                                },
+                                            ));
                                         }
                                     };
                                     let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
@@ -294,7 +315,7 @@ impl Pane {
                     )
                     .track_scroll(scroll.clone())
                     .flex_1()
-                    .px_1p5()
+                    .px(px(ROW_INSET))
                     // A sideways swipe scrolls the strip, not this column.
                     .map(|mut l| {
                         l.style().restrict_scroll_to_axis = Some(true);
@@ -347,7 +368,21 @@ impl Pane {
                         .map(|(i, e)| {
                             let e = match e {
                                 Ok(e) => e,
-                                Err((h, n)) => return col_head(("next-head", i), h, n, t),
+                                Err((h, n)) => {
+                                    let open =
+                                        !this.col_folded.get(&dir).is_some_and(|s| s.contains(&h));
+                                    let (dir, name) = (dir.clone(), h.clone());
+                                    return col_head(("next-head", i), h, n, open, t).on_click(
+                                        cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                            this.toggle_col_group(
+                                                dir.clone(),
+                                                name.clone(),
+                                                ev.modifiers().alt,
+                                                cx,
+                                            )
+                                        }),
+                                    );
+                                }
                             };
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
                             let (menu_dir, menu_path) = (dir.clone(), path.clone());
@@ -375,7 +410,7 @@ impl Pane {
                 }),
             )
             .flex_1()
-            .px_1p5()
+            .px(px(ROW_INSET))
             .map(|mut l| {
                 l.style().restrict_scroll_to_axis = Some(true);
                 l
@@ -516,7 +551,7 @@ impl Pane {
                     )
                     .track_scroll(z.scroll(n))
                     .flex_1()
-                    .px_1p5()
+                    .px(px(ROW_INSET))
                     .map(|mut l| {
                         l.style().restrict_scroll_to_axis = Some(true);
                         l
@@ -930,46 +965,64 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
 type ColRow = Result<Entry, (String, usize)>;
 
 /// Left of an item's icon under a group's heading in a column to the left or the next one,
-/// so it starts under the heading's name (`col_head`: its padding 8, arrow 16, gap 4).
-const GROUP_IN: f32 = 28.0;
+/// so it starts under the heading's name (`col_head`: its padding 4, arrow 16, gap 4).
+const GROUP_IN: f32 = 24.0;
 
 /// A group's heading in a column to the left or the next one, with how many are in it, set
-/// as the shown folder's are (`head_row`); only the shown folder's open and close.
+/// as the shown folder's are (`head_row`); a click opens or closes it, ⌥ every group there.
 fn col_head(
     id: impl Into<gpui::ElementId>,
     name: String,
     count: usize,
+    open: bool,
     t: Theme,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .w_full()
         .h(px(row_h()))
-        .px_2()
+        // Its arrow 4 in, as the shown folder's headings have it (`head_row`).
+        .pl_1()
+        .pr_2()
+        .rounded(crate::theme::size::r8())
+        .cursor_pointer()
+        .hover(|s| s.bg(t.hover))
         .flex()
         .flex_row()
+        // The arrow centred on the words' line, which sits at the row's foot.
         .items_end()
         .pb_1()
-        .gap_1()
         .text_xs()
         .child(
             div()
-                .size(px(16.))
                 .flex()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.subtle)),
-        )
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(t.muted)
-                .child(name),
-        )
-        .child(
-            div()
-                .text_color(t.subtle)
-                .child(super::helpers::grouped(count as u64)),
+                .gap_1()
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::widgets::sized_icon(
+                            if open { Icon::ChevDown } else { Icon::Forward },
+                            12.,
+                            t.muted,
+                        )),
+                )
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.muted)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_color(t.subtle)
+                        .child(super::helpers::grouped(count as u64)),
+                ),
         )
 }
 

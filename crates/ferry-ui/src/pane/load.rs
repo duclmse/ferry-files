@@ -238,16 +238,82 @@ impl Pane {
     pub(super) fn group_columns(&mut self) {
         let now = chrono::Local::now();
         let g = self.group;
-        self.col_rows = self
-            .columns
-            .iter()
-            .map(|(_, es)| Rc::new(folder::group_order(es, g, now)))
-            .collect();
+        let rows = |dir: &str, es: &[Entry]| {
+            let rows = folder::group_order(es, g, now);
+            Rc::new(match self.col_folded.get(dir) {
+                Some(shut) if !shut.is_empty() => folded_rows(rows, shut),
+                _ => rows,
+            })
+        };
+        self.col_rows = self.columns.iter().map(|(d, es)| rows(d, es)).collect();
         self.next_rows = match &self.next_col {
-            Some((_, Some(Ok(es)))) => Rc::new(folder::group_order(es, g, now)),
+            Some((d, Some(Ok(es)))) => rows(d, es),
             _ => Rc::default(),
         };
     }
+
+    /// Opens or closes the group `name` in the column of folder `dir` (not the shown one's),
+    /// or with `all` every group there.
+    pub(super) fn toggle_col_group(
+        &mut self,
+        dir: String,
+        name: String,
+        all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let es = self
+            .columns
+            .iter()
+            .find(|(d, _)| *d == dir)
+            .map(|(_, es)| es.clone())
+            .or_else(|| match &self.next_col {
+                Some((d, Some(Ok(es)))) if *d == dir => Some(es.clone()),
+                _ => None,
+            });
+        let heads: Vec<String> = es
+            .map(|es| {
+                folder::group_order(&es, self.group, chrono::Local::now())
+                    .into_iter()
+                    .filter_map(|r| match r {
+                        Row::Head(h, _) => Some(h),
+                        Row::Item(_) => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let shut = self.col_folded.entry(dir).or_default();
+        let close = !shut.contains(&name);
+        match (all, close) {
+            (true, true) => *shut = heads.into_iter().collect(),
+            (true, false) => shut.clear(),
+            (false, true) => {
+                shut.insert(name);
+            }
+            (false, false) => {
+                shut.remove(&name);
+            }
+        }
+        self.group_columns();
+        cx.notify();
+    }
+}
+
+/// `rows` (from `folder::group_order`) without the items of the groups in `shut`; their
+/// headings stay, to open them again with.
+fn folded_rows(rows: Vec<Row>, shut: &std::collections::HashSet<String>) -> Vec<Row> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut closed = false;
+    for r in rows {
+        match &r {
+            Row::Head(h, _) => {
+                closed = shut.contains(h);
+                out.push(r);
+            }
+            Row::Item(_) if closed => {}
+            Row::Item(_) => out.push(r),
+        }
+    }
+    out
 }
 
 /// The column view's first folder, (device, folder), once `path` on `src` is shown: kept while
@@ -279,4 +345,29 @@ pub(super) fn on_the_way(dir: &str, from: &str) -> Option<String> {
     let rest = from.strip_prefix(&base)?;
     let first = rest.split('/').next().filter(|f| !f.is_empty())?;
     Some(format!("{base}{first}"))
+}
+
+#[cfg(test)]
+mod folding_tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_group_keeps_its_heading() {
+        let rows = vec![
+            Row::Head("A".into(), 2),
+            Row::Item(3),
+            Row::Item(0),
+            Row::Head("B".into(), 1),
+            Row::Item(1),
+        ];
+        let shut = std::collections::HashSet::from(["A".to_string()]);
+        assert_eq!(
+            folded_rows(rows, &shut),
+            [
+                Row::Head("A".into(), 2),
+                Row::Head("B".into(), 1),
+                Row::Item(1)
+            ]
+        );
+    }
 }
