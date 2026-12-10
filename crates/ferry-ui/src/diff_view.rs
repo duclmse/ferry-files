@@ -1,0 +1,817 @@
+//! Changes drawn line by line: a patch file in the preview, or a save of the editor's Timeline
+//! against the text now. Unified (lines gone, then those added) or side by side, with the words
+//! changed in a line marked; Previous and Next change (F7, ⇧F7) and, for a patch of several
+//! files, a list of them, Previous and Next file (⌥↑, ⌥↓) and each file folded away by its
+//! heading. The rows come from `ferry_core::diff`.
+
+use crate::icons::Icon;
+use crate::scrollbar::Scrollbars;
+use crate::theme::{theme, Theme};
+use crate::widgets::{icon, icon_button};
+use ferry_core::diff::patch::{FilePatch, Patch, Status};
+use ferry_core::diff::sides::{self, Side};
+use ferry_core::diff::{Diff, Kind, Row};
+use gpui::{
+    div, prelude::*, px, uniform_list, App, Context, EventEmitter, FocusHandle, Focusable,
+    HighlightStyle, KeyDownEvent, ScrollStrategy, SharedString, StyledText,
+    UniformListScrollHandle, Window,
+};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
+
+/// One file's changes, ready to draw: its rows, side by side too, the words changed in them,
+/// and where each run of changes starts.
+pub struct DocFile {
+    pub name: String,
+    pub status: Status,
+    pub added: usize,
+    pub gone: usize,
+    rows: Vec<Row>,
+    sides: Vec<Side>,
+    words: HashMap<usize, Vec<Range<usize>>>,
+    starts: HashSet<usize>,
+}
+
+impl DocFile {
+    fn of(name: String, status: Status, rows: Vec<Row>, added: usize, gone: usize) -> Self {
+        DocFile {
+            sides: sides::side_by_side(&rows),
+            words: sides::changed_words(&rows),
+            starts: sides::change_starts(&rows).into_iter().collect(),
+            name,
+            status,
+            added,
+            gone,
+            rows,
+        }
+    }
+}
+
+/// What a diff view shows: the words before the changes (a commit's message) and the files.
+/// Made away from the UI thread (`of_patch`, `of_diff`): marking words takes a while.
+pub struct DiffDoc {
+    intro: Vec<String>,
+    files: Vec<DocFile>,
+    /// Each file has a heading: a patch's do, a single comparison's doesn't.
+    headings: bool,
+}
+
+impl DiffDoc {
+    pub fn of_patch(p: Patch) -> Self {
+        DiffDoc {
+            intro: p.intro,
+            files: p
+                .files
+                .into_iter()
+                .map(|f: FilePatch| DocFile::of(f.name, f.status, f.rows, f.added, f.gone))
+                .collect(),
+            headings: true,
+        }
+    }
+
+    pub fn of_diff(name: &str, d: Diff) -> Self {
+        DiffDoc {
+            intro: vec![],
+            files: vec![DocFile::of(
+                name.into(),
+                Status::Changed,
+                d.rows,
+                d.added,
+                d.gone,
+            )],
+            headings: false,
+        }
+    }
+
+    pub fn added(&self) -> usize {
+        self.files.iter().map(|f| f.added).sum()
+    }
+    pub fn gone(&self) -> usize {
+        self.files.iter().map(|f| f.gone).sum()
+    }
+}
+
+/// Each row's height.
+const ROW: f32 = 20.;
+
+/// A row of the list as drawn.
+#[derive(Clone, Copy)]
+enum Item {
+    Intro(usize),
+    File(usize),
+    /// A file's row, unified.
+    Row(usize, usize),
+    /// A file's row side by side.
+    Side(usize, Side),
+}
+
+pub enum DiffEvent {
+    /// Unified or side by side was picked: kept with the settings.
+    Prefs,
+}
+
+pub struct DiffView {
+    doc: Rc<DiffDoc>,
+    focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+    /// Files folded away under their heading.
+    folded: HashSet<usize>,
+    /// The file list beside the changes, for a patch of several files.
+    list_shown: bool,
+    /// The rows as drawn, where each run of changes starts among them, and each file's heading.
+    items: Rc<Vec<Item>>,
+    changes: Vec<usize>,
+    heads: Vec<usize>,
+    /// The change gone to last (an index in `changes`), for "3 of 12".
+    at: Option<usize>,
+    split: bool,
+}
+
+impl EventEmitter<DiffEvent> for DiffView {}
+
+impl Focusable for DiffView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// A colour faint enough to lay text over.
+fn tint(c: gpui::Rgba, a: f32) -> gpui::Rgba {
+    gpui::Rgba { a, ..c }
+}
+
+/// The text with each tab as four spaces, and `marks` moved to match.
+fn detab(text: &str, marks: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
+    if !text.contains('\t') {
+        return (text.to_string(), marks.to_vec());
+    }
+    let at = |pos: usize| pos + 3 * text[..pos].matches('\t').count();
+    let out = text.replace('\t', "    ");
+    (out, marks.iter().map(|r| at(r.start)..at(r.end)).collect())
+}
+
+/// A status as one letter and its colour.
+fn badge(s: &Status, t: Theme) -> (&'static str, gpui::Rgba, String) {
+    match s {
+        Status::Changed => ("M", t.warn, "Changed".into()),
+        Status::Added => ("A", t.ok, "Added".into()),
+        Status::Deleted => ("D", t.danger, "Deleted".into()),
+        Status::Renamed(from) => ("R", t.accent, format!("Renamed from {from}")),
+        Status::Binary => ("B", t.muted, "A binary file".into()),
+    }
+}
+
+impl DiffView {
+    pub fn new(doc: DiffDoc, cx: &mut Context<Self>) -> Self {
+        let split = crate::settings::prefs(cx).diff_split;
+        let list_shown = doc.files.len() > 1;
+        let mut v = DiffView {
+            doc: Rc::new(doc),
+            focus: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+            folded: HashSet::new(),
+            list_shown,
+            items: Rc::new(vec![]),
+            changes: vec![],
+            heads: vec![],
+            at: None,
+            split,
+        };
+        v.lay_out();
+        v
+    }
+
+    /// The rows as drawn, from the files, how they're shown, and which are folded.
+    fn lay_out(&mut self) {
+        let mut items = vec![];
+        let (mut changes, mut heads) = (vec![], vec![]);
+        items.extend((0..self.doc.intro.len()).map(Item::Intro));
+        for (f, file) in self.doc.files.iter().enumerate() {
+            if self.doc.headings {
+                heads.push(items.len());
+                items.push(Item::File(f));
+            } else {
+                heads.push(items.len());
+            }
+            if self.folded.contains(&f) {
+                continue;
+            }
+            if self.split {
+                for s in &file.sides {
+                    let start = match *s {
+                        Side::Pair(l, r) => {
+                            [l, r].iter().flatten().any(|i| file.starts.contains(i))
+                        }
+                        Side::Across(_) => false,
+                    };
+                    // A run that's gone and added starts once, on its first row.
+                    if start && !changes.last().is_some_and(|&c| c + 1 == items.len()) {
+                        changes.push(items.len());
+                    }
+                    items.push(Item::Side(f, *s));
+                }
+            } else {
+                for i in 0..file.rows.len() {
+                    if file.starts.contains(&i) {
+                        changes.push(items.len());
+                    }
+                    items.push(Item::Row(f, i));
+                }
+            }
+        }
+        self.items = Rc::new(items);
+        self.changes = changes;
+        self.heads = heads;
+        self.at = None;
+    }
+
+    fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
+        if self.split == split {
+            return;
+        }
+        // The file at the top stays there.
+        let file = self.file_at(self.top());
+        self.split = split;
+        self.lay_out();
+        if let Some(&h) = file.and_then(|f| self.heads.get(f)) {
+            self.scroll.scroll_to_item(h, ScrollStrategy::Top);
+        }
+        let mut p = crate::settings::prefs(cx);
+        p.diff_split = split;
+        cx.set_global(p);
+        cx.emit(DiffEvent::Prefs);
+        cx.notify();
+    }
+
+    /// The row at the top of the list (rows are all `ROW` high).
+    fn top(&self) -> usize {
+        let y = -self.scroll.0.borrow().base_handle.offset().y;
+        (y / px(ROW)).max(0.) as usize
+    }
+
+    /// The file the item `i` belongs to.
+    fn file_at(&self, i: usize) -> Option<usize> {
+        match self.items.get(i)? {
+            Item::Intro(_) => (!self.doc.files.is_empty()).then_some(0),
+            Item::File(f) | Item::Row(f, _) | Item::Side(f, _) => Some(*f),
+        }
+    }
+
+    /// Goes to the next (or, with `back`, the previous) run of changes.
+    fn step_change(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.changes.is_empty() {
+            return;
+        }
+        let top = self.top();
+        let next = match (self.at, back) {
+            (Some(a), false) => (a + 1).min(self.changes.len() - 1),
+            (Some(a), true) => a.saturating_sub(1),
+            (None, false) => self
+                .changes
+                .iter()
+                .position(|&c| c >= top)
+                .unwrap_or(self.changes.len() - 1),
+            (None, true) => self.changes.iter().rposition(|&c| c < top).unwrap_or(0),
+        };
+        self.at = Some(next);
+        self.scroll
+            .scroll_to_item(self.changes[next], ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Goes to the next (or previous) file's heading.
+    fn step_file(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(now) = self.file_at(self.top()) else {
+            return;
+        };
+        let to = if back {
+            now.saturating_sub(1)
+        } else {
+            (now + 1).min(self.heads.len().saturating_sub(1))
+        };
+        self.go_file(to, cx);
+    }
+
+    fn go_file(&mut self, f: usize, cx: &mut Context<Self>) {
+        if let Some(&h) = self.heads.get(f) {
+            self.scroll.scroll_to_item(h, ScrollStrategy::Top);
+            self.at = None;
+            cx.notify();
+        }
+    }
+
+    fn toggle_fold(&mut self, f: usize, cx: &mut Context<Self>) {
+        if !self.folded.remove(&f) {
+            self.folded.insert(f);
+        }
+        self.lay_out();
+        if let Some(&h) = self.heads.get(f) {
+            self.scroll.scroll_to_item(h, ScrollStrategy::Top);
+        }
+        cx.notify();
+    }
+
+    fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
+        self.folded = if fold {
+            (0..self.doc.files.len()).collect()
+        } else {
+            HashSet::new()
+        };
+        self.lay_out();
+        cx.notify();
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        match k.key.as_str() {
+            "f7" => self.step_change(m.shift, cx),
+            "down" if m.alt => self.step_file(false, cx),
+            "up" if m.alt => self.step_file(true, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let files = self.doc.files.len();
+        let (added, gone) = (self.doc.added(), self.doc.gone());
+        let changes = self.changes.len();
+        let place = match self.at {
+            Some(a) => format!("Change {} of {changes}", a + 1),
+            None if changes == 0 => "No changes".into(),
+            None => format!("{changes} change{}", if changes == 1 { "" } else { "s" }),
+        };
+        let mode = |id: &'static str, i: Icon, label: &'static str, on: bool, split: bool| {
+            div()
+                .rounded(crate::theme::size::r6())
+                .when(on, |d| d.bg(t.selected))
+                .child(icon_button(
+                    id,
+                    i,
+                    label,
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.set_split(split, cx)),
+                ))
+        };
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(34.))
+            .border_b_1()
+            .border_color(t.line)
+            .when(files > 1, |d| {
+                d.child(
+                    div()
+                        .rounded(crate::theme::size::r6())
+                        .when(self.list_shown, |d| d.bg(t.selected))
+                        .child(icon_button(
+                            "diff-list",
+                            Icon::Sidebar,
+                            "Show the files",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.list_shown = !this.list_shown;
+                                cx.notify();
+                            }),
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(if files > 1 || self.doc.headings {
+                        format!(
+                            "{files} file{}  +{added}  −{gone}  ·  {place}",
+                            if files == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        format!("+{added}  −{gone}  ·  {place}")
+                    }),
+            )
+            .child(icon_button(
+                "diff-prev",
+                Icon::PrevMatch,
+                "Previous change (⇧F7)",
+                changes > 0,
+                t,
+                cx.listener(|this, _, _, cx| this.step_change(true, cx)),
+            ))
+            .child(icon_button(
+                "diff-next",
+                Icon::NextMatch,
+                "Next change (F7)",
+                changes > 0,
+                t,
+                cx.listener(|this, _, _, cx| this.step_change(false, cx)),
+            ))
+            .when(files > 1, |d| {
+                d.child(icon_button(
+                    "diff-prev-file",
+                    Icon::ToPrevPart,
+                    "Previous file (⌥↑)",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.step_file(true, cx)),
+                ))
+                .child(icon_button(
+                    "diff-next-file",
+                    Icon::ToNextPart,
+                    "Next file (⌥↓)",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.step_file(false, cx)),
+                ))
+                .child(icon_button(
+                    "diff-fold",
+                    Icon::ChevDown,
+                    if self.folded.len() == files {
+                        "Unfold every file"
+                    } else {
+                        "Fold every file"
+                    },
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        let all = this.folded.len() == files;
+                        this.fold_all(!all, cx)
+                    }),
+                ))
+            })
+            .child(div().w(px(6.)))
+            .child(mode(
+                "diff-unified",
+                Icon::List,
+                "Unified",
+                !self.split,
+                false,
+            ))
+            .child(mode(
+                "diff-split",
+                Icon::Columns,
+                "Side by side",
+                self.split,
+                true,
+            ))
+    }
+
+    /// The list of files beside the changes.
+    fn file_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let now = self.file_at(self.top());
+        div()
+            .id("diff-files")
+            .w(px(220.))
+            .flex_none()
+            .border_r_1()
+            .border_color(t.line)
+            .bg(t.side)
+            .overflow_y_scroll()
+            .py_1()
+            .children(self.doc.files.iter().enumerate().map(|(f, file)| {
+                let (letter, colour, what) = badge(&file.status, t);
+                let (dir, base) = match file.name.rsplit_once('/') {
+                    Some((d, b)) => (d.to_string(), b.to_string()),
+                    None => (String::new(), file.name.clone()),
+                };
+                let tip: SharedString = format!("{}\n{what}", file.name).into();
+                div()
+                    .id(("diff-file", f))
+                    .mx_1()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(crate::theme::size::r6())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(now == Some(f), |d| d.bg(t.selected))
+                    .hover(|s| s.bg(t.hover))
+                    .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_file(f, cx)))
+                    .child(div().w(px(12.)).text_xs().text_color(colour).child(letter))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(base))
+                            .when(!dir.is_empty(), |d| {
+                                d.child(div().truncate().text_xs().text_color(t.subtle).child(dir))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .flex()
+                            .gap_1()
+                            .when(file.added > 0, |d| {
+                                d.child(div().text_color(t.ok).child(format!("+{}", file.added)))
+                            })
+                            .when(file.gone > 0, |d| {
+                                d.child(div().text_color(t.danger).child(format!("−{}", file.gone)))
+                            }),
+                    )
+            }))
+            .scrollbars()
+    }
+}
+
+/// A line's number column.
+fn number(n: Option<usize>, w: gpui::Pixels, t: Theme) -> gpui::Div {
+    div()
+        .w(w)
+        .flex_none()
+        .pr_2()
+        .text_right()
+        .text_color(t.subtle)
+        .child(n.map(|n| n.to_string()).unwrap_or_default())
+}
+
+/// A line's text, its changed words marked in `strong`.
+fn text_of(text: &str, marks: Option<&Vec<Range<usize>>>, strong: gpui::Rgba) -> StyledText {
+    let (text, marks) = detab(text, marks.map(Vec::as_slice).unwrap_or(&[]));
+    let style = HighlightStyle {
+        background_color: Some(strong.into()),
+        ..Default::default()
+    };
+    StyledText::new(text).with_highlights(marks.into_iter().map(|r| (r, style)))
+}
+
+/// One side's line: its number, its sign and its text, in its colour.
+fn half(
+    file: &DocFile,
+    row: Option<usize>,
+    old_side: bool,
+    num_w: gpui::Pixels,
+    t: Theme,
+) -> gpui::Div {
+    let base = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .font_family(crate::theme::MONO);
+    let Some(Row::Line {
+        kind,
+        old,
+        new,
+        text,
+    }) = row.and_then(|i| file.rows.get(i))
+    else {
+        return base.bg(t.side);
+    };
+    let (sign, bg, strong) = match kind {
+        Kind::Same => (" ", None, t.hover),
+        Kind::Gone => ("−", Some(tint(t.danger, 0.12)), tint(t.danger, 0.35)),
+        Kind::Added => ("+", Some(tint(t.ok, 0.12)), tint(t.ok, 0.35)),
+    };
+    let n = if old_side { *old } else { *new };
+    base.when_some(bg, |d, bg| d.bg(bg))
+        .child(number(n, num_w, t))
+        .child(div().w(px(14.)).flex_none().text_color(t.muted).child(sign))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(text_of(text, row.and_then(|i| file.words.get(&i)), strong)),
+        )
+}
+
+impl Render for DiffView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let items = self.items.clone();
+        let doc = self.doc.clone();
+        let files_n = doc.files.len();
+        let current = self.at.and_then(|a| self.changes.get(a).copied());
+        let folded = self.folded.clone();
+        // Wide enough for the biggest line number.
+        let digits = doc
+            .files
+            .iter()
+            .flat_map(|f| f.rows.iter())
+            .filter_map(|r| match r {
+                Row::Line { old, new, .. } => (*old).max(*new),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(1)
+            .to_string()
+            .len();
+        let num_w = px(12. + 8. * digits as f32);
+        let list = uniform_list(
+            "diff-rows",
+            items.len(),
+            cx.processor(move |_, range: Range<usize>, _, cx| {
+                let t = theme(cx);
+                range
+                    .map(|i| {
+                        let row = div()
+                            .id(("diff-row", i))
+                            .h(px(ROW))
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .text_sm()
+                            // The change gone to with Next or Previous.
+                            .when(current == Some(i), |d| {
+                                d.border_l_2().border_color(t.accent)
+                            });
+                        match items[i] {
+                            Item::Intro(n) => row
+                                .px_3()
+                                .font_family(crate::theme::MONO)
+                                .text_color(t.muted)
+                                .child(doc.intro[n].replace('\t', "    ")),
+                            Item::File(f) => {
+                                let file = &doc.files[f];
+                                let (letter, colour, what) = badge(&file.status, t);
+                                let open = !folded.contains(&f);
+                                row.h(px(ROW))
+                                    .px_2()
+                                    .gap_2()
+                                    .bg(t.side)
+                                    .border_t_1()
+                                    .border_color(t.line)
+                                    .cursor_pointer()
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.toggle_fold(f, cx)),
+                                    )
+                                    .child(icon(
+                                        if open { Icon::ChevDown } else { Icon::Forward },
+                                        t.muted,
+                                    ))
+                                    .child(div().text_xs().text_color(colour).child(letter))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .child(file.name.clone()),
+                                    )
+                                    .when(!matches!(file.status, Status::Changed), |d| {
+                                        d.child(div().text_xs().text_color(t.muted).child(what))
+                                    })
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(t.ok)
+                                            .child(format!("+{}", file.added)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(t.danger)
+                                            .child(format!("−{}", file.gone)),
+                                    )
+                            }
+                            Item::Row(f, r) | Item::Side(f, Side::Across(r)) => {
+                                let file = &doc.files[f];
+                                match &file.rows[r] {
+                                    Row::Line { .. } => unified(file, r, num_w, t, i)
+                                        .when(current == Some(i), |d| {
+                                            d.border_l_2().border_color(t.accent)
+                                        }),
+                                    Row::Hunk(h) => row
+                                        .px_3()
+                                        .bg(tint(t.accent, 0.08))
+                                        .font_family(crate::theme::MONO)
+                                        .text_color(t.muted)
+                                        .child(h.clone()),
+                                    Row::Folded(n) => {
+                                        row.px_3().bg(t.side).text_xs().text_color(t.subtle).child(
+                                            format!(
+                                                "⋯ {n} line{} the same",
+                                                if *n == 1 { "" } else { "s" }
+                                            ),
+                                        )
+                                    }
+                                    Row::Note(w) => row
+                                        .px_3()
+                                        .text_xs()
+                                        .italic()
+                                        .text_color(t.muted)
+                                        .child(w.clone()),
+                                }
+                            }
+                            Item::Side(f, Side::Pair(l, r)) => {
+                                let file = &doc.files[f];
+                                row.child(half(file, l, true, num_w, t))
+                                    .child(div().w(px(1.)).h_full().bg(t.line))
+                                    .child(half(file, r, false, num_w, t))
+                            }
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.scroll.clone())
+        .flex_1()
+        .scrollbars();
+        div()
+            .id("diff-view")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, _| window.focus(&this.focus)),
+            )
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(self.bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .when(self.list_shown && files_n > 1, |d| {
+                        d.child(self.file_list(cx))
+                    })
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(list)),
+            )
+    }
+}
+
+/// A line unified: its old and new numbers, its sign and its text.
+fn unified(
+    file: &DocFile,
+    r: usize,
+    num_w: gpui::Pixels,
+    t: Theme,
+    i: usize,
+) -> gpui::Stateful<gpui::Div> {
+    let Row::Line {
+        kind,
+        old,
+        new,
+        text,
+    } = &file.rows[r]
+    else {
+        return div().id(("diff-row", i));
+    };
+    let (sign, bg, strong) = match kind {
+        Kind::Same => (" ", None, t.hover),
+        Kind::Gone => ("−", Some(tint(t.danger, 0.12)), tint(t.danger, 0.35)),
+        Kind::Added => ("+", Some(tint(t.ok, 0.12)), tint(t.ok, 0.35)),
+    };
+    div()
+        .id(("diff-row", i))
+        .h(px(ROW))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .font_family(crate::theme::MONO)
+        .text_sm()
+        .when_some(bg, |d, bg| d.bg(bg))
+        .child(number(*old, num_w, t))
+        .child(number(*new, num_w, t))
+        .child(div().w(px(14.)).flex_none().text_color(t.muted).child(sign))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(text_of(text, file.words.get(&r), strong)),
+        )
+}
+
+#[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
+mod tests {
+    use super::detab;
+
+    #[test]
+    fn tabs_become_spaces_and_marks_follow() {
+        assert_eq!(detab("a\tb", &[2..3]), ("a    b".to_string(), vec![5..6]));
+        assert_eq!(detab("ab", &[0..1]), ("ab".to_string(), vec![0..1]));
+    }
+}

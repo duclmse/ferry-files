@@ -61,6 +61,9 @@ pub struct Prefs {
     /// Each save from the editor is kept in the file's local history (`ferry_core::local_history`).
     #[serde(default = "yes")]
     pub local_history: bool,
+    /// Changes (a patch, a save against the text now) shown side by side rather than unified.
+    #[serde(default)]
+    pub diff_split: bool,
     /// PDFs drawn light on dark.
     #[serde(default)]
     pub pdf_night: bool,
@@ -225,6 +228,7 @@ impl Default for Prefs {
             wrap_code: false,
             line_numbers: true,
             local_history: true,
+            diff_split: false,
             pdf_night: false,
             verify: false,
             auto_connect: true,

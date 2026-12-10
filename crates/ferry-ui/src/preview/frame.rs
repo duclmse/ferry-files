@@ -153,6 +153,7 @@ impl Preview {
             Shown::Player(_, v) => Some(v.read(cx).focus.clone()),
             Shown::Pdf(_, v) => Some(v.focus_handle(cx)),
             Shown::Epub(_, v) => Some(v.focus_handle(cx)),
+            Shown::Patch(_, v) => Some(v.focus_handle(cx)),
             Shown::Office(_, v) => Some(v.focus_handle(cx)),
             Shown::Bytes(_, v) => Some(v.focus_handle(cx)),
             Shown::Picture(..) | Shown::Text { .. } | Shown::Compare(_) => Some(self.focus.clone()),

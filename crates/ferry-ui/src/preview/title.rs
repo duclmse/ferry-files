@@ -13,6 +13,7 @@ impl Preview {
             | Shown::Pdf(name, _)
             | Shown::Bytes(name, _)
             | Shown::Epub(name, _)
+            | Shown::Patch(name, _)
             | Shown::Office(name, _)
             | Shown::Zip { name, .. }
             | Shown::Text { name, .. }

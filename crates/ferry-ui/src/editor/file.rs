@@ -109,6 +109,11 @@ impl Editor {
         })
     }
 
+    /// The text as it is now, saved or not, its lines ending in LF.
+    pub fn text_now(&self) -> String {
+        self.text()
+    }
+
     /// Puts back `text`, a save from the local history (from `when`), as one change: Undo
     /// brings back what was here, and it's written only when saved.
     pub fn put_back(&mut self, text: String, when: &str, cx: &mut Context<Self>) {

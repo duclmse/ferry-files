@@ -1224,24 +1224,27 @@ impl Pane {
                     .flex()
                     .flex_col()
                     .child(tabs)
-                    .child(match main {
-                        Some(v) => div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(v)
-                            .into_any_element(),
-                        None => div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .text_color(t.subtle)
-                            .child("Open a text file from the tree.")
-                            .into_any_element(),
+                    .child(match self.compare_view(cx).map(Ok).unwrap_or(Err(main)) {
+                        Ok(compare) => compare,
+                        Err(main) => match main {
+                            Some(v) => div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(v)
+                                .into_any_element(),
+                            None => div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_sm()
+                                .text_color(t.subtle)
+                                .child("Open a text file from the tree.")
+                                .into_any_element(),
+                        },
                     })
                     // No text file shown: the view's buttons, as a text file's status bar has.
                     .when(self.doc().is_none(), |d| d.child(self.code_status(cx))),

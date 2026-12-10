@@ -192,6 +192,9 @@ enum Shown {
     /// A spreadsheet or Word document (`office.rs`), read, and its view once made on the UI thread.
     ToOffice(String, Box<office::Parsed>),
     Office(String, gpui::Entity<office::OfficeView>),
+    /// A patch file's changes (`diff_view.rs`), read, and its view once made on the UI thread.
+    ToPatch(String, Box<crate::diff_view::DiffDoc>),
+    Patch(String, gpui::Entity<crate::diff_view::DiffView>),
     Zip {
         name: String,
         tree: ZipTree,

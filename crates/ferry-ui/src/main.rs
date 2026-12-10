@@ -14,6 +14,7 @@ mod batch;
 mod books;
 mod browse;
 mod db;
+mod diff_view;
 mod dupes;
 mod editor;
 mod epub_peek;

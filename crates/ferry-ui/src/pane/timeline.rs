@@ -1,9 +1,13 @@
 //! The Editor view's Timeline, as VS Code's: under the tree, the saves kept in the local history
-//! (`ferry_core::local_history`) of the file shown, newest first. One is put back in the editor
-//! as a change of its own (Undo brings back what was there), or forgotten.
+//! (`ferry_core::local_history`) of the file shown, newest first. One clicked is compared with
+//! the editor's text in place of the editor (`ferry_core::diff`), lines gone in red and added in
+//! green; it's put back in the editor as a change of its own (Undo brings back what was there),
+//! or forgotten.
 
 use super::*;
+use crate::diff_view::{DiffDoc, DiffEvent, DiffView};
 use crate::scrollbar::Scrollbars;
+use ferry_core::diff;
 use ferry_core::local_history::{self, Resource};
 
 /// The Timeline's state: open or folded, whose saves it lists, and them.
@@ -13,6 +17,22 @@ pub(super) struct Timeline {
     of: Option<Resource>,
     entries: Vec<local_history::Entry>,
     /// Counts the lists asked for, so an answer for another file is dropped.
+    asked: u64,
+    /// A save compared with the editor's text, in place of the editor.
+    compare: Option<Compare>,
+}
+
+/// A save compared with the editor's text as it was when asked.
+struct Compare {
+    of: Resource,
+    entry: local_history::Entry,
+    /// Every line, not only those around the changes.
+    whole: bool,
+    /// None while it's worked out; Err when the save couldn't be read.
+    diff: Option<Result<Entity<DiffView>, String>>,
+    /// Lines added and gone, once worked out.
+    counts: (usize, usize),
+    /// Counts comparisons asked for, so an older answer is dropped.
     asked: u64,
 }
 
@@ -98,6 +118,141 @@ impl Pane {
         .detach();
     }
 
+    /// Compares save `e` with the editor's text now, in place of the editor; `whole` keeps every
+    /// line rather than folding those far from a change.
+    fn compare_save(&mut self, e: local_history::Entry, whole: bool, cx: &mut Context<Self>) {
+        let (Some(r), Some(ed)) = (self.timeline.of.clone(), self.doc().cloned()) else {
+            return;
+        };
+        let now = ed.read(cx).text_now();
+        let asked = self.timeline.compare.as_ref().map_or(0, |c| c.asked) + 1;
+        self.timeline.compare = Some(Compare {
+            of: r.clone(),
+            entry: e.clone(),
+            whole,
+            diff: None,
+            counts: (0, 0),
+            asked,
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let old = local_history::read(&r, &e)?;
+                    let old = old
+                        .strip_prefix('\u{feff}')
+                        .unwrap_or(&old)
+                        .replace("\r\n", "\n");
+                    let keep = if whole { usize::MAX } else { diff::CONTEXT };
+                    let name = r.path.rsplit('/').next().unwrap_or(&r.path).to_string();
+                    Ok(DiffDoc::of_diff(&name, diff::lines_with(&old, &now, keep)))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(c) = this.timeline.compare.as_mut().filter(|c| c.asked == asked) {
+                    c.counts = got.as_ref().map_or((0, 0), |d| (d.added(), d.gone()));
+                    c.diff = Some(got.map(|d| {
+                        let v = cx.new(|cx| DiffView::new(d, cx));
+                        cx.subscribe(&v, |_, _, _: &DiffEvent, cx| cx.emit(PaneEvent::Moved))
+                            .detach();
+                        v
+                    }));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The comparison of a save with the editor's text, while it's open for the file shown.
+    pub(super) fn compare_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let c = self.timeline.compare.as_ref()?;
+        if Some(&c.of) != self.timeline_file(cx).as_ref() {
+            return None;
+        }
+        let t = theme(cx);
+        let (entry, whole) = (c.entry.clone(), c.whole);
+        let counts = match (&c.diff, c.counts) {
+            (Some(Ok(_)), (0, 0)) => "the same as now".to_string(),
+            (Some(Ok(_)), (a, g)) => format!("+{a}  −{g}"),
+            _ => String::new(),
+        };
+        let back = entry.clone();
+        let other = entry.clone();
+        let bar = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(36.))
+            .border_b_1()
+            .border_color(t.line)
+            .child(div().flex_1().min_w_0().truncate().child(format!(
+                "{} {} ↔ the editor now",
+                entry.source,
+                crate::folder::date(entry.time)
+            )))
+            .child(div().text_xs().text_color(t.muted).child(counts))
+            .child(word_button(
+                "compare-whole",
+                None,
+                if whole { "Changes only" } else { "Whole file" },
+                false,
+                t,
+                cx.listener(move |this, _, _, cx| this.compare_save(other.clone(), !whole, cx)),
+            ))
+            .child(word_button(
+                "compare-back",
+                Some(Icon::Restore),
+                "Put this save back",
+                false,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.timeline.compare = None;
+                    this.put_back(back.clone(), cx)
+                }),
+            ))
+            .child(icon_button(
+                "compare-close",
+                Icon::Close,
+                "Close the comparison",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.timeline.compare = None;
+                    cx.notify();
+                }),
+            ));
+        let body = match &c.diff {
+            None => note_in(t, "Comparing…"),
+            Some(Err(why)) => note_in(t, why),
+            Some(Ok(_)) if c.counts == (0, 0) => {
+                note_in(t, "This save is the same as the editor's text now.")
+            }
+            Some(Ok(v)) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(v.clone())
+                .into_any_element(),
+        };
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .bg(t.bg)
+                .child(bar)
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
     /// Forgets save `e`.
     fn forget_save(&mut self, e: local_history::Entry, cx: &mut Context<Self>) {
         let Some(r) = self.timeline.of.clone() else {
@@ -120,6 +275,13 @@ impl Pane {
         let t = theme(cx);
         let folded = self.timeline.folded;
         let n = self.timeline.entries.len();
+        // The save compared now, marked in the list.
+        let shown_id = self
+            .timeline
+            .compare
+            .as_ref()
+            .filter(|c| Some(&c.of) == self.timeline.of.as_ref())
+            .map(|c| c.entry.id.clone());
         let head = div()
             .id("timeline-head")
             .flex()
@@ -173,6 +335,14 @@ impl Pane {
                 .text_sm()
                 .hover(|s| s.bg(t.hover))
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .cursor_pointer()
+                .when(shown_id.as_deref() == Some(e.id.as_str()), |d| {
+                    d.bg(t.selected)
+                })
+                .on_click({
+                    let e = e.clone();
+                    cx.listener(move |this, _, _, cx| this.compare_save(e.clone(), false, cx))
+                })
                 .child(div().flex_1().min_w_0().truncate().child(e.source.clone()))
                 .child(div().text_xs().text_color(t.subtle).child(ago(e.time)))
                 .child(
@@ -241,4 +411,14 @@ impl Pane {
                 .into_any_element(),
         )
     }
+}
+
+/// Words in place of the comparison.
+fn note_in(t: Theme, words: &str) -> gpui::AnyElement {
+    div()
+        .flex_1()
+        .p_4()
+        .text_color(t.muted)
+        .child(words.to_string())
+        .into_any_element()
 }

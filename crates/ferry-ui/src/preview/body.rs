@@ -96,10 +96,17 @@ impl Preview {
                 .min_h_0()
                 .child(view.clone())
                 .into_any_element(),
-            Shown::ToBytes(_) | Shown::ToEpub(_) | Shown::ToOffice(..) => {
+            Shown::ToBytes(_) | Shown::ToEpub(_) | Shown::ToOffice(..) | Shown::ToPatch(..) => {
                 note(String::new(), t.muted)
             }
             Shown::Office(_, view) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(view.clone())
+                .into_any_element(),
+            Shown::Patch(_, view) => div()
                 .flex_1()
                 .min_h_0()
                 .flex()

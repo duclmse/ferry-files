@@ -9,6 +9,7 @@ pub mod db;
 pub mod device;
 pub mod device_reader;
 pub mod devices;
+pub mod diff;
 pub mod dupes;
 pub mod files;
 pub mod find;
