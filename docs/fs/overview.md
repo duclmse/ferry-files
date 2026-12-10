@@ -1,109 +1,51 @@
-# Project Overview - zipfs
+# fs overview
 
-## What This Is
+fs is a file-search daemon with voidtools Everything's query syntax. Ferry uses it for
+searches; it also runs on its own.
 
-Crates in one Cargo workspace, plus an archive service layer built inside
-`fs-daemon`:
+## Crates
 
-| Crate        | Purpose                                                   |
-| ------------ | --------------------------------------------------------- |
-| `common`     | Shared logger init and base error types                   |
-| `fs-daemon` | Cross-platform file-search daemon `fsd` (Everything-compatible) |
-| `fs-cli` | CLI and TUI client `fs`, talks to `fsd` over IPC |
-| `fs-protocol` | IPC wire format and client |
+| Crate | Builds | What it is |
+| --- | --- | --- |
+| `fs-common` | | Logger setup, base error types, the extension protocol |
+| `fs-protocol` | | IPC wire format and client; code fsd and Ferry share (`efu`, `attrib`) |
+| `fs-daemon` | `fsd` | The daemon: crawler, watchers, stores, query engine, APIs, archive service |
+| `fs-cli` | `fs` | Command line and TUI client, over IPC |
+| `fs-ext-sftpd` | `fs-ext-sftpd` | Extension: an SFTP server confined to one folder |
 
-The **archive service** extends `fs` with a network-backed
-virtual filesystem over ZIP. It adds:
+Ferry's `ferry-core` depends only on `fs-protocol` (feature `fsd`); fsd depends on no Ferry
+crate.
 
-- **`.zidx` binary index** - mmap-friendly inode tree built once per ZIP;
-  zero-cost directory listing and O(1) node lookup at request time.
-- **Archive Service API** - REST routes (`/archive/:id/dir`, `/file`, `/index`,
-  `/search`) served by the existing Axum server.
-- **Streaming ZIP core** - `ByteSource` / `StreamExtractor` traits decouple data
-  acquisition from inflate; clients receive chunked, backpressure-aware output.
-- **Deflate random access** - `.dzx` sidecar index captures 64 KB block
-  checkpoints, enabling HTTP `Range` requests without full re-inflate.
-- **Scheduler** - per-archive semaphores → per-client token buckets → two-level
-  Deficit Round Robin; prevents any single client or archive from monopolising CPU.
-- **SIMD inflate pipeline** - scalar Huffman decode + AVX2 match-copy engine;
-  criterion benchmark suite with per-stage timing.
+## Design
 
----
+- **Stores.** The memory store (default) keeps packed entries with parent pointers and a shared
+  name buffer, saved as `index.fsid`. SQLite (`store.mode = "sqlite"`) uses less memory and
+  slower scans; `auto` keeps an older `index.db` that has no `index.fsid` beside it. Tantivy
+  holds file contents for content search. See [index-fsid-format.md](reference/index-fsid-format.md).
+- **Queries.** Everything's syntax, parsed by a hand-written recursive-descent parser
+  (`query/parser`) and run by `query/evaluator`. `fuzzy:` (nucleo) and `dupe:` are fs's own
+  additions. See [query-language.md](reference/query-language.md).
+- **Keeping up.** Live watchers (FSEvents, the USN journal, inotify through `notify`), with
+  catch-up after a restart; the NTFS file table crawl for whole drives on Windows.
+- **APIs.** IPC (Unix socket or named pipe), HTTP (axum) and gRPC (tonic), each a cargo
+  feature (`ipc`, `http`, `grpc`) and a switch under `[api]`.
+- **Services.** `fsd install-service` sets up a Windows Service, systemd unit or launchd job,
+  which also runs the extensions.
 
-## Architecture
+## Archive service
 
-```
-zipfs/
-├── Cargo.toml              ← workspace root (resolver = "2")
-├── ../docs/fs/            ← this folder (at the repo root)
-└── crates/
-    ├── common/             ← shared logger + base errors
-    │   ├── Cargo.toml
-    │   └── src/
-    │       ├── lib.rs
-    │       ├── error.rs
-    │       └── logger.rs
-    ├── fs-protocol/    ← IPC wire format and client
-    ├── fs-cli/         ← CLI and TUI client
-    ├── fs-daemon/      ← search daemon crate
-    │   ├── Cargo.toml
-    │   ├── build.rs        ← proto compilation
-    │   ├── VERSIONS.md     ← resolved crate versions + API deviations
-    │   ├── proto/
-    │   └── src/
-```
+Off unless `archive_service.enabled = true`. It serves ZIPs as a read-only file system over
+HTTP:
 
----
+- `.zidx`: a little-endian node table and string pool built once per ZIP, for listing a folder
+  or finding a file without reading the ZIP's directory again.
+- `.dzx`: checkpoints every 64 KB of a deflated file, so an HTTP `Range` request starts at the
+  nearest one instead of inflating from the start.
+- Routes `/archive/:id/dir`, `/file`, `/index`, `/search`; the id is the first 24 hex digits of
+  the BLAKE3 of the ZIP's path, so it stays the same across restarts.
+- A scheduler (per-archive semaphores, per-client token buckets, deficit round robin) so no
+  client or archive takes all the CPU, each step switched in config.
+- Inflate with AVX2 copies when built with `target-feature=+avx2`, scalar otherwise.
 
-## Key Design Decisions
-
-### Workspace
-
-- **`crates/common`** holds the logger initialiser and `CommonError` so the daemon
-  and the extensions don't duplicate tracing setup.
-- **Latest stable crate versions** are used at implementation time. Resolved
-  versions and any API deviations from the spec are recorded in each crate's
-  `VERSIONS.md`.
-
-### fs
-
-- **Dual store:** SQLite for metadata (name, size, mtime, extension, path,
-  attrib_bitmask), Tantivy for full-text content search.
-- **Query language:** voidtools Everything-compatible syntax - same queries
-  users already know. Hand-written recursive-descent parser; no
-  parser-generator.
-- **`fuzzy:<term>`** is a first-class query function (fs extension, not
-  in Everything). Uses nucleo SIMD scorer against SQLite candidates.
-- **`exact.rs`, `fuzzy.rs`, `regex_search.rs` do not exist.** All query logic
-  lives in `query/evaluator.rs` and its sub-modules.
-- **Query execution:** AST → QueryPlan → SQL + optional Tantivy pass →
-  post-filters in Rust for predicates SQLite cannot express.
-- **No full file list in memory.** All records live in SQLite; only a bounded
-  DashMap path→id cache lives in RAM.
-- **Three APIs:** REST (Axum), gRPC (Tonic), IPC (Unix socket / Named Pipe).
-- **TUI frontend** built with ratatui + crossterm.
-
----
-
-## Archive Service Key Decisions
-
-| # | Decision |
-|---|----------|
-| AS1 | `.zidx` format: little-endian, flat node table + string pool; `kind` field distinguishes dirs from files (not `first_child == u32::MAX` heuristic) |
-| AS2 | Archive ID: blake3 hex (first 24 chars) of zip path - stable across restarts |
-| AS3 | Deflate random access: **Option B only** (snapshot-based sidecar); Option A requires re-compression and is not used on external archives |
-| AS4 | Scheduler rollout: semaphore → token bucket → DRR; each step independently toggled via config |
-| AS5 | SIMD: compile-time AVX2 dispatch (`target_feature`); runtime detection not required for known target hardware |
-| AS6 | Archive service routes mounted only when `archive_service.enabled = true` |
-
----
-
-## Resolved Decisions
-
-| #   | Decision                                                                                                                            |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | Single Cargo workspace with three crates under `crates/`                                                                            |
-| Q2  | `exact.rs`, `fuzzy.rs`, `regex_search.rs` do **not** exist; logic is internal to `evaluator.rs`; `fuzzy:` is a first-class function |
-| Q3  | Latest stable crate versions; deviations recorded in `VERSIONS.md`                                                                  |
-| Q4  | `Strategy::Stream` = source archive piped directly into SFTP - no zip on disk                                                       |
-| Q6  | `multipart_timeout_hours` config field (default 24h); periodic expiry check in `app.rs`                                             |
+Formats: [archive-formats.md](reference/archive-formats.md). Paths inside a ZIP (`a.zip!/x`)
+in the index: [zip-inner-streaming.md](reference/zip-inner-streaming.md).

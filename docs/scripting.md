@@ -24,8 +24,8 @@ The pane lists its folder again when the script changed something.
 ### Trying a script first
 
 The eye button at the end of each script's row in **Run script ▸** tries it:
-it runs the script without changing anything. Each change it asks for (writing, making, copying, moving, renaming or
-deleting) is checked as it would be, then becomes a line of its output instead:
+it runs the script without changing anything. Each change it asks for (writing, making,
+copying, moving, renaming or deleting) is checked as it would be, then becomes a line of its output instead:
 `Would move a.jpg to Grayscale/a.jpg`. A change that would fail fails the same
 way. When it ends, ▶ runs it for real.
 
@@ -134,10 +134,11 @@ changed: to change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pa
 "Making a ZIP", below) makes a new ZIP from files and folders.
 
 A RAR, 7z or tar (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`,
-`.tbz2`) is read with the same `ferry.zip` and `ferry.unzip`, by its name. These are read
-differently: one on a phone or a server is copied to the computer first, whole; nothing in one
-is `stored`, so each file is unpacked to be read; and an archive locked with a password can't
-be read.
+`.tbz2`) is read with the same `ferry.zip` and `ferry.unzip`, by its name. Nothing in one is
+`stored`, so each file is unpacked to be read, and a RAR's compressed file needs the whole RAR
+copied to the computer first when it's on a phone or a server. An archive locked with a password
+is read once its password has been typed in the app (open it in the preview); until then it
+fails, saying it's locked.
 
 | Function                                | What it does                                                                                                                                                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -279,7 +280,7 @@ These work on files and folders alike, on the device the pane shows.
 | Function                       | What it does                                                                                                                                                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ferry.copy(from, to)`         | Copies a file, or a folder with everything in it, to the path `to`. A folder already at `to` gets the contents added; a file already there is never replaced: the copy stops with an error, and what was copied so far stays. |
-| `ferry.move(from, to)`         | Moves a file or folder to the path `to`, which must be free. On one of the computer's disks it's a single quick step. Elsewhere it's copied, then the original is deleted with backups.                                       |
+| `ferry.move(from, to)`         | Moves a file or folder to the path `to`, which must be free. Within one of the computer's disks it's a single quick step. Otherwise each file is copied, read back, and its original deleted only when the copy matches (no backup is needed: the file is still on the device). |
 | `ferry.rename(path, new_name)` | Renames in the same folder. Returns the new path.                                                                                                                                                                             |
 | `ferry.remove(path)`           | Deletes a file (backed up first) or an empty folder. Returns where the backup is.                                                                                                                                             |
 | `ferry.remove(path, true)`     | Deletes a folder with everything in it: each file backed up, each folder deleted once it's empty.                                                                                                                             |

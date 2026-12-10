@@ -1,56 +1,52 @@
 # Development Guide
 
-How to build, run, test, benchmark and change this workspace. For what the code
-does, read the [overview](overview.md) and the [reference docs](reference/); for
-the rules every change must follow, read [`CLAUDE.md`](../../crates/CLAUDE.md)
-(conventions and gotchas) and [`AGENTS.md`](../../crates/AGENTS.md) (architecture and
-invariants).
+Building, running, testing and benchmarking the fs crates. What the code does:
+[overview](overview.md) and the [reference docs](reference/). The rules every
+change follows: [`crates/CLAUDE.md`](../../crates/CLAUDE.md).
 
 ## 1. Toolchain
 
-| Need                                                                        | Why                                                               |
-| --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Rust stable (1.94 or newer), with `clippy` and `rustfmt`                    | CI runs `cargo fmt --check` and `clippy -D warnings`              |
-| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | bundled SQLite (`rusqlite`)                                        |
-| `curl` (bash scripts), PowerShell 5.1+ (Windows scripts)                    | benchmark and helper scripts                                      |
-| `sqlite3` on `PATH` (optional)                                              | `scripts/fs/db.sh` / `db.ps1`                                        |
+| Need                                                                        | Why                                                  |
+| --------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Rust stable (1.94 or newer), with `clippy` and `rustfmt`                    | CI runs `cargo fmt --check` and `clippy -D warnings` |
+| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | bundled SQLite (`rusqlite`)                          |
+| `curl` (bash scripts), PowerShell 5.1+ (Windows scripts)                    | benchmark and helper scripts                         |
+| `sqlite3` on `PATH` (optional)                                              | `scripts/fs/db.sh` / `db.ps1`                        |
 
 No system `protoc` is needed: `fs-daemon/build.rs` uses a bundled one.
 
 `.cargo/config.toml` sets `LIBSQLITE3_FLAGS=-DSQLITE_DEFAULT_MEMSTATUS=0` for
 the bundled SQLite. With SQLite's default, every allocation takes one global
 mutex, and concurrent searches slowed each other down (see
-[BENCHMARKS.md](BENCHMARKS.md#findings)). Keep it when you change the
-`rusqlite` version.
+[BENCHMARKS.md](BENCHMARKS.md#findings)). Keep it when you change the `rusqlite`
+version.
 
 ## 2. Workspace map
 
 ```
 crates/
-  common/          logger, error types, Extension trait, extension stdio protocol
+  fs-common/       logger, error types, Extension trait, extension stdio protocol
   fs-protocol/     IPC wire format + client (bump PROTOCOL_VERSION on change)
   fs-daemon/       daemon `fsd`: watcher, indexer, stores, query engine, APIs
   fs-cli/          client `fs` (CLI + TUI); depends on fs-protocol only
   fs-ext-sftpd/    extension: public-key SFTP server over one folder
 ```
 
-Dependency direction is strict: `fs-cli -> fs-protocol -> common`,
-`fs-daemon -> {fs-protocol, common}`, extensions `-> common`. Extensions never
-depend on each other, and
-the client never depends on the server.
+Dependencies go one way: `fs-cli -> fs-protocol -> fs-common`,
+`fs-daemon -> {fs-protocol, fs-common}`, extensions `-> fs-common`. Extensions
+never depend on each other, and the client never depends on the daemon.
 
 ## 3. Build
 
 ```sh
-cargo check --workspace                     # fastest feedback
-cargo build                                 # debug, whole workspace
-cargo build --release -p fs-daemon -p fs-cli   # or scripts/fs/setup.sh build / setup.ps1 build
-cargo build --release --workspace           # also both extensions
+cargo check --workspace                      # fastest feedback
+cargo build                                  # debug, whole workspace
+cargo build --release -p fs-daemon -p fs-cli # or scripts/fs/setup.sh build / setup.ps1 build
+cargo build --release --workspace            # also the extension
 ```
 
-Release binaries land in `target/release/` (`fsd`, `fs`,
-`fs-ext-sftpd`, plus `.exe` on Windows). The release profile is `opt-level = 3`
-and `strip = true`.
+Release binaries land in `target/release/` (`fsd`, `fs`, `fs-ext-sftpd`, plus
+`.exe` on Windows). The release profile is `opt-level = 3` and `strip = true`.
 
 ## 4. Run locally
 
@@ -81,14 +77,14 @@ clean shutdown, and the memory store only writes `index.fsid` on it (or every
 
 Useful settings while developing:
 
-| Setting                                             | Effect                                                   |
-| --------------------------------------------------- | -------------------------------------------------------- |
-| `[store] mode = "memory"`                           | in-memory store + `index.fsid` snapshot instead of SQLite |
-| `[archive_index] enabled = false`                   | skip ZIP inner files                                     |
-| `[content.extension_limits]` empty                  | no full-text extraction; crawl measures metadata only    |
-| `[api] grpc_enabled = false`, `ipc_enabled = false` | fewer ports to collide with                              |
-| `[indexer] use_mft = false`                         | Windows: force the directory walk (default `"auto"`)     |
-| `[indexer] disks_at_once = false`                   | Windows: crawl every root in turn, not each disk at once |
+| Setting                                             | Effect                                                                  |
+| --------------------------------------------------- | ----------------------------------------------------------------------- |
+| `[store] mode = "memory"`                           | in-memory store + `index.fsid` snapshot instead of SQLite               |
+| `[archive_index] enabled = false`                   | skip ZIP inner files                                                    |
+| `[content.extension_limits]` empty                  | no full-text extraction; crawl measures metadata only                   |
+| `[api] grpc_enabled = false`, `ipc_enabled = false` | fewer ports to collide with                                             |
+| `[indexer] use_mft = false`                         | Windows: force the directory walk (default `"auto"`)                    |
+| `[indexer] disks_at_once = false`                   | Windows: crawl every root in turn, not each disk at once                |
 | `[watcher] backend = "native"`                      | Windows: own ReadDirectoryChangesW watcher (`"usn"`: journal, elevated) |
 
 To try an extension, build it, copy the executable and its `extension.toml` into
@@ -97,8 +93,8 @@ the folder named by `extensions_dir`, and add an `[extensions.<name>]` section.
 (`extensions/trust.rs`). Extensions talk JSON lines on stdout, so they must log
 to stderr only.
 
-Inspect an index database with `scripts/fs/db.sh stats` (read-only; safe beside a
-running daemon). Build or list `.zidx` sidecars with `fsd zidx build|ls`.
+Inspect an index database with `scripts/fs/db.sh stats` (read-only; safe beside
+a running daemon). Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 
 ## 5. Tests
 
@@ -110,7 +106,8 @@ cargo test -p fs-daemon -- --nocapture     # see output
 
 - SQLite is never mocked: use `":memory:"` or a `tempfile::TempDir`.
 - `crates/fs-daemon/tests/integration.rs` starts real stores and APIs.
-- Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the event, don't sleep a fixed short time.
+- Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the
+  event, don't sleep a fixed short time.
 
 ## 6. Before you push
 
@@ -119,7 +116,7 @@ Exactly what CI (`.github/workflows/fs.yml`) runs on Ubuntu, macOS and Windows:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-for api in "" rest grpc ipc; do  # fsd with one API, or none
+for api in "" http grpc ipc; do  # fsd with one API, or none
   cargo clippy -p fs-daemon --all-targets --no-default-features ${api:+--features $api} -- -D warnings
 done
 cargo test --workspace
@@ -128,23 +125,22 @@ cargo build --release --workspace
 
 The Windows job additionally runs `scripts/fs/bench.ps1 windows` against
 `C:\Windows\System32` with and without `-UseMft`, and installs, queries and
-removes the Windows Service. `unix-service` does the same with a systemd
-system unit (Ubuntu) and a LaunchDaemon (macOS), searching as the runner's
-unprivileged user.
+removes the Windows Service. `unix-service` does the same with a systemd system
+unit (Ubuntu) and a LaunchDaemon (macOS), searching as the runner's unprivileged
+user.
 
 ## 7. Change checklists
 
-| You are changing                           | Also do                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `fs-protocol/src/ipc_protocol.rs`          | bump `PROTOCOL_VERSION`; client and daemon must match                                |
-| Tantivy schema (`tantivy_store.rs`)        | migrate existing indices; never just add a field                                     |
+| You are changing                            | Also do                                                                                |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `fs-protocol/src/ipc_protocol.rs`           | bump `PROTOCOL_VERSION`; client and daemon must match                                  |
+| Tantivy schema (`tantivy_store.rs`)         | migrate existing indices; never just add a field                                       |
 | `index.fsid` layout (`store/memory_store/`) | bump the header version; update [index-fsid-format.md](reference/index-fsid-format.md) |
-| sftpd `exec.rs` quoting                    | keep it shell-style: uploaders quote paths that way                                  |
-| a new `/fs/*` route that writes            | put it in the `mutating` router; call `ensure_unprotected`                           |
-| a dependency version                       | update the crate's `VERSIONS.md`                                                     |
-| watcher event handling                     | keep subtree walk/remove for directory renames and moves                             |
-| SQLite writes                              | go through `SqliteStore::write_conn()`; never nest it                                |
-| code on virtual paths (`a.zip!/x`)         | split on `!/` by hand, not with `std::path::Path`                                    |
+| sftpd `exec.rs` quoting                     | keep it shell-style: uploaders quote paths that way                                    |
+| a new `/fs/*` route that writes             | put it in the `mutating` router; call `ensure_unprotected`                             |
+| watcher event handling                      | keep subtree walk/remove for directory renames and moves                               |
+| SQLite writes                               | go through `SqliteStore::write_conn()`; never nest it                                  |
+| code on virtual paths (`a.zip!/x`)          | split on `!/` by hand, not with `std::path::Path`                                      |
 
 Code rules (enforced in review): no `unwrap()` outside tests and `const`; no
 `println!` (use `tracing`); CPU-bound work in `spawn_blocking`; Tantivy
@@ -161,13 +157,13 @@ cargo bench -p fs-daemon --bench reconcile       # 1M-row SQLite re-crawl
 cargo bench -p fs-daemon --bench search -- --quick
 ```
 
-| Bench                                         | Measures                                                                             |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `search`                                      | SQLite-store query latency                                                           |
+| Bench                                         | Measures                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `search`                                      | SQLite-store query latency                                                            |
 | `memory_search`                               | memory-store queries, REST/IPC overhead, `index.fsid` save/load and size (2M entries) |
-| `reconcile`                                   | full re-crawl over 1M existing rows (peak RSS printed on Unix)                       |
-| `archive`, `archive_inflate`, `archive_range` | ZIP streaming, SIMD inflate, `.dzx` range reads                                      |
-| `scheduler_load`                              | archive request scheduler under contention                                           |
+| `reconcile`                                   | full re-crawl over 1M existing rows (peak RSS printed on Unix)                        |
+| `archive`, `archive_inflate`, `archive_range` | ZIP streaming, SIMD inflate, `.dzx` range reads                                       |
+| `scheduler_load`                              | archive request scheduler under contention                                            |
 
 Reports go to `target/criterion/`. Compare against a baseline with
 `--save-baseline before` then `--baseline before`.
@@ -180,10 +176,10 @@ scripts/fs/bench.sh query <kept-data-dir>            # query latency on a kept i
 scripts/fs/bench.sh live [--backends notify,native]  # live-change latency (Python 3)
 ```
 
-On Windows, `scripts\fs\bench.ps1 -KeepDb` and `scripts\fs\bench.ps1 query
-<kept-data-dir>` do the same. `bench.ps1` builds a SQLite index unless you pass
-`-Store memory`: it hard-kills the daemon, so a kept memory index would be
-empty.
+On Windows, `scripts\fs\bench.ps1 -KeepDb` and
+`scripts\fs\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1` builds a
+SQLite index unless you pass `-Store memory`: it hard-kills the daemon, so a
+kept memory index would be empty.
 
 ```powershell
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
@@ -194,17 +190,19 @@ empty.
 .\scripts\fs\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
 
-Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`) per store, sampling CPU,
-working set and private bytes, then the idle memory and the index on disk after a clean stop.
-Names only unless `-Content`, as Ferry sets fsd up. Elevated, NTFS drives are read from their
-file table (`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
+Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`) per
+store, sampling CPU, working set and private bytes, then the idle memory and the
+index on disk after a clean stop. Names only unless `-Content`, as Ferry sets
+fsd up. Elevated, NTFS drives are read from their file table
+(`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
 
 ```powershell
 .\scripts\fs\bench.ps1 drives                                # every fixed drive, memory store
 .\scripts\fs\bench.ps1 drives -Store memory,sqlite -Roots C:\,D:\
 ```
 
-Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`, `roots.csv`).
+Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`,
+`roots.csv`).
 
 Live changes, per watcher backend (each gets a fresh daemon on a temp folder;
 `usn` needs an elevated prompt, `--es` also polls a running Everything):
@@ -223,16 +221,17 @@ kill and the memory store never writes `index.fsid`. Latest numbers are in
 
 ## 9. Helper scripts
 
-| Script (`.sh` / `.ps1`)                 | Does                                                                    |
-| --------------------------------------- | ----------------------------------------------------------------------- |
-| `build`                                 | release build of `fsd` + `fs`; extra args go to cargo                   |
-| `run`                                   | run `fsd daemon` in the foreground with a discovered config             |
-| `start`                                 | start fsd unless it runs: its service if installed, else in the background |
-| `install`                               | install binaries, config, and a systemd/launchd/Windows service         |
-| `db`                                    | read-only SQLite inspection: `tables`, `ddl`, `stats`, `query`, `watch` |
-| `worktree`                              | sibling git worktrees under `../<repo>-worktrees/`                      |
-| `bench`, `bench-query`, `bench-windows` | see section 8                                                           |
-| `clean`                                 | dev-machine disk cleanup (not repo-specific; read it before running)    |
+In `scripts/fs/`, each as `.sh` and `.ps1`:
+
+| Command                               | Does                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| `setup build`                         | release build of `fsd` and `fs`; extra args go to cargo                  |
+| `setup install`                       | the binaries, a config and a systemd, launchd or Windows service         |
+| `setup clean`                         | dev-machine disk cleanup (not repo-specific; read it before running)     |
+| `fsd run`, `start`, `stop`, `restart` | fsd in the foreground, or started and stopped (its service if installed) |
+| `db`                                  | read-only SQLite inspection: `tables`, `ddl`, `stats`, `query`, `watch`  |
+| `worktree`                            | sibling git worktrees under `../<repo>-worktrees/`                       |
+| `bench`                               | see section 8                                                            |
 
 ## 10. Docs
 

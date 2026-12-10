@@ -1,6 +1,6 @@
 //! SQL scripts: laying out a query tab's SQL (Format), and the folder of scripts a connection is
-//! given when it has none (docs/DB_BROWSER_PLAN.md, "SQL scripts"). The scripts themselves are
-//! files, read and written with the file commands, through `Device`.
+//! given when it has none (docs/databases.md, "SQL scripts"). The scripts themselves are files,
+//! read and written with the file commands, through `Device`.
 
 use crate::device::{dirname, join, Device, Entry};
 

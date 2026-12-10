@@ -1,4 +1,4 @@
-# Documentation Index
+# fs documentation
 
 Start with the [overview](overview.md). These docs describe how fs works
 now; the [reference](reference/) docs are the contracts the code follows.
@@ -54,14 +54,12 @@ falls back to the walk.
   change checklists, benchmarks, helper scripts
 - [Benchmarks](BENCHMARKS.md) - crawl, memory, query latency, `index.fsid`
   and binary sizes
-- [Overview](overview.md) - workspace crates (`fs-common`, `fs-protocol`,
-  `fs-daemon` daemon, `fs-cli` client, `sftpd` extension),
-  archive service summary, design decisions
+- [Overview](overview.md) - the crates, the design, the archive service
 
 ## Reference
 
-- [fs Modules](reference/fs-daemon-modules.md) - config, SQLite
-  schema, Tantivy, indexer, crawler, archive, APIs, TUI, daemon
+- [fs-daemon modules](reference/fs-daemon-modules.md) - startup and
+  shutdown, and what each module does
 - [Query Language](reference/query-language.md) - Everything-compatible
   syntax, AST, parser, evaluator, `fuzzy:`, archive modifiers, acceptance tests
 - [index.fsid Format](reference/index-fsid-format.md) - the memory store's

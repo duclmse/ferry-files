@@ -10,144 +10,21 @@ feature. The root `AGENTS.md` applies here too.
 
 ## What it has
 
-- **Sidebar**: the computer's usual folders and its disks; phones on USB (adb,
-  MTP, iPhone), looked for when USB, adb's list or the mounts change
-  (`usb::watch`, `adb::watch`, `platform::watch_mounts`; every minute in case),
-  with Connect, their quick folders once connected, and Disconnect; phones over
-  Wi-Fi (pairing, connecting by address); favourites; sync pairs; workspaces.
-  Its width is dragged at its right edge and remembered.
-- **Servers** in the sidebar: adding (+) and changing SFTP, SMB and NFS, WebDAV,
-  FTP, S3, Everything and fsd connections with a form (the type picked from a
-  dropdown, and an optional name shown in place of the address), their passwords
-  in the system's keychain, connecting them at launch and when clicked, their
-  quick folders, unmounting shares, and removing them. The list is kept in
-  `connections.json` with the app's data (`servers::conns` in ferry-core; the
-  name is `label`). A server that couldn't be connected is a single red row,
-  without the arrow, with the reason in its tooltip; clicking it tries again.
-- **Panes**: one, or two side by side, each with tabs. Each tab has its own
-  history (back, forward, up), the path as buttons from the left (the middle
-  folders become "…" when it's too long, the folder itself always shows;
-  pressing the space after them, or ⌘L, makes it a text field with the whole
-  path selected: `~` expands, a list under it shows the subfolders matching
-  what's typed (↑ ↓ to move, Tab to complete, Enter to go, Escape or clicking
-  away to cancel), on the computer, phones and servers alike;
-  `pane/pathbar.rs`), and a list, thumbnails or columns. Sorting by column or
-  from the folder's menu (Sort by), selection with the mouse and keys, typing
-  the start of a name to pick it, Escape to clear. Every tab comes back at
-  launch; named workspaces keep sets of tabs. A tab is a folder's files, a
-  database or a Search tab (`TabKind`, with its icon and name in the strip); a
-  database tab comes back as its file on the computer or its kept connection,
-  connected again, and a Search tab with its search run again (`Reopen`), each
-  when the tab is first shown. A search's results stay in all four views: the
-  column view starts with them, and the Editor's tree lists them. Closing a tab,
-  a side, a workspace or the window with unsaved edits stops at the tab that has
-  them. Each pane has its tab strip at its top, even with one tab: the folder's
-  name, × to close, + at the end for a new tab. Drag a tab along the strip
-  (dropped on a tab it goes there, on the empty end it goes last) or to the
-  other pane's strip or body, where it's shown last; an accent line shows where
-  it lands. With one pane, dragging a tab to the right edge (a zone that shows
-  while dragging) splits: the new pane has that tab. A pane whose last tab is
-  dragged out closes, with no question, as the tab moved (`move_between` in
-  `app.rs`); × on the last tab of the second pane closes it too. The one tab
-  left of the only pane has no ×. The first pane's strip ends with the button
-  that splits the window into two panes or joins them.
-- **Resizing**: the gap between the two sides is dragged to share the width
-  another way; the terminal's top edge, and the left columns of a book, a
-  database, the PDF reader and the EPUB preview's Find, are dragged too. Sizes
-  are kept in settings (`Prefs::sizes`, `split.rs`).
-- **Filter and search** (⌘F): the folder filtered by name as you type, with
-  kind, size and date; Enter searches the subfolders too (an Everything server's
-  own index when it has one), each found file showing the folder it's in.
-- **Search** (the activity bar) in the sidebar's place, anywhere on the computer
-  with fsd, its results opened in a new tab.
-- **File commands**: open (a folder in place; a file in its own app, a phone's
-  as a copy), new folder, rename, rename several at once and Find and replace in
-  names (⌥⌘F; ⌘R with the filter's words), delete (to the Trash on the computer;
-  elsewhere with a backup, after asking), delete permanently, copy, cut and
-  paste, copy or move to the other pane, drag and drop, with progress and Stop
-  (Retry when stopped or failed; a copy between the computer's folders not
-  finished at a quit is offered under the panes at the next launch, with Resume
-  and Dismiss: `unfinished` in `ferry.settings.json`); Quick Look, Open in default app,
-  Copy name, Copy path and Get Info. Undo, and the list of what can be undone.
-  From the context menu, the palette (⇧⌘P) and keys, which can be changed in
-  Settings > Keyboard, where + gives a command more keys (`more_keys` in
-  `ferry.settings.json`).
-- **Preview** beside the list, its width dragged at its left edge and
-  remembered: pictures (big photos shrunk) with zoom, turns and ‹ › (or ← →) to
-  the picture before or after, and full screen; text and code in colour; the PDF
-  reader (every page, zoom, the outline, find, links, go to a page, turns,
-  night, the Info tab, selecting text to copy) when PDFium is there; an EPUB's
-  cover, contents and chapters (as text and pictures, a chapter at a time),
-  searched, with Edit to open it in the pane; a ZIP's contents, and a file in it
-  (a PDF, or a video or sound stored as it is, read in place a part at a time;
-  anything else unpacked as it's read into a scratch file, at any size); any
-  file's bytes; and what's known about the rest.
-- **In a pane**: the Editor view (the pane's folder as a tree beside the text
-  files open in tabs; • marks unsaved changes, a middle click closes a tab; the
-  tree's right-click menu renames in place, and open files follow a rename; its
-  right edge drags to resize it, one width for every pane; its items drag as a
-  pane's do, onto its folders or another pane; a file that isn't text shows in
-  the italic preview tab, which a double-click keeps open, and a double-click on
-  the file opens it) and the text editor (find and replace with match case,
-  whole word, regular expressions with `$1` in Replace, and preserve case
-  (`ferry_core::find`); undo, Save through `Device::write`, CRLF files kept
-  CRLF, and a status bar: saved or not, what's selected, line:column, line
-  endings, encoding, language), the player (video and sound through ffmpeg;
-  Space or K, ← or J, → or L and M play or pause, go back 5 s, on 10 s and turn
-  the sound off; F full screen, C the subtitles off and on, and the subtitles
-  button a menu of the files beside the video and those dropped on it (from the
-  computer or the video's own place), two at once (the second at the top); click
-  the picture to play or pause, hold it (or → or L) to play at the speed in
-  Settings > Video, double-click its sides to go back or on; turn the video by
-  quarters; it goes on from where a file was stopped, and plays in a window of
-  its own), books (the Library, reading chapters as text on a quiet page of
-  their own, scrolling on past the end into the next chapter (← and → too),
-  editing their XHTML, Check, Find and replace, Save), and the terminal under
-  the pane: a rounded sheet of its own inside the pane's, edged with the accent
-  while it has the keyboard (the pane's sheet then isn't).
-- **Panels**: Find duplicates, Import photos, compare the panes, Sync (and saved
-  sync pairs), Run script, Backups (and Restore), Connect over Wi-Fi.
-- **Settings** is a dialog over the window (about 760 by 560, sections on the
-  left: General with the light or dark look and the accent colour, Files,
-  Search, Keyboard…); Escape, the close button or a click on the dimmed part
-  closes it.
-- Upload (files picked on the computer, into a phone's or server's folder) and
-  Download (a phone's or server's file, saved where asked), from the context
-  menu; the work is ferry-core's `files::upload` and `files::download`.
-- Tabs dragged along their strip, or to the other side (a side keeps one).
-- The system clipboard: Copy puts the computer's files there for Finder (a
-  phone's as names), and Paste pastes files copied in Finder since.
-- The list's columns: right-click the header to show or hide Kind, Modified and
-  Size, or go back to the default; drag a header onto another to move it, and
-  its left edge to make it wider or narrower. Kept in settings.
-- The list as a tree (Show as a tree, in the header's menu): a folder's arrow
-  opens it in place, → and ← open, close and move between levels. Group by (the
-  folder's menu) puts headings with counts in the list by name, kind, date or
-  size; the other views keep the groups together. Both are kept for each tab.
-- The sidebar's sections: a heading folds its section away, dragged onto another
-  heading it moves there, and right-clicked it shows or hides sections. Kept in
-  settings. Each heading but the first has a line above it. A heading's buttons
-  (+, Wi-Fi, on Mac and Devices the refresh that looks for devices and disks
-  again, and on Mac, Devices and Servers the search that opens the palette) show
-  only while the pointer is over them. So do a row's own buttons (a favourite's
-  ×, a server's search, unmount, edit and remove), drawn inside the row at its
-  right end (`sidebar::row_buttons`; GPUI can't switch an element's display on
-  hover, so they fade in over the name's end).
-- The sidebar's folders (favourites, places, drives, a phone's or server's
-  folders) open with their arrow into the folders in them; a phone's folders
-  fold away under it. Show the current folder (the headings' menu) opens them
-  down to where the active tab is. Items dragged from a list drop into them.
-  Right-clicked, a folder opens here, in a new tab or the other pane, takes a
-  paste, a new folder or text file, shows in Finder or Get Info, opens in the
-  terminal, copies its path, joins or leaves Favourites, or ejects. One that
-  isn't a device's top, a disk or a folder the device names is renamed or
-  deleted in the list, picked in its parent folder.
-- A font file (TTF, OTF, TTC, and WOFF and WOFF2, unpacked with `wuff`) in the
-  preview: its letters, and a line at a few sizes, drawn in it.
-- A text file in the preview is read a piece at a time as it's scrolled, up to 8
-  MB, its lines wrapped and numbered or not (the buttons beside its name, kept
-  in settings).
-- Light and dark mode, following the system.
+The root `README.md` lists what the app does. A few things that aren't obvious from it:
+
+- **Tabs** are a folder's files, a database or a Search tab (`TabKind`); each comes back at
+  launch (`Reopen`) when it's first shown. Closing a tab, side, workspace or the window with
+  unsaved edits stops at the tab that has them. Dragging a tab out of a pane's last tab closes
+  that pane (`move_between` in `app.rs`).
+- **Sizes** dragged (the sides, sidebar, preview, terminal, list columns, a book's or database's
+  left column) are kept in settings (`Prefs::sizes`, `split.rs`).
+- **Hover buttons**: a sidebar heading's and row's buttons show only under the pointer, drawn
+  inside the row at its right end (`sidebar::row_buttons`): GPUI can't switch an element's
+  display on hover, so they fade in over the name's end.
+- **Copies not finished at a quit** (between the computer's folders) are offered at the next
+  launch with Resume and Dismiss (`unfinished` in `ferry.settings.json`).
+- **Keys** can be changed in Settings > Keyboard; + gives a command more keys (`more_keys`).
+- **The text preview** reads a file a piece at a time as it's scrolled, up to 8 MB.
 
 Things to know:
 
@@ -289,7 +166,7 @@ it back to the workspace.
 | `keys.rs`                                                                             | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                             |
 | `search.rs`                                                                           | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                        |
 | `palette.rs`                                                                          | The command palette (⇧⌘P): actions, places, and fsd's search.                                                                                                                                                                                                                                                                                                                                         |
-| `ask.rs`                                                                              | A question in a dialog over the window (`Ask`), before deleting.                                                                                                                                                                                                                                                                                                                                      |
+| `ask.rs`, `password_ask.rs`                                                           | A question in a dialog over the window (`Ask`), before deleting; an archive's password (`password_ask`).                                                                                                                                                                                                                                                                                    |
 | `servers.rs`                                                                          | The form that adds or changes a server connection.                                                                                                                                                                                                                                                                                                                                                    |
 | `text_field.rs`                                                                       | A one-line text field with the system's text input. GPUI has none.                                                                                                                                                                                                                                                                                                                                    |
 | `widgets.rs`, `icons.rs`, `theme.rs`                                                  | Icon buttons, word buttons, tick boxes, menus, tooltips; icons; colours by role, light and dark, in Arke's neutral greys, with an accent colour to choose (`Accent`, Blue by default).                                                                                                                                                                                                                |

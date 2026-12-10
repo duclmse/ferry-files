@@ -660,6 +660,20 @@ Windows; elsewhere every root is crawled in turn.
 
 `fs reindex` crawls every watch path again.
 
+**Tuning.**
+
+- Linux: the default inotify limit (8192 watches) is too low for large trees:
+  `sudo sysctl -w fs.inotify.max_user_watches=524288` (add it to `/etc/sysctl.conf` to keep it).
+- `indexer.crawl_threads` (default: the cores, at most 12) sets how many threads walk a crawl.
+- `indexer.commit_interval_secs` (default 5): lower makes content search see changes sooner, at
+  the cost of more disk writes.
+- `search.max_fuzzy_candidates` caps how many entries `fuzzy:` scores; lower it if fuzzy
+  searches are slow.
+- `regex:`, `child:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are checked
+  after entries are fetched, in growing batches until a page is full, up to
+  `search.max_filter_candidates`. Lower it if such searches are slow; results may then be short
+  when matches are rare.
+
 ## 13. Extensions
 
 ### 13.1 Loading
@@ -785,4 +799,5 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 | REST 403 "this route is disabled"                        | No `api.auth_token_hash` (section 9.1)                                                                       |
 | REST 401                                                 | Missing or wrong bearer token, or wrong user name or password                                                |
 | REST 403 "taken only from this computer"                 | A password sent from another address with `api.os_login` (section 9.1)                                       |
+| Linux: "too many open files" from the watcher           | Raise `fs.inotify.max_user_watches` (section 12)                                                             |
 | Changes made while stopped are missing                   | On Windows without administrator rights, catch-up is a timestamp scan; `fs reindex` crawls everything again  |

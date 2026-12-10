@@ -37,25 +37,26 @@ tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
 off in ferry-core), and so is `libav`, ffmpeg's libraries in the app. Keep both
 ways building without warnings.
 
-`scripts/build-ferry.sh` bundles fsd as `ferry-fsd`: it builds it from
-`crates/fs-daemon` into `libs/fsd` only when missing or older than its crates
-(`FERRY_FSD=path` bundles another; `--rebuild-fsd` forces a build;
-it has `ipc` and fsd's HTTP server, `http`, and `--fsd-features LIST` names
-the others instead of `http` (`http,grpc` adds the gRPC server, `none` leaves
-`ipc` alone), rebuilding when the features differ; `fsd --version` names the commit it
-was built from, "-dirty" when fsd's crates had changes: `build/version.rs`,
-which `fs` and `fs-ext-sftpd` use too; `BUILD_COMMIT` sets the commit), then
-puts it in `Ferry.app/Contents/MacOS` on macOS or beside the program in the
-`Ferry/` folder elsewhere. The bundle is kept between builds: only a file that
-changed is copied into it (another size or time; on macOS, a source newer than
-its signed copy, and the app is signed again only then), and what it no longer
-gets is removed. `scripts/build-ferry.ps1` does the same for Windows from
-PowerShell (with its own copies of the PDFium and ffmpeg fetches): change the
-two scripts together. A debug build of ferry-core looks for fsd in
-`libs/fsd/bin`. Plain `cargo build` needs no fsd. Settings > Search
-(`fsd_service.rs`) installs it with fsd's own `install-service`, and only ever
-changes the service it installed: the one started with Ferry's config in
-`platform::fsd_dir()`.
+`scripts/build-ferry.sh` bundles the app with fsd as `ferry-fsd`:
+
+- fsd is built from `crates/fs-daemon` into `libs/fsd` only when it's missing,
+  older than its crates, or built with other features. `FERRY_FSD=path` bundles
+  another; `--rebuild-fsd` forces a build.
+- It has `ipc` and `http` (fsd's HTTP server). `--fsd-features LIST` names the
+  others instead of `http`: `http,grpc` adds gRPC, `none` leaves `ipc` alone.
+- `fsd --version` names the commit it was built from, "-dirty" when fsd's crates
+  had changes (`build/version.rs`, which `fs` and `fs-ext-sftpd` use too;
+  `BUILD_COMMIT` sets it).
+- It goes in `Ferry.app/Contents/MacOS` on macOS, beside the program in the
+  `Ferry/` folder elsewhere. The bundle is kept between builds: only a changed
+  file is copied in (on macOS, a source newer than its signed copy, and the app
+  is signed again only then), and what it no longer gets is removed.
+- `scripts/build-ferry.ps1` does the same on Windows, with its own copies of the
+  PDFium and ffmpeg fetches: change the two scripts together.
+- A debug build of ferry-core looks for fsd in `libs/fsd/bin`; plain
+  `cargo build` needs none. Settings > Search (`fsd_service.rs`) installs it
+  with fsd's own `install-service`, and only ever changes the service it
+  installed: the one started with Ferry's config in `platform::fsd_dir()`.
 
 The backend is `crates/ferry-core`, used by the app in `crates/ferry-ui` (see
 `docs/gpui.md` for how that is laid out and how to add a feature). It must not
@@ -97,19 +98,20 @@ isn't the user's own session.
 
 ## Rules for changes
 
-- **User data comes first.** Every write to the phone goes through
+- **User data comes first.** Every write and delete on any device goes through
   `Device::write` and `Device::remove`, which check the version and make a
-  backup. Never bypass them. The only deletes without a backup are the
-  computer's Trash (`Device::trash`) and Delete permanently
-  (`Device::remove_forever`), which the user picks by name and confirms, and the
-  original of a move on one device that can't move in one step (another disk):
-  its copy is read back first, and `Device::remove_moved` deletes the original
-  only when the copy is there whole. A move between devices backs the original
-  up, and a failed copy keeps it. Delete
-  permanently works on the computer and on phones (never a whole storage);
-  servers never get it. Tests and experiments must work on scratch copies (as
-  `epub_smoke` does), never on the user's real files, and must clean up
-  afterwards.
+  backup. Never bypass them. The only deletes without a backup:
+  - the computer's Trash (`Device::trash`);
+  - Delete permanently (`Device::remove_forever`), on the computer and on phones
+    (never a whole storage, never on servers), which the user picks by name and
+    confirms;
+  - the original of a move on one device that can't move in one step (another
+    disk): `Device::remove_moved`, only after the copy read back the same.
+
+  A move between devices backs the original up; a failed copy keeps it. Tests
+  and experiments work on scratch copies (as `epub_smoke` does), never on the
+  user's real files, and clean up afterwards.
+
 - **EPUB edits splice the original text.** `crates/ferry-core/src/books/epub.rs`
   edits by byte ranges from `books/xml.rs` tokens, so untouched markup keeps its
   exact bytes. Don't re-serialize whole documents with a DOM library. Validate
@@ -117,11 +119,11 @@ isn't the user's own session.
   in plain language that name the line.
 - **Slow device or zip work** runs off the UI thread, so the window stays
   responsive.
-- **Archives open as folders.** `/a/b.zip!/docs/c.txt` is a file in an
-  archive: `Device` lists, stats and reads such paths through
+- **Archives open as folders.** `/a/b.zip!/docs/c.txt` is a file in an archive:
+  `Device` lists, stats and reads such paths through
   `crates/ferry-core/src/inside.rs` (streamed from the archive, a compressed
-  file unpacked into this run's scratch folder) and refuses changes there.
-  Code that opens one of the computer's files by its native path must check
+  file unpacked into this run's scratch folder) and refuses changes there. Code
+  that opens one of the computer's files by its native path must check
   `inside::is_inside` first (the pane's `on_disk`), or it looks for a file that
   isn't on the disk.
 - **libmtp** is loaded at runtime with libloading, using hand-written struct
@@ -142,40 +144,39 @@ isn't the user's own session.
   (`pdfium::openable`).
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
   `crates/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a C++
-  compiler is needed) and whose licence the build scripts put in the bundle.
-  `zipped`, `pdfium::zipped_reader` and the scripts' `ferry.zip`/`ferry.unzip`
-  pass an archive to `packed` by its name, so the preview, the column view and
-  scripts read one as a ZIP. Another device's is read where it is, a range at a
-  time (`DeviceReader`), and a plain tar's or stored RAR file is read in place
-  (`packed::span`, as a ZIP's stored file). Only a RAR's compressed file needs
-  the archive copied to the scratch folder first, as UnRAR reads only files on
-  the computer. Convert to ZIP writes the ZIP through `Device::write_from`,
-  never over a file there. A locked ZIP, RAR or 7z asks for its password in a
-  dialog (`password_ask.rs` in ferry-ui); it's kept for the run only, never
-  saved (`preview::password`), and given to the readers by `password::with`,
-  which `ferry_ext_archive::with_password` passes on. UnRAR's licence allows
-  reading RAR, never making it.
+  compiler is needed); the build scripts put its licence in the bundle. UnRAR's
+  licence allows reading RAR, never making it.
+  - `zipped`, `pdfium::zipped_reader` and scripts' `ferry.zip`/`ferry.unzip`
+    pass an archive to `packed` by its name, so it's read as a ZIP is.
+  - Another device's archive is read where it is, a range at a time
+    (`DeviceReader`); a plain tar's or stored RAR file is read in place
+    (`packed::span`). Only a RAR's compressed file needs the archive copied to
+    the scratch folder, as UnRAR reads only files on the computer.
+  - Convert to ZIP writes through `Device::write_from`, never over a file.
+  - A locked ZIP, RAR or 7z asks for its password in a dialog (`password_ask.rs`
+    in ferry-ui), kept for the run only, never saved (`preview::password`);
+    `password::with` gives it to the readers, and
+    `ferry_ext_archive::with_password` passes it on.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
-  It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`: BtbN's
-  for Linux and Windows, its libraries built from source for macOS, carried in
-  `Contents/Frameworks`), else one on the PATH; never link it in or bundle a GPL
-  build. A phone's or server's file reaches ffmpeg through a small server on
-  127.0.0.1 (`ffmpeg/serve.rs`): each file gets a random token, and the bytes
-  are read with `Device::read_range`. With ferry-core's `libav` feature (on in
-  ferry-ui), the player's probe, frames, sound and seek-bar pictures, subtitles
-  inside a video and HEIF photos (`thumbs::heif_still`: tiles put together and
-  turned upright as ffmpeg's tool does) are decoded in the app by ffmpeg's
-  libraries (`ffmpeg/libav.rs`), loaded at runtime with libloading and
-  hand-written bindings, and read a phone's file through `serve`'s pieces
-  without HTTP. The bindings are for ffmpeg 9 (libavformat 63, libavcodec 63,
-  libavutil 61, libswscale 10, libswresample 7) and ffmpeg 8 (62, 62, 60, 9, 6),
-  whose offsets and functions are the same, and libraries of other versions
-  aren't used: adding another ffmpeg means checking every offset, constant and
-  function again with `ffmpeg/libav_offsets.c`. A file stays open between uses
-  (the probe, a start after a seek, the next seek-bar picture) for up to 5 s,
-  and the player lets go of it as it closes (`decode::let_go`): a file held open
-  can't be deleted on Windows. Without the libraries, the ffmpeg program runs as
-  before. `ffmpeg::available()` says whether either is there.
+  - It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`:
+    BtbN's for Linux and Windows, built from source for macOS and carried in
+    `Contents/Frameworks`), else one on the PATH. Never link it in or bundle a
+    GPL build. `ffmpeg::available()` says whether there is one.
+  - A phone's or server's file reaches the ffmpeg program through a server on
+    127.0.0.1 (`ffmpeg/serve.rs`): a random token per file, the bytes read with
+    `Device::read_range`.
+  - With the `libav` feature (on in ferry-ui), ffmpeg's libraries do the
+    player's probe, frames, sound and seek-bar pictures, subtitles inside a
+    video and HEIF photos (`thumbs::heif_still`) in the app (`ffmpeg/libav.rs`,
+    loaded with libloading, hand-written bindings), reading a phone's file
+    through `serve`'s pieces without HTTP. Without the libraries, the program
+    runs instead.
+  - The bindings cover ffmpeg 9 (libavformat 63, libavcodec 63, libavutil 61,
+    libswscale 10, libswresample 7) and ffmpeg 8 (62, 62, 60, 9, 6), which share
+    offsets and functions; other versions aren't used. Adding one means checking
+    every offset, constant and function with `ffmpeg/libav_offsets.c`.
+  - A file stays open between uses for up to 5 s, and the player lets go of it
+    as it closes (`decode::let_go`): Windows can't delete a file held open.
 - **Platforms**: OS differences go in `crates/ferry-core/src/platform.rs`, not
   scattered `cfg`s. The computer's paths are app paths everywhere ("/C:/Users"
   on Windows); convert with `platform::native`/`app_path` only where the file

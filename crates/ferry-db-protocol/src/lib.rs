@@ -1,6 +1,5 @@
-//! What Ferry's database drivers give and take (docs/DB_BROWSER_PLAN.md), shared by the
-//! built-in drivers, the client Ferry runs an extension driver with, and the SDK an extension is
-//! written with.
+//! What Ferry's database drivers give and take (docs/databases.md), shared by the built-in drivers,
+//! the client Ferry runs an extension driver with, and the SDK an extension is written with.
 //!
 //! An extension is an executable named `ferry-db-<name>` in Ferry's drivers folder. Ferry starts
 //! it as `<exe> serve` and speaks JSON lines with it ([`wire`]): one request per line on its

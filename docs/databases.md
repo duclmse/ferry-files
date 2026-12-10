@@ -1,0 +1,109 @@
+# Databases
+
+Databases open in a pane: a SQLite file from the list, or a connection (SQLite, PostgreSQL, the
+driver extensions that are on, optionally through an SSH server). Browse tables a page at a
+time, run SQL, see a table's structure and a diagram of its foreign keys, export, and, when a
+connection allows it, change data. A database's tree (tables, views, columns, SQL scripts) is in
+the Developer view's sidebar under its connection. MySQL and Redis drivers are in the repo.
+
+The backend is `crates/ferry-core/src/db.rs` and `db/`; the view is `crates/ferry-ui/src/db.rs`
+and `db/`.
+
+## Drivers and sessions
+
+Every database is a `Driver`, and what it opens is a `Session` (`db.rs`), so the view never
+asks which kind it's talking to. A session gives:
+
+- `tree`: the next level of schemas, tables, views, indexes and columns, read as it's opened.
+- `structure`, `count`: a table's columns, keys, indexes and `CREATE`; its exact row count on
+  request.
+- `open`, `fetch`, `close_cursor`: SQL as typed, or a table browse (sort, a `WHERE` filter),
+  read a page at a time. A cell is cut to 4 KB in a page; `cell` reads it whole.
+- `apply`: staged grid edits in one transaction (`dry_run` shows the SQL first).
+- `export`: CSV, JSON or SQL `INSERT`s, written through `Device` to any place Ferry can write.
+- `cancel`, usable while a query runs.
+
+`Caps` says what a driver can do (schemas, transactions, cancel, edits, keyset paging); the view
+hides the rest. Each column carries its database type name.
+
+| Driver | Notes |
+| --- | --- |
+| SQLite (`db/sqlite.rs`, rusqlite) | One thread per session owns the connection. Tables page by key (rowid or primary key), else by `OFFSET`. Typed SQL's unfinished results are let go after 10 minutes, as they hold a read transaction. |
+| PostgreSQL (`db/postgres.rs`, tokio-postgres + rustls) | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it. |
+| MySQL, MariaDB (`crates/ferry-db-mysql`) | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third. |
+| Redis, Valkey (`crates/ferry-db-redis`) | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI. |
+
+A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs the computer's
+`ssh -L` for the session's life.
+
+Connections are saved with the app's settings; passwords go in the keychain, read only by the
+backend.
+
+## Safety
+
+User data comes first, here as everywhere in Ferry.
+
+- **Read-only by default.** A connection changes nothing until "Allow changes" is turned on,
+  and the driver enforces it: SQLite opens with `SQLITE_OPEN_READ_ONLY`; Postgres sets its
+  session read-only and runs in a `READ ONLY` transaction; MySQL sets `SESSION TRANSACTION READ
+  ONLY` and accepts only reading statements; Redis allows only its list of reading commands.
+- **Grid edits are staged** and saved in one transaction, showing the SQL first. An error rolls
+  the whole save back and names the row.
+- **Destructive SQL asks twice.** `DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`, and
+  `ALTER … DROP` need a second confirmation (`db/guard.rs`: a word-level heuristic, a warning,
+  not a security boundary).
+- **SQLite files are backed up.** SQLite changes a file in place, so it can't go through
+  `Device::write`:
+  - On the computer, the file is copied with SQLite's online backup API (whole even with WAL)
+    into Ferry's backups before the session first changes it (`Device::backup_with`). Before
+    each later change its size and time are checked against what Ferry's last change left; if
+    another program changed it, the change is refused once.
+  - Restoring one (`safety::restore`) first removes `-wal`, `-shm` and `-journal` beside it,
+    backed up too, or SQLite would replay them into the restored file.
+  - A database on a phone or server is copied to the computer and opened read-only.
+- **Postgres, MySQL and Redis have no backup.** The confirmation says so.
+
+## Driver extensions
+
+A driver extension is an executable named `ferry-db-<name>` in Ferry's drivers folder
+(`platform::db_ext_dir`, shown in Settings > Databases). Nothing on `PATH` is used.
+
+- **Trust:** none runs until it's turned on by name in Settings > Databases, and one whose file
+  changed since is off again. It runs with the user's rights, so on Unix a file or folder not
+  the user's, or writable by others, is refused (`db/ext.rs`).
+- **Protocol** (`crates/ferry-db-protocol`): Ferry starts `<exe> serve` and speaks JSON lines,
+  one request per line on stdin and one reply per line on stdout, each with the request's id.
+  Stdout carries only the protocol; the driver's messages go to stderr, which Ferry logs. Stdin
+  closing means shut down. Versions are compared first, and a mismatch says which side to
+  update. The password is sent over stdin, never on the command line or in the environment.
+- **SDK:** implement the crate's `Driver` and `Session` and call `serve`; Ferry's side is
+  `Client`. The MySQL and Redis drivers are written this way, depend only on
+  `ferry-db-protocol`, and aren't bundled: build one, put it in the drivers folder, turn it on.
+
+Tests: `cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-redis`; the server tests
+are ignored unless `FERRY_TEST_MYSQL` or `FERRY_TEST_REDIS` names a server (see `AGENTS.md`).
+
+## SQL scripts
+
+Each connection can have a folder of `.sql` files (two connections may share one), shown in its
+tree (`db/script.rs`, `ferry-ui/src/db/scripts.rs`). The files are read
+and written with the file commands, so every save and delete goes through `Device`, version
+checked and backed up.
+
+- A query tab opened from a file saves back to it (⌘S); a save over a file changed since it
+  was read is refused, and the tab offers Reload or Save as….
+- A script open on two connections gets a tab for each; a save reloads the others that have no
+  unsaved changes.
+- Format (⇧⌥F) lays out the selection or all the SQL with `sqlformat`, as one undoable edit.
+- The UI says "SQL scripts", as "scripts" means the Lua scripts.
+
+## Elsewhere
+
+- **A database file in the file browser** (`.sqlite`, `.sqlite3`, `.db`, or a file starting
+  with `SQLite format 3\0`) opens in a pane, as a connection kept for the session unless kept
+  in the list.
+- **Diagram:** a schema's tables as boxes, with a line for each foreign key (`db::diagram`, at
+  most 150 tables).
+- **Command palette:** "Connect to …", "New query on …", "Show the tab …".
+- **Scripts:** `ferry.db(path)` opens an SQLite file read-only (`scripts/db.rs`,
+  [scripting.md](scripting.md)).
