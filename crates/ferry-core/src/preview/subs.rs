@@ -49,7 +49,7 @@ pub fn beside(dev: &crate::device::Device, path: &str) -> Result<Vec<(String, St
         .filter(|e| !e.dir && e.size <= MAX && goes_with(video, &e.name))
         .map(|e| (e.name, e.path))
         .collect();
-    found.sort_by_key(|s| s.0.to_lowercase());
+    found.sort_by(|a, b| crate::device::name_order(&a.0, &b.0));
     Ok(found)
 }
 

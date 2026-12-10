@@ -606,7 +606,12 @@ pub fn tree(items: &[Packed]) -> Vec<Node> {
     total(&mut top);
     fn walk(n: &N, prefix: &str, depth: usize, out: &mut Vec<Node>) {
         let mut kids: Vec<(&String, &N)> = n.kids.iter().collect();
-        kids.sort_by_key(|(name, k)| (!k.dir, name.to_lowercase()));
+        // Folders first, then names in the order the file lists use (2 before 10).
+        kids.sort_by(|(a, ka), (b, kb)| {
+            kb.dir
+                .cmp(&ka.dir)
+                .then_with(|| crate::device::name_order(a, b))
+        });
         for (name, k) in kids {
             let path = format!("{prefix}{name}{}", if k.dir { "/" } else { "" });
             out.push(Node {
@@ -730,5 +735,18 @@ mod tree_tests {
             summary(5, "1 KB", "2 KB"),
             "5 items · 1 KB packed, 2 KB unpacked"
         );
+    }
+
+    #[test]
+    fn a_tree_lists_numbers_by_value() {
+        let p = |name: &str| Packed {
+            name: name.into(),
+            size: 1,
+            dir: false,
+            stored: false,
+        };
+        let nodes = tree(&[p("img10.jpg"), p("img2.jpg"), p("Img1.jpg"), p("b/x")]);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["b", "x", "Img1.jpg", "img2.jpg", "img10.jpg"]);
     }
 }
