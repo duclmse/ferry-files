@@ -391,6 +391,13 @@ pub struct FsdSettings {
     /// Whether it tidies its index by itself, once a day (`store.tidy_interval_hours`).
     #[serde(default)]
     pub tidy: bool,
+    /// A folder of web pages its HTTP API serves (`api.web_dir`), an app path.
+    #[serde(default)]
+    pub web_dir: Option<String>,
+    /// Where the pages are, `http://127.0.0.1:7700/`, from the API's address and port. Read
+    /// only: saving doesn't change it.
+    #[serde(default)]
+    pub web_address: String,
 }
 
 /// Hours between the tidies fsd makes by itself when Ferry turns them on.
@@ -481,6 +488,7 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .unwrap_or_default()
     };
     let ex = doc.get("exclusions");
+    let api = doc.get("api");
     Ok(FsdSettings {
         folders: strings(doc.get("watch_paths"))
             .iter()
@@ -505,7 +513,31 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(|s| s.get("tidy_interval_hours"))
             .and_then(Item::as_integer)
             .is_some_and(|h| h > 0),
+        web_dir: api
+            .and_then(|a| a.get("web_dir"))
+            .and_then(Item::as_str)
+            .map(|p| app_path(Path::new(p))),
+        web_address: web_address(api),
     })
+}
+
+/// Where fsd's HTTP API answers, as a browser is given it: its address (`api.rest_bind`; a
+/// wildcard one means this computer too) and port (`api.rest_port`), else fsd's own defaults.
+fn web_address(api: Option<&toml_edit::Item>) -> String {
+    let get = |k: &str| api.and_then(|a| a.get(k));
+    let host = get("rest_bind")
+        .and_then(toml_edit::Item::as_str)
+        .unwrap_or("127.0.0.1");
+    let host = match host {
+        "0.0.0.0" | "::" => "127.0.0.1",
+        h if h.contains(':') => return format!("http://[{h}]:{}/", port(get("rest_port"))),
+        h => h,
+    };
+    format!("http://{host}:{}/", port(get("rest_port")))
+}
+
+fn port(item: Option<&toml_edit::Item>) -> i64 {
+    item.and_then(toml_edit::Item::as_integer).unwrap_or(7700)
 }
 
 /// A TOML list with one item a line, as people write them.
@@ -591,6 +623,33 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             return Err("Ferry Service's settings file has file_lists as something other than a table. Fix it in the file.".into());
         }
         fl["paths"] = value(listed(&lists));
+    }
+    // The pages' folder: written when there is one, taken out when there isn't.
+    match &s.web_dir {
+        Some(dir) => {
+            let native = crate::platform::native(dir);
+            if !native.is_absolute() {
+                return Err(format!(
+                    "{dir} isn't a full path. Pick the folder with Serve a folder."
+                ));
+            }
+            if !native.is_dir() {
+                return Err(format!("{dir} isn't a folder on this computer."));
+            }
+            let api = &mut doc["api"];
+            if api.is_none() {
+                *api = toml_edit::Item::Table(toml_edit::Table::new());
+            }
+            if !api.is_table_like() {
+                return Err("Ferry Service's settings file has api as something other than a table. Fix it in the file.".into());
+            }
+            api["web_dir"] = value(native.to_string_lossy().into_owned());
+        }
+        None => {
+            if let Some(api) = doc.get_mut("api").and_then(|a| a.as_table_like_mut()) {
+                api.remove("web_dir");
+            }
+        }
     }
     // Tidying: once a day when on; turned off, written only where it was on.
     let was_tidy = settings_in(&doc.to_string())?.tidy;
@@ -1106,6 +1165,8 @@ mod tests {
             text: false,
             lists: vec![],
             tidy: true,
+            web_dir: None,
+            web_address: String::new(),
         };
         let out = with_settings(&text, &changed).unwrap();
         assert_eq!(
@@ -1117,6 +1178,8 @@ mod tests {
                 text: false,
                 lists: vec![],
                 tidy: true,
+                web_dir: None,
+                web_address: "http://127.0.0.1:7700/".into(),
             }
         );
         assert!(out.contains("tidy_interval_hours = 24"), "{out}");
@@ -1203,6 +1266,59 @@ mod tests {
         assert_eq!(objection(" odd \n"), "odd");
     }
 
+    #[test]
+    fn a_folder_of_pages_is_served_and_taken_away() {
+        let site = tempfile::tempdir().unwrap();
+        let text = config_text(&[site.path().to_path_buf()], site.path());
+        let s = settings_in(&text).unwrap();
+        assert_eq!(
+            (s.web_dir.as_deref(), s.web_address.as_str()),
+            (None, "http://127.0.0.1:7700/")
+        );
+        let dir = app_path(site.path());
+        let on = with_settings(
+            &text,
+            &FsdSettings {
+                web_dir: Some(dir.clone()),
+                ..s.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(settings_in(&on).unwrap().web_dir, Some(dir));
+        assert!(on.contains("rest_enabled = true"), "{on}");
+        let off = with_settings(
+            &on,
+            &FsdSettings {
+                web_dir: None,
+                ..s.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(settings_in(&off).unwrap().web_dir, None);
+        assert!(!off.contains("web_dir"), "{off}");
+        let file = site.path().join("page.html");
+        std::fs::write(&file, "x").unwrap();
+        for bad in ["web".to_string(), app_path(&file)] {
+            assert!(with_settings(
+                &text,
+                &FsdSettings {
+                    web_dir: Some(bad),
+                    ..s.clone()
+                }
+            )
+            .is_err());
+        }
+        // Another port and a wildcard address: the browser goes to this computer's.
+        let other = text.replace(
+            "rest_enabled = true",
+            "rest_enabled = true\nrest_port = 8080\nrest_bind = \"0.0.0.0\"",
+        );
+        assert_eq!(
+            settings_in(&other).unwrap().web_address,
+            "http://127.0.0.1:8080/"
+        );
+    }
+
     // Unix paths: on Windows a full path starts with a drive.
     #[cfg(not(windows))]
     #[test]
@@ -1214,6 +1330,8 @@ mod tests {
             text: false,
             lists: vec![],
             tidy: false,
+            web_dir: None,
+            web_address: String::new(),
         };
         assert!(with_settings("", &s(&[]))
             .unwrap_err()

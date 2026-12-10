@@ -456,6 +456,31 @@ impl SettingsView {
         .detach();
     }
 
+    /// A folder of web pages picked on the computer, for Ferry Service to serve over HTTP.
+    fn serve_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = crate::browse::paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Serve".into()),
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(got))) = picked.await else {
+                return;
+            };
+            let Some(dir) = got.first().map(|p| ferry_core::platform::app_path(p)) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.change(move |s| s.web_dir = Some(dir), cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn search_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let Some(st) = &self.search.status else {
@@ -817,6 +842,62 @@ impl SettingsView {
                                     cx.listener(move |this, _, _, cx| {
                                         let gone = gone.clone();
                                         this.change(move |s| s.lists.retain(|x| *x != gone), cx)
+                                    }),
+                                ))
+                        }))
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().text_color(t.muted).child("Web pages"))
+                                .child(icon_button(
+                                    "fsd-web-pick",
+                                    Icon::FolderPlus,
+                                    if s.web_dir.is_some() {
+                                        "Serve another folder of web pages…"
+                                    } else {
+                                        "Serve a folder of web pages…"
+                                    },
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.serve_folder(cx)),
+                                )),
+                        )
+                        .child(div().text_xs().text_color(t.muted).child(
+                            "Ferry Service serves the folder's index.html and the files beside it \
+                             at its HTTP address, without a token: put nothing there you wouldn't \
+                             show anyone who can reach it.",
+                        ))
+                        .children(s.web_dir.as_ref().map(|dir| {
+                            let address = s.web_address.clone();
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(path_link("fsd-web-path", shown(dir), dir, false, cx).flex_1())
+                                .child(
+                                    div()
+                                        .id("fsd-web-address")
+                                        .cursor_pointer()
+                                        .text_color(t.accent)
+                                        .hover(|d| d.underline())
+                                        .child(address.clone())
+                                        .on_click(move |_, _, _| {
+                                            let _ = ferry_core::platform::open_url(&address);
+                                        }),
+                                )
+                                .child(icon_button(
+                                    "fsd-web-stop",
+                                    Icon::Close,
+                                    "Stop serving this folder",
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.change(|s| s.web_dir = None, cx)
                                     }),
                                 ))
                         }))
