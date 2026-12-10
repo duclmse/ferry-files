@@ -485,7 +485,7 @@ impl Pane {
             _ => None,
         };
         let mac = cfg!(target_os = "macos");
-        // Inside an archive nothing can be changed: what would change it is greyed.
+        // Inside an archive nothing can be changed: what would change it isn't offered.
         let can_change = !ferry_core::inside::is_inside(&self.path);
         let item = |id: &'static str,
                     i: Icon,
@@ -548,7 +548,7 @@ impl Pane {
                     cx,
                 )));
             }
-            if one || self.found.is_none() {
+            if can_change && (one || self.found.is_none()) {
                 parts.push(Some(item_s(
                     "m-rename",
                     Icon::Rename,
@@ -558,7 +558,7 @@ impl Pane {
                         "Rename…".into()
                     },
                     "F2",
-                    can_change,
+                    true,
                     Box::new(Rename),
                     cx,
                 )));
@@ -576,25 +576,27 @@ impl Pane {
             }
             parts.push(None);
             parts.push(Some(self.copy_menu(counted("Copy"), cx)));
-            parts.push(Some(item_s(
-                "m-cut",
-                Icon::Cut,
-                counted("Cut"),
-                keys("⌘X", "Ctrl+X"),
-                can_change,
-                Box::new(Cut),
-                cx,
-            )));
+            if can_change {
+                parts.push(Some(item_s(
+                    "m-cut",
+                    Icon::Cut,
+                    counted("Cut"),
+                    keys("⌘X", "Ctrl+X"),
+                    true,
+                    Box::new(Cut),
+                    cx,
+                )));
+            }
             // One Paste: into the one folder picked, else into the folder shown, as from its
             // empty space (a list full of files may have none left to right-click).
-            if self.can_paste {
+            if self.can_paste && can_change {
                 parts.push(Some(match &one_dir {
                     Some(name) => item_s(
                         "m-paste-into",
                         Icon::Paste,
                         into_words(&self.paste_label, name).into(),
                         "",
-                        can_change,
+                        true,
                         Box::new(PasteInto),
                         cx,
                     ),
@@ -603,7 +605,7 @@ impl Pane {
                         Icon::Paste,
                         self.paste_label.clone(),
                         keys("⌘V", "Ctrl+V"),
-                        can_change,
+                        true,
                         Box::new(Paste),
                         cx,
                     ),
@@ -620,15 +622,17 @@ impl Pane {
                     Box::new(CopyToOther),
                     cx,
                 )));
-                parts.push(Some(item(
-                    "m-move-other",
-                    Icon::Move,
-                    "Move to the other pane",
-                    "F6",
-                    can_change,
-                    Box::new(MoveToOther),
-                    cx,
-                )));
+                if can_change {
+                    parts.push(Some(item(
+                        "m-move-other",
+                        Icon::Move,
+                        "Move to the other pane",
+                        "F6",
+                        true,
+                        Box::new(MoveToOther),
+                        cx,
+                    )));
+                }
             }
             parts.push(None);
             // A folder right-clicked alone: its scripts run in it, as if it were open.
@@ -686,13 +690,13 @@ impl Pane {
             if one_file {
                 parts.push(Some(self.preview_as_menu(cx)));
             }
-            if one_packed {
+            if one_packed && can_change {
                 parts.push(Some(item(
                     "m-to-zip",
                     Icon::FilePlus,
                     "Convert to ZIP",
                     "",
-                    can_change,
+                    true,
                     Box::new(ConvertToZip),
                     cx,
                 )));
@@ -758,41 +762,44 @@ impl Pane {
                 )));
             }
             parts.push(None);
-            parts.push(Some(
-                act_item_in(
-                    "m-delete",
-                    Icon::Trash,
-                    if many {
-                        format!("Delete {n} items…")
-                    } else {
-                        "Delete…".into()
-                    },
-                    keys("⌘⌫", "Delete"),
-                    can_change,
-                    true,
-                    Box::new(Delete),
-                    t,
-                    cx,
-                )
-                .on_hover(cx.listener(|this, on: &bool, _, cx| {
-                    if *on && this.sub.is_some() {
-                        this.sub = None;
-                        cx.notify();
-                    }
-                }))
-                .into_any_element(),
-            ));
+            if can_change {
+                parts.push(Some(
+                    act_item_in(
+                        "m-delete",
+                        Icon::Trash,
+                        if many {
+                            format!("Delete {n} items…")
+                        } else {
+                            "Delete…".into()
+                        },
+                        keys("⌘⌫", "Delete"),
+                        true,
+                        true,
+                        Box::new(Delete),
+                        t,
+                        cx,
+                    )
+                    .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                        if *on && this.sub.is_some() {
+                            this.sub = None;
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+                ));
+            }
             m = m.children(tidy(parts, || separator(t).into_any_element()));
         } else {
             m = m
-                // A Search tab's results aren't a folder to make or paste things in.
-                .when(self.global.is_none(), |m| {
+                // A Search tab's results aren't a folder to make or paste things in, nor is
+                // a folder inside an archive.
+                .when(self.global.is_none() && can_change, |m| {
                     m.child(item(
                         "m-new",
                         Icon::FolderPlus,
                         "New folder…",
                         keys("⇧⌘N", "Ctrl+Shift+N"),
-                        can_change,
+                        true,
                         Box::new(NewFolder),
                         cx,
                     ))
@@ -801,7 +808,7 @@ impl Pane {
                         Icon::FileText,
                         "New text file…",
                         "",
-                        can_change,
+                        true,
                         Box::new(NewTextFile),
                         cx,
                     ))
@@ -811,7 +818,7 @@ impl Pane {
                             Icon::Upload,
                             "Upload files…",
                             "",
-                            can_change,
+                            true,
                             Box::new(Upload),
                             cx,
                         ))
@@ -821,7 +828,7 @@ impl Pane {
                         Icon::Paste,
                         self.paste_label.clone(),
                         keys("⌘V", "Ctrl+V"),
-                        can_change,
+                        true,
                         Box::new(Paste),
                         cx,
                     ))
@@ -839,15 +846,17 @@ impl Pane {
                     Box::new(Refresh),
                     cx,
                 ))
-                .child(item(
-                    "m-replace",
-                    Icon::Replace,
-                    "Find and replace in names…",
-                    keys("⌥⌘F", "Ctrl+Alt+F"),
-                    can_change && !self.entries.is_empty() && self.found.is_none(),
-                    Box::new(ReplaceNames),
-                    cx,
-                ))
+                .when(can_change, |m| {
+                    m.child(item(
+                        "m-replace",
+                        Icon::Replace,
+                        "Find and replace in names…",
+                        keys("⌥⌘F", "Ctrl+Alt+F"),
+                        !self.entries.is_empty() && self.found.is_none(),
+                        Box::new(ReplaceNames),
+                        cx,
+                    ))
+                })
                 .child(self.script_menu("m-script", None, cx))
                 .child(item(
                     "m-copy-here",

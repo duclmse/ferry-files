@@ -69,6 +69,15 @@ impl Pane {
     /// The items under `a`..`b` (the list's coordinates).
     fn hit(&self, a: Point<Pixels>, b: Point<Pixels>) -> Vec<usize> {
         let f = |p: Point<Pixels>| gpui::point(f32::from(p.x), f32::from(p.y));
+        if let Some(slots) = self.tile_slots() {
+            return super::view::thumbs::slots_hit(
+                &slots,
+                f(a),
+                f(b),
+                (self.tile_cell(), super::view::thumbs::unit()),
+                self.per_row(),
+            );
+        }
         if self.view == View::Thumbs {
             return tiles_hit(
                 f(a),

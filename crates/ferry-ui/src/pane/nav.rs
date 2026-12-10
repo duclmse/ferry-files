@@ -328,14 +328,21 @@ impl Pane {
     /// Brings item `i` into view: in thumbnails, its row.
     pub(super) fn scroll_to(&self, i: usize, how: ScrollStrategy) {
         let item = match self.view {
-            View::Thumbs => i / self.per_row(),
-            // The list's row, past the headings before it.
-            View::List => self
+            // Grouped thumbnails: the first slot of its row.
+            View::Thumbs => match self.tile_slots() {
+                Some(slots) => slots
+                    .iter()
+                    .position(|s| matches!(s, super::view::thumbs::Slot::Tiles(a, b) if (*a..*b).contains(&i)))
+                    .unwrap_or(0),
+                None => i / self.per_row(),
+            },
+            // The list's (or the column's) row, past the headings before it.
+            View::List | View::Columns => self
                 .rows
                 .iter()
                 .position(|r| *r == Row::Item(i))
                 .unwrap_or(i),
-            View::Columns | View::Code => i,
+            View::Code => i,
         };
         self.scroll.scroll_to_item(item, how);
     }
@@ -371,6 +378,22 @@ impl Pane {
         );
     }
 
+    /// How far ↓ (`down`) or ↑ moves the cursor: an item, a row of tiles, or in grouped
+    /// thumbnails to the same place in the row below or above.
+    fn vertical(&self, down: bool) -> isize {
+        if let (Some(slots), Some(i)) = (self.tile_slots(), self.cursor) {
+            return match super::view::thumbs::slot_step(&slots, i, down) {
+                Some(to) => to as isize - i as isize,
+                None => 0,
+            };
+        }
+        if down {
+            self.line()
+        } else {
+            -self.line()
+        }
+    }
+
     /// ↑ and ↓: an item, or in thumbnails a row of them.
     fn line(&self) -> isize {
         if self.view == View::Thumbs {
@@ -383,22 +406,22 @@ impl Pane {
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         // In a ZIP's columns, the next item in its column.
         if !(self.view == View::Columns && self.zip_key(0, 1, cx)) {
-            self.step(self.line(), false, cx);
+            self.step(self.vertical(true), false, cx);
         }
     }
 
     pub(super) fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
         if !(self.view == View::Columns && self.zip_key(0, -1, cx)) {
-            self.step(-self.line(), false, cx);
+            self.step(self.vertical(false), false, cx);
         }
     }
 
     pub(super) fn extend_next(&mut self, _: &ExtendNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(self.line(), true, cx);
+        self.step(self.vertical(true), true, cx);
     }
 
     pub(super) fn extend_prev(&mut self, _: &ExtendPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.step(-self.line(), true, cx);
+        self.step(self.vertical(false), true, cx);
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {

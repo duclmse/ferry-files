@@ -505,7 +505,7 @@ impl Pane {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .py_1()
+                    .py(px(COL_ROOM))
                     .child(body)
                     .when(n == 0 && total > count, |d| {
                         d.child(note(format!(
@@ -877,8 +877,9 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
         .flex_col()
         // Inset here, as the shown folder's column is (`Pane::render`): a uniform list's own top
         // padding counts twice (GPUI 0.2.2 adds it to its bounds and to each row), so its rows
-        // would start lower than the shown column's.
-        .py_1()
+        // would start lower than the shown column's. The room above and below the rows is
+        // where a right-click opens the folder's menu, a full column having no space left.
+        .py(px(COL_ROOM))
         .child(body)
         .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
         .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {

@@ -651,17 +651,19 @@ impl Pane {
                 }
                 m = m
                     .child(separator(t))
-                    .child(self.tree_item(
-                        "t-rename",
-                        Icon::Rename,
-                        "Rename…",
-                        real,
-                        {
-                            let e = e.clone();
-                            move |this, window, cx| this.rename_entry(&e, window, cx)
-                        },
-                        cx,
-                    ))
+                    .when(real, |m| {
+                        m.child(self.tree_item(
+                            "t-rename",
+                            Icon::Rename,
+                            "Rename…",
+                            true,
+                            {
+                                let e = e.clone();
+                                move |this, window, cx| this.rename_entry(&e, window, cx)
+                            },
+                            cx,
+                        ))
+                    })
                     .child(self.tree_item(
                         "t-refresh",
                         Icon::Refresh,
@@ -683,12 +685,12 @@ impl Pane {
                         cx,
                     ));
                 }
-                if e.dir {
+                if e.dir && real {
                     m = m.child(self.tree_item(
                         "t-term",
                         Icon::Terminal,
                         "Open in terminal",
-                        real,
+                        true,
                         {
                             let p = p.clone();
                             move |this, window, cx| {
@@ -795,23 +797,25 @@ impl Pane {
                         cx,
                     ))
                     .child(separator(t))
-                    .child(self.tree_item(
-                        "t-new-file",
-                        Icon::FileText,
-                        "New text file…",
-                        real,
-                        |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
-                        cx,
-                    ))
-                    .child(self.tree_item(
-                        "t-new-folder",
-                        Icon::FolderPlus,
-                        "New folder…",
-                        real,
-                        |this, window, cx| this.new_folder(&NewFolder, window, cx),
-                        cx,
-                    ))
-                    .child(separator(t));
+                    .when(real, |m| {
+                        m.child(self.tree_item(
+                            "t-new-file",
+                            Icon::FileText,
+                            "New text file…",
+                            true,
+                            |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
+                            cx,
+                        ))
+                        .child(self.tree_item(
+                            "t-new-folder",
+                            Icon::FolderPlus,
+                            "New folder…",
+                            true,
+                            |this, window, cx| this.new_folder(&NewFolder, window, cx),
+                            cx,
+                        ))
+                        .child(separator(t))
+                    });
                 if mac {
                     m = m.child(self.tree_item(
                         "t-reveal",
@@ -826,20 +830,22 @@ impl Pane {
                     ));
                 }
                 m = m
-                    .child(self.tree_item(
-                        "t-term",
-                        Icon::Terminal,
-                        "Open in terminal",
-                        real,
-                        {
-                            let p = p.clone();
-                            move |this, window, cx| {
-                                let src = this.src.clone();
-                                this.terminal_at(&src, p.clone(), window, cx)
-                            }
-                        },
-                        cx,
-                    ))
+                    .when(real, |m| {
+                        m.child(self.tree_item(
+                            "t-term",
+                            Icon::Terminal,
+                            "Open in terminal",
+                            true,
+                            {
+                                let p = p.clone();
+                                move |this, window, cx| {
+                                    let src = this.src.clone();
+                                    this.terminal_at(&src, p.clone(), window, cx)
+                                }
+                            },
+                            cx,
+                        ))
+                    })
                     .child(self.tree_item(
                         "t-copy-path",
                         Icon::Path,

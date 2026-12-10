@@ -1,6 +1,129 @@
-//! The thumbnails, made as their tiles come into view.
+//! The thumbnails, made as their tiles come into view. Grouped, each group's heading comes
+//! before its tiles, which start a row of their own (`Slot`).
 
 use super::*;
+
+/// How many slots a row of tiles takes in a grouped list; a heading takes one.
+const SPAN: usize = 6;
+
+/// A slot's height in a grouped list: the list's rows must all be as high, so a row of tiles
+/// spans `SPAN` slots, drawn from its first and overflowing the rest.
+pub(in crate::pane) fn unit() -> f32 {
+    TILE_H / SPAN as f32
+}
+
+/// A slot of the grouped thumbnails: a group's heading (its name and count), a row of tiles
+/// (the items from..to), or the rest of a row's height (how many slots back it starts).
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::pane) enum Slot {
+    Head(String, usize),
+    Tiles(usize, usize),
+    Under(usize),
+}
+
+/// The slots for `rows` (headings and items, in order), `per` tiles to a row: each group's
+/// tiles start a row of their own.
+pub(in crate::pane) fn slots_of(rows: &[Row], per: usize) -> Vec<Slot> {
+    let mut out = vec![];
+    let mut run: Option<(usize, usize)> = None;
+    let flush = |out: &mut Vec<Slot>, run: &mut Option<(usize, usize)>| {
+        if let Some((from, to)) = run.take() {
+            let mut a = from;
+            while a < to {
+                let b = (a + per).min(to);
+                out.push(Slot::Tiles(a, b));
+                out.extend((1..SPAN).map(Slot::Under));
+                a = b;
+            }
+        }
+    };
+    for r in rows {
+        match r {
+            Row::Head(name, n) => {
+                flush(&mut out, &mut run);
+                out.push(Slot::Head(name.clone(), *n));
+            }
+            Row::Item(i) => {
+                run = match run {
+                    Some((from, to)) if to == *i => Some((from, to + 1)),
+                    other => {
+                        let mut other = other;
+                        flush(&mut out, &mut other);
+                        Some((*i, *i + 1))
+                    }
+                };
+            }
+        }
+    }
+    flush(&mut out, &mut run);
+    out
+}
+
+/// The row of tiles slot `s` is part of: its first slot and items.
+pub(in crate::pane) fn row_at(slots: &[Slot], s: usize) -> Option<(usize, usize, usize)> {
+    let start = match slots.get(s)? {
+        Slot::Head(..) => return None,
+        Slot::Tiles(..) => s,
+        Slot::Under(k) => s.checked_sub(*k)?,
+    };
+    match slots.get(start)? {
+        Slot::Tiles(a, b) => Some((start, *a, *b)),
+        _ => None,
+    }
+}
+
+/// The tiles a rectangle from `a` to `b` touches in grouped slots, each tile `w` wide and each
+/// slot `h` high, `per` to a row.
+pub(in crate::pane) fn slots_hit(
+    slots: &[Slot],
+    a: gpui::Point<f32>,
+    b: gpui::Point<f32>,
+    (w, h): (f32, f32),
+    per: usize,
+) -> Vec<usize> {
+    let (left, right) = (a.x.min(b.x).max(0.), a.x.max(b.x).max(0.));
+    let first_col = (left / w).floor() as usize;
+    if first_col >= per || slots.is_empty() {
+        return vec![];
+    }
+    let last_col = ((right / w).floor() as usize).min(per - 1);
+    let (top, bottom) = (a.y.min(b.y).max(0.), a.y.max(b.y).max(0.));
+    let first = (top / h).floor() as usize;
+    let last = ((bottom / h).floor() as usize).min(slots.len() - 1);
+    let mut out = vec![];
+    let mut seen = None;
+    for s in first..=last.max(first).min(slots.len() - 1) {
+        let Some((start, from, to)) = row_at(slots, s) else {
+            continue;
+        };
+        if seen == Some(start) {
+            continue;
+        }
+        seen = Some(start);
+        out.extend((first_col..=last_col).map(|c| from + c).filter(|&i| i < to));
+    }
+    out
+}
+
+/// Where ↑ (`down` false) or ↓ goes from item `i` in grouped slots: the same place in the row
+/// above or below, or that row's last tile when it's shorter.
+pub(in crate::pane) fn slot_step(slots: &[Slot], i: usize, down: bool) -> Option<usize> {
+    let rows: Vec<(usize, usize)> = slots
+        .iter()
+        .filter_map(|s| match s {
+            Slot::Tiles(a, b) => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    let at = rows.iter().position(|(a, b)| (*a..*b).contains(&i))?;
+    let col = i - rows[at].0;
+    let to = if down {
+        rows.get(at + 1)?
+    } else {
+        rows.get(at.checked_sub(1)?)?
+    };
+    Some((to.0 + col).min(to.1 - 1))
+}
 
 /// Lets go of pictures GPUI drew: out of its atlas, so the memory goes back. Deferred, as
 /// `drop_image` only reaches the windows not being updated, and this may be called in an
@@ -17,6 +140,12 @@ fn free_images(imgs: Vec<Arc<gpui::RenderImage>>, cx: &mut App) {
 }
 
 impl Pane {
+    /// The grouped thumbnails' slots, `per` to a row; None when they aren't grouped.
+    pub(in crate::pane) fn tile_slots(&self) -> Option<Vec<Slot>> {
+        (self.view == View::Thumbs && self.rows.iter().any(|r| matches!(r, Row::Head(..))))
+            .then(|| slots_of(&self.rows, self.per_row()))
+    }
+
     /// Forgets the thumbnails (another folder or device), freeing the pictures.
     pub(in crate::pane) fn clear_thumbs(&mut self, cx: &mut Context<Self>) {
         self.thumbs_hold = true;
@@ -146,7 +275,11 @@ impl Pane {
     pub(in crate::pane) fn tiles(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let per = self.per_row();
         let cell = self.tile_cell();
-        let rows = self.entries.len().div_ceil(per);
+        let slots = self.tile_slots().map(Rc::new);
+        let rows = match &slots {
+            Some(s) => s.len(),
+            None => self.entries.len().div_ceil(per),
+        };
         let width = self.view_width.clone();
         div()
             .flex_1()
@@ -182,10 +315,45 @@ impl Pane {
                                 let _ = me.update(cx, |this, cx| this.tiles_drawn(per, cx));
                             });
                         }
+                        let first = range.start;
                         range
                             .map(|r| {
-                                let from = r * per;
-                                let to = (from + per).min(this.entries.len());
+                                // Grouped: a heading, or a row of tiles from its first slot (or,
+                                // scrolled partly out of view, from the first slot drawn).
+                                let (from, to, lift) = match slots.as_deref() {
+                                    None => {
+                                        let from = r * per;
+                                        (from, (from + per).min(this.entries.len()), None)
+                                    }
+                                    Some(slots) => match &slots[r] {
+                                        Slot::Head(name, count) => {
+                                            let open = this.group_open(name);
+                                            return div()
+                                                .id(("tile-slot", r))
+                                                .h(px(unit()))
+                                                .child(head_row(r, name.clone(), *count, open, cx))
+                                                .into_any_element();
+                                        }
+                                        Slot::Tiles(a, b) => (*a, *b, Some(0)),
+                                        Slot::Under(k) if r == first => (
+                                            match row_at(slots, r) {
+                                                Some((_, a, _)) => a,
+                                                None => 0,
+                                            },
+                                            match row_at(slots, r) {
+                                                Some((_, _, b)) => b,
+                                                None => 0,
+                                            },
+                                            Some(*k),
+                                        ),
+                                        Slot::Under(_) => {
+                                            return div()
+                                                .id(("tile-slot", r))
+                                                .h(px(unit()))
+                                                .into_any_element();
+                                        }
+                                    },
+                                };
                                 // Each tile in the middle of its share of the row; a last row
                                 // that isn't full lines up with the ones above it.
                                 let tiles: Vec<gpui::AnyElement> = (from..to)
@@ -199,12 +367,27 @@ impl Pane {
                                             .into_any_element()
                                     })
                                     .collect();
-                                div()
+                                let row = div()
                                     .id(("tile-row", r))
                                     .h(px(TILE_H))
                                     .flex()
                                     .flex_row()
-                                    .children(tiles)
+                                    .children(tiles);
+                                match lift {
+                                    None => row.into_any_element(),
+                                    // A slot as high as the others, the row overflowing it.
+                                    Some(k) => div()
+                                        .id(("tile-slot", r))
+                                        .h(px(unit()))
+                                        .relative()
+                                        .child(
+                                            row.absolute()
+                                                .left_0()
+                                                .w_full()
+                                                .top(px(-(k as f32) * unit())),
+                                        )
+                                        .into_any_element(),
+                                }
                             })
                             .collect::<Vec<_>>()
                     }),
@@ -224,7 +407,24 @@ impl Pane {
         };
         self.thumbs.new_frame();
         let n = self.entries.len();
-        for i in (rows.start * per).min(n)..(rows.end * per).min(n) {
+        let items = match self.tile_slots() {
+            // Grouped: the items of the rows the slots drawn are part of.
+            Some(slots) => {
+                let mut items = vec![];
+                let mut seen = None;
+                for s in rows.clone() {
+                    if let Some((start, a, b)) = row_at(&slots, s) {
+                        if seen != Some(start) {
+                            seen = Some(start);
+                            items.extend(a..b);
+                        }
+                    }
+                }
+                items
+            }
+            None => ((rows.start * per).min(n)..(rows.end * per).min(n)).collect(),
+        };
+        for i in items {
             if self.thumbs.touch(&self.entries[i].path).is_none() {
                 let e = self.entries[i].clone();
                 self.want_thumb(&e, cx);
@@ -390,5 +590,42 @@ mod tests {
                 "holiday_photos_2024.zip"
             );
         });
+    }
+
+    #[test]
+    fn groups_start_rows_of_their_own() {
+        let rows = vec![
+            Row::Head("A".into(), 3),
+            Row::Item(0),
+            Row::Item(1),
+            Row::Item(2),
+            Row::Head("B".into(), 1),
+            Row::Item(3),
+        ];
+        let s = slots_of(&rows, 2);
+        assert_eq!(s[0], Slot::Head("A".into(), 3));
+        assert_eq!(s[1], Slot::Tiles(0, 2));
+        assert_eq!(s[2], Slot::Under(1));
+        assert_eq!(s[1 + SPAN], Slot::Tiles(2, 3));
+        assert_eq!(s[1 + 2 * SPAN], Slot::Head("B".into(), 1));
+        assert_eq!(s[2 + 2 * SPAN], Slot::Tiles(3, 4));
+        assert_eq!(s.len(), 2 + 3 * SPAN);
+        assert_eq!(row_at(&s, 4), Some((1, 0, 2)));
+        assert_eq!(row_at(&s, 0), None);
+        // Down from the second tile of the first row: the second of the next (one tile only).
+        assert_eq!(slot_step(&s, 1, true), Some(2));
+        assert_eq!(slot_step(&s, 2, true), Some(3));
+        assert_eq!(slot_step(&s, 3, false), Some(2));
+        assert_eq!(slot_step(&s, 0, false), None);
+        // A rectangle over the first row's slots, both columns.
+        let u = unit();
+        let hit = slots_hit(
+            &s,
+            gpui::point(0., u * 1.5),
+            gpui::point(150., u * 2.5),
+            (100., u),
+            2,
+        );
+        assert_eq!(hit, [0, 1]);
     }
 }

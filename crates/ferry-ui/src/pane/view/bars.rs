@@ -52,17 +52,20 @@ impl Pane {
                     cx.listener(|this, _, w, cx| this.find(&Find, w, cx)),
                 ))
             })
-            // A Search tab's results aren't a folder to make one in.
-            .when(self.global.is_none(), |d| {
-                d.child(icon_button(
-                    "new-folder",
-                    Icon::FolderPlus,
-                    "New folder",
-                    true,
-                    t,
-                    cx.listener(|this, _, w, cx| this.new_folder(&NewFolder, w, cx)),
-                ))
-            })
+            // A Search tab's results aren't a folder to make one in, nor is an archive.
+            .when(
+                self.global.is_none() && !ferry_core::inside::is_inside(&self.path),
+                |d| {
+                    d.child(icon_button(
+                        "new-folder",
+                        Icon::FolderPlus,
+                        "New folder",
+                        true,
+                        t,
+                        cx.listener(|this, _, w, cx| this.new_folder(&NewFolder, w, cx)),
+                    ))
+                },
+            )
             .child(icon_button(
                 "refresh",
                 Icon::Refresh,

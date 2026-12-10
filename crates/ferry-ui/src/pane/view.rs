@@ -3,7 +3,7 @@
 use super::*;
 
 mod bars;
-mod thumbs;
+pub(in crate::pane) mod thumbs;
 
 impl Pane {
     pub(super) fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -39,8 +39,9 @@ impl Pane {
         } else if self.view == View::Thumbs {
             self.tiles(cx)
         } else {
-            // The list's rows have the groups' headings among the items; the columns' don't.
-            let n = if self.view == View::List {
+            // The list's and the column's rows have the groups' headings among the items.
+            let headed = matches!(self.view, View::List | View::Columns);
+            let n = if headed {
                 self.rows.len()
             } else {
                 self.entries.len()
@@ -58,7 +59,7 @@ impl Pane {
                         let cols = this.shown_cols(cx);
                         range
                             .map(|i| {
-                                if this.view != View::List {
+                                if !matches!(this.view, View::List | View::Columns) {
                                     return this.row(i, &cols, cx);
                                 }
                                 match this.rows.get(i).cloned() {
@@ -92,6 +93,10 @@ impl Pane {
             .min_h_0()
             .flex()
             .flex_col()
+            // A column's room above and below its rows, where a right-click is the folder's (a
+            // full column has no space left); inset here, not on the list, whose own padding
+            // GPUI 0.2.2 counts twice.
+            .when(self.view == View::Columns, |d| d.py(px(COL_ROOM)))
             .when_some(new_item, |d, (i, f)| {
                 d.child(
                     div()
@@ -201,8 +206,9 @@ impl Pane {
         let mark = self.mark_of(e);
         // Under a group's heading (the list grouped): set in by the heading's arrow, so the
         // items sit under its name.
-        let grouped =
-            self.view == View::List && !self.tree_on() && self.group != crate::folder::Group::None;
+        let grouped = matches!(self.view, View::List | View::Columns)
+            && !self.tree_on()
+            && self.group != crate::folder::Group::None;
         // In the tree: a folder's arrow (or room for one), indented by its depth.
         let twisty = if grouped {
             Some(div().flex_none().w(px(16.)))

@@ -71,6 +71,8 @@ const PAGE: u64 = 1000;
 /// How near the end of what's listed the next page is read.
 const MORE_NEAR: usize = 40;
 const COLUMN_W: f32 = 220.0;
+/// The room above and below a column's items, where a right-click opens its folder's menu.
+const COL_ROOM: f32 = 10.0;
 /// The picture, a name of up to two lines and a line of its kind and size.
 const TILE_H: f32 = 172.0;
 const PICTURE: f32 = 112.0;
@@ -1135,7 +1137,6 @@ impl Render for Pane {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .when(columns, |d| d.py_1())
             .when(!columns, |d| {
                 d.children((self.view != View::Thumbs).then(|| self.header(cx)))
             })

@@ -218,9 +218,9 @@ impl Pane {
             if self.folded.1 != self.path {
                 self.folded = (Default::default(), self.path.clone());
             }
-            // Only the list has headings to open a group again with.
+            // The list, thumbnails and columns have headings to open a group again with.
             let n = v.len();
-            (self.rows, self.entries) = if self.view == View::List && !self.folded.0.is_empty() {
+            (self.rows, self.entries) = if self.view != View::Code && !self.folded.0.is_empty() {
                 folder::fold(rows, v, &self.folded.0)
             } else {
                 (rows, v)
