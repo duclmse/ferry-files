@@ -506,6 +506,17 @@ impl Pane {
         cx.notify();
     }
 
+    /// Searches for `q` typed in the address box: as Enter in the filter box does, the box
+    /// showing it.
+    pub(super) fn search_typed(&mut self, q: String, cx: &mut Context<Self>) {
+        self.filter_text = q.clone();
+        if let Some((f, _)) = &self.filter {
+            let f = f.clone();
+            f.update(cx, |f, cx| f.set_text(&q, cx));
+        }
+        self.search(q, cx);
+    }
+
     /// Searches the folder and its subfolders for names with `text` in them (* and ? match any
     /// run of characters and any one): an Everything server's own index when it has one, else by
     /// walking the folders (ferry-core's `files::find`, as the Tauri app's library does).

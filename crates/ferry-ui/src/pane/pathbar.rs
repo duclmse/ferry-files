@@ -19,6 +19,28 @@ pub(super) struct PathUi {
     gen: u64,
 }
 
+/// Whether what's typed in the address box, when it isn't a folder or file there, is words to
+/// search for rather than a path mistyped: no separator in it, and not `~`, a variable, `.` or
+/// `..`, which name places.
+pub(super) fn searchable(text: &str, pc: bool) -> bool {
+    let t = text.trim();
+    !t.is_empty()
+        && !t.contains('/')
+        && !(pc && t.contains('\\'))
+        && !t.starts_with('~')
+        && !t.starts_with('$')
+        && !t.starts_with('%')
+        && t != "."
+        && t != ".."
+}
+
+/// What a typed path turned out to be.
+enum Typed {
+    Folder,
+    File,
+    Nothing,
+}
+
 /// Cleans a path: no `.` or empty parts, `..` goes up, no `/` at the end (but the root stays).
 pub(super) fn clean(path: &str) -> String {
     let mut parts: Vec<&str> = vec![];
@@ -290,7 +312,8 @@ impl Pane {
     }
 
     /// Enter: opens the picked folder, else what's typed when it's a folder, as a place: the
-    /// column view then starts there.
+    /// column view then starts there. A file's path shows it picked in its folder, and words
+    /// that are neither search the folder shown and its subfolders, as the filter box does.
     fn path_submit(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(i) = self.path_ui.picked {
             self.path_pick(i, cx);
@@ -301,29 +324,51 @@ impl Pane {
             return;
         }
         let to = self.typed_path(text);
+        let words = searchable(text, self.src == "pc").then(|| text.trim().to_string());
         self.path_ui.gen += 1;
         let gen = self.path_ui.gen;
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
-            let ok = {
+            let what = {
                 let to = to.clone();
                 cx.background_executor()
-                    .spawn(async move { folder::read_with(&dev, &to, true).is_ok() })
+                    .spawn(async move {
+                        if folder::read_with(&dev, &to, true).is_ok() {
+                            return Typed::Folder;
+                        }
+                        let name = to.rsplit('/').next().unwrap_or_default();
+                        match folder::read_with(&dev, &dirname(&to), true) {
+                            Ok(es) if es.iter().any(|e| !e.dir && e.name == name) => Typed::File,
+                            _ => Typed::Nothing,
+                        }
+                    })
                     .await
             };
             let _ = this.update(cx, |this, cx| {
                 if this.path_ui.gen != gen || this.typing.is_none() {
                     return;
                 }
-                if ok {
-                    this.path_close();
-                    let src = this.src.clone();
-                    this.open_place(&src, to, cx);
-                } else {
-                    this.notice = Some(Notice::Error(
-                        "There's no folder at that path. Check it, or pick one from the list."
-                            .into(),
-                    ));
+                let src = this.src.clone();
+                match (what, words) {
+                    (Typed::Folder, _) => {
+                        this.path_close();
+                        this.open_place(&src, to, cx);
+                    }
+                    (Typed::File, _) => {
+                        this.path_close();
+                        this.show_file(&src, to, cx);
+                    }
+                    (Typed::Nothing, Some(q)) => {
+                        this.path_close();
+                        this.search_typed(q, cx);
+                    }
+                    (Typed::Nothing, None) => {
+                        this.notice = Some(Notice::Error(
+                            "There's nothing at that path. Check it, or pick a folder from the \
+                             list."
+                                .into(),
+                        ));
+                    }
                 }
                 cx.notify();
             });
@@ -553,7 +598,13 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = theme(cx);
-        let list = (!self.path_ui.shown.is_empty()).then(|| {
+        // No folder to go on to and words typed: Enter searches for them here.
+        let text = field.read(cx).text().to_string();
+        let search = (self.path_ui.shown.is_empty()
+            && self.path_ui.names.is_some()
+            && searchable(&text, self.src == "pc"))
+        .then(|| text.trim().to_string());
+        let list = (!self.path_ui.shown.is_empty() || search.is_some()).then(|| {
             deferred(
                 div()
                     .id("path-list")
@@ -592,6 +643,30 @@ impl Pane {
                                     this.path_pick(i, cx);
                                 }),
                             )
+                    }))
+                    .children(search.map(|q| {
+                        div()
+                            .id("path-search")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .h(px(crate::theme::size::CTL_MD))
+                            .rounded(crate::theme::size::r8())
+                            .text_color(t.text)
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon(Icon::Search, t.muted))
+                            .child(format!("Search for “{q}” here and in the subfolders"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.path_close();
+                                    this.search_typed(q.clone(), cx);
+                                    cx.notify();
+                                }),
+                            )
                     })),
             )
             .with_priority(1)
@@ -616,6 +691,19 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn words_without_a_separator_are_searched_for() {
+        assert!(searchable("report*.pdf", true));
+        assert!(searchable(" holiday photos ", false));
+        assert!(!searchable("docs/report", true));
+        assert!(!searchable("C:\\Users", true));
+        assert!(searchable("a\\b", false));
+        assert!(!searchable("~", true));
+        assert!(!searchable("$HOME", true));
+        assert!(!searchable("..", true));
+        assert!(!searchable("  ", true));
     }
 
     #[test]
