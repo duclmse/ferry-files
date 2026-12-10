@@ -548,23 +548,38 @@ pub fn inside(dir: &str, cwd: &str) -> bool {
     cwd.len() > dir.len() + 1 && cwd.starts_with(dir) && cwd.as_bytes()[dir.len()] == b'/'
 }
 
+/// Favourite `0` (its place in the list), named `1`, being dragged to another place in it.
+#[derive(Clone)]
+pub struct DraggedFav(usize, SharedString);
+
+impl Render for DraggedFav {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        dragged_label(self.1.clone(), cx)
+    }
+}
+
+/// What a sidebar row or heading being dragged looks like under the pointer: its name.
+fn dragged_label(name: SharedString, cx: &gpui::App) -> gpui::Div {
+    let t = theme(cx);
+    div()
+        .px_3()
+        .py_1()
+        .rounded(crate::theme::size::r8())
+        .bg(t.overlay)
+        .shadow(t.floating())
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(t.text)
+        .child(name)
+}
+
 /// A section's heading being dragged to another place in the sidebar.
 #[derive(Clone)]
 pub struct DraggedSection(&'static str, SharedString);
 
 impl Render for DraggedSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        div()
-            .px_3()
-            .py_1()
-            .rounded(crate::theme::size::r8())
-            .bg(t.overlay)
-            .shadow(t.floating())
-            .text_sm()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(t.text)
-            .child(self.1.clone())
+        dragged_label(self.1.clone(), cx)
     }
 }
 
