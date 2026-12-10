@@ -89,17 +89,39 @@ const HOLD: Duration = Duration::from_millis(300);
 /// The speeds offered for holding (Settings > Video).
 pub const HOLD_SPEEDS: &[f64] = &[1.5, 2.0, 3.0, 4.0];
 
-/// A video's quarter turns, kept from one video to the next.
+/// A video's quarter turns and whether it's mirrored (`MIRROR`), kept from one video to the next.
 static VIDEO_TURNS: AtomicU8 = AtomicU8::new(0);
 
-/// A frame turned `q` quarter turns to the right.
+/// The bit of a player's turns that mirrors the picture (left for right, after turning it);
+/// the two below it are the quarter turns to the right.
+const MIRROR: u8 = 4;
+
+/// A frame turned as `q` says: its quarter turns to the right, then mirrored.
 fn turned(f: &image::RgbaImage, q: u8) -> image::RgbaImage {
-    match q % 4 {
+    let r = match q % 4 {
         1 => image::imageops::rotate90(f),
         2 => image::imageops::rotate180(f),
         3 => image::imageops::rotate270(f),
         _ => f.clone(),
+    };
+    if q & MIRROR != 0 {
+        image::imageops::flip_horizontal(&r)
+    } else {
+        r
     }
+}
+
+/// A frame turned as `from` says turned as `to` says instead.
+fn returned(f: image::RgbaImage, from: u8, to: u8) -> image::RgbaImage {
+    if from == to {
+        return f;
+    }
+    let f = if from & MIRROR != 0 {
+        image::imageops::flip_horizontal(&f)
+    } else {
+        f
+    };
+    turned(&turned(&f, (4 - from % 4) % 4), to)
 }
 
 /// How far J goes back and L forward, in seconds.
@@ -1032,6 +1054,14 @@ mod tests {
         assert_eq!(r.get_pixel(0, 0).0, [255, 0, 0, 255]);
         let back = super::turned(&r, 3);
         assert_eq!(back, f);
-        assert_eq!(super::turned(&f, 4), f);
+        // Mirrored: blue then red; and back from turned and mirrored to plain.
+        let m = super::turned(&f, super::MIRROR);
+        assert_eq!(m.get_pixel(0, 0).0, [0, 0, 255, 255]);
+        let both = super::turned(&f, 1 | super::MIRROR);
+        assert_eq!(super::returned(both, 1 | super::MIRROR, 0), f);
+        assert_eq!(
+            super::returned(r.clone(), 1, 1 | super::MIRROR),
+            super::turned(&f, 5)
+        );
     }
 }

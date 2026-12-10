@@ -45,10 +45,12 @@ pub fn controls_edge(turns: u8, with_video: bool) -> Edge {
     if !with_video {
         return Edge::Bottom;
     }
-    match turns % 4 {
-        1 => Edge::Left,
-        2 => Edge::Top,
-        3 => Edge::Right,
+    // Mirrored (bit 4), the picture's left and right sides change places.
+    let mirrored = turns & 4 != 0;
+    match (turns % 4, mirrored) {
+        (1, false) | (3, true) => Edge::Left,
+        (2, _) => Edge::Top,
+        (3, false) | (1, true) => Edge::Right,
         _ => Edge::Bottom,
     }
 }
@@ -293,7 +295,10 @@ mod tests {
         assert_eq!(controls_edge(1, true), Edge::Left);
         assert_eq!(controls_edge(2, true), Edge::Top);
         assert_eq!(controls_edge(3, true), Edge::Right);
-        assert_eq!(controls_edge(5, true), Edge::Left);
+        // Mirrored too (4): the picture's left side is on the right.
+        assert_eq!(controls_edge(1 | 4, true), Edge::Right);
+        assert_eq!(controls_edge(3 | 4, true), Edge::Left);
+        assert_eq!(controls_edge(4, true), Edge::Bottom);
         assert!(Edge::Left.vertical() && !Edge::Top.vertical());
         // Turned right, time runs down the left side; turned left, up the right side.
         assert!(!Edge::Left.reversed() && Edge::Right.reversed());

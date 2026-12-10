@@ -115,7 +115,7 @@ impl PlayerView {
                 };
                 if let (Ok(bytes), true) = (got, wanted) {
                     if let Some(f) = image::RgbaImage::from_raw(w, h, bytes) {
-                        let q = this.turns.load(Ordering::Relaxed) % 4;
+                        let q = this.turns.load(Ordering::Relaxed);
                         let f = turned(&f, q);
                         match kind {
                             Kind::Thumb => this.set_thumb(Some((

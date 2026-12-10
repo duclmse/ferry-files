@@ -54,7 +54,7 @@ impl PlayerView {
                                 let Some(f) = image::RgbaImage::from_raw(w, h, buf) else {
                                     break;
                                 };
-                                let q = turns.load(Ordering::Relaxed) % 4;
+                                let q = turns.load(Ordering::Relaxed);
                                 let sent = if q == 0 { f } else { turned(&f, q) };
                                 if tx.send((sent, q)).is_err() {
                                     break;
@@ -260,12 +260,8 @@ impl PlayerView {
 
     /// Shows `f`, a frame turned `q` quarters, turned as the player is now.
     pub(super) fn put_frame(&mut self, f: image::RgbaImage, q: u8) {
-        let want = self.turns.load(Ordering::Relaxed) % 4;
-        let f = if q == want {
-            f
-        } else {
-            turned(&f, (want + 4 - q) % 4)
-        };
+        let want = self.turns.load(Ordering::Relaxed);
+        let f = returned(f, q, want);
         self.free_frame();
         self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(f)])));
         self.painted = false;
@@ -274,9 +270,8 @@ impl PlayerView {
 
     /// Turns the picture shown as the player is turned now, from its own pixels.
     pub(super) fn show_last(&mut self) {
-        let want = self.turns.load(Ordering::Relaxed) % 4;
-        let by = (want + 4 - self.frame_turn) % 4;
-        if by == 0 {
+        let want = self.turns.load(Ordering::Relaxed);
+        if want == self.frame_turn {
             return;
         }
         let Some(old) = self.frame.as_ref() else {
@@ -291,9 +286,9 @@ impl PlayerView {
             return;
         };
         self.free_frame();
-        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(turned(
-            &f, by,
-        ))])));
+        self.frame = Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+            returned(f, self.frame_turn, want),
+        )])));
         self.painted = false;
         self.frame_turn = want;
     }
@@ -301,7 +296,25 @@ impl PlayerView {
     /// Turns the video `by` quarter turns (to the left when below 0); the next video is turned
     /// the same.
     pub(super) fn turn(&mut self, by: i8, cx: &mut Context<Self>) {
-        let q = (self.turns.load(Ordering::Relaxed) as i8 + by).rem_euclid(4) as u8;
+        let now = self.turns.load(Ordering::Relaxed);
+        // Mirrored, the picture turns the other way round its own pixels.
+        let by = if now & MIRROR != 0 { -by } else { by };
+        let q = ((now % 4) as i8 + by).rem_euclid(4) as u8 | (now & MIRROR);
+        self.set_turns(q, cx);
+    }
+
+    /// Mirrors the video (left for right) or puts it back; the next video is mirrored the same.
+    pub(super) fn mirror(&mut self, cx: &mut Context<Self>) {
+        let q = self.turns.load(Ordering::Relaxed) ^ MIRROR;
+        self.set_turns(q, cx);
+    }
+
+    /// Whether the video is mirrored.
+    pub(super) fn mirrored(&self) -> bool {
+        self.turns.load(Ordering::Relaxed) & MIRROR != 0
+    }
+
+    fn set_turns(&mut self, q: u8, cx: &mut Context<Self>) {
         self.turns.store(q, Ordering::Relaxed);
         VIDEO_TURNS.store(q, Ordering::Relaxed);
         self.show_last();

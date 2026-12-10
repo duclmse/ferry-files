@@ -335,6 +335,22 @@ impl PlayerView {
                         close(this);
                         this.turn(1, cx);
                     }),
+                ))
+                .child(menu_item(
+                    "player-ctx-mirror",
+                    if self.mirrored() {
+                        Icon::Check
+                    } else {
+                        Icon::Mirror
+                    },
+                    "Mirror",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        this.mirror(cx);
+                    }),
                 ));
         }
         m = m.child(separator(t));
