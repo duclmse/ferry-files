@@ -1204,6 +1204,7 @@ impl Pane {
                 )
             }))
             .scrollbars();
+        let has_tabs = !self.docs.is_empty() || self.peek.is_some();
         let main: Option<gpui::AnyView> = match &self.peek {
             Some((_, pv)) if self.peek_on => Some(pv.clone().into()),
             _ => self.docs.get(self.doc_at).map(|d| match d {
@@ -1233,7 +1234,8 @@ impl Pane {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(tabs)
+                    // No tabs, no strip: its edge would be a line over the empty view.
+                    .when(has_tabs, |d| d.child(tabs))
                     .child(match self.compare_view(cx).map(Ok).unwrap_or(Err(main)) {
                         Ok(compare) => compare,
                         Err(main) => match main {

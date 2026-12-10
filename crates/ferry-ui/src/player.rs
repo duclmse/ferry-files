@@ -89,12 +89,9 @@ const HOLD: Duration = Duration::from_millis(300);
 /// The speeds offered for holding (Settings > Video).
 pub const HOLD_SPEEDS: &[f64] = &[1.5, 2.0, 3.0, 4.0];
 
-/// A video's quarter turns and whether it's mirrored (`MIRROR`), kept from one video to the next.
-static VIDEO_TURNS: AtomicU8 = AtomicU8::new(0);
-
 /// The bit of a player's turns that mirrors the picture (left for right, after turning it);
-/// the two below it are the quarter turns to the right.
-const MIRROR: u8 = 4;
+/// the two below it are the quarter turns to the right. Each video starts as it was filmed.
+use ferry_core::preview::photo::MIRROR;
 
 /// A frame turned as `q` says: its quarter turns to the right, then mirrored.
 fn turned(f: &image::RgbaImage, q: u8) -> image::RgbaImage {
@@ -353,6 +350,8 @@ struct Carry {
     tracks: Vec<Track>,
     shown: Vec<usize>,
     play: bool,
+    /// How it's turned, mirrored and flipped: the same video in a window of its own.
+    turns: u8,
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
@@ -483,6 +482,7 @@ impl PlayerView {
         };
         let subs_picked = carry.is_some();
         let finding = if part.is_none() { 2 } else { 1 };
+        let turns = carry.as_ref().map_or(0, |c| c.turns);
         let (tracks, shown) = carry.map_or((vec![], vec![]), |c| (c.tracks, c.shown));
         let mut me = PlayerView {
             media: m,
@@ -516,7 +516,7 @@ impl PlayerView {
             painted: false,
             freed: Vec::new(),
             sec: 0,
-            turns: Arc::new(AtomicU8::new(VIDEO_TURNS.load(Ordering::Relaxed))),
+            turns: Arc::new(AtomicU8::new(turns)),
             mouse_wait: None,
             key_wait: None,
             waits: 0,

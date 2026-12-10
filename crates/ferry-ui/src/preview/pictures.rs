@@ -288,7 +288,7 @@ pub fn is_heif(name: &str) -> bool {
     matches!(ext(name).as_str(), "heic" | "heif" | "avif" | "hif")
 }
 
-/// The picture's first frame, turned `turns` quarter turns to the right.
+/// The picture's first frame, turned as `turns` says (`photo::oriented`).
 pub(super) fn turn(r: &gpui::RenderImage, turns: u8) -> Option<gpui::RenderImage> {
     let s = r.size(0);
     let (w, h) = (
@@ -296,12 +296,8 @@ pub(super) fn turn(r: &gpui::RenderImage, turns: u8) -> Option<gpui::RenderImage
         u32::try_from(s.height.0).ok()?,
     );
     let buf = image::RgbaImage::from_raw(w, h, r.as_bytes(0)?.to_vec())?;
-    let out = match turns % 4 {
-        1 => image::imageops::rotate90(&buf),
-        2 => image::imageops::rotate180(&buf),
-        3 => image::imageops::rotate270(&buf),
-        _ => buf,
-    };
+    let out = ferry_core::preview::photo::oriented(image::DynamicImage::ImageRgba8(buf), turns)
+        .into_rgba8();
     Some(gpui::RenderImage::new(vec![image::Frame::new(out)]))
 }
 
@@ -770,7 +766,7 @@ impl Preview {
                             "Turn left",
                             true,
                             cx.listener(|this, _, _, cx| {
-                                this.turns = (this.turns + 3) % 4;
+                                this.turns = ferry_core::preview::photo::turn_by(this.turns, -1);
                                 cx.notify();
                             }),
                         ),
@@ -779,7 +775,7 @@ impl Preview {
                             "Turn right",
                             true,
                             cx.listener(|this, _, _, cx| {
-                                this.turns = (this.turns + 1) % 4;
+                                this.turns = ferry_core::preview::photo::turn_by(this.turns, 1);
                                 cx.notify();
                             }),
                         ),

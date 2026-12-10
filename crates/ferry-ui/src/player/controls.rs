@@ -338,11 +338,7 @@ impl PlayerView {
                 ))
                 .child(menu_item(
                     "player-ctx-mirror",
-                    if self.mirrored() {
-                        Icon::Check
-                    } else {
-                        Icon::Mirror
-                    },
+                    Icon::Mirror,
                     "Mirror",
                     "",
                     true,
@@ -350,6 +346,18 @@ impl PlayerView {
                     cx.listener(move |this, _, _, cx| {
                         close(this);
                         this.mirror(cx);
+                    }),
+                ))
+                .child(menu_item(
+                    "player-ctx-flip",
+                    Icon::FlipV,
+                    "Flip upside down",
+                    "",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        this.flip(cx);
                     }),
                 ));
         }

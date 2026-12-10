@@ -454,7 +454,7 @@ impl Preview {
     /// Whether the picture shown can be turned and saved: a JPEG (its EXIF orientation alone
     /// changes), PNG, WebP or BMP.
     pub(super) fn can_save_turn(&self) -> bool {
-        !self.turns.is_multiple_of(4)
+        self.turns != 0
             && !self.tools.busy
             && self.own_file().is_some_and(|l| {
                 matches!(

@@ -293,30 +293,26 @@ impl PlayerView {
         self.frame_turn = want;
     }
 
-    /// Turns the video `by` quarter turns (to the left when below 0); the next video is turned
-    /// the same.
+    /// Turns the video `by` quarter turns (to the left when below 0), as it looks.
     pub(super) fn turn(&mut self, by: i8, cx: &mut Context<Self>) {
-        let now = self.turns.load(Ordering::Relaxed);
-        // Mirrored, the picture turns the other way round its own pixels.
-        let by = if now & MIRROR != 0 { -by } else { by };
-        let q = ((now % 4) as i8 + by).rem_euclid(4) as u8 | (now & MIRROR);
+        let q = ferry_core::preview::photo::turn_by(self.turns.load(Ordering::Relaxed), by);
         self.set_turns(q, cx);
     }
 
-    /// Mirrors the video (left for right) or puts it back; the next video is mirrored the same.
+    /// Mirrors the video (left for right) or puts it back.
     pub(super) fn mirror(&mut self, cx: &mut Context<Self>) {
-        let q = self.turns.load(Ordering::Relaxed) ^ MIRROR;
+        let q = ferry_core::preview::photo::mirror(self.turns.load(Ordering::Relaxed));
         self.set_turns(q, cx);
     }
 
-    /// Whether the video is mirrored.
-    pub(super) fn mirrored(&self) -> bool {
-        self.turns.load(Ordering::Relaxed) & MIRROR != 0
+    /// Flips the video upside down or puts it back.
+    pub(super) fn flip(&mut self, cx: &mut Context<Self>) {
+        let q = ferry_core::preview::photo::flip(self.turns.load(Ordering::Relaxed));
+        self.set_turns(q, cx);
     }
 
     fn set_turns(&mut self, q: u8, cx: &mut Context<Self>) {
         self.turns.store(q, Ordering::Relaxed);
-        VIDEO_TURNS.store(q, Ordering::Relaxed);
         self.show_last();
         cx.notify();
     }
@@ -419,6 +415,7 @@ impl PlayerView {
             tracks: self.tracks.clone(),
             shown: self.subs_on.iter().map(|(i, _)| *i).collect(),
             play: self.since.is_some(),
+            turns: self.turns.load(Ordering::Relaxed),
         };
         let turns = self.turns.load(Ordering::Relaxed);
         let side = shape::controls_edge(turns, self.controls_turn(cx)).vertical();

@@ -483,8 +483,10 @@ impl Preview {
         }
         self.forget_tools();
         self.free_compared(cx);
-        // A turned copy belongs to the picture it was made from.
+        // A turned copy belongs to the picture it was made from, and the next picture starts
+        // as it was taken.
         self.clear_turned();
+        self.turns = 0;
         if let Shown::Office(_, view) = &self.shown {
             for image in view.update(cx, |v, _| v.take_images()) {
                 image.remove_asset(cx);

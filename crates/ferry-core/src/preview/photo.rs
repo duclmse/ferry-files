@@ -280,17 +280,59 @@ pub fn histogram(bgra: &[u8]) -> Histogram {
 
 /// The EXIF orientation of a picture shown as orientation `o` turned `turns` quarter turns to the
 /// right more. 1, 6, 3, 8 are turns of 0–3 quarters; 2, 7, 4, 5 the same of the mirrored picture.
+/// With `MIRROR` in `turns`, mirrored (left for right) after those turns.
 pub fn turned_orientation(o: u8, turns: u8) -> u8 {
     const PLAIN: [u8; 4] = [1, 6, 3, 8];
     const MIRRORED: [u8; 4] = [2, 7, 4, 5];
-    let (row, k) = match PLAIN.iter().position(|x| *x == o) {
-        Some(k) => (PLAIN, k),
+    let (row, other, k) = match PLAIN.iter().position(|x| *x == o) {
+        Some(k) => (PLAIN, MIRRORED, k),
         None => match MIRRORED.iter().position(|x| *x == o) {
-            Some(k) => (MIRRORED, k),
-            None => (PLAIN, 0),
+            Some(k) => (MIRRORED, PLAIN, k),
+            None => (PLAIN, MIRRORED, 0),
         },
     };
-    row[(k + turns as usize) % 4]
+    let k = (k + (turns % 4) as usize) % 4;
+    if turns & MIRROR == 0 {
+        return row[k];
+    }
+    // Mirrored after being turned k: the other row, turned the other way.
+    other[(4 - k) % 4]
+}
+
+/// The bit of a picture's or video's turns that mirrors it (left for right) after its quarter
+/// turns to the right, the two bits below. Kept below 8: each way a picture can be shown.
+pub const MIRROR: u8 = 4;
+
+/// `turns` turned `by` quarters more to the right (left when below 0), as the picture looks.
+pub fn turn_by(turns: u8, by: i8) -> u8 {
+    // Mirrored, the picture turns the other way round its own pixels.
+    let by = if turns & MIRROR != 0 { -by } else { by };
+    ((turns % 4) as i8 + by).rem_euclid(4) as u8 | (turns & MIRROR)
+}
+
+/// `turns` mirrored left for right as the picture looks, or put back.
+pub fn mirror(turns: u8) -> u8 {
+    turns ^ MIRROR
+}
+
+/// `turns` flipped upside down as the picture looks, or put back: half a turn, mirrored.
+pub fn flip(turns: u8) -> u8 {
+    ((turns % 4 + 2) % 4) | ((turns ^ MIRROR) & MIRROR)
+}
+
+/// `img` turned as `turns` says.
+pub fn oriented(img: image::DynamicImage, turns: u8) -> image::DynamicImage {
+    let img = match turns % 4 {
+        1 => img.rotate90(),
+        2 => img.rotate180(),
+        3 => img.rotate270(),
+        _ => img,
+    };
+    if turns & MIRROR != 0 {
+        img.fliph()
+    } else {
+        img
+    }
 }
 
 /// A file's bytes turned `turns` quarter turns to the right, and whether nothing else changed:
@@ -301,19 +343,13 @@ pub fn turned(data: &[u8], turns: u8) -> Result<Vec<u8>, String> {
     let format = image::guess_format(data).map_err(|_| "Not a picture this can turn.")?;
     match format {
         image::ImageFormat::Jpeg => {
-            let o = turned_orientation(orientation(data), turns % 4);
+            let o = turned_orientation(orientation(data), turns);
             with_orientation(data, o).ok_or_else(|| "This JPEG's EXIF block can't be read.".into())
         }
         image::ImageFormat::Png | image::ImageFormat::WebP | image::ImageFormat::Bmp => {
             let img =
                 image::load_from_memory_with_format(data, format).map_err(|e| e.to_string())?;
-            let img = match turns % 4 {
-                1 => img.rotate90(),
-                2 => img.rotate180(),
-                3 => img.rotate270(),
-                _ => img,
-            };
-            encode(&img, format, None)
+            encode(&oriented(img, turns), format, None)
         }
         _ => Err("Only JPEG, PNG, WebP and BMP pictures can be turned and saved.".into()),
     }
@@ -499,12 +535,7 @@ pub fn edited(data: &[u8], edit: Edit) -> Result<(Vec<u8>, &'static str), String
     let format = image::guess_format(data).map_err(|_| "Not a picture this can change.")?;
     let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
     let img = upright(img, orientation(data));
-    let img = match edit.turns % 4 {
-        1 => img.rotate90(),
-        2 => img.rotate180(),
-        3 => img.rotate270(),
-        _ => img,
-    };
+    let img = oriented(img, edit.turns);
     let img = match edit.crop {
         Some([l, t, w, h]) => {
             let (iw, ih) = (img.width() as f32, img.height() as f32);
@@ -561,13 +592,7 @@ pub fn full_size(
     let (data, _) = dev.read(path).map_err(|e| e.to_string())?;
     let img = image::load_from_memory(&data).map_err(|e| e.to_string())?;
     let img = upright(img, orientation(&data));
-    Ok(match turns % 4 {
-        1 => img.rotate90(),
-        2 => img.rotate180(),
-        3 => img.rotate270(),
-        _ => img,
-    }
-    .into_rgba8())
+    Ok(oriented(img, turns).into_rgba8())
 }
 
 /// `img` cut into tiles no bigger than `side`×`side`, as (left, top, tile), row by row.
@@ -748,5 +773,33 @@ mod tests {
         assert!(edited(&jpeg(100, 50), too_big).is_err());
         assert_eq!(edited_name("a.b.JPG", "jpg", 1), "a.b (edited).jpg");
         assert_eq!(edited_name("a", "png", 3), "a (edited 3).png");
+    }
+
+    #[test]
+    fn mirrored_and_flipped_turns_compose() {
+        use super::{flip, mirror, turn_by, turned_orientation, MIRROR};
+        // Mirroring a plain picture: EXIF 2; flipping it: 4 (upside down mirrored).
+        assert_eq!(turned_orientation(1, MIRROR), 2);
+        assert_eq!(turned_orientation(1, flip(0)), 4);
+        // Mirrored twice, or flipped twice, it's back.
+        assert_eq!(mirror(mirror(3)), 3);
+        assert_eq!(flip(flip(5)), 5);
+        // Turned right then mirrored: EXIF 5 (transposed); and from there, mirrored back.
+        assert_eq!(turned_orientation(1, 1 | MIRROR), 5);
+        assert_eq!(turned_orientation(5, MIRROR), 6);
+        // A mirrored picture turned right as it looks is three quarters round its own pixels.
+        assert_eq!(turn_by(MIRROR, 1), 3 | MIRROR);
+        // Every way shown matches turning the pixels.
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(3, 2, |x, y| {
+            image::Rgba([x as u8, y as u8, 0, 255])
+        }));
+        for q in 0..8 {
+            let o = turned_orientation(1, q);
+            assert_eq!(
+                super::upright(img.clone(), o).to_rgba8(),
+                super::oriented(img.clone(), q).to_rgba8(),
+                "{q}"
+            );
+        }
     }
 }

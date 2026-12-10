@@ -316,7 +316,7 @@ impl Preview {
         };
         // The bytes are in GPUI's order already: kept as they are.
         let still = gpui::RenderImage::new(vec![image::Frame::new(one)]);
-        let still = if self.turns.is_multiple_of(4) {
+        let still = if self.turns == 0 {
             Some(still)
         } else {
             turn(&still, self.turns)

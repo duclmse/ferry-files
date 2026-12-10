@@ -92,7 +92,7 @@ impl Preview {
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this);
-                    this.turns = (this.turns + 3) % 4;
+                    this.turns = ferry_core::preview::photo::turn_by(this.turns, -1);
                     cx.notify();
                 }),
             )
@@ -106,7 +106,35 @@ impl Preview {
                 t,
                 cx.listener(move |this, _, _, cx| {
                     close(this);
-                    this.turns = (this.turns + 1) % 4;
+                    this.turns = ferry_core::preview::photo::turn_by(this.turns, 1);
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-mirror",
+                Icon::Mirror,
+                "Mirror",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.turns = ferry_core::preview::photo::mirror(this.turns);
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+            menu_item(
+                "pic-ctx-flip",
+                Icon::FlipV,
+                "Flip upside down",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.turns = ferry_core::preview::photo::flip(this.turns);
                     cx.notify();
                 }),
             )
