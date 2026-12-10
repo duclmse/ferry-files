@@ -434,6 +434,51 @@ pub(in crate::app) fn on_hover(
     crate::widgets::hover_over(group, t.side, None, button)
 }
 
+/// `row` (row `i` of `list`, named `name`) made to be put in another place by dragging it
+/// onto another of the list's rows, where it takes that one's place: a straight line shows on
+/// the side it lands (below the row going down the list, above it going up). The line is on a
+/// plain box around the row, not the row, whose round corners would bend it, and as wide as
+/// its highlight (the row's side margins are the box's); it's pulled over the neighbour by as
+/// much, so nothing moves.
+pub(in crate::app) fn reorderable(
+    row: gpui::Stateful<gpui::Div>,
+    list: crate::app::SideList,
+    i: usize,
+    name: SharedString,
+    cx: &mut Context<Ferry>,
+) -> gpui::Stateful<gpui::Div> {
+    use crate::app::DraggedRow;
+    div()
+        .id(SharedString::from(format!("{list:?}-drop-{i}")))
+        .mx(px(SIDE_MX))
+        .child(row.mx(px(0.)))
+        .on_drag(DraggedRow(list, i, name), |d: &DraggedRow, _, _, cx| {
+            cx.new(|_| d.clone())
+        })
+        .drag_over::<DraggedRow>(move |s, d, _, cx| {
+            let c = theme(cx).accent;
+            match (d.0 == list, d.1.cmp(&i)) {
+                (true, std::cmp::Ordering::Less) => s.border_b_2().mb(px(-2.)).border_color(c),
+                (true, std::cmp::Ordering::Greater) => s.border_t_2().mt(px(-2.)).border_color(c),
+                _ => s,
+            }
+        })
+        .on_drop(cx.listener(move |this, d: &DraggedRow, _, cx| {
+            if d.0 != list {
+                return;
+            }
+            let done = match list {
+                crate::app::SideList::Favs => crate::app::moved(&mut this.favs, d.1, i),
+                crate::app::SideList::Workspaces => crate::app::moved(&mut this.workspaces, d.1, i),
+                crate::app::SideList::Pairs => crate::app::moved(&mut this.pairs, d.1, i),
+            };
+            if done {
+                this.remember(cx);
+                cx.notify();
+            }
+        }))
+}
+
 /// `row` with `buttons` at its right end, inside its highlight and shown only while the pointer
 /// is over it. They lie over the name's end rather than take room from it (GPUI can't switch
 /// `display` on hover: the element would be painted without being laid out). A press on them

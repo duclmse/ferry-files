@@ -30,8 +30,10 @@ impl Ferry {
             )
             .into();
             let gone = w.name.clone();
-            ws = ws.child(
+            let name: SharedString = w.name.clone().into();
+            ws = ws.child(super::reorderable(
                 div()
+                    .id(("ws-row", i))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -44,7 +46,8 @@ impl Ferry {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .mx(px(SIDE_MX))
+                            // The box around the row (`reorderable`) gives its left margin.
+                            .mr(px(SIDE_MX))
                             .pl(side_icon_pl(1))
                             .pr_2()
                             .h(px(26.))
@@ -71,7 +74,11 @@ impl Ferry {
                             cx.notify();
                         }),
                     )),
-            );
+                crate::app::SideList::Workspaces,
+                i,
+                name,
+                cx,
+            ));
         }
         ws
     }
@@ -92,8 +99,15 @@ impl Ferry {
                 ferry_core::platform::shown_on(&pair.to, &pair.to_dir)
             )
             .into();
-            pairs = pairs.child(
+            let name: SharedString = format!(
+                "{} → {}",
+                ferry_core::device::basename(&pair.from_dir),
+                ferry_core::device::basename(&pair.to_dir)
+            )
+            .into();
+            pairs = pairs.child(super::reorderable(
                 div()
+                    .id(("pair-row", i))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -106,7 +120,8 @@ impl Ferry {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .mx(px(SIDE_MX))
+                            // The box around the row (`reorderable`) gives its left margin.
+                            .mr(px(SIDE_MX))
                             .pl(side_icon_pl(1))
                             .pr_2()
                             .h(px(26.))
@@ -135,7 +150,11 @@ impl Ferry {
                             cx.notify();
                         }),
                     )),
-            );
+                crate::app::SideList::Pairs,
+                i,
+                name,
+                cx,
+            ));
         }
         pairs
     }

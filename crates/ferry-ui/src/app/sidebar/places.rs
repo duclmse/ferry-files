@@ -67,39 +67,13 @@ impl Ferry {
                 ),
                 t,
             );
-            // Dragged onto another favourite, it takes that one's place: a straight line shows
-            // on the side it lands (below it going down the list, above it going up). On a plain
-            // box around the row, not the row, whose round corners would bend the line; pulled
-            // over its neighbour by as much, so nothing moves.
-            favs = favs.child(
-                div()
-                    .id(("fav-drop", i))
-                    // The row's margin here instead, so the line is as wide as its highlight.
-                    .mx(px(SIDE_MX))
-                    .child(row.mx(px(0.)))
-                    .on_drag(
-                        crate::app::DraggedFav(i, shown_name),
-                        |d: &crate::app::DraggedFav, _, _, cx| cx.new(|_| d.clone()),
-                    )
-                    .drag_over::<crate::app::DraggedFav>(move |s, d, _, cx| {
-                        let c = theme(cx).accent;
-                        match d.0.cmp(&i) {
-                            std::cmp::Ordering::Less => s.border_b_2().mb(px(-2.)).border_color(c),
-                            std::cmp::Ordering::Greater => {
-                                s.border_t_2().mt(px(-2.)).border_color(c)
-                            }
-                            std::cmp::Ordering::Equal => s,
-                        }
-                    })
-                    .on_drop(cx.listener(move |this, d: &crate::app::DraggedFav, _, cx| {
-                        if d.0 != i && d.0 < this.favs.len() && i < this.favs.len() {
-                            let f = this.favs.remove(d.0);
-                            this.favs.insert(i, f);
-                            this.remember(cx);
-                            cx.notify();
-                        }
-                    })),
-            );
+            favs = favs.child(super::reorderable(
+                row,
+                crate::app::SideList::Favs,
+                i,
+                shown_name,
+                cx,
+            ));
             favs = favs.children(self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx));
         }
         favs

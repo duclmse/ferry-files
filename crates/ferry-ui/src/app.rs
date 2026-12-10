@@ -548,14 +548,32 @@ pub fn inside(dir: &str, cwd: &str) -> bool {
     cwd.len() > dir.len() + 1 && cwd.starts_with(dir) && cwd.as_bytes()[dir.len()] == b'/'
 }
 
-/// Favourite `0` (its place in the list), named `1`, being dragged to another place in it.
-#[derive(Clone)]
-pub struct DraggedFav(usize, SharedString);
+/// A sidebar list whose rows are put in order by dragging.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SideList {
+    Favs,
+    Workspaces,
+    Pairs,
+}
 
-impl Render for DraggedFav {
+/// Row `1` of list `0` (its place there), named `2`, being dragged to another place in it.
+#[derive(Clone)]
+pub struct DraggedRow(SideList, usize, SharedString);
+
+impl Render for DraggedRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        dragged_label(self.1.clone(), cx)
+        dragged_label(self.2.clone(), cx)
     }
+}
+
+/// `v` with its item `from` moved to `to`, the place of the one it was dropped on.
+pub fn moved<T>(v: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from == to || from >= v.len() || to >= v.len() {
+        return false;
+    }
+    let x = v.remove(from);
+    v.insert(to, x);
+    true
 }
 
 /// What a sidebar row or heading being dragged looks like under the pointer: its name.
