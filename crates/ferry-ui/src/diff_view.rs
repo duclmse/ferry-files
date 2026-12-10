@@ -155,6 +155,8 @@ pub struct DiffView {
     items: Rc<Vec<Item>>,
     changes: Vec<usize>,
     heads: Vec<usize>,
+    /// The file Next or Previous file went to, and its heading's row.
+    went: Option<(usize, usize)>,
     /// The change gone to last (an index in `changes`), for "3 of 12".
     at: Option<usize>,
     split: bool,
@@ -214,6 +216,7 @@ impl DiffView {
             items: Rc::new(vec![]),
             changes: vec![],
             heads: vec![],
+            went: None,
             at: None,
             split,
             row_item: HashMap::new(),
@@ -312,7 +315,7 @@ impl DiffView {
         self.split = split;
         self.lay_out();
         if let Some(&h) = file.and_then(|f| self.heads.get(f)) {
-            self.scroll.scroll_to_item(h, ScrollStrategy::Top);
+            self.scroll.scroll_to_item_strict(h, ScrollStrategy::Top);
         }
         let mut p = crate::settings::prefs(cx);
         p.diff_split = split;
@@ -359,7 +362,14 @@ impl DiffView {
 
     /// Goes to the next (or previous) file's heading.
     fn step_file(&mut self, back: bool, cx: &mut Context<Self>) {
-        let Some(now) = self.file_at(self.top()) else {
+        let top = self.top();
+        // The last files can't come to the top (the list ends first): the one gone to is
+        // counted from, while the list hasn't moved since.
+        let now = match self.went {
+            Some((f, h)) if top <= h && self.file_at(top).is_some_and(|t| t <= f) => Some(f),
+            _ => self.file_at(top),
+        };
+        let Some(now) = now else {
             return;
         };
         let to = if back {
@@ -372,8 +382,10 @@ impl DiffView {
 
     fn go_file(&mut self, f: usize, cx: &mut Context<Self>) {
         if let Some(&h) = self.heads.get(f) {
-            self.scroll.scroll_to_item(h, ScrollStrategy::Top);
+            // Strict: a heading already in view is brought to the top too.
+            self.scroll.scroll_to_item_strict(h, ScrollStrategy::Top);
             self.at = None;
+            self.went = Some((f, h));
             cx.notify();
         }
     }
@@ -387,6 +399,14 @@ impl DiffView {
             self.scroll.scroll_to_item(h, ScrollStrategy::Top);
         }
         cx.notify();
+    }
+
+    /// The heading kept over the top of the list: the file whose lines are there, when its own
+    /// heading has scrolled out of view.
+    fn sticky(&self) -> Option<usize> {
+        let top = self.top();
+        let f = self.file_at(top)?;
+        (*self.heads.get(f)? < top).then_some(f)
     }
 
     fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
@@ -867,75 +887,16 @@ impl Render for DiffView {
                                             .child(spot(styled, i, 0, &spots)),
                                     )
                             }
-                            Item::File(f) => {
-                                let file = &doc.files[f];
-                                let (letter, colour, what) = badge(&file.status, t);
-                                let open = !folded.contains(&f);
-                                row.h(px(ROW))
-                                    .px_2()
-                                    .gap_2()
-                                    .bg(t.side)
-                                    .border_t_1()
-                                    .border_color(t.line)
-                                    .cursor_pointer()
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.toggle_fold(f, cx)),
-                                    )
-                                    .child(icon(
-                                        if open { Icon::ChevDown } else { Icon::Forward },
-                                        t.muted,
-                                    ))
-                                    .child(div().text_xs().text_color(colour).child(letter))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(file.name.clone()),
-                                    )
-                                    .when_some(states.as_ref().and_then(|v| v.get(f)), |d, s| {
-                                        let (mark, c, how) = source::state_mark(s, t);
-                                        d.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(c)
-                                                .child(format!("{mark} {how}")),
-                                        )
-                                    })
-                                    .when(openable.get(f).copied().unwrap_or(false), |d| {
-                                        d.child(icon_button(
-                                            ("diff-open", f),
-                                            Icon::OpenOut,
-                                            "Open the file",
-                                            true,
-                                            t,
-                                            cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                let path =
-                                                    this.source.as_ref().and_then(|s| s.path_of(f));
-                                                if let Some(p) = path {
-                                                    cx.emit(DiffEvent::Open(p));
-                                                }
-                                            }),
-                                        ))
-                                    })
-                                    .when(!matches!(file.status, Status::Changed), |d| {
-                                        d.child(div().text_xs().text_color(t.muted).child(what))
-                                    })
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(t.ok)
-                                            .child(format!("+{}", file.added)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(t.danger)
-                                            .child(format!("−{}", file.gone)),
-                                    )
-                            }
+                            Item::File(f) => file_head(
+                                row,
+                                f,
+                                &doc.files[f],
+                                !folded.contains(&f),
+                                states.as_ref().and_then(|v| v.get(f)),
+                                openable.get(f).copied().unwrap_or(false),
+                                t,
+                                cx,
+                            ),
                             Item::Row(f, r) | Item::Side(f, Side::Across(r)) => {
                                 let file = &doc.files[f];
                                 match &file.rows[r] {
@@ -981,6 +942,15 @@ impl Render for DiffView {
         // The view's own handle, so Next change and the file at the top follow the list (a
         // bar made without it would track the list with one of its own).
         let list = crate::scrollbar::uniform(list, Some(&self.scroll));
+        let sticky = self.sticky();
+        let sticky_state = sticky.and_then(|f| {
+            self.source
+                .as_ref()
+                .and_then(|s| s.states.as_ref())
+                .and_then(|v| v.get(f).cloned())
+        });
+        let sticky_open =
+            sticky.is_some_and(|f| self.source.as_ref().and_then(|s| s.path_of(f)).is_some());
         div()
             .id("diff-view")
             .key_context(find::CONTEXT)
@@ -1063,10 +1033,122 @@ impl Render for DiffView {
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, cx| this.release(cx)),
                             )
-                            .child(list),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .child(list)
+                                    // The heading of the file being read, kept over the top.
+                                    .children(sticky.map(|f| {
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .right_0()
+                                            .shadow_sm()
+                                            .child(file_head(
+                                                div()
+                                                    .id("diff-sticky")
+                                                    .w_full()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .text_sm(),
+                                                f,
+                                                &self.doc.files[f],
+                                                !self.folded.contains(&f),
+                                                sticky_state.as_ref(),
+                                                sticky_open,
+                                                t,
+                                                cx,
+                                            ))
+                                    })),
+                            ),
                     ),
             )
     }
+}
+
+/// File `f`'s heading on `row`: its fold arrow, how it changed, its name, how it stands in the
+/// folder checked against, a button opening it, and its lines added and gone. A click folds it.
+#[allow(clippy::too_many_arguments)]
+fn file_head(
+    row: gpui::Stateful<gpui::Div>,
+    f: usize,
+    file: &DocFile,
+    open: bool,
+    state: Option<&ferry_core::diff::apply::State>,
+    openable: bool,
+    t: Theme,
+    cx: &mut Context<DiffView>,
+) -> gpui::Stateful<gpui::Div> {
+    let (letter, colour, what) = badge(&file.status, t);
+    row.h(px(ROW))
+        .px_2()
+        .gap_2()
+        .bg(t.side)
+        .border_t_1()
+        .border_color(t.line)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(f, cx)))
+        // The arrow points down while the file is open, as a folder's does in a tree.
+        .child({
+            let arrow = crate::widgets::sized_icon(Icon::Chevron, 14., t.muted);
+            if open {
+                arrow
+                    .with_transformation(gpui::Transformation::rotate(gpui::percentage(0.25)))
+                    .into_any_element()
+            } else {
+                arrow.into_any_element()
+            }
+        })
+        .child(div().text_xs().text_color(colour).child(letter))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(file.name.clone()),
+        )
+        .when_some(state, |d, s| {
+            let (mark, c, how) = source::state_mark(s, t);
+            d.child(div().text_xs().text_color(c).child(format!("{mark} {how}")))
+        })
+        .when(openable, |d| {
+            d.child(icon_button(
+                ("diff-open", f),
+                Icon::OpenOut,
+                "Open the file",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let path = this.source.as_ref().and_then(|s| s.path_of(f));
+                    if let Some(p) = path {
+                        cx.emit(DiffEvent::Open(p));
+                    }
+                }),
+            ))
+        })
+        .when(!matches!(file.status, Status::Changed), |d| {
+            d.child(div().text_xs().text_color(t.muted).child(what))
+        })
+        .child(
+            div()
+                .text_xs()
+                .text_color(t.ok)
+                .child(format!("+{}", file.added)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(t.danger)
+                .child(format!("−{}", file.gone)),
+        )
 }
 
 /// A line unified: its old and new numbers, its sign and its text.
