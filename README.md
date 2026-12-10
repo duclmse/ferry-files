@@ -7,9 +7,10 @@ and finds any file on the computer as you type.
 
 ## Browse
 
-- **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W; drag them between
-  panes), as a list, thumbnails or columns. The list can show a folder tree and
-  group by name, kind, date or size. Pane sizes are remembered.
+- **One or two panes** (⌘\\), each with tabs (⌘T, ⌘W, ⇧⌘T reopens a closed
+  one; drag them between panes), as a list, thumbnails or columns. The list can
+  show a folder tree and group by name, kind, date or size. Pane sizes are
+  remembered.
 - **Get around**: type a path (⌘L; `~`, `$HOME` and `%USERPROFILE%` are filled
   in), type a name's first letters to pick it, sort, show hidden files (⌘.).
   Folders on the computer list again as soon as they change.

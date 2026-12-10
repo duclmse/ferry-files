@@ -21,7 +21,7 @@ impl Ferry {
     /// Tab `pane` as it's kept. Only the computer's folders are (a phone or server gets a new id
     /// each time): others become the home folder. A Search tab keeps its search, a database tab
     /// its file on the computer or its kept connection.
-    fn saved_pane(&self, pane: &Entity<Pane>, cx: &gpui::App) -> SavedPane {
+    pub(super) fn saved_pane(&self, pane: &Entity<Pane>, cx: &gpui::App) -> SavedPane {
         let p = pane.read(cx);
         let (mut db_file, mut db) = (None, None);
         if let Some(v) = p.db_view() {

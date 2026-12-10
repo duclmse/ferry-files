@@ -322,6 +322,13 @@ pub const COMMANDS: &[Command] = &[
         "Ferry",
         "secondary-w",
     ),
+    c(
+        "reopen_tab",
+        "Reopen closed tab",
+        "ferry::ReopenTab",
+        "Ferry",
+        "secondary-shift-t",
+    ),
     ce(
         "next_tab",
         "Next tab",

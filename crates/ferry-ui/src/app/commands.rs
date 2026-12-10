@@ -178,6 +178,12 @@ impl Ferry {
             act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
             act(
                 "App",
+                "Reopen closed tab",
+                k("⇧⌘T", "Ctrl+Shift+T"),
+                Box::new(ReopenTab),
+            ),
+            act(
+                "App",
                 "One pane or two",
                 k("⌘\\", "Ctrl+\\"),
                 Box::new(Split),

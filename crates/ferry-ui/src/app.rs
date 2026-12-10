@@ -65,6 +65,7 @@ actions!(
     [
         NewTab,
         CloseTab,
+        ReopenTab,
         NextTab,
         PrevTab,
         OtherPane,
@@ -110,6 +111,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("secondary-t", NewTab, c),
         KeyBinding::new("secondary-w", CloseTab, c),
+        KeyBinding::new("secondary-shift-t", ReopenTab, c),
         KeyBinding::new("secondary-shift-]", NextTab, c),
         KeyBinding::new("ctrl-tab", NextTab, c),
         KeyBinding::new("secondary-shift-[", PrevTab, c),
@@ -287,6 +289,17 @@ impl Render for DraggedTab {
 
 /// The tab shown once tab `closed` is gone, of `left` tabs: the same one unless it was the one
 /// closed, then its neighbour.
+/// Where a tab closed from place `at` of side `side` opens again, with `sides` sides now:
+/// that place of that side (or its end, when it has fewer tabs now), or a second side again
+/// when closing it closed that side. With two sides already, the last one.
+fn reopen_place(side: usize, at: usize, sides: &[usize]) -> (usize, usize) {
+    match sides.get(side) {
+        Some(&n) => (side, at.min(n)),
+        None if sides.len() < 2 => (sides.len(), 0),
+        None => (sides.len() - 1, sides[sides.len() - 1]),
+    }
+}
+
 fn shown_after_close(shown: usize, closed: usize, left: usize) -> usize {
     match closed.cmp(&shown) {
         std::cmp::Ordering::Less => shown - 1,
@@ -396,6 +409,8 @@ pub struct Ferry {
     /// Each side's tabs, and which is shown.
     tabs: Vec<Vec<Entity<Pane>>>,
     tab_on: Vec<usize>,
+    /// Tabs closed this run, the last closed at the end, for Reopen closed tab.
+    closed: Vec<tabs::Closed>,
     window: gpui::AnyWindowHandle,
     active: usize,
     places: Vec<Place>,
@@ -699,6 +714,7 @@ impl Ferry {
             panes: vec![],
             tabs: vec![],
             tab_on: vec![],
+            closed: vec![],
             window: window.window_handle(),
             active: 0,
             places: places::usual(),
@@ -924,6 +940,7 @@ impl Render for Ferry {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::reopen_tab))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
@@ -1293,6 +1310,17 @@ pub fn look(p: &Prefs, a: gpui::WindowAppearance) -> Theme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_closed_tab_opens_again_where_it_was() {
+        use super::reopen_place;
+        // Its place, or the end of a side that has fewer tabs now.
+        assert_eq!(reopen_place(0, 2, &[4]), (0, 2));
+        assert_eq!(reopen_place(1, 5, &[3, 2]), (1, 2));
+        // The second side's last tab: the side comes back.
+        assert_eq!(reopen_place(1, 0, &[3]), (1, 0));
+        assert_eq!(reopen_place(1, 0, &[]), (0, 0));
+    }
+
     #[test]
     fn inside_is_below_not_at() {
         assert!(super::inside("/Users/a", "/Users/a/b"));

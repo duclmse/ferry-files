@@ -3,6 +3,19 @@
 use super::*;
 use crate::scrollbar::Scrollbars;
 
+/// A tab closed this run: where it was, and what it showed, as a workspace keeps a tab (its
+/// view, search or database), with its device and folder.
+pub(super) struct Closed {
+    side: usize,
+    at: usize,
+    saved: SavedPane,
+    src: String,
+    path: String,
+}
+
+/// How many closed tabs are kept to open again.
+const CLOSED_KEPT: usize = 20;
+
 impl Ferry {
     pub(super) fn watch(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
         let sub = cx.subscribe(pane, |this, pane, ev: &PaneEvent, cx| {
@@ -90,6 +103,49 @@ impl Ferry {
         self.open_tab(None, window, cx);
     }
 
+    /// Opens the last closed tab again where it was (⇧⌘T): its folder, view, search or
+    /// database, on its device when that's still connected.
+    pub(super) fn reopen_tab(
+        &mut self,
+        _: &ReopenTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.closed.pop() else {
+            self.active_pane().update(cx, |p, cx| {
+                p.tell("No tab was closed to open again.".into(), false, cx)
+            });
+            return;
+        };
+        let (st, sp, src, path) = (self.st.clone(), c.saved, c.src, c.path);
+        let tab = cx.new(move |cx| {
+            let mut p = Pane::new(st, sp.path.clone(), cx);
+            p.view = sp.view();
+            p.preview_on = sp.preview;
+            (p.tree, p.group) = (sp.tree, sp.group);
+            p.reopen = sp.reopen();
+            p.list_w = sp.list_w.clone();
+            if src == "pc" {
+                p.restore_columns(sp.col_root.clone(), cx);
+            } else {
+                p.go(&src, path, cx);
+            }
+            p
+        });
+        let lens: Vec<usize> = self.tabs.iter().map(Vec::len).collect();
+        let (side, at) = reopen_place(c.side, c.at, &lens);
+        if side == self.tabs.len() {
+            self.add_pane(tab, cx);
+        } else {
+            self.watch(&tab, cx);
+            self.tabs[side].insert(at, tab);
+            if self.tab_on[side] >= at {
+                self.tab_on[side] += 1;
+            }
+        }
+        self.show_tab(side, at, window, cx);
+    }
+
     /// Whether any of `tabs` has changes not saved. The first that has is shown and says so,
     /// so nothing is closed with them.
     pub(super) fn keeps_unsaved(
@@ -165,6 +221,24 @@ impl Ferry {
         }
         if self.keeps_unsaved(vec![(side, tab)], window, cx) {
             return;
+        }
+        let closing = self.tabs[side][tab].clone();
+        let closed = {
+            let p = closing.read(cx);
+            Closed {
+                side,
+                at: tab,
+                saved: self.saved_pane(&closing, cx),
+                src: p.src.clone(),
+                path: p.path.clone(),
+            }
+        };
+        let gone = self.tabs[side].len() > 1 || self.panes.len() > 1;
+        if gone {
+            if self.closed.len() >= CLOSED_KEPT {
+                self.closed.remove(0);
+            }
+            self.closed.push(closed);
         }
         if self.tabs[side].len() > 1 {
             let on = self.tab_on[side];
