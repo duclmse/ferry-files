@@ -450,6 +450,9 @@ pub struct Pane {
     /// The context menu's submenu open beside it: "script", "sort" or "group".
     sub: Option<&'static str>,
     sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// The open submenu as drawn this frame, set aside by `beside` for `context_menu` to put
+    /// beside the menu: GPUI can't draw a `deferred` inside another.
+    sub_drawn: std::cell::RefCell<Option<gpui::AnyElement>>,
     /// Where each submenu's item is in the menu, and the window's width, as last drawn: its
     /// submenu opens beside it, on the side with room.
     sub_room: SubRoom,
@@ -656,6 +659,7 @@ impl Pane {
             tiles_seen: None,
             sub: None,
             sub_at: Rc::new(Cell::new(None)),
+            sub_drawn: Default::default(),
             sub_room: Rc::default(),
             stale: false,
             listed_of: (String::new(), String::new()),
@@ -1280,7 +1284,7 @@ impl Render for Pane {
                     .children(self.script_strip(cx)),
             )
             .child(self.status(cx))
-            .children(self.context_menu(cx))
+            .children(self.context_menu(cx).into_iter().flatten())
             .children(self.col_menu(cx))
             .children(self.narrow_dropdown(cx))
             .into_any_element()

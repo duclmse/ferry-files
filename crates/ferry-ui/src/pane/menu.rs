@@ -177,9 +177,11 @@ impl Pane {
             }))
     }
 
-    /// `trigger` with its open submenu `sub` to the side: to the right, or to the left when
-    /// the window has no room there, moved up to stay in it. Drawn over everything, so the
-    /// menu's items after the trigger don't paint over it.
+    /// `trigger`, with its open submenu `sub` set aside (`sub_drawn`) to be drawn to its side:
+    /// to the right, or to the left when the window has no room there, moved up to stay in it.
+    /// Drawn over everything, so the menu's items after the trigger don't paint over it. It
+    /// goes beside the menu's `deferred`, not in it: GPUI panics on a `deferred` drawn inside
+    /// another.
     fn beside(
         &self,
         trigger: gpui::Stateful<gpui::Div>,
@@ -204,7 +206,7 @@ impl Pane {
                 .when(!left, |d| d.pl_1())
                 .child(crate::scrollbar::div(sub.occlude()))
         };
-        let menu = match placed {
+        let menu: Option<gpui::AnyElement> = match placed {
             Some((b, window_w)) => {
                 let left = b.right() + px(SUB_W + 8.) > window_w;
                 let (at, corner) = if left {
@@ -218,24 +220,23 @@ impl Pane {
                         gpui::Corner::TopLeft,
                     )
                 };
-                deferred(
-                    anchored()
-                        .position(at)
-                        .anchor(corner)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(body(left)),
+                Some(
+                    deferred(
+                        anchored()
+                            .position(at)
+                            .anchor(corner)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(body(left)),
+                    )
+                    .with_priority(2)
+                    .into_any_element(),
                 )
-                .with_priority(2)
-                .into_any_element()
             }
             // Not drawn yet: shown once its item's place is known, the next frame.
-            None => div().into_any_element(),
+            None => None,
         };
-        div()
-            .relative()
-            .child(trigger)
-            .child(menu)
-            .into_any_element()
+        *self.sub_drawn.borrow_mut() = menu;
+        trigger.into_any_element()
     }
 
     /// Sort by ▸: the keys and the direction, ticked as they are now.
@@ -517,7 +518,9 @@ impl Pane {
         self.beside(trigger, sub)
     }
 
-    pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The menu, and its open submenu beside it (`beside`).
+    pub(super) fn context_menu(&self, cx: &mut Context<Self>) -> Option<Vec<gpui::AnyElement>> {
+        self.sub_drawn.borrow_mut().take();
         let (at, on_item) = self.menu?;
         let t = theme(cx);
         let one = self.selected.len() == 1;
@@ -1012,20 +1015,24 @@ impl Pane {
                     cx,
                 ));
         }
+        let menu = deferred(anchored().position(at).snap_to_window().child(
+            m.id("menu").occlude().on_mouse_down_out(cx.listener(
+                |this, ev: &MouseDownEvent, _, cx| {
+                    let in_sub = this.sub.is_some()
+                        && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
+                    if !in_sub {
+                        this.menu = None;
+                        cx.notify();
+                    }
+                },
+            )),
+        ))
+        .with_priority(1)
+        .into_any_element();
         Some(
-            deferred(anchored().position(at).snap_to_window().child(
-                m.id("menu").occlude().on_mouse_down_out(cx.listener(
-                    |this, ev: &MouseDownEvent, _, cx| {
-                        let in_sub = this.sub.is_some()
-                            && this.sub_at.get().is_some_and(|b| b.contains(&ev.position));
-                        if !in_sub {
-                            this.menu = None;
-                            cx.notify();
-                        }
-                    },
-                )),
-            ))
-            .with_priority(1),
+            std::iter::once(menu)
+                .chain(self.sub_drawn.borrow_mut().take())
+                .collect(),
         )
     }
 }
