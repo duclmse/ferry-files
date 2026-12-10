@@ -67,6 +67,7 @@ pub(super) fn sort_items(
         .into_iter()
         .map(|(id, k, label, act)| item(id, tick(now.key == k), label, "", true, act, cx))
         .collect();
+    v.push(crate::widgets::separator(crate::theme::theme(cx)).into_any_element());
     v.push(item(
         "m-sort-up",
         tick(!now.down),

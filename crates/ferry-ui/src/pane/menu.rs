@@ -323,6 +323,25 @@ impl Pane {
 
     /// Group by ▸: the ways to group, the one used ticked.
     fn group_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        // The tree has no headings: grouping does nothing there.
+        if self.tree_on() {
+            return menu_item(
+                "m-group-by",
+                Icon::Group,
+                "Group by",
+                "›",
+                false,
+                theme(cx),
+                |_, _, _| {},
+            )
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                if *on && this.sub.is_some() {
+                    this.sub = None;
+                    cx.notify();
+                }
+            }))
+            .into_any_element();
+        }
         let trigger = self.sub_trigger("m-group-by", "group", Icon::Group, "Group by", cx);
         if self.sub != Some("group") {
             return trigger.into_any_element();
@@ -466,6 +485,8 @@ impl Pane {
             _ => None,
         };
         let mac = cfg!(target_os = "macos");
+        // Inside an archive nothing can be changed: what would change it is greyed.
+        let can_change = !ferry_core::inside::is_inside(&self.path);
         let item = |id: &'static str,
                     i: Icon,
                     label: &'static str,
@@ -537,7 +558,7 @@ impl Pane {
                         "Rename…".into()
                     },
                     "F2",
-                    true,
+                    can_change,
                     Box::new(Rename),
                     cx,
                 )));
@@ -560,7 +581,7 @@ impl Pane {
                 Icon::Cut,
                 counted("Cut"),
                 keys("⌘X", "Ctrl+X"),
-                true,
+                can_change,
                 Box::new(Cut),
                 cx,
             )));
@@ -573,7 +594,7 @@ impl Pane {
                         Icon::Paste,
                         into_words(&self.paste_label, name).into(),
                         "",
-                        true,
+                        can_change,
                         Box::new(PasteInto),
                         cx,
                     ),
@@ -582,7 +603,7 @@ impl Pane {
                         Icon::Paste,
                         self.paste_label.clone(),
                         keys("⌘V", "Ctrl+V"),
-                        true,
+                        can_change,
                         Box::new(Paste),
                         cx,
                     ),
@@ -604,7 +625,7 @@ impl Pane {
                     Icon::Move,
                     "Move to the other pane",
                     "F6",
-                    true,
+                    can_change,
                     Box::new(MoveToOther),
                     cx,
                 )));
@@ -671,7 +692,7 @@ impl Pane {
                     Icon::FilePlus,
                     "Convert to ZIP",
                     "",
-                    true,
+                    can_change,
                     Box::new(ConvertToZip),
                     cx,
                 )));
@@ -747,7 +768,7 @@ impl Pane {
                         "Delete…".into()
                     },
                     keys("⌘⌫", "Delete"),
-                    true,
+                    can_change,
                     true,
                     Box::new(Delete),
                     t,
@@ -771,7 +792,7 @@ impl Pane {
                         Icon::FolderPlus,
                         "New folder…",
                         keys("⇧⌘N", "Ctrl+Shift+N"),
-                        true,
+                        can_change,
                         Box::new(NewFolder),
                         cx,
                     ))
@@ -780,7 +801,7 @@ impl Pane {
                         Icon::FileText,
                         "New text file…",
                         "",
-                        true,
+                        can_change,
                         Box::new(NewTextFile),
                         cx,
                     ))
@@ -790,7 +811,7 @@ impl Pane {
                             Icon::Upload,
                             "Upload files…",
                             "",
-                            true,
+                            can_change,
                             Box::new(Upload),
                             cx,
                         ))
@@ -800,7 +821,7 @@ impl Pane {
                         Icon::Paste,
                         self.paste_label.clone(),
                         keys("⌘V", "Ctrl+V"),
-                        true,
+                        can_change,
                         Box::new(Paste),
                         cx,
                     ))
@@ -823,7 +844,7 @@ impl Pane {
                     Icon::Replace,
                     "Find and replace in names…",
                     keys("⌥⌘F", "Ctrl+Alt+F"),
-                    !self.entries.is_empty() && self.found.is_none(),
+                    can_change && !self.entries.is_empty() && self.found.is_none(),
                     Box::new(ReplaceNames),
                     cx,
                 ))

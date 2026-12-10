@@ -576,6 +576,9 @@ impl Pane {
         match on {
             Some(e) => {
                 let p = e.path.clone();
+                // An item inside an archive opened as a folder: not on disk, not to be changed.
+                let real = !ferry_core::inside::is_inside(&p);
+                let mac = mac && real;
                 if e.dir {
                     let open = self.code_open.contains_key(&p);
                     m = m
@@ -652,7 +655,7 @@ impl Pane {
                         "t-rename",
                         Icon::Rename,
                         "Rename…",
-                        true,
+                        real,
                         {
                             let e = e.clone();
                             move |this, window, cx| this.rename_entry(&e, window, cx)
@@ -685,7 +688,7 @@ impl Pane {
                         "t-term",
                         Icon::Terminal,
                         "Open in terminal",
-                        true,
+                        real,
                         {
                             let p = p.clone();
                             move |this, window, cx| {
@@ -759,6 +762,7 @@ impl Pane {
             }
             None => {
                 let p = self.path.clone();
+                let real = !ferry_core::inside::is_inside(&p);
                 m = m
                     .child(self.tree_item(
                         "t-up",
@@ -795,7 +799,7 @@ impl Pane {
                         "t-new-file",
                         Icon::FileText,
                         "New text file…",
-                        true,
+                        real,
                         |this, window, cx| this.new_text_file(&NewTextFile, window, cx),
                         cx,
                     ))
@@ -803,7 +807,7 @@ impl Pane {
                         "t-new-folder",
                         Icon::FolderPlus,
                         "New folder…",
-                        true,
+                        real,
                         |this, window, cx| this.new_folder(&NewFolder, window, cx),
                         cx,
                     ))
@@ -826,7 +830,7 @@ impl Pane {
                         "t-term",
                         Icon::Terminal,
                         "Open in terminal",
-                        true,
+                        real,
                         {
                             let p = p.clone();
                             move |this, window, cx| {

@@ -199,41 +199,52 @@ impl Pane {
                 })
             });
         let mark = self.mark_of(e);
+        // Under a group's heading (the list grouped): set in by the heading's arrow, so the
+        // items sit under its name.
+        let grouped =
+            self.view == View::List && !self.tree_on() && self.group != crate::folder::Group::None;
         // In the tree: a folder's arrow (or room for one), indented by its depth.
-        let twisty = self.tree_on().then(|| {
-            let depth = self.depth.get(i).copied().unwrap_or(0);
-            let open = self.kids.contains_key(&e.path);
-            let path = e.path.clone();
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .child(div().w(px(depth as f32 * 16.)))
-                .child(
-                    div()
-                        .id(("twisty", i))
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(crate::theme::size::r4())
-                        .when(e_dir, |d| {
-                            let label = if open { "Close" } else { "Open here" };
-                            d.child(crate::widgets::sized_icon(
-                                if open { Icon::ChevDown } else { Icon::Forward },
-                                12.,
-                                t.muted,
-                            ))
-                            .hover(|s| s.bg(t.hover_strong))
-                            .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_kids(path.clone(), cx)
-                                },
-                            ))
-                        }),
-                )
+        let twisty = if grouped {
+            Some(div().flex_none().w(px(16.)))
+        } else {
+            None
+        };
+        let twisty = twisty.or_else(|| {
+            self.tree_on().then(|| {
+                let depth = self.depth.get(i).copied().unwrap_or(0);
+                let open = self.kids.contains_key(&e.path);
+                let path = e.path.clone();
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .child(div().w(px(depth as f32 * 16.)))
+                    .child(
+                        div()
+                            .id(("twisty", i))
+                            .size(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(crate::theme::size::r4())
+                            .when(e_dir, |d| {
+                                let label = if open { "Close" } else { "Open here" };
+                                d.child(crate::widgets::sized_icon(
+                                    if open { Icon::ChevDown } else { Icon::Forward },
+                                    12.,
+                                    t.muted,
+                                ))
+                                .hover(|s| s.bg(t.hover_strong))
+                                .tooltip(move |_, cx| crate::widgets::Tip::view(label.into(), cx))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_kids(path.clone(), cx)
+                                    },
+                                ))
+                            }),
+                    )
+            })
         });
         let stripe = match mark {
             Some("only") => Some(t.accent),
