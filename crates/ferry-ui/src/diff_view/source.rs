@@ -349,19 +349,13 @@ impl DiffView {
                         .text_color(if said_bad { t.danger } else { t.muted })
                         .child(summary),
                 )
-                .child(
-                    div()
-                        .rounded(crate::theme::size::r6())
-                        .when(whole_on, |d| d.bg(t.selected))
-                        .child(crate::widgets::word_button(
-                            "diff-whole",
-                            None,
-                            "Whole files",
-                            false,
-                            t,
-                            cx.listener(move |this, _, _, cx| this.set_whole(!whole_on, cx)),
-                        )),
-                )
+                .child(crate::widgets::word_toggle(
+                    "diff-whole",
+                    "Whole files",
+                    whole_on,
+                    t,
+                    cx.listener(move |this, _, _, cx| this.set_whole(!whole_on, cx)),
+                ))
                 .when(ready && applies == n, |d| {
                     d.child(crate::widgets::word_button(
                         "diff-apply",

@@ -131,7 +131,8 @@ impl Preview {
                 )
                 .when(is_text, |d| {
                     let p = crate::settings::prefs(cx);
-                    d.child(crate::widgets::icon_button(
+                    let finding = self.find.is_on();
+                    d.child(crate::widgets::icon_toggle(
                         "preview-find",
                         Icon::Search,
                         if cfg!(target_os = "macos") {
@@ -139,7 +140,7 @@ impl Preview {
                         } else {
                             "Find in the text (Ctrl+F)"
                         },
-                        true,
+                        finding,
                         t,
                         cx.listener(|this, _, window, cx| {
                             if this.find.is_on() {
@@ -150,28 +151,9 @@ impl Preview {
                         }),
                     ))
                     .child(crate::widgets::icon_button(
-                        "preview-wrap",
-                        Icon::Wrap,
-                        if p.wrap_text {
-                            "Wrap long lines: on"
-                        } else {
-                            "Wrap long lines: off"
-                        },
-                        true,
-                        t,
-                        cx.listener(|this, _, _, cx| {
-                            let mut p = crate::settings::prefs(cx);
-                            p.wrap_text = !p.wrap_text;
-                            this.set_prefs(p, cx);
-                        }),
-                    ))
-                    .child(crate::widgets::icon_button(
                         "preview-language",
                         Icon::Code,
-                        format!(
-                            "Coloured as {}: pick another language",
-                            self.language_label()
-                        ),
+                        format!("Select language ({})", self.language_label()),
                         true,
                         t,
                         cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
@@ -179,7 +161,23 @@ impl Preview {
                             cx.notify();
                         }),
                     ))
-                    .child(crate::widgets::icon_button(
+                    .child(crate::widgets::icon_toggle(
+                        "preview-wrap",
+                        Icon::Wrap,
+                        if p.wrap_text {
+                            "Wrap long lines: on"
+                        } else {
+                            "Wrap long lines: off"
+                        },
+                        p.wrap_text,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            let mut p = crate::settings::prefs(cx);
+                            p.wrap_text = !p.wrap_text;
+                            this.set_prefs(p, cx);
+                        }),
+                    ))
+                    .child(crate::widgets::icon_toggle(
                         "preview-numbers",
                         Icon::LineNumbers,
                         if p.line_numbers {
@@ -187,7 +185,7 @@ impl Preview {
                         } else {
                             "Line numbers: off"
                         },
-                        true,
+                        p.line_numbers,
                         t,
                         cx.listener(|this, _, _, cx| {
                             let mut p = crate::settings::prefs(cx);
@@ -217,7 +215,7 @@ impl Preview {
                                 cx.notify();
                             }),
                         )
-                        .child(crate::widgets::icon_button(
+                        .child(crate::widgets::icon_toggle(
                             "preview-wide",
                             Icon::FitWidth,
                             if max {
@@ -227,7 +225,7 @@ impl Preview {
                             } else {
                                 "Make the preview wider (right-click for more)"
                             },
-                            true,
+                            wide || max,
                             t,
                             cx.listener(|this, _, _, cx| {
                                 let (wide, max) = if this.max {

@@ -112,24 +112,21 @@ impl PlayerView {
         );
         if !self.tracks.is_empty() {
             items.push(
-                div()
-                    .rounded(crate::theme::size::r6())
-                    .when(!self.subs_on.is_empty(), |d| d.bg(t.selected))
-                    .child(icon_button(
-                        "player-subs",
-                        Icon::Subtitles,
-                        "Subtitles (C)",
-                        true,
-                        t,
-                        cx.listener(|this, _, window, cx| {
-                            this.subs_menu = match this.subs_menu {
-                                Some(_) => None,
-                                None => Some(window.mouse_position()),
-                            };
-                            cx.notify();
-                        }),
-                    ))
-                    .into_any_element(),
+                crate::widgets::icon_toggle(
+                    "player-subs",
+                    Icon::Subtitles,
+                    "Subtitles (C)",
+                    !self.subs_on.is_empty(),
+                    t,
+                    cx.listener(|this, _, window, cx| {
+                        this.subs_menu = match this.subs_menu {
+                            Some(_) => None,
+                            None => Some(window.mouse_position()),
+                        };
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
             );
         }
         if turns {

@@ -15,7 +15,7 @@ pub use find::bind_keys;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
 use crate::theme::{theme, Theme};
-use crate::widgets::{icon, icon_button};
+use crate::widgets::{icon, icon_button, icon_toggle};
 use ferry_core::diff::patch::{FilePatch, Patch, Status};
 use ferry_core::diff::sides::{self, Side};
 use ferry_core::diff::{Diff, Kind, Row};
@@ -405,17 +405,14 @@ impl DiffView {
             None => format!("{changes} change{}", if changes == 1 { "" } else { "s" }),
         };
         let mode = |id: &'static str, i: Icon, label: &'static str, on: bool, split: bool| {
-            div()
-                .rounded(crate::theme::size::r6())
-                .when(on, |d| d.bg(t.selected))
-                .child(icon_button(
-                    id,
-                    i,
-                    label,
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.set_split(split, cx)),
-                ))
+            icon_toggle(
+                id,
+                i,
+                label,
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| this.set_split(split, cx)),
+            )
         };
         div()
             .flex_none()
@@ -428,22 +425,17 @@ impl DiffView {
             .border_b_1()
             .border_color(t.line)
             .when(files > 1, |d| {
-                d.child(
-                    div()
-                        .rounded(crate::theme::size::r6())
-                        .when(self.list_shown, |d| d.bg(t.selected))
-                        .child(icon_button(
-                            "diff-list",
-                            Icon::Sidebar,
-                            "Show the files",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                this.list_shown = !this.list_shown;
-                                cx.notify();
-                            }),
-                        )),
-                )
+                d.child(icon_toggle(
+                    "diff-list",
+                    Icon::Sidebar,
+                    "Show the files",
+                    self.list_shown,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.list_shown = !this.list_shown;
+                        cx.notify();
+                    }),
+                ))
             })
             .child(
                 div()
@@ -525,13 +517,19 @@ impl DiffView {
                 self.split,
                 true,
             ))
-            .child(icon_button(
+            .child(icon_toggle(
                 "diff-find",
                 Icon::Search,
                 "Find (⌘F)",
-                true,
+                self.find.on,
                 t,
-                cx.listener(|this, _, window, cx| this.open_find(&find::FindInDiff, window, cx)),
+                cx.listener(|this, _, window, cx| {
+                    if this.find.on {
+                        this.close_find(cx);
+                    } else {
+                        this.open_find(&find::FindInDiff, window, cx);
+                    }
+                }),
             ))
             .when(self.as_text, |d| {
                 d.child(icon_button(

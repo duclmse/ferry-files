@@ -66,6 +66,29 @@ pub fn icon_button(
     icon_button_in(id, i, label, enabled, t.muted, t, on_click)
 }
 
+/// [`icon_button`] for an option that's on or off (wrapping, line numbers): on, its icon is in
+/// the accent colour on a faint accent ground, as a group's button that's on.
+pub fn icon_toggle(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    on: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = if on { t.accent } else { t.muted };
+    div()
+        .flex_none()
+        .rounded(size::r8())
+        .when(on, |d| {
+            d.bg(gpui::Rgba {
+                a: 0.14,
+                ..t.accent
+            })
+        })
+        .child(icon_button_in(id, i, label, true, fg, t, on_click))
+}
+
 /// [`icon_button`] for something that can't be taken back (deleting, losing changes): red.
 pub fn danger_icon_button(
     id: impl Into<ElementId>,
@@ -388,6 +411,27 @@ pub fn danger_word_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     word_button_in(id, i, label, false, t.danger, t, on_click)
+}
+
+/// [`word_button`] for an option that's on or off, marked as [`icon_toggle`] marks one.
+pub fn word_toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let fg = if on { t.accent } else { t.text };
+    div()
+        .flex_none()
+        .rounded(size::r8())
+        .when(on, |d| {
+            d.bg(gpui::Rgba {
+                a: 0.14,
+                ..t.accent
+            })
+        })
+        .child(word_button_in(id, None, label, false, fg, t, on_click))
 }
 
 fn word_button_in(
