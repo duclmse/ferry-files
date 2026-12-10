@@ -96,8 +96,7 @@ pub(super) fn remove_tree(
 }
 
 /// Moves file or folder `from` to `to` on `d`, which must be free: in one step where the device
-/// can (on one of the computer's disks), otherwise copied, then the original deleted with
-/// backups.
+/// can (within one of the computer's disks), otherwise a file at a time (`move_by_copy`).
 pub(super) fn move_tree(
     d: &Device,
     from: &str,
@@ -112,8 +111,91 @@ pub(super) fn move_tree(
         changed.fetch_add(1, Ordering::Relaxed);
         return Ok(());
     }
-    copy_tree(d, from, to, stop, changed)?;
-    remove_tree(d, from, stop, changed)
+    move_by_copy(d, from, to, stop, changed)
+}
+
+/// Moves `from` to `to` on `d` a file at a time where it can't be moved in one step (another
+/// disk): each file copied, read back, and its original deleted only when the copy is the same.
+/// The file is still on the device, so the original goes without a backup
+/// (`Device::remove_moved`); a folder goes once it's empty. Stops at the first file that fails,
+/// leaving its original where it was.
+fn move_by_copy(
+    d: &Device,
+    from: &str,
+    to: &str,
+    stop: &AtomicBool,
+    changed: &Changed,
+) -> Result<(), String> {
+    stopped(stop)?;
+    let e = d
+        .stat(from)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No such file or folder: {from}"))?;
+    if e.dir && to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
+        return Err(format!("{from} can't be moved into itself."));
+    }
+    let there = d.stat(to).map_err(|e| e.to_string())?;
+    if !e.dir {
+        if there.is_some() {
+            return Err(format!("{to} is already there. Not replaced."));
+        }
+        copy_checked(d, from, to, stop)?;
+        d.remove_moved(from, to).map_err(|e| e.to_string())?;
+        changed.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
+    }
+    match there {
+        Some(t) if t.dir => {}
+        Some(_) => {
+            return Err(format!(
+                "A file is already at {to}, where the folder would go."
+            ))
+        }
+        None => {
+            d.mkdir(to).map_err(|e| e.to_string())?;
+            changed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    for c in d.listdir(from).map_err(|e| e.to_string())? {
+        move_by_copy(d, &c.path, &device::join(to, &c.name), stop, changed)?;
+    }
+    // Empty now: no backup is made of a folder.
+    d.remove(from).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Copies file `from` to `to` (free) on `d` through a file on this computer, then reads the copy
+/// back: one that differs is deleted again, and it's an error.
+fn copy_checked(d: &Device, from: &str, to: &str, stop: &AtomicBool) -> Result<(), String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let tmp = |what: &str| {
+        std::env::temp_dir().join(format!(
+            "ferry-move-{}-{}-{what}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ))
+    };
+    let (out, back) = (tmp("out"), tmp("back"));
+    let r = (|| {
+        d.read_to(from, &out, &mut |_| {}, stop)
+            .and_then(|_| d.write_from(to, &out, None, true))
+            .map_err(|e| e.to_string())?;
+        d.read_to(to, &back, &mut |_| {}, stop)
+            .map_err(|e| e.to_string())?;
+        let same = crate::transfer::same_files(&out, &back)
+            .map_err(|e| format!("Couldn't compare the copy: {e}"))?;
+        if !same {
+            let _ = d.remove(to);
+            return Err(format!(
+                "The copy of {} didn't match it, so it was removed and the original kept.",
+                device::basename(from)
+            ));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&back);
+    r
 }
 
 /// Makes folder `path`, and with `parents` the folders above it that aren't there; a folder

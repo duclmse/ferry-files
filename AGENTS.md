@@ -101,7 +101,11 @@ isn't the user's own session.
   `Device::write` and `Device::remove`, which check the version and make a
   backup. Never bypass them. The only deletes without a backup are the
   computer's Trash (`Device::trash`) and Delete permanently
-  (`Device::remove_forever`), which the user picks by name and confirms. Delete
+  (`Device::remove_forever`), which the user picks by name and confirms, and the
+  original of a move on one device that can't move in one step (another disk):
+  its copy is read back first, and `Device::remove_moved` deletes the original
+  only when the copy is there whole. A move between devices backs the original
+  up, and a failed copy keeps it. Delete
   permanently works on the computer and on phones (never a whole storage);
   servers never get it. Tests and experiments must work on scratch copies (as
   `epub_smoke` does), never on the user's real files, and must clean up

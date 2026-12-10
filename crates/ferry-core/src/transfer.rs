@@ -99,7 +99,9 @@ pub fn walk(dev: &Device, from: &str, to_dir: &str, out: &mut Vec<Item>) -> Resu
 /// How a transfer runs.
 #[derive(Clone, Copy, Default)]
 pub struct Opts {
-    /// Remove each original once its copy is made (and checked, with `verify`).
+    /// Remove each original once its copy is made (and checked, with `verify`): backed up when
+    /// the copy went to another device; on the same device (another disk), the copy is always
+    /// checked and the original goes without a backup.
     pub moving: bool,
     /// Running a stopped job again: files already at the target with the same size count as done.
     pub resume: bool,
@@ -261,7 +263,7 @@ pub fn run_transfer(
         }
         walk(a, p, to_dir, &mut items)?;
     }
-    let mut report = run_items(a, b, job, &items, opts, stop, emit, report)?;
+    let mut report = run_items_on(a, b, same, job, &items, opts, stop, emit, report)?;
     report.made = new
         .into_iter()
         .filter(|t| b.stat(t).ok().flatten().is_some())
@@ -272,12 +274,6 @@ pub fn run_transfer(
 /// Files at least this big are copied through a file on this computer instead of memory.
 const PIECE: u64 = 8 * 1024 * 1024;
 
-/// Copies (or moves) each item in turn: folders are made (or merged into), files are written
-/// only where nothing is there yet. With `resume` (running a stopped or failed job again), a file
-/// already at the target with the same size counts as done instead of skipped; when moving, its
-/// original is kept, since it isn't known that this copy is the one made from it. With `verify`,
-/// a copy that reads back different is removed and reported, and its original is kept.
-#[allow(clippy::too_many_arguments)]
 /// Why a file of `size` bytes isn't copied to a disk that takes files of `max` bytes at most.
 fn too_big(size: u64, max: u64) -> String {
     let gb = |n: u64| format!("{:.1} GB", n as f64 / 1e9);
@@ -292,10 +288,32 @@ fn too_big(size: u64, max: u64) -> String {
     )
 }
 
+/// Copies (or moves) each item in turn: folders are made (or merged into), files are written
+/// only where nothing is there yet. With `resume` (running a stopped or failed job again), a file
+/// already at the target with the same size counts as done instead of skipped; when moving, its
+/// original is kept, since it isn't known that this copy is the one made from it. With `verify`,
+/// a copy that reads back different is removed and reported, and its original is kept.
 #[allow(clippy::too_many_arguments)]
 pub fn run_items(
     a: &Device,
     b: &Device,
+    job: u32,
+    items: &[Item],
+    opts: Opts,
+    stop: &std::sync::atomic::AtomicBool,
+    emit: impl Fn(Progress),
+    report: TransferReport,
+) -> Result<TransferReport, String> {
+    run_items_on(a, b, false, job, items, opts, stop, emit, report)
+}
+
+/// As `run_items`; `within` when `a` and `b` are one device: a moved file's original then goes
+/// without a backup once its copy reads back the same (`Device::remove_moved`).
+#[allow(clippy::too_many_arguments)]
+fn run_items_on(
+    a: &Device,
+    b: &Device,
+    within: bool,
     job: u32,
     items: &[Item],
     opts: Opts,
@@ -418,7 +436,9 @@ pub fn run_items(
             if let Some(bk) = w.backup {
                 report.backups.push(bk);
             }
-            if verify && !copied.matches(b, &it.to, stop)? {
+            // A move on one device checks its copy whatever `verify` says: its original then
+            // goes without a backup, as the file is still on the device, at its new place.
+            if (verify || (moving && within)) && !copied.matches(b, &it.to, stop)? {
                 if replace {
                     return Err("The copy didn't match the original. The file it replaced is in Backups; try again.".into());
                 }
@@ -428,7 +448,12 @@ pub fn run_items(
                     "The copy didn't match the original, so it was removed. Try again; if it keeps happening, the cable or the device may be faulty.".into()
                 );
             }
-            if moving {
+            if moving && within {
+                a.remove_moved(&it.from, &it.to)
+                    .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?;
+            } else if moving {
+                // Between devices the original is backed up on the computer, whatever happens to
+                // the device the copy went to.
                 if let Some(bk) = a
                     .remove(&it.from)
                     .map_err(|e| format!("Copied, but the original wasn't removed: {e}"))?

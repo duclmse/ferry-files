@@ -731,6 +731,35 @@ impl Device {
         Ok(Some(backup.display().to_string()))
     }
 
+    /// Deletes file `path`, the original of a move on this device, once the move has copied it
+    /// to `copy` and read the copy back the same: no backup, as the file is still there, at
+    /// `copy`. A move between devices deletes with `remove` instead, so the original's backup is
+    /// on the computer whatever happens to the other device. Refuses a folder, and a copy that
+    /// isn't there at the same size, so a slip in the caller can't lose a file.
+    pub fn remove_moved(&self, path: &str, copy: &str) -> Result<()> {
+        let (path, copy) = (norm(path)?, norm(copy)?);
+        if crate::inside::is_inside(&path) || crate::inside::is_inside(&copy) {
+            return err(crate::inside::READ_ONLY);
+        }
+        if path == copy {
+            return err(format!("{path} is its own copy."));
+        }
+        let _g = self.lock();
+        let Some(st) = self.t.stat(&path)? else {
+            return err(format!("No such file: {path}"));
+        };
+        if st.dir {
+            return err(format!("{path} is a folder."));
+        }
+        match self.t.stat(&copy)? {
+            Some(c) if !c.dir && c.size == st.size => self.t.delete(&path, false),
+            _ => err(format!(
+                "The copy of {} isn't there whole, so the original stays.",
+                basename(&path)
+            )),
+        }
+    }
+
     /// Moves a file or folder to `to` in one step where the transport can (on one of the
     /// computer's disks). Nothing is copied or removed, so there's nothing to back up. Refuses
     /// when `to` is taken. Ok(false): it can't be done that way here, and nothing changed.

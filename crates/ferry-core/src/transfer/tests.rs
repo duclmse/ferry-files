@@ -494,3 +494,72 @@ fn the_default_read_to_copies_in_parts_with_progress_and_cancel() {
         .is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A move on one device that can't move in one step (another disk) checks each copy and
+/// deletes the original without a backup; a move to another device backs the original up.
+#[test]
+fn only_a_move_between_devices_backs_up_the_original() {
+    let root = std::env::temp_dir().join(format!("ferry-move-backup-test-{}", std::process::id()));
+    let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
+    for d in [&a, &b, &c] {
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+    }
+    std::fs::write(a.join("sub/one.txt"), "one").unwrap();
+    std::fs::write(b.join("two.txt"), "two").unwrap();
+    let s = |p: &std::path::Path| crate::platform::app_path(p);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let other = crate::Device::new(Box::new(Other));
+    let mac = crate::Device::new(Box::new(crate::local::Local));
+    let moving = super::Opts {
+        moving: true,
+        ..Default::default()
+    };
+
+    let within = [s(&a.join("sub"))];
+    let r = super::run_transfer(
+        &other,
+        &other,
+        true,
+        1,
+        &within,
+        &s(&c),
+        moving,
+        &stop,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!((r.copied, r.backups.len()), (1, 0), "{:?}", r.skipped);
+    assert!(!a.join("sub").exists(), "the emptied folder goes too");
+    assert_eq!(
+        std::fs::read_to_string(c.join("sub/one.txt")).unwrap(),
+        "one"
+    );
+
+    let between = [s(&b.join("two.txt"))];
+    let r = super::run_transfer(
+        &other,
+        &mac,
+        false,
+        2,
+        &between,
+        &s(&c),
+        moving,
+        &stop,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!((r.copied, r.backups.len()), (1, 1));
+    assert!(!b.join("two.txt").exists());
+    for bk in &r.backups {
+        let _ = std::fs::remove_file(bk);
+    }
+
+    // The original stays when the copy isn't there whole.
+    std::fs::write(a.join("three.txt"), "three").unwrap();
+    std::fs::write(c.join("three.txt"), "thr").unwrap();
+    assert!(other
+        .remove_moved(&s(&a.join("three.txt")), &s(&c.join("three.txt")))
+        .is_err());
+    assert!(a.join("three.txt").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
