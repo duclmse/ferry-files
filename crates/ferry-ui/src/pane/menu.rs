@@ -149,7 +149,21 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
+        let room = self.sub_room.clone();
         menu_item(id, i, label, "›", true, t, |_, _, _| {})
+            .relative()
+            // Where it is, for its submenu to open beside it.
+            .child(
+                gpui::canvas(
+                    move |b, window, _| {
+                        let w = window.viewport_size().width;
+                        room.borrow_mut().insert(which, (b, w));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .when(self.sub == Some(which), |d| d.bg(t.hover_strong))
             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                 if *on && this.sub != Some(which) {
@@ -163,12 +177,16 @@ impl Pane {
             }))
     }
 
-    /// `trigger` with its open submenu `sub` to the side, kept in the window.
+    /// `trigger` with its open submenu `sub` to the side: to the right, or to the left when
+    /// the window has no room there, moved up to stay in it. Drawn over everything, so the
+    /// menu's items after the trigger don't paint over it.
     fn beside(
         &self,
         trigger: gpui::Stateful<gpui::Div>,
         sub: gpui::Stateful<gpui::Div>,
     ) -> gpui::AnyElement {
+        /// As wide as a submenu is likely to be, to tell whether it fits on the right.
+        const SUB_W: f32 = 240.;
         let sub_at = self.sub_at.clone();
         let sub = sub.child(
             // Where it is, so a click in it doesn't count as outside the menu.
@@ -176,17 +194,47 @@ impl Pane {
                 .absolute()
                 .size_full(),
         );
+        let placed = self
+            .sub
+            .and_then(|w| self.sub_room.borrow().get(w).copied());
+        // The scripts' submenu scrolls when there are many; the others don't.
+        let body = |left: bool| {
+            div()
+                .when(left, |d| d.pr_1())
+                .when(!left, |d| d.pl_1())
+                .child(crate::scrollbar::div(sub.occlude()))
+        };
+        let menu = match placed {
+            Some((b, window_w)) => {
+                let left = b.right() + px(SUB_W + 8.) > window_w;
+                let (at, corner) = if left {
+                    (
+                        gpui::point(b.left(), b.top() - px(6.)),
+                        gpui::Corner::TopRight,
+                    )
+                } else {
+                    (
+                        gpui::point(b.right(), b.top() - px(6.)),
+                        gpui::Corner::TopLeft,
+                    )
+                };
+                deferred(
+                    anchored()
+                        .position(at)
+                        .anchor(corner)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(body(left)),
+                )
+                .with_priority(2)
+                .into_any_element()
+            }
+            // Not drawn yet: shown once its item's place is known, the next frame.
+            None => div().into_any_element(),
+        };
         div()
             .relative()
             .child(trigger)
-            .child(
-                div().absolute().top(px(-6.)).left_full().child(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.))
-                        // The scripts' submenu scrolls when there are many; the others don't.
-                        .child(div().pl_1().child(crate::scrollbar::div(sub.occlude()))),
-                ),
-            )
+            .child(menu)
             .into_any_element()
     }
 

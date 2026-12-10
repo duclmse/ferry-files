@@ -292,6 +292,9 @@ impl Meter {
     }
 }
 
+/// Each submenu's item's place in the menu, and the window's width, by the submenu.
+type SubRoom = Rc<std::cell::RefCell<HashMap<&'static str, (gpui::Bounds<Pixels>, Pixels)>>>;
+
 pub struct Pane {
     st: Arc<AppState>,
     /// "pc", or a connected device's id.
@@ -447,6 +450,9 @@ pub struct Pane {
     /// The context menu's submenu open beside it: "script", "sort" or "group".
     sub: Option<&'static str>,
     sub_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// Where each submenu's item is in the menu, and the window's width, as last drawn: its
+    /// submenu opens beside it, on the side with room.
+    sub_room: SubRoom,
     /// The folder shown may have changed (or was never listed) while the tab was out of sight.
     stale: bool,
     /// The device and folder `all` was listed from, to keep the scroll when the same one is
@@ -650,6 +656,7 @@ impl Pane {
             tiles_seen: None,
             sub: None,
             sub_at: Rc::new(Cell::new(None)),
+            sub_room: Rc::default(),
             stale: false,
             listed_of: (String::new(), String::new()),
             asked: 0,
