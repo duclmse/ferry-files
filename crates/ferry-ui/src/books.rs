@@ -33,6 +33,7 @@ mod panels;
 mod prose;
 mod reading;
 mod save;
+mod select;
 mod text;
 pub use library::{LibraryEvent, LibraryView};
 pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
@@ -170,6 +171,11 @@ pub struct BookView {
     list: gpui::ListState,
     read_focus: gpui::FocusHandle,
     wheel: reading::Wheel,
+    /// The words selected on the reading page, whether the mouse is selecting, and where each
+    /// block is on screen (`select.rs`).
+    sel: Option<select::Sel>,
+    selecting: bool,
+    spots: select::Spots,
     /// Check the book as soon as it's open (Check the book, in the files' menu).
     check_first: bool,
 }
@@ -265,6 +271,9 @@ impl BookView {
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
             read_focus: cx.focus_handle(),
             wheel: reading::Wheel::default(),
+            sel: None,
+            selecting: false,
+            spots: Rc::default(),
             check_first: false,
         }
     }

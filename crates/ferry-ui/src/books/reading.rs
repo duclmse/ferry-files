@@ -10,7 +10,17 @@ use gpui::{
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-gpui::actions!(book_read, [NextChapter, PrevChapter, PageDown, PageUp]);
+gpui::actions!(
+    book_read,
+    [
+        NextChapter,
+        PrevChapter,
+        PageDown,
+        PageUp,
+        CopyText,
+        SelectAllText
+    ]
+);
 gpui::actions!(
     book,
     [FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize]
@@ -30,6 +40,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("space", PageDown, at),
         gpui::KeyBinding::new("pageup", PageUp, at),
         gpui::KeyBinding::new("shift-space", PageUp, at),
+        gpui::KeyBinding::new("secondary-c", CopyText, at),
+        gpui::KeyBinding::new("secondary-a", SelectAllText, at),
     ]);
     let at = Some(BOOK);
     cx.bind_keys([
@@ -90,6 +102,9 @@ impl BookView {
 
     /// Puts a chapter's blocks in the list: from its top, or (`keep`) where it was scrolled.
     pub(super) fn set_text(&mut self, text: Vec<(u8, String)>, keep: bool) {
+        // Another chapter, or this one read again: the selection's places would be wrong.
+        self.sel = None;
+        self.selecting = false;
         self.text = Rc::new(text.into_iter().map(|(h, w)| (h, w.into())).collect());
         let n = self.rows();
         if keep {
@@ -319,6 +334,12 @@ impl BookView {
             }),
             ..Default::default()
         };
+        let chosen = gpui::HighlightStyle {
+            background_color: Some(crate::theme::theme(cx).text_sel.into()),
+            ..Default::default()
+        };
+        let (sel, spots) = (self.sel, self.spots.clone());
+        spots.borrow_mut().clear();
         let view = cx.entity();
         div()
             .id("book-text")
@@ -328,9 +349,25 @@ impl BookView {
             .on_action(cx.listener(|this, _: &PrevChapter, _, cx| this.turn(-1, cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page_key(1, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.page_key(-1, cx)))
+            .on_action(cx.listener(|this, _: &CopyText, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &SelectAllText, _, cx| this.select_all(cx)))
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|this, _, window: &mut Window, _| window.focus(&this.read_focus)),
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
+                    window.focus(&this.read_focus);
+                    this.press(ev.position, ev.modifiers.shift, cx);
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| this.drag(ev.position, cx)),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
             )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| this.wheel(ev, cx)))
             .size_full()
@@ -367,14 +404,35 @@ impl BookView {
                                                         _ => 16. / 15.,
                                                     }))
                                         })
-                                        .child(super::prose(words.clone()).with_highlights(
-                                            marker.as_ref().map_or(vec![], |m| {
-                                                m(words)
-                                                    .into_iter()
-                                                    .map(|(a, b)| (a..b, mark))
-                                                    .collect()
-                                            }),
-                                        )),
+                                        .cursor_text()
+                                        .child({
+                                            let marks: Vec<_> =
+                                                marker.as_ref().map_or(vec![], |m| {
+                                                    m(words)
+                                                        .into_iter()
+                                                        .map(|(a, b)| (a..b, mark))
+                                                        .collect()
+                                                });
+                                            let chosen = sel
+                                                .and_then(|s| s.range(i, words.len()))
+                                                .map(|r| (r, chosen));
+                                            let text = super::prose(words.clone()).with_highlights(
+                                                gpui::combine_highlights(marks, chosen),
+                                            );
+                                            let layout = text.layout();
+                                            let spots = spots.clone();
+                                            div().relative().child(text).child(
+                                                // Where the words are on screen, for the mouse.
+                                                gpui::canvas(
+                                                    move |b, _, _| {
+                                                        spots.borrow_mut().insert(i, (b, layout));
+                                                    },
+                                                    |_, _, _, _| {},
+                                                )
+                                                .absolute()
+                                                .size_full(),
+                                            )
+                                        }),
                                 )
                                 .into_any_element();
                         }
