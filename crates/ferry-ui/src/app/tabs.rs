@@ -327,8 +327,8 @@ impl Ferry {
                     .pl_3()
                     .pr_3()
                     // Short names don't make a tab too small to hit, long ones are cut.
-                    .min_w(px(100.))
-                    .max_w(px(150.))
+                    .min_w(px(TAB_MIN))
+                    .max_w(px(TAB_MAX))
                     .flex_none()
                     .rounded(crate::theme::size::r8())
                     .when(shown, |d| {

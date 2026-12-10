@@ -47,6 +47,11 @@ mod panels;
 mod servers;
 mod sidebar;
 mod tabs;
+
+/// The narrowest a tab is (a pane's or the Editor's), so a short name is still easy to hit,
+/// and the widest, past which a long name is cut short.
+pub const TAB_MIN: f32 = 100.;
+pub const TAB_MAX: f32 = 200.;
 mod transfers;
 mod workspaces;
 

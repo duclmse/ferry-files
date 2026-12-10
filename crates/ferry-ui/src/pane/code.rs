@@ -34,50 +34,41 @@ impl Return {
     }
 }
 
-/// A tab's close button, as in VS Code: shown on the tab shown and while the pointer is on the
-/// tab. A tab with changes not saved shows a dot in its place, the button under the pointer.
-/// GPUI can't hide an element on hover without laying it out again, so both stay and fade.
+/// A tab's close button, shown only while the pointer is on the tab, laid over the end of its
+/// name (as the panes' tabs have it) on the tab's own colours. A tab with changes not saved
+/// keeps a dot at its end, which the button covers.
+#[allow(clippy::too_many_arguments)]
 fn tab_close(
     group: SharedString,
     id: gpui::ElementId,
     label: String,
-    on: bool,
     dirty: bool,
+    on: bool,
     t: crate::theme::Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let always = on && !dirty;
-    div()
-        .relative()
-        .flex_none()
-        .size(px(crate::theme::size::CTL_SM))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(dirty, |d| {
-            d.child(
-                div()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(t.text)
-                    .group_hover(group.clone(), |s| s.opacity(0.)),
-            )
-        })
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .when(!always, |d| {
-                    d.opacity(0.).group_hover(group, |s| s.opacity(1.))
-                })
-                .child(icon_button(id, Icon::Close, label, true, t, on_click)),
-        )
+) -> Vec<gpui::AnyElement> {
+    let dot = dirty.then(|| {
+        div()
+            .flex_none()
+            .size(px(8.))
+            .rounded_full()
+            .bg(t.text)
+            .into_any_element()
+    });
+    let close = crate::widgets::hover_over(
+        group,
+        if on { t.bg } else { t.side },
+        (!on).then_some(t.hover),
+        icon_button(id, Icon::Close, label, true, t, on_click),
+    )
+    .pr_1()
+    .into_any_element();
+    dot.into_iter().chain([close]).collect()
 }
 
-/// A tab of the Editor view: as wide as its name, up to 200 (a longer one is cut short), in
-/// italics while it's the preview tab, and lit while shown.
+/// A tab of the Editor view: as wide as its name, from `TAB_MIN` (a short one is still easy to
+/// hit) to `TAB_MAX` (a longer one is cut short), as the panes' tabs are; in italics while it's
+/// the preview tab, and lit while shown.
 fn doc_tab(
     id: gpui::ElementId,
     group: SharedString,
@@ -93,18 +84,28 @@ fn doc_tab(
         .flex_row()
         .items_center()
         .gap_1()
+        .relative()
         .pl_3()
-        .pr_1()
+        .pr_3()
         .h(px(32.))
         .flex_none()
-        .max_w(px(200.))
+        .min_w(px(crate::app::TAB_MIN))
+        .max_w(px(crate::app::TAB_MAX))
         .border_r_1()
         .border_color(t.line)
         .text_sm()
         .when(loose, |d| d.italic())
         .when(on, |d| d.bg(t.bg))
         .when(!on, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
-        .child(div().min_w_0().truncate().child(name))
+        // One clamped line, as the panes' tabs have: GPUI keeps a nowrap text's first size.
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_ellipsis()
+                .line_clamp(1)
+                .child(name),
+        )
 }
 
 /// An archive shown as a folder in the tree (`code_rows`) as the file it is, for its menu and
@@ -1134,7 +1135,7 @@ impl Pane {
                     t,
                 )
                 .children(where_.map(|w| div().text_xs().text_color(t.subtle).child(w)))
-                .child(tab_close(
+                .children(tab_close(
                     group,
                     ("code-tab-close", i).into(),
                     if dirty {
@@ -1142,8 +1143,8 @@ impl Pane {
                     } else {
                         format!("Close {name}")
                     },
-                    on,
                     dirty,
+                    on,
                     t,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -1177,12 +1178,12 @@ impl Pane {
                     true,
                     t,
                 )
-                .child(tab_close(
+                .children(tab_close(
                     "code-peek".into(),
                     "code-peek-close".into(),
                     format!("Close {}", e.name),
-                    on,
                     false,
+                    on,
                     t,
                     cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
