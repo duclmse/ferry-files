@@ -80,9 +80,22 @@ pub fn backup_name(file: &str) -> String {
 /// Puts the backup `file` (an app path in the backups folder) back at `path` on `dev`. A file
 /// there now is replaced, and backed up first like any other replaced file. An SQLite database
 /// on the computer (`pc`) goes back with its journal files gone, or SQLite would apply the newer
-/// ones to the older file. Slow: on a background thread.
-pub fn restore(dev: &Device, mac: bool, file: &str, path: &str) -> Result<WriteResult, String> {
+/// ones to the older file, and is refused while a database session (`dbs`) has it open. Slow: on
+/// a background thread.
+pub fn restore(
+    dev: &Device,
+    mac: bool,
+    file: &str,
+    path: &str,
+    dbs: &crate::db::Sessions,
+) -> Result<WriteResult, String> {
     let msg = |e: device::DevError| e.to_string();
+    if mac && dbs.has_file(&crate::platform::native(path)) {
+        return Err(format!(
+            "{} is open as a database. Close the database, then restore it.",
+            device::basename(path)
+        ));
+    }
     let sqlite = mac && is_sqlite(&crate::platform::native(file));
     let dir = device::backup_dir();
     let f = crate::platform::native(file);
@@ -173,6 +186,30 @@ pub fn clear_backups() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_database_open_in_a_session_is_not_restored() {
+        let t = crate::db::testdb::sample();
+        let dbs = crate::db::Sessions::default();
+        let id = dbs.add(
+            Box::new(crate::db::sqlite::SqliteSession::open(&t.path).unwrap()),
+            false,
+        );
+        let mac = crate::device::Device::new(Box::new(crate::local::Local));
+        let path = crate::platform::app_path(&t.path);
+        let before = std::fs::read(&t.path).unwrap();
+        let Err(e) = super::restore(&mac, true, "/nowhere/backup.db", &path, &dbs) else {
+            panic!("restored");
+        };
+        assert!(e.contains("is open as a database"), "{e}");
+        assert_eq!(std::fs::read(&t.path).unwrap(), before);
+        // Closed, it gets as far as checking the backup.
+        dbs.remove(id);
+        let Err(e) = super::restore(&mac, true, "/nowhere/backup.db", &path, &dbs) else {
+            panic!("restored");
+        };
+        assert!(e.contains("isn't one of the app's backups"), "{e}");
+    }
+
     #[test]
     fn backups_know_where_they_came_from() {
         assert_eq!(super::backup_name("20250101-120000-a-b.txt"), "a-b.txt");

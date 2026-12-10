@@ -115,7 +115,7 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
                 let Some(file) = backup else {
                     return Err(format!("There's no backup of {}.", basename(path)));
                 };
-                crate::safety::restore(&d, src == "pc", file, path)?;
+                crate::safety::restore(&d, src == "pc", file, path, &st.dbs)?;
             }
             Ok(match items.as_slice() {
                 [(path, _, _)] => format!("Put {} back.", basename(path)),

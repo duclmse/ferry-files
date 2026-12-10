@@ -174,11 +174,12 @@ impl BackupsView {
         self.note = Some((format!("Restoring {}…", b.name), false));
         cx.notify();
         let (file, path, mac) = (b.file.clone(), note.path.clone(), src == "pc");
+        let st = self.st.clone();
         cx.spawn(async move |this, cx| {
             let (f, p) = (file.clone(), path.clone());
             let done = cx
                 .background_executor()
-                .spawn(async move { safety::restore(&dev, mac, &f, &p) })
+                .spawn(async move { safety::restore(&dev, mac, &f, &p, &st.dbs) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match done {
