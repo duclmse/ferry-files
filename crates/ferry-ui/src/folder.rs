@@ -367,6 +367,30 @@ pub fn group_rows(es: &mut [Entry], g: Group, now: chrono::DateTime<chrono::Loca
     rows
 }
 
+/// `es` grouped by `g` without moving them: the headings and, under each, its items' places
+/// in `es`, in their order there. Ungrouped, every item in order.
+pub fn group_order(es: &[Entry], g: Group, now: chrono::DateTime<chrono::Local>) -> Vec<Row> {
+    if g == Group::None {
+        return (0..es.len()).map(Row::Item).collect();
+    }
+    let keys: Vec<(u32, String)> = es.iter().map(|e| g.of(e, now)).collect();
+    let mut order: Vec<usize> = (0..es.len()).collect();
+    // Stable: the order within a group stays.
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    let mut rows = Vec::with_capacity(es.len() + 8);
+    for (k, &i) in order.iter().enumerate() {
+        if k == 0 || keys[order[k - 1]] != keys[i] {
+            let n = order[k..]
+                .iter()
+                .take_while(|&&j| keys[j] == keys[i])
+                .count();
+            rows.push(Row::Head(keys[i].1.clone(), n));
+        }
+        rows.push(Row::Item(i));
+    }
+    rows
+}
+
 /// Leaves out the items of the groups whose headings are in `folded`; the headings stay, with
 /// the whole group's count. Gives the rows and the items left, numbered again.
 pub fn fold(
@@ -562,6 +586,21 @@ mod tests {
                 Row::Item(2),
             ]
         );
+        // Grouped in place, as the columns to the left are: the same headings and items.
+        let order = group_order(&es, Group::Kind, now);
+        let rows = group_rows(&mut es.clone(), Group::Kind, now);
+        assert_eq!(order.len(), rows.len());
+        let mut sorted = es.clone();
+        group_rows(&mut sorted, Group::Kind, now);
+        let shown = |rows: &[Row], es: &[Entry]| -> Vec<String> {
+            rows.iter()
+                .map(|r| match r {
+                    Row::Head(h, n) => format!("{h}:{n}"),
+                    Row::Item(i) => es[*i].name.clone(),
+                })
+                .collect()
+        };
+        assert_eq!(shown(&order, &es), shown(&rows, &sorted));
         let rows = group_rows(&mut es, Group::Kind, now);
         assert_eq!(names(&es), ["a.jpg", "b.txt", "c.txt"]);
         assert_eq!(rows[2], Row::Head("TXT".into(), 2));

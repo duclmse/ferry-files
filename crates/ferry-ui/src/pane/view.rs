@@ -13,7 +13,9 @@ impl Pane {
             Some((Edit::NewFile(f), _)) => Some((Icon::FileText, f.clone())),
             _ => None,
         };
-        let body = if self.entries.is_empty() {
+        // Every group closed leaves no items, but their headings are still there to open.
+        let headings = self.rows.iter().any(|r| matches!(r, Row::Head(..)));
+        let body = if self.entries.is_empty() && !headings {
             let words = if self.loading {
                 "Reading the folder…"
             } else if self.searching {
@@ -204,14 +206,15 @@ impl Pane {
                 })
             });
         let mark = self.mark_of(e);
-        // Under a group's heading (the list grouped): set in by the heading's arrow, so the
-        // items sit under its name.
+        // Under a group's heading (the list or column grouped): set in so each item's icon
+        // starts right under the heading's name, 32px in (`head_row`: inset 6, padding 6,
+        // arrow 16, gap 4). An icon is at 6 + 8 (the row's insets) + this + 8 (the gap).
         let grouped = matches!(self.view, View::List | View::Columns)
             && !self.tree_on()
             && self.group != crate::folder::Group::None;
         // In the tree: a folder's arrow (or room for one), indented by its depth.
         let twisty = if grouped {
-            Some(div().flex_none().w(px(16.)))
+            Some(div().flex_none().w(px(10.)))
         } else {
             None
         };

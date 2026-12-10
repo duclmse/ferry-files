@@ -219,7 +219,7 @@ impl Pane {
     fn left_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         (0..self.columns.len())
             .map(|c| {
-                let n = self.columns[c].1.len();
+                let n = self.col_rows.get(c).map_or(0, |r| r.len());
                 let scroll = self.col_scrolls.get(c).cloned().unwrap_or_default();
                 let list = crate::scrollbar::uniform(
                     uniform_list(
@@ -235,13 +235,26 @@ impl Pane {
                                 Some((d, _)) => d.clone(),
                                 None => this.path.clone(),
                             };
-                            let shown: Vec<(usize, Entry)> = range
-                                .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
+                            let Some(rows) = this.col_rows.get(c).cloned() else {
+                                return vec![];
+                            };
+                            let grouped = this.group != folder::Group::None;
+                            let shown: Vec<(usize, ColRow)> = range
+                                .filter_map(|r| match rows.get(r)? {
+                                    Row::Head(h, n) => Some((r, Err((h.clone(), *n)))),
+                                    Row::Item(i) => es.get(*i).map(|e| (*i, Ok(e.clone()))),
+                                })
                                 .collect();
                             let (src, dir) = (this.src.clone(), dir.clone());
                             shown
                                 .into_iter()
                                 .map(|(i, e)| {
+                                    let e = match e {
+                                        Ok(e) => e,
+                                        Err((h, n)) => {
+                                            return col_head(("col-head", c * 100_000 + i), h, n, t)
+                                        }
+                                    };
                                     let (src, path, to_dir) = (src.clone(), e.path.clone(), e.dir);
                                     let dir = dir.clone();
                                     let (menu_dir, menu_path) = (dir.clone(), path.clone());
@@ -252,7 +265,8 @@ impl Pane {
                                         e.path == next,
                                         None,
                                         t,
-                                    );
+                                    )
+                                    .when(grouped, |d| d.pl(px(GROUP_IN)));
                                     col_drag(row, &src, &e.path, e.dir, cx)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if to_dir {
@@ -314,21 +328,31 @@ impl Pane {
             None => div().into_any_element(),
             Some(Err(e)) => note(e.clone()),
             Some(Ok(es)) if es.is_empty() => note("Empty".into()),
-            Some(Ok(es)) => uniform_list(
+            Some(Ok(_)) => uniform_list(
                 "next-column",
-                es.len(),
+                self.next_rows.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     let t = theme(cx);
                     let Some((dir, Some(Ok(es)))) = &this.next_col else {
                         return vec![];
                     };
                     let (src, dir) = (this.src.clone(), dir.clone());
+                    let rows = this.next_rows.clone();
+                    let grouped = this.group != folder::Group::None;
                     range
-                        .filter_map(|i| es.get(i).map(|e| (i, e.clone())))
+                        .filter_map(|r| match rows.get(r)? {
+                            Row::Head(h, n) => Some((r, Err((h.clone(), *n)))),
+                            Row::Item(i) => es.get(*i).map(|e| (*i, Ok(e.clone()))),
+                        })
                         .map(|(i, e)| {
+                            let e = match e {
+                                Ok(e) => e,
+                                Err((h, n)) => return col_head(("next-head", i), h, n, t),
+                            };
                             let (src, dir, path) = (src.clone(), dir.clone(), e.path.clone());
                             let (menu_dir, menu_path) = (dir.clone(), path.clone());
-                            let row = col_row(("next-item", i), &e.name, e.dir, false, None, t);
+                            let row = col_row(("next-item", i), &e.name, e.dir, false, None, t)
+                                .when(grouped, |d| d.pl(px(GROUP_IN)));
                             col_drag(row, &src, &e.path, e.dir, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pending_select = Some(path.clone());
@@ -400,6 +424,7 @@ impl Pane {
                 if let Some(p) = &mut this.next_col {
                     p.1 = Some(got);
                 }
+                this.group_columns();
                 this.col_strip.scroll_to_item(this.columns.len() + 1);
                 cx.notify();
             });
@@ -899,6 +924,53 @@ fn drop_into(dir: String, body: impl IntoElement, cx: &mut Context<Pane>) -> gpu
             }),
         )
         .into_any_element()
+}
+
+/// A column's row as drawn: an item, or a group's heading and how many are in it.
+type ColRow = Result<Entry, (String, usize)>;
+
+/// Left of an item's icon under a group's heading in a column to the left or the next one,
+/// so it starts under the heading's name (`col_head`: its padding 8, arrow 16, gap 4).
+const GROUP_IN: f32 = 28.0;
+
+/// A group's heading in a column to the left or the next one, with how many are in it, set
+/// as the shown folder's are (`head_row`); only the shown folder's open and close.
+fn col_head(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    count: usize,
+    t: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w_full()
+        .h(px(row_h()))
+        .px_2()
+        .flex()
+        .flex_row()
+        .items_end()
+        .pb_1()
+        .gap_1()
+        .text_xs()
+        .child(
+            div()
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.subtle)),
+        )
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.muted)
+                .child(name),
+        )
+        .child(
+            div()
+                .text_color(t.subtle)
+                .child(super::helpers::grouped(count as u64)),
+        )
 }
 
 /// `size`, when given, goes between the name and the ›.

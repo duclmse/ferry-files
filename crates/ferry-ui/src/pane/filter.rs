@@ -302,6 +302,7 @@ impl Pane {
         self.group = g;
         self.folded.0.clear();
         self.rearrange();
+        self.group_columns();
         cx.emit(PaneEvent::Moved);
         cx.notify();
     }

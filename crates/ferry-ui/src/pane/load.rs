@@ -207,6 +207,7 @@ impl Pane {
     /// to its right end, where the folder shown is.
     fn set_columns(&mut self, left: Vec<(String, Arc<Vec<Entry>>)>) {
         self.columns = left;
+        self.group_columns();
         self.col_scrolls
             .resize_with(self.columns.len(), UniformListScrollHandle::new);
         for (c, (_, es)) in self.columns.iter().enumerate() {
@@ -214,8 +215,14 @@ impl Pane {
                 Some((d, _)) => d,
                 None => &self.path,
             };
-            if let Some(i) = es.iter().position(|e| e.path == *next) {
-                self.col_scrolls[c].scroll_to_item(i, ScrollStrategy::Center);
+            // Its row, past the headings before it.
+            let row = es.iter().position(|e| e.path == *next).and_then(|i| {
+                self.col_rows[c]
+                    .iter()
+                    .position(|r| matches!(r, Row::Item(j) if *j == i))
+            });
+            if let Some(r) = row {
+                self.col_scrolls[c].scroll_to_item(r, ScrollStrategy::Center);
             }
         }
         if self.view == View::Columns {
@@ -223,6 +230,23 @@ impl Pane {
         }
         // Gone to another folder: the folders' widths dragged to stay, not the ZIP's.
         self.col_ws.retain(|k, _| !k.starts_with("zip:"));
+    }
+}
+
+impl Pane {
+    /// The columns to the left and the picked folder's grouped as the folder shown is.
+    pub(super) fn group_columns(&mut self) {
+        let now = chrono::Local::now();
+        let g = self.group;
+        self.col_rows = self
+            .columns
+            .iter()
+            .map(|(_, es)| Rc::new(folder::group_order(es, g, now)))
+            .collect();
+        self.next_rows = match &self.next_col {
+            Some((_, Some(Ok(es)))) => Rc::new(folder::group_order(es, g, now)),
+            _ => Rc::default(),
+        };
     }
 }
 

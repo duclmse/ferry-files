@@ -48,7 +48,7 @@ pub(super) fn tiles_hit(
 impl Pane {
     /// Whether the folder shown can be selected by drawing a rectangle over it.
     pub(super) fn bands(&self) -> bool {
-        matches!(self.view, View::List | View::Thumbs) && !self.entries.is_empty()
+        matches!(self.view, View::List | View::Thumbs | View::Columns) && !self.entries.is_empty()
     }
 
     /// Where the list's content starts on screen: its bounds, moved by how far it's scrolled.

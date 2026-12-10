@@ -392,6 +392,10 @@ pub struct Pane {
     /// The column view's columns to the left: the folders the shown one is in, nearest last,
     /// with their files.
     columns: Vec<(String, Arc<Vec<Entry>>)>,
+    /// Each left column's rows, grouped as the folder shown is (`folder::group_order`); and
+    /// the picked folder's column's.
+    col_rows: Vec<Rc<Vec<Row>>>,
+    next_rows: Rc<Vec<Row>>,
     /// The column view's first column, (device, folder), when a place was opened (a folder in
     /// the path or the sidebar): the columns start there rather than at the top. Going above it
     /// starts them where that is; another device clears it.
@@ -621,6 +625,8 @@ impl Pane {
             columns_how: (false, Sort::default()),
             columns_stale: false,
             col_scrolls: vec![],
+            col_rows: vec![],
+            next_rows: Rc::default(),
             col_strip: gpui::ScrollHandle::new(),
             col_ws: HashMap::new(),
             zip: None,
