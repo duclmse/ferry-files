@@ -572,13 +572,25 @@ impl SettingsView {
                 cx,
             ))
             .child(div().pt_2().text_color(t.muted).child("Phones"))
-            .child(check(
-                "p-auto",
-                p.auto_connect,
-                "Connect phones when they're plugged in (adb if allowed, else MTP)",
-                |p| p.auto_connect = !p.auto_connect,
-                cx,
-            ))
+            .child(
+                check(
+                    "p-auto",
+                    p.auto_connect,
+                    "Connect phones when they're plugged in (adb if allowed, else MTP)",
+                    |p| p.auto_connect = !p.auto_connect,
+                    cx,
+                )
+                .tooltip(|_, cx| {
+                    crate::widgets::Tip::view(
+                        "One that doesn't connect (locked, or not allowing this computer yet) is \
+                     tried again, after 2 seconds, then twice as long each time up to 2 \
+                     minutes, until it's unplugged. One you disconnect stays so until it's \
+                     plugged in again."
+                            .into(),
+                        cx,
+                    )
+                }),
+            )
             .child(check(
                 "p-thumbs",
                 p.phone_thumbs,

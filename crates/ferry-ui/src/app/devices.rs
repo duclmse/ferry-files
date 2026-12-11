@@ -1,6 +1,7 @@
 //! Phones and disks: looking for them, connecting, Wi-Fi, ejecting, and following fsd.
 
 use super::*;
+use std::time::Instant;
 
 impl Ferry {
     /// While the app runs: the computer's folders fsd sees change are listed again in the panes
@@ -199,28 +200,42 @@ impl Ferry {
                 p.update(cx, |p, cx| p.device_gone(&id, home, cx));
             }
         }
-        // Unplugged: plugged in again, it's connected again.
+        // Unplugged: plugged in again, it's connected again, and tried again from the start.
         self.tried.retain(|u| {
             devices.found.iter().any(|f| f.usb == *u)
                 || conns.iter().any(|c| c.usb.as_deref() == Some(u))
         });
-        // Plugged in: connected at once when Settings says so, one way per phone, each tried
-        // once (one disconnected stays so).
-        if prefs(cx).auto_connect {
-            let serials: Vec<Option<String>> = conns.iter().map(|c| c.serial.clone()).collect();
-            let picked: Vec<_> = connect::to_connect(&devices.found, &serials, &self.tried)
-                .into_iter()
-                .cloned()
-                .collect();
-            for f in picked {
-                self.tried.insert(f.usb.clone());
-                self.connect(f.transport.to_string(), f.which, f.serial, cx);
-            }
-        }
+        self.retries
+            .retain(|u, _| devices.found.iter().any(|f| f.usb == *u));
         self.devices = devices;
         self.conns = conns;
+        self.auto_connect(cx);
         self.note_known(cx);
         cx.notify();
+    }
+
+    /// Plugged in: connected at once when Settings says so, one way per phone. One that doesn't
+    /// connect (a phone not unlocked yet, an iPhone not trusting this computer) is tried again,
+    /// each time after twice as long (`retry_after`), until it connects or is unplugged.
+    pub(super) fn auto_connect(&mut self, cx: &mut Context<Self>) {
+        if !prefs(cx).auto_connect {
+            self.retries.clear();
+            return;
+        }
+        let serials: Vec<Option<String>> = self.conns.iter().map(|c| c.serial.clone()).collect();
+        let now = Instant::now();
+        let picked: Vec<_> = connect::to_connect(&self.devices.found, &serials, &self.tried)
+            .into_iter()
+            .filter(|f| self.retries.get(&f.usb).is_none_or(|r| r.at <= now))
+            .cloned()
+            .collect();
+        for f in picked {
+            self.retries.entry(f.usb.clone()).or_insert(Retry {
+                failures: 0,
+                at: now,
+            });
+            self.connect(f.transport.to_string(), f.which, f.serial, cx);
+        }
     }
 
     /// Remembers the phones connected now, so they're listed once they're unplugged.
@@ -297,6 +312,9 @@ impl Ferry {
                 this.connecting.remove(&usb);
                 match got {
                     Ok(info) => {
+                        // Left alone from now on: disconnected, it stays so until unplugged.
+                        this.retries.remove(&usb);
+                        this.tried.insert(usb.clone());
                         this.conns = connect::connections(&st);
                         this.devices.found.retain(|f| f.usb != usb);
                         this.note_known(cx);
@@ -317,7 +335,32 @@ impl Ferry {
                             let e = e.clone();
                             v.update(cx, |v, cx| v.failed(e, cx));
                         }
-                        this.note = Some((e, true))
+                        match this.retries.get_mut(&usb) {
+                            // Connecting on its own: again later, while it's plugged in.
+                            Some(r) => {
+                                r.failures += 1;
+                                let wait = retry_after(r.failures);
+                                r.at = Instant::now() + wait;
+                                let stop = if e.ends_with(['.', '!', '?']) {
+                                    ""
+                                } else {
+                                    "."
+                                };
+                                this.note = Some((
+                                    format!("{e}{stop} Trying again in {}.", wait_words(wait)),
+                                    true,
+                                ));
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(wait).await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.auto_connect(cx);
+                                        cx.notify();
+                                    });
+                                })
+                                .detach();
+                            }
+                            None => this.note = Some((e, true)),
+                        }
                     }
                 }
                 cx.notify();
@@ -492,6 +535,34 @@ impl Watcher {
     }
 }
 
+/// A device connecting on its own that hasn't yet: how often it failed, and when it's tried next.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Retry {
+    failures: u32,
+    at: Instant,
+}
+
+/// How long after its `failures`th failure a device is tried again: 2 s, then twice as long each
+/// time, up to 2 minutes, so a phone left plugged in and locked isn't asked all the time.
+fn retry_after(failures: u32) -> Duration {
+    const FIRST: Duration = Duration::from_secs(2);
+    const MOST: Duration = Duration::from_secs(120);
+    FIRST
+        .checked_mul(1u32 << failures.saturating_sub(1).min(16))
+        .map_or(MOST, |d| d.min(MOST))
+}
+
+/// "5 seconds", "2 minutes": a wait, said.
+fn wait_words(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        1 => "a second".into(),
+        s if s < 60 => format!("{s} seconds"),
+        60..=119 => "a minute".into(),
+        s => format!("{} minutes", s / 60),
+    }
+}
+
 /// How many devices connected before are remembered.
 const KNOWN_MAX: usize = 20;
 
@@ -549,6 +620,15 @@ fn start(w: Watcher, tx: &futures::channel::mpsc::UnboundedSender<Heard>) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_connection_is_tried_again_ever_later_up_to_two_minutes() {
+        let waits: Vec<u64> = (1..=9).map(|n| retry_after(n).as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 64, 120, 120, 120]);
+        assert_eq!(retry_after(u32::MAX), Duration::from_secs(120));
+        assert_eq!(wait_words(Duration::from_secs(8)), "8 seconds");
+        assert_eq!(wait_words(Duration::from_secs(120)), "2 minutes");
+    }
 
     #[test]
     fn a_device_is_known_by_its_serial_however_it_is_connected() {

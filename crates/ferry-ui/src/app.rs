@@ -428,8 +428,12 @@ pub struct Ferry {
     conns: Vec<Info>,
     /// Devices being connected, by their place on USB.
     connecting: HashSet<String>,
-    /// Devices connected on their own (Settings > Phones), so each is tried once.
+    /// Devices to leave alone while they stay plugged in: connected once (a disconnected one
+    /// stays so), or connected over Wi-Fi by hand.
     tried: HashSet<String>,
+    /// Devices connecting on their own (Settings > Phones) that haven't yet: when each is tried
+    /// again, by its place on USB.
+    retries: HashMap<String, devices::Retry>,
     /// Said under the sidebar's devices: a connection that failed, a device gone.
     note: Option<(String, bool)>,
     jobs: Vec<Job>,
@@ -735,6 +739,7 @@ impl Ferry {
             conns: vec![],
             connecting: HashSet::new(),
             tried: HashSet::new(),
+            retries: HashMap::new(),
             note,
             jobs: vec![],
             history: Default::default(),
