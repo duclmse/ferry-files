@@ -37,6 +37,11 @@ pub fn stop(data_dir: &Path, wait: Duration) -> Result<Outcome, AppError> {
     Ok(Outcome::Stopping)
 }
 
+/// Whether a daemon is running with `data_dir`.
+pub fn is_running(data_dir: &Path) -> bool {
+    imp::running(data_dir)
+}
+
 #[cfg(windows)]
 pub(crate) use imp::listen;
 

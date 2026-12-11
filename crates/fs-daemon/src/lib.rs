@@ -8,6 +8,7 @@ pub mod config_edit;
 pub mod daemon;
 pub mod error;
 pub mod extensions;
+pub mod index_file;
 pub mod indexer;
 pub mod process_memory;
 pub mod query;

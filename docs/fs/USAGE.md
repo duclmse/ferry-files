@@ -346,6 +346,8 @@ fsd [--config <file>] <command>      # --config defaults to ./config.toml
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `daemon [--service]`                   | Runs the daemon in the foreground. The service manager passes `--service` for a system service                            |
 | `stop [--wait <secs>]`                 | Stops the daemon that uses this config's data folder, cleanly: it saves its index first. Exit code 3 when none is running |
+| `export-index <file>`                  | Copies the index to a file, to keep or use elsewhere. A running fsd saves it first. Memory store only                     |
+| `import-index <file>`                  | Replaces the index with one `export-index` wrote; fsd must be stopped. The old one is kept as `index.fsid.before-import`  |
 | `validate-config`                      | Checks the config, including each extension's section, and prints every problem                                           |
 | `generate-token`                       | Prints a new bearer token, and the digest to put in `api.auth_token_hash`                                                 |
 | `install-service [--user\|--system]`   | Registers fsd with the service manager and starts it (section 8)                                                          |

@@ -29,6 +29,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+pub use crud::{snapshot_path, OLD_SNAPSHOT, SNAPSHOT};
 use state::IndexState;
 pub use state::MemoryPart;
 
