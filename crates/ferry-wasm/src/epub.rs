@@ -3,16 +3,16 @@
 //! pictures as data URLs. Only what's shown is read: the container, package and contents to
 //! open the book, then a chapter and its pictures at a time.
 
+use crate::json::{obj, Json};
 use crate::{data_url, File};
 use ferry_logic::books::epub::{self, Book};
 use ferry_logic::books::xml;
-use serde_json::{json, Value};
 
 /// No part of a book read for the preview unpacks to more than this.
 const PART_MAX: u64 = 64 * 1024 * 1024;
 
 /// Opens the book file `f` is: `{"title", "creators", "chapters": [{"path", "label", "depth"}]}`.
-pub fn open(f: &mut File) -> Result<Value, String> {
+pub fn open(f: &mut File) -> Result<Json, String> {
     // The container names the package, which names the contents: all asked for together.
     f.want(|name| {
         name == "META-INF/container.xml" || name.ends_with(".opf") || name.ends_with(".ncx")
@@ -29,15 +29,19 @@ pub fn open(f: &mut File) -> Result<Value, String> {
         return Err("This book has no chapters.".into());
     }
     f.book = Some(book);
-    Ok(json!({ "title": meta.title, "creators": meta.creators, "chapters": chapters }))
+    let chapters: Json = chapters
+        .into_iter()
+        .map(|c| obj! { "path" => c.path, "label" => c.label, "depth" => c.depth })
+        .collect();
+    Ok(obj! { "title" => meta.title, "creators" => meta.creators, "chapters" => chapters })
 }
 
 /// A chapter's body, its pictures as data URLs: `{"html"}`.
-pub fn chapter(f: &mut File, path: &str) -> Result<Value, String> {
+pub fn chapter(f: &mut File, path: &str) -> Result<Json, String> {
     let book = f.book.take().ok_or("The book isn't open.")?;
     let html = chapter_html(f, &book, path);
     f.book = Some(book);
-    Ok(json!({ "html": html? }))
+    Ok(obj! { "html" => html? })
 }
 
 fn chapter_html(f: &mut File, book: &Book, path: &str) -> Result<String, String> {
@@ -91,8 +95,10 @@ fn with_pictures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::parsed;
     use crate::{file_close, file_open, with_file, Answer, FILES};
     use ferry_logic::books::epub::sample::sample_bytes;
+    use serde_json::Value;
 
     /// Runs `op` on file `n` of `data` as the page does: fetching what it needs and asking again.
     pub fn fetching(
@@ -104,6 +110,7 @@ mod tests {
             let Ok(Answer::Json(v)) = with_file(n, &mut *op) else {
                 panic!("not JSON");
             };
+            let v = parsed(&v);
             let Some(need) = v.get("need") else {
                 return v;
             };
@@ -132,6 +139,6 @@ mod tests {
             "{html}"
         );
         file_close(n);
-        assert!(with_file(n, |_| Ok(json!(null).into())).is_err());
+        assert!(with_file(n, |_| Ok(Json::Null.into())).is_err());
     }
 }

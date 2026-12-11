@@ -66,6 +66,8 @@ describe("ferry-logic in the page", () => {
     expect(fsdWords("a ext:txt", { caseSensitive: true })).toBe("case: a ext:txt");
     expect(fsdWords("")).toBe("");
     expect(nameOrder(["file 10", "File 9", "a"])).toEqual([2, 1, 0]);
+    expect(nameOrder([])).toEqual([]);
+    expect(nameOrder(["b\nx", "a"])).toEqual([1, 0]);
   });
 
   it("reads a Word document as escaped HTML, and says why one can't be read", async () => {
