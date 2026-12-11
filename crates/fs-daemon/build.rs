@@ -1,5 +1,5 @@
 fn main() {
-    // The crates fsd is built from, as scripts/build-ferry.sh's `fsd_stale` lists them.
+    // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
     build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
 
     #[cfg(feature = "grpc")]

@@ -44,7 +44,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install libmtp
-          bash scripts/bundle-libmtp.sh
+          bash scripts/ferry.sh libs libmtp
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -57,7 +57,7 @@ jobs:
       # The PDFium tests need it; the bundle carries it.
       - name: PDFium
         shell: bash
-        run: bash scripts/fetch-libs.sh pdfium
+        run: bash scripts/ferry.sh libs pdfium
 
       - name: Backend tests
         run: cargo test -p ferry-core --features fsd
@@ -74,7 +74,7 @@ jobs:
       # from source on macOS, a few minutes), and libmtp on macOS.
       - name: Bundle
         shell: bash
-        run: bash scripts/build-ferry.sh --debug
+        run: bash scripts/ferry.sh build --debug
 
       - uses: actions/upload-artifact@v4
         with:

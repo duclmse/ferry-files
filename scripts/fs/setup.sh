@@ -51,7 +51,7 @@ echo "==> Done: target/release/fsd, target/release/fs"
 # ------------------------------------------------------------- install
 # install: the fs binaries, a default config, and (where available) an
 # OS service definition (systemd on Linux, launchd on macOS). The binaries are
-# setup.sh build's, or those of the folder scripts/build-fs.sh bundles them in
+# setup.sh build's, or those of the folder scripts/ferry.sh build fs bundles them in
 # (this script is in it, beside fsd), as setup.ps1 install does on Windows.
 #
 # Usage:

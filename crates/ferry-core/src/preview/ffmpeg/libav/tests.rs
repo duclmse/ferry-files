@@ -25,7 +25,7 @@ fn sample(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     made.success().then_some(out)
 }
 
-/// The source tree's ffmpeg (`scripts/fetch-libs.sh`) is the version the bindings are for:
+/// The source tree's ffmpeg (`scripts/ferry.sh libs`) is the version the bindings are for:
 /// when it's there, its libraries load, so the tests below aren't skipped.
 #[test]
 fn the_apps_own_libraries_load() {

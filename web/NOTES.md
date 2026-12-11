@@ -9,12 +9,12 @@ keyboard navigation.
 
 ## Build
 
-`scripts/build-web.sh` (`.ps1` on Windows) does all of it: `npm install` when needed, `npm run wasm`,
+`scripts/ferry.sh build web` (`ferry.ps1` on Windows) does all of it: `npm install` when needed, `npm run wasm`,
 `npm run build` and `npm test`, then prints the two files' sizes.
-`scripts/run-web.sh` (`.ps1` on Windows) opens the page in the browser: it builds it first when a source
+`scripts/ferry.sh run web` opens the page in the browser (`run --web` opens it beside the desktop app): it builds it first when a source
 is newer, uses an fsd already running on the config (turning its REST server on if it's off, and
 saying so if the page it serves isn't the one built), and otherwise runs a debug fsd until Ctrl+C.
-Without a config of yours it writes one to `target/run-web/`, on port 7780, watching the repo.
+Without a config of yours it writes one to `target/ferry-run/`, on port 7780, watching the repo.
 
 The steps:
 

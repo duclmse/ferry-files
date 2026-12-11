@@ -59,7 +59,7 @@ Write-Host "==> Done: target\release\fsd.exe, target\release\fs.exe, target\rele
 }
 
 # ------------------------------------------------------------- install
-# install: fsd and fs built by setup.ps1 build, or from the folder scripts\build-fs.ps1
+# install: fsd and fs built by setup.ps1 build, or from the folder scripts\ferry.ps1 build fs
 # bundles them in (this script is in it, beside fsd.exe).
 #
 # Usage:
