@@ -33,7 +33,7 @@ static OPTS: Mutex<(FindOpts, bool)> = Mutex::new((
     false,
 ));
 
-actions!(palette, [PalUp, PalDown, PalOpenTab]);
+actions!(palette, [PalUp, PalDown, PalOpenTab, PalComplete]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
@@ -41,6 +41,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", PalUp, c),
         KeyBinding::new("down", PalDown, c),
         KeyBinding::new("secondary-enter", PalOpenTab, c),
+        KeyBinding::new("tab", PalComplete, c),
     ]);
 }
 
@@ -100,6 +101,9 @@ pub struct PaletteView {
     /// Quick open: the files of a folder, by name, in place of the commands; whether they're
     /// still being read.
     quick: Option<bool>,
+    /// What the word being typed can become in fsd's syntax (`size:`, `dm:lastweek`): Tab puts
+    /// the first in, a click any.
+    hints: Option<ferry_core::fsd_query::Completion>,
     _sub: Subscription,
 }
 
@@ -218,6 +222,7 @@ impl PaletteView {
             at: 0,
             scroll: UniformListScrollHandle::new(),
             quick: None,
+            hints: None,
             _sub: sub,
         };
         this.filter("", cx);
@@ -273,6 +278,13 @@ impl PaletteView {
 
     fn filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.at = 0;
+        // Only where fsd is asked: not quick open, actions only (>), or words inside files.
+        self.hints = (cfg!(feature = "fsd")
+            && self.quick.is_none()
+            && !self.inside
+            && !text.starts_with('>'))
+        .then(|| ferry_core::fsd_query::complete(text))
+        .flatten();
         if self.quick.is_some() {
             return self.filter_quick(text, cx);
         }
@@ -469,6 +481,29 @@ impl PaletteView {
         cx.emit(PaletteEvent::Run(c.cmd));
     }
 
+    /// Puts hint `i` in place of the word being typed.
+    fn take_hint(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.hints.clone() else {
+            return;
+        };
+        let Some(h) = c.hints.get(i) else {
+            return;
+        };
+        let text = self.field.read(cx).text().to_string();
+        let done = ferry_core::fsd_query::apply_hint(&text, &c, h);
+        self.field.update(cx, |f, cx| f.set_text(&done, cx));
+        window.focus(&self.field.read(cx).focus_handle(cx));
+        self.filter(&done, cx);
+    }
+
+    fn complete(&mut self, _: &PalComplete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hints.is_some() {
+            self.take_hint(0, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     fn up(&mut self, _: &PalUp, _: &mut Window, cx: &mut Context<Self>) {
         self.at = self.at.saturating_sub(1);
         self.scroll
@@ -623,8 +658,46 @@ impl Render for PaletteView {
                     cx.listener(|this, _, _, cx| this.more(cx)),
                 ))
         });
+        // Under the field: what the word being typed can become, the first taken with Tab.
+        let hints_row = self.hints.as_ref().map(|c| {
+            let first = c.hints[0].about;
+            div()
+                .px_1()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .children(c.hints.iter().take(12).enumerate().map(|(i, h)| {
+                    let about: SharedString = h.about.into();
+                    div()
+                        .id(("pal-hint", i))
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(crate::theme::size::r6())
+                        .border_1()
+                        .border_color(if i == 0 { t.accent } else { t.line_strong })
+                        .when(i == 0, |d| d.bg(t.selected))
+                        .hover(|d| d.bg(t.hover))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_family(crate::theme::MONO)
+                        .child(h.word.clone())
+                        .tooltip(move |_, cx| crate::widgets::Tip::view(about.clone(), cx))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.take_hint(i, window, cx)),
+                        )
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .child(format!("Tab: {first}")),
+                )
+        });
         div()
             .key_context(CONTEXT)
+            .on_action(cx.listener(Self::complete))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(|this, _: &PalOpenTab, _, cx| this.open_tab(cx)))
@@ -639,6 +712,7 @@ impl Render for PaletteView {
             .p_2()
             .gap_2()
             .child(field_box)
+            .children(hints_row)
             .when_some(self.finding.clone(), |d, w| {
                 d.child(div().px_2().text_color(t.muted).child(w))
             })

@@ -5,6 +5,9 @@
 
 use crate::find::FindOpts;
 
+mod complete;
+pub use complete::{apply as apply_hint, complete, Completion, Hint};
+
 /// The query for fsd. With Regular expression on, the whole text is one regular expression
 /// (as in the Filter box), and Whole word puts `\b` around it, as fsd's `ww:` doesn't apply to
 /// regular expressions. Otherwise each plain word or "quoted phrase" gets `case:` and `ww:`
@@ -189,6 +192,8 @@ const FUNCTIONS: &[&str] = &[
     "exe",
     "pic",
     "video",
+    "source",
+    "font",
     "path",
     "regex",
     "archive",
