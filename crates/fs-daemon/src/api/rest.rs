@@ -47,6 +47,11 @@ use super::open::{extract_and_open, open_with_os};
 // Shared state
 // ---------------------------------------------------------------------------
 
+/// Cancelled as the server answering a request stops, so the streams it sends
+/// end and its graceful shutdown can finish.
+#[derive(Clone)]
+pub struct ServerStop(pub tokio_util::sync::CancellationToken);
+
 #[derive(Clone)]
 pub struct AppState {
     pub sqlite: Arc<FileStore>,
@@ -617,10 +622,12 @@ struct EventsParams {
 async fn events_handler(
     State(state): State<AppState>,
     caller: Option<Extension<Caller>>,
+    stop: Option<Extension<ServerStop>>,
     Query(params): Query<EventsParams>,
 ) -> axum::response::Response {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use fs_protocol::ipc_protocol::NoticeKind;
+    use futures::StreamExt as _;
     let mut kinds = Vec::new();
     for k in params
         .kinds
@@ -656,7 +663,8 @@ async fn events_handler(
             }
             None
         });
-    Sse::new(stream)
+    let stop = stop.map(|Extension(s)| s.0).unwrap_or_default();
+    Sse::new(stream.take_until(stop.cancelled_owned()))
         .keep_alive(KeepAlive::default())
         .into_response()
 }

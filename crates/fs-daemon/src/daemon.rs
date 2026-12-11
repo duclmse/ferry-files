@@ -20,7 +20,7 @@ use crate::api::ipc_server::run_ipc_server;
 #[cfg(feature = "http")]
 use crate::api::rest::AppState;
 use crate::config;
-#[cfg(any(feature = "http", feature = "grpc"))]
+#[cfg(feature = "grpc")]
 use crate::config::AuthMode;
 use crate::error::AppError;
 use crate::indexer::crawler::{crawl_roots, process_events, IndexEvent, IndexMetrics, Scope};
@@ -35,6 +35,8 @@ use tonic::codegen::InterceptedService;
 
 mod crawler;
 mod polls;
+#[cfg(feature = "http")]
+mod rest_server;
 mod skip_list;
 mod upkeep;
 mod watch_paths;
@@ -450,65 +452,27 @@ pub async fn run_with_options(
     );
     #[cfg(feature = "http")]
     {
-        let api_cfg = shared_cfg.read().await.api.clone();
-        if api_cfg.rest_enabled {
-            let (sched_max_per_archive, rate_per_client, burst_per_client) = {
-                let cfg = shared_cfg.read().await;
-                let s = &cfg.archive_service.scheduler;
-                (s.max_per_archive, s.rate_per_client, s.burst_per_client)
-            };
-            let scheduler_metrics = SchedulerMetrics::new();
-            let archive_semaphores = ArchiveSemaphores::new(sched_max_per_archive);
-            let rate_limiter = Arc::new(ClientRateLimiter::new(rate_per_client, burst_per_client));
-
-            let app_state = AppState {
-                sqlite: Arc::clone(&sqlite),
-                tantivy: Arc::clone(&tantivy),
-                config: Arc::clone(&shared_cfg),
-                metrics: Arc::clone(&metrics),
-                reindex_tx: reindex_tx.clone(),
-                archive_registry: Arc::clone(&archive_registry),
-                archive_semaphores,
-                scheduler_metrics,
-                rate_limiter,
-                watch_list: Arc::clone(&watch_list),
-            };
-            let shutdown_c = shutdown.clone();
-            let rest_port = api_cfg.rest_port;
-            let rest_bind = api_cfg.rest_bind;
-            let cors_origins = api_cfg.rest_cors_origins.clone();
-            let auth_mode = api_cfg.auth_mode;
-            tokio::spawn(async move {
-                let router = crate::api::rest::router(app_state)
-                    .layer(crate::api::rest::cors_layer(&cors_origins));
-                let addr = std::net::SocketAddr::new(rest_bind, rest_port);
-                tracing::info!("REST listening on {addr}");
-                if !rest_bind.is_loopback() && auth_mode != AuthMode::All {
-                    tracing::warn!(
-                        "REST is reachable from the network and only file changes need a token; \
-                         set api.auth_mode = \"all\""
-                    );
-                }
-                let listener = match tokio::net::TcpListener::bind(addr).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        tracing::error!("REST bind error: {e}");
-                        return;
-                    }
-                };
-                // The peer's address tells api.os_login whether a password
-                // came from this computer.
-                let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
-                if let Err(e) = axum::serve(listener, service)
-                    .with_graceful_shutdown(async move { shutdown_c.cancelled().await })
-                    .await
-                {
-                    tracing::error!("REST server error: {e}");
-                }
-            });
-        } else {
-            tracing::info!("REST server disabled");
-        }
+        let (sched_max_per_archive, rate_per_client, burst_per_client) = {
+            let cfg = shared_cfg.read().await;
+            let s = &cfg.archive_service.scheduler;
+            (s.max_per_archive, s.rate_per_client, s.burst_per_client)
+        };
+        let app_state = AppState {
+            sqlite: Arc::clone(&sqlite),
+            tantivy: Arc::clone(&tantivy),
+            config: Arc::clone(&shared_cfg),
+            metrics: Arc::clone(&metrics),
+            reindex_tx: reindex_tx.clone(),
+            archive_registry: Arc::clone(&archive_registry),
+            archive_semaphores: ArchiveSemaphores::new(sched_max_per_archive),
+            scheduler_metrics: SchedulerMetrics::new(),
+            rate_limiter: Arc::new(ClientRateLimiter::new(rate_per_client, burst_per_client)),
+            watch_list: Arc::clone(&watch_list),
+        };
+        let rest = rest_server::RestServer::new(app_state, shutdown.clone());
+        // A bind error is logged; fsd runs on without REST until a change.
+        let _ = rest.start(&*shared_cfg.read().await).await;
+        watch_list.config().follow(rest.follower());
     }
 
     // ── 16. gRPC server ────────────────────────────────────────────────────

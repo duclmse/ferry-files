@@ -4,7 +4,8 @@
 //! and to the shared config the daemon runs with. Settings read as they are
 //! used apply at once; those read at startup (`AT_STARTUP`) apply when fsd
 //! restarts, and a change reports them. Extensions whose
-//! `[extensions.<name>]` changed are asked to reload.
+//! `[extensions.<name>]` changed are asked to reload, and what follows the
+//! config (`ConfigEditor::follow`, the REST server) applies it.
 //!
 //! The file is written over in place rather than replaced, so it keeps its
 //! owner and permissions: a service's config may be readable by its account
@@ -12,6 +13,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+
+use futures::future::BoxFuture;
 
 use fs_protocol::ipc_protocol::{ConfigApplied, ConfigChange, ConfigValue};
 use tokio::sync::{Mutex, MutexGuard, RwLock};
@@ -26,10 +29,6 @@ const AT_STARTUP: &[&str] = &[
     "store.mode",
     "store.indexes",
     "archive_service",
-    "api.rest_enabled",
-    "api.rest_bind",
-    "api.rest_port",
-    "api.rest_cors_origins",
     "api.grpc_enabled",
     "api.grpc_bind",
     "api.grpc_port",
@@ -60,7 +59,12 @@ pub struct ConfigEditor {
     /// The `AT_STARTUP` settings as the daemon started, taken at the first
     /// change: until then nothing else changes them.
     started: OnceLock<toml::Value>,
+    followers: std::sync::Mutex<Vec<Arc<Follower>>>,
 }
+
+/// Applies a changed config: given the config now in force, it returns the
+/// problems it met, which the change reports.
+pub type Follower = dyn Fn(&Config) -> BoxFuture<'static, Vec<String>> + Send + Sync;
 
 impl ConfigEditor {
     pub fn new(config: Arc<RwLock<Config>>, extensions: Arc<Extensions>) -> Arc<Self> {
@@ -69,7 +73,15 @@ impl ConfigEditor {
             extensions,
             changing: Mutex::new(()),
             started: OnceLock::new(),
+            followers: std::sync::Mutex::default(),
         })
+    }
+
+    /// Calls `f` after every change, while the next change waits for it.
+    pub fn follow(&self, f: Arc<Follower>) {
+        if let Ok(mut followers) = self.followers.lock() {
+            followers.push(f);
+        }
     }
 
     /// Held by every change to the file.
@@ -174,12 +186,19 @@ impl ConfigEditor {
         if !reload {
             write(file, after).await?;
         }
+        let following: Vec<_> = match self.followers.lock() {
+            Ok(followers) => followers.iter().map(|f| f(&next)).collect(),
+            Err(_) => Vec::new(),
+        };
         *self.config.write().await = next;
 
         let mut applied = ConfigApplied {
             restart,
             ..ConfigApplied::default()
         };
+        for f in following {
+            applied.problems.extend(f.await);
+        }
         for name in sections {
             let Some(ext) = self.extensions.iter().find(|e| e.name() == name).cloned() else {
                 applied

@@ -13,7 +13,8 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 4. Start the background loops: extensions, the Tantivy commit loop, memory-store
    snapshots, file lists, stats counts, tidying (`daemon/upkeep.rs`).
 5. Start the watcher, then the IPC, REST and gRPC servers that are both built in
-   and switched on; tell systemd it's ready.
+   and switched on; tell systemd it's ready. The REST server follows config
+   changes from then on (`daemon/rest_server.rs`).
 6. Crawl when the index is new; otherwise catch up on what changed while stopped
    (`watcher/journal`), root by root.
 7. Apply watcher events until asked to stop (Ctrl+C, SIGTERM, `fsd stop`, the
@@ -27,7 +28,7 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`                                         | `fsd` subcommands: `daemon`, `stop`, `validate-config`, `generate-token`, `install-service`, `uninstall-service`, `service-status`, `zidx`                                                        |
 | `config.rs`, `config_edit.rs`                     | The config, its defaults and checks; changes made through the APIs, written back to the file                                                                                                      |
-| `daemon.rs`, `daemon/`                            | Lifecycle (above); crawl spawning, polled roots, the skip list, watch-path changes, upkeep loops                                                                                                  |
+| `daemon.rs`, `daemon/`                            | Lifecycle (above); crawl spawning, polled roots, the skip list, watch-path changes, upkeep loops, the REST server                                                                                                            |
 | `watch_list.rs`                                   | Adding and removing watch paths while running                                                                                                                                                     |
 | `service.rs`, `stop.rs`                           | Running under the Windows SCM, systemd or launchd; a clean `fsd stop`                                                                                                                             |
 | `watcher/`                                        | Live changes (`notify`, or on Windows `native` ReadDirectoryChangesW and `usn`), and catch-up after a restart (`journal`: USN replay, timestamp scan)                                             |
