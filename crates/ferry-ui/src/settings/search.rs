@@ -23,6 +23,8 @@ pub(super) struct Search {
     info: bool,
     /// Where its memory goes, once asked (None inside: it isn't running).
     memory: Option<Result<Option<svc::FsdMemory>, String>>,
+    /// The HTTP port, saved with Enter.
+    port: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
 }
 
 impl SettingsView {
@@ -51,6 +53,19 @@ impl SettingsView {
             });
             self.search.field = Some((f, sub));
         }
+        if self.search.port.is_none() {
+            let f = cx.new(|cx| {
+                let mut f = TextField::new("", 0..0, cx);
+                f.set_hint("7700");
+                f
+            });
+            let sub = cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(t) => this.set_port(t, cx),
+                FieldEvent::Cancel => this.fill_port(cx),
+                FieldEvent::Changed(_) => {}
+            });
+            self.search.port = Some((f, sub));
+        }
         if self.search.info {
             self.load_memory(cx);
         }
@@ -65,6 +80,7 @@ impl SettingsView {
                     Ok(s) => {
                         this.search.settings = Some(s.settings);
                         this.fill_skip_box(cx);
+                        this.fill_port(cx);
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -380,6 +396,7 @@ impl SettingsView {
                         this.search.settings = Some(saved.settings);
                         this.note = Some((saved.note, false));
                         this.fill_skip_box(cx);
+                        this.fill_port(cx);
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
@@ -387,6 +404,42 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    /// The port box, showing the port saved.
+    fn fill_port(&mut self, cx: &mut Context<Self>) {
+        let (Some((f, _)), Some(s)) = (&self.search.port, &self.search.settings) else {
+            return;
+        };
+        let port = s.http.port.to_string();
+        f.update(cx, |f, cx| f.set_text(&port, cx));
+    }
+
+    /// Saves the port typed, when it is one.
+    fn set_port(&mut self, typed: &str, cx: &mut Context<Self>) {
+        match typed.trim().parse::<u16>() {
+            Ok(p) if p > 0 => {
+                if self
+                    .search
+                    .settings
+                    .as_ref()
+                    .is_some_and(|s| s.http.port != p)
+                {
+                    self.change(move |s| s.http.port = p, cx);
+                }
+            }
+            _ => {
+                self.note = Some((
+                    format!(
+                        "“{}” isn't a port. Type a number from 1 to 65535.",
+                        typed.trim()
+                    ),
+                    true,
+                ));
+                self.fill_port(cx);
+                cx.notify();
+            }
+        }
     }
 
     fn add_folder(&mut self, path: String, cx: &mut Context<Self>) {
@@ -902,6 +955,7 @@ impl SettingsView {
                                     }),
                                 ))
                         }))
+                        .child(self.http_part(&s, cx))
                         .child(check(
                             "fsd-hidden",
                             s.hidden,
@@ -977,6 +1031,100 @@ const DEV: bool = cfg!(debug_assertions);
 
 /// The fsd answering in a line: its version, process, how long it has run and for whom (its
 /// settings file goes on a line of its own).
+impl SettingsView {
+    /// fsd's HTTP server: on or off, its port and address, who can reach it, what needs the
+    /// token. fsd takes these when it restarts, as the note after saving says.
+    fn http_part(&self, s: &FsdSettings, cx: &mut Context<Self>) -> gpui::Div {
+        let t = theme(cx);
+        let h = s.http;
+        let check = |id: &'static str,
+                     on: bool,
+                     words: &'static str,
+                     flip: fn(&mut FsdSettings),
+                     cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(crate::widgets::check_box(on, t))
+                .child(words)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(flip, cx)))
+        };
+        let address = s.web_address.clone();
+        let port = self.search.port.as_ref().map(|p| p.0.clone());
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().pt_2().text_color(t.muted).child("HTTP server"))
+            .child(check(
+                "fsd-http",
+                h.on,
+                "Answer over HTTP: its web page, and its API for scripts and other apps",
+                |s| s.http.on = !s.http.on,
+                cx,
+            ))
+            .when(h.on, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child("Port")
+                        .children(port.map(|f| div().w(px(80.)).child(f)))
+                        .child(div().text_xs().text_color(t.muted).child("Enter to save"))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("fsd-http-address")
+                                .cursor_pointer()
+                                .text_color(t.accent)
+                                .hover(|d| d.underline())
+                                .child(address.clone())
+                                .on_click(move |_, _, _| {
+                                    let _ = ferry_core::platform::open_url(&address);
+                                }),
+                        ),
+                )
+                .child(check(
+                    "fsd-http-network",
+                    h.network,
+                    "Let other devices on the network reach it",
+                    |s| s.http.network = !s.http.network,
+                    cx,
+                ))
+                .child(check(
+                    "fsd-http-token",
+                    h.token_for_all,
+                    "Ask for the token to search and read files too, not only to change them",
+                    |s| s.http.token_for_all = !s.http.token_for_all,
+                    cx,
+                ))
+                .child(div().text_xs().text_color(t.muted).child(
+                    match (h.network, h.token_for_all) {
+                        (true, false) => {
+                            "Anyone on the network can search and read the files it \
+                                 indexes. Changing them needs the token, made with fsd \
+                                 generate-token."
+                        }
+                        (true, true) => {
+                            "Others on the network reach it at this computer's address, \
+                                 with the token (made with fsd generate-token)."
+                        }
+                        _ => {
+                            "Only this computer reaches it. Changing files needs the \
+                                 token, made with fsd generate-token."
+                        }
+                    },
+                ))
+            })
+    }
+}
+
 fn about(a: &svc::FsdDaemon) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

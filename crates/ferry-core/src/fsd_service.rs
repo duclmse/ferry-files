@@ -398,6 +398,55 @@ pub struct FsdSettings {
     /// only: saving doesn't change it.
     #[serde(default)]
     pub web_address: String,
+    /// Its HTTP API: whether it runs, its port, who may reach it, what needs the token.
+    #[serde(default)]
+    pub http: FsdHttp,
+}
+
+/// fsd's HTTP API, as Settings > Search shows it. fsd reads these only when it starts.
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
+pub struct FsdHttp {
+    /// `api.rest_enabled`.
+    pub on: bool,
+    /// `api.rest_port`.
+    pub port: u16,
+    /// Listening on every network the computer is on (`api.rest_bind` other than loopback),
+    /// not this computer alone.
+    pub network: bool,
+    /// Every call needs the token, reading files too (`api.auth_mode = "all"`), not only those
+    /// that change them.
+    pub token_for_all: bool,
+}
+
+impl Default for FsdHttp {
+    fn default() -> Self {
+        FsdHttp {
+            on: true,
+            port: 7700,
+            network: false,
+            token_for_all: false,
+        }
+    }
+}
+
+/// The HTTP API's settings in `api`, fsd's defaults where they aren't given.
+fn http_in(api: Option<&toml_edit::Item>) -> FsdHttp {
+    let get = |k: &str| api.and_then(|a| a.get(k));
+    let usual = FsdHttp::default();
+    FsdHttp {
+        on: get("rest_enabled")
+            .and_then(toml_edit::Item::as_bool)
+            .unwrap_or(usual.on),
+        port: get("rest_port")
+            .and_then(toml_edit::Item::as_integer)
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(usual.port),
+        network: get("rest_bind")
+            .and_then(toml_edit::Item::as_str)
+            .and_then(|a| a.parse::<std::net::IpAddr>().ok())
+            .is_some_and(|a| !a.is_loopback()),
+        token_for_all: get("auth_mode").and_then(toml_edit::Item::as_str) == Some("all"),
+    }
 }
 
 /// Hours between the tidies fsd makes by itself when Ferry turns them on.
@@ -518,6 +567,7 @@ fn settings_in(text: &str) -> Result<FsdSettings, String> {
             .and_then(Item::as_str)
             .map(|p| app_path(Path::new(p))),
         web_address: web_address(api),
+        http: http_in(api),
     })
 }
 
@@ -651,6 +701,34 @@ fn with_settings(text: &str, s: &FsdSettings) -> Result<String, String> {
             }
         }
     }
+    // The HTTP API: only what changed is written, so an address of the user's own stays until
+    // they pick the other kind.
+    let was = http_in(doc.get("api"));
+    let h = s.http;
+    if h != was {
+        if h.port == 0 {
+            return Err("The HTTP port can't be 0. Pick one from 1 to 65535.".into());
+        }
+        let api = &mut doc["api"];
+        if api.is_none() {
+            *api = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if !api.is_table_like() {
+            return Err("Ferry Service's settings file has api as something other than a table. Fix it in the file.".into());
+        }
+        if h.on != was.on {
+            api["rest_enabled"] = value(h.on);
+        }
+        if h.port != was.port {
+            api["rest_port"] = value(i64::from(h.port));
+        }
+        if h.network != was.network {
+            api["rest_bind"] = value(if h.network { "0.0.0.0" } else { "127.0.0.1" });
+        }
+        if h.token_for_all != was.token_for_all {
+            api["auth_mode"] = value(if h.token_for_all { "all" } else { "writes" });
+        }
+    }
     // Tidying: once a day when on; turned off, written only where it was on.
     let was_tidy = settings_in(&doc.to_string())?.tidy;
     if s.tidy != was_tidy {
@@ -758,13 +836,36 @@ fn apply() -> String {
         Ok(None) => "Saved. Ferry Service starts with them next time it runs.".into(),
         Ok(Some(later)) if later.is_empty() => "Saved. Ferry Service follows them now.".into(),
         Ok(Some(later)) => format!(
-            "Saved. Install Ferry Service again to apply {}.",
-            later.join(", ")
+            "Saved. Restart Ferry Service to apply {}.",
+            later_words(&later)
         ),
         Err(e) => format!("Saved, but Ferry Service couldn't apply them ({e}). Install it again."),
     };
     #[cfg(not(feature = "fsd"))]
     "Saved. Install Ferry Service again to restart it with them.".into()
+}
+
+/// The settings fsd applies only when it starts (`later`, as fsd names them), said: "the HTTP
+/// port and who can reach it".
+#[cfg(any(feature = "fsd", test))]
+fn later_words(later: &[String]) -> String {
+    let mut words: Vec<&str> = vec![];
+    for k in later {
+        let w = match k.as_str() {
+            "api.rest_enabled" => "turning HTTP on or off",
+            "api.rest_port" => "the HTTP port",
+            "api.rest_bind" => "who can reach it",
+            other => other,
+        };
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    match words.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// What `fsd service-status` warns about, without its "WARNING: ". An fsd without the command
@@ -1167,6 +1268,7 @@ mod tests {
             tidy: true,
             web_dir: None,
             web_address: String::new(),
+            http: FsdHttp::default(),
         };
         let out = with_settings(&text, &changed).unwrap();
         assert_eq!(
@@ -1180,6 +1282,7 @@ mod tests {
                 tidy: true,
                 web_dir: None,
                 web_address: "http://127.0.0.1:7700/".into(),
+                http: FsdHttp::default(),
             }
         );
         assert!(out.contains("tidy_interval_hours = 24"), "{out}");
@@ -1319,6 +1422,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_http_settings_are_read_and_only_what_changed_is_written() {
+        let site = tempfile::tempdir().unwrap();
+        let text = config_text(&[site.path().to_path_buf()], site.path());
+        let s = settings_in(&text).unwrap();
+        assert_eq!(s.http, FsdHttp::default());
+        let h = FsdHttp {
+            port: 8123,
+            network: true,
+            token_for_all: true,
+            ..s.http
+        };
+        let on = with_settings(
+            &text,
+            &FsdSettings {
+                http: h,
+                ..s.clone()
+            },
+        )
+        .unwrap();
+        let back = settings_in(&on).unwrap();
+        assert_eq!(back.http, h);
+        assert_eq!(back.web_address, "http://127.0.0.1:8123/");
+        assert!(on.contains("rest_bind = \"0.0.0.0\""), "{on}");
+        assert!(on.contains("auth_mode = \"all\""), "{on}");
+        // Saved again unchanged, an address of the user's own stays.
+        let own = on.replace("\"0.0.0.0\"", "\"192.168.1.20\"");
+        let kept = with_settings(&own, &settings_in(&own).unwrap()).unwrap();
+        assert!(kept.contains("192.168.1.20"), "{kept}");
+        // Off, and back to this computer alone.
+        let off = with_settings(
+            &on,
+            &FsdSettings {
+                http: FsdHttp {
+                    on: false,
+                    network: false,
+                    ..h
+                },
+                ..s.clone()
+            },
+        )
+        .unwrap();
+        let off = settings_in(&off).unwrap().http;
+        assert!(!off.on && !off.network && off.port == 8123);
+        let zero = FsdHttp { port: 0, ..h };
+        assert!(with_settings(&text, &FsdSettings { http: zero, ..s }).is_err());
+    }
+
+    #[test]
+    fn settings_applied_at_startup_are_said_in_words() {
+        let k = |a: &[&str]| later_words(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(k(&["api.rest_port"]), "the HTTP port");
+        assert_eq!(
+            k(&["api.rest_enabled", "api.rest_port", "api.rest_bind"]),
+            "turning HTTP on or off, the HTTP port and who can reach it"
+        );
+    }
+
     // Unix paths: on Windows a full path starts with a drive.
     #[cfg(not(windows))]
     #[test]
@@ -1332,6 +1493,7 @@ mod tests {
             tidy: false,
             web_dir: None,
             web_address: String::new(),
+            http: FsdHttp::default(),
         };
         assert!(with_settings("", &s(&[]))
             .unwrap_err()
