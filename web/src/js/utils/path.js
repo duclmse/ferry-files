@@ -1,5 +1,4 @@
-// Paths as the server names them: Windows paths ("C:\Users\me", from Everything, or fsd on
-// Windows) or Unix ones ("/Users/me", fsd on a Mac or Linux). An item is a name in a folder
+// Paths as the server names them: Windows paths ("C:\Users\me", fsd on Windows) or Unix ones ("/Users/me", fsd on a Mac or Linux). An item is a name in a folder
 // (`item.path`, "" for a drive or a Unix root), so most of the page only needs to join them.
 
 /** The separator a path uses: "/" for a Unix path, else "\". */

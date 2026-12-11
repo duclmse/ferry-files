@@ -48,7 +48,7 @@ function call(fn, input, ...nums) {
 }
 
 /**
- * What the last word of a search can become in fsd's and Everything's syntax: `size:` from
+ * What the last word of a search can become in fsd's syntax: `size:` from
  * "si", `dm:lastweek` from "dm:la". `{ start, hints: [{ word, about }] }`, where a hint's word
  * replaces the text from `start` on, or null.
  */

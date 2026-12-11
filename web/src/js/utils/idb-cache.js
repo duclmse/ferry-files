@@ -6,7 +6,7 @@
 // Cache keys are the URL pathname (e.g. "/C:/path/to/file.zip"), not the full URL.
 // This makes the cache portable across server host/port changes in settings.
 
-// Strip scheme+host so keys survive Everything server URL changes (host, port, etc.).
+// Strip scheme+host so keys survive fsd address changes (host, port, etc.).
 function _toKey(url) {
   try { return new URL(url).pathname; } catch { return url; }
 }

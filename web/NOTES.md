@@ -3,9 +3,8 @@
 ## What it does
 
 A file browser served by fsd at `/` (built into the binary from `crates/fs-daemon/web/index.html`). It
-started as the Everything browser (github.com/duclmse/everything) and still talks to voidtools
-[Everything's HTTP server](https://www.voidtools.com/support/everything/http/) too: search,
-list/thumb/stack/finder views, previews (images, video, audio, PDF, code via CodeMirror, zip and tar),
+started as a browser for voidtools Everything's HTTP server (github.com/duclmse/everything) and now
+talks to fsd alone: search, list/thumb/stack/finder views, previews (images, video, audio, PDF, code via CodeMirror, zip and tar),
 keyboard navigation.
 
 ## Build
@@ -23,30 +22,27 @@ first use and calls it with text or a file's bytes in and JSON out, without wasm
 search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
 (`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
 (`docxHtml`, `preview/preview-docx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a
-chapter at a time, in a sandboxed frame). zip links getrandom's browser backend, whose wasm-bindgen
-imports nothing calls; `logic.js` fills them with functions that throw.
+chapter at a time, in a sandboxed frame).
 
-## Two servers
+## fsd
 
-`server/server.js` asks `GET /health`: fsd answers JSON `{status}`, so the page knows which it talks to
-(Settings can say instead). Every call goes through `fetchResults`, `downloadUrl` and `probeDrives`,
-which send it to the server's own API:
+`server/server.js` asks `GET /health` what fsd can do (`trash`, `restore`). Every call goes through
+`fetchResults`, `downloadUrl` and `probeDrives`:
 
-| | fsd | Everything |
-| --- | --- | --- |
-| search | `/search?q=` with the choices written into the query (`fsdQuery` in `server/query.js`) | `/?search=&json=1` |
-| a folder | `/fs/read?path=` (whole; narrowed, sorted, paged here) | `/<path>/?json=1` |
-| a file | `/fs/read?path=` (Range works) | `/<path>` |
-| places | `/fs/drives`, else `/watch_paths` and `/` | drive letters probed |
+| | fsd |
+| --- | --- |
+| search | `/search?q=` with the choices written into the query (`fsdQuery` in `server/query.js`) |
+| a folder | `/fs/read?path=` (whole; narrowed, sorted, paged here) |
+| a file | `/fs/read?path=` (Range works) |
+| places | `/fs/drives`, else `/watch_paths` and `/` |
 
-Items keep Everything's shape (`type`, `name`, `path` = the folder, `size`, `date_modified` in
+Items keep the shape Everything gave (`type`, `name`, `path` = the folder, `size`, `date_modified` in
 `fmtDate`'s units); fsd's are turned into it. Paths go through `utils/path.js`, which keeps `/` paths and
 `C:\` paths each in their own form.
 
 The filter button holds kind, size and date (`state.search.filter`, `.size`, `.date`), which combine and
 search with nothing typed. They become query terms (`narrowSuffix`: `ext:`/`folder:`, `size:large`,
-`dm:today`), the same for both servers; a folder listed whole by fsd is narrowed here the same way
-(`ofSizeAndDate`), and on Everything a narrowed folder is a `parent:` search.
+`dm:today`); a folder fsd lists whole is narrowed here the same way (`ofSizeAndDate`).
 
 `files/ops.js` changes files through fsd's `/fs/*` routes with the token from Settings (`Authorization:
 Bearer`): new folder, rename (a move), copy and move (`?stream=true`, read as server-sent events for the
@@ -54,7 +50,7 @@ progress strip, in bytes when fsd sends them; the folder is chosen in a picker t
 offered only when `/health` says `trash: true`, since an older fsd would delete for good; what can't go
 there may be deleted for good once asked), delete, upload (`PUT /fs/write` through XMLHttpRequest for its byte progress, or drop files on the list).
 Delete is the Trash, Shift+Delete for good. After a move to the Trash an undo bar shows for 10 s (and
-Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`. Shown only with fsd (`body.fsd`). Settings shows `/stats`
+Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`. Settings shows `/stats`
 and `/watch_paths`, and Update index posts `/reindex`.
 
 ## JS module map
@@ -64,8 +60,8 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `state.js`           | Single global `state` object. No side effects — import freely.                                                                               |
 | `utils.js`           | Formatting, `escHtml`/`highlight`, `persist`/`load`, file-type detection (`is`, `getIcon`), toast/context-menu helpers, `initSwipe`, `debug` |
 | **Server layer** (`server/`) | |
-| `server/server.js`   | Which server (`detectServer`, `serverKind`, `isFsd`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
-| `server/fetch.js`    | `fetchResults()` (search and folders, both servers), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
+| `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
+| `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
 | `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`: parts of files from fsd for zips, tars and documents; anything but a 206 is an error |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
 | **Files layer** (`files/`) | |
@@ -124,7 +120,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 1. Calls `destroyZipViewer()` to tear down any active ZIP viewer.
 2. Builds `effectiveQuery` from `state.query` + optional `path:"…"` suffix.
 3. Shows a spinner in `#main-content`.
-4. `fetchResults(effectiveQuery, offset)` → GET to the Everything HTTP API.
+4. `fetchResults(effectiveQuery, offset)` → fsd's `/search` or `/fs/read`.
 5. On success, stores `state.results` and `state.total`.
 6. Dispatches to the active view:
    - **`col`** → updates `state.finder.cols[0]` with the results, calls `renderFinderView()`.
@@ -187,7 +183,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 
 | Key              | Default                  | Notes                                         |
 | ---------------- | ------------------------ | --------------------------------------------- |
-| `serverUrl`      | `http://localhost`       | Everything HTTP server base URL               |
+| `serverUrl`      | the page's own origin    | fsd's address (`http://localhost:7700` from a file or Vite) |
 | `theme`          | `"auto"`                 | `"auto"` \| `"light"` \| `"dark"`             |
 | `sort`           | `"name"`                 | Column key passed to API                      |
 | `asc`            | `true`                   |                                               |

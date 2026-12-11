@@ -1,10 +1,10 @@
 import { load, persist } from "./utils/utils.js";
 
-// Served by fsd (or any web server), the page talks to where it came from. Opened as a file, or
-// from Vite's dev server, it starts at Everything's usual local address until Settings says.
+// Served by fsd, the page talks to where it came from. Opened as a file, or from Vite's dev
+// server, it starts at fsd's usual local address (its `rest_port`) until Settings says.
 function _defaultServerUrl() {
   const { protocol, origin } = window.location;
-  if (protocol === "file:" || import.meta.env?.DEV) return "http://localhost:88";
+  if (protocol === "file:" || import.meta.env?.DEV) return "http://localhost:7700";
   return origin;
 }
 
@@ -12,10 +12,7 @@ const _s = load("search", {});
 
 export const state = {
   serverUrl: load("serverUrl", _defaultServerUrl()),
-  // "auto" (found by asking the address), "fsd" or "everything".
-  serverType: load("serverType", "auto"),
-  detectedType: load("detectedType", null),
-  // fsd's bearer token, for what changes files (and everything, when fsd asks it for all).
+  // fsd's bearer token, for what changes files (and for all of it, when fsd's auth_mode is "all").
   token: load("token", ""),
   showHidden: load("showHidden", false),
   // Whether fsd moves to the Trash (`/health`'s `trash`), found with the server.

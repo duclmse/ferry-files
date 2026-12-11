@@ -1,7 +1,6 @@
 import { escHtml, PAGE_SIZE, debug, id } from "./utils/utils.js";
 import { state } from "./state.js";
 import { fetchResults, ensureDrivesProbed } from "./server/fetch.js";
-import { isFsd } from "./server/server.js";
 import { narrowed } from "./server/query.js";
 import { renderList, renderThumbs, renderStacks, renderPagination, renderAddress, renderFolderAddress } from "./view/index.js";
 import { sortItems, renderColView, createEmptyCol } from "./view/finder.js";
@@ -87,7 +86,7 @@ export async function doSearch(offset = 0) {
     mainContent.innerHTML = html`<div class="state-box">
       ${errorSvg}
       <strong>Server not configured</strong>
-      <p>Open Settings and enter your Everything HTTP server URL.</p>
+      <p>Open Settings and enter fsd's address.</p>
     </div>`;
     resultCount.textContent = "Server not configured";
     return;
@@ -124,9 +123,7 @@ export async function doSearch(offset = 0) {
       ${magnifier}
       <strong>Search your files</strong>
       <p>
-        ${isFsd()
-          ? "Search everything fsd has indexed, or open one of these folders."
-          : "Connect to your Everything HTTP server and start searching. All indexed files and folders are available instantly."}
+        Search everything fsd has indexed, or open one of these folders.
       </p>
       ${_drivesHtml()}
     </div>`;
@@ -153,13 +150,8 @@ export async function doSearch(offset = 0) {
       <strong>Could not connect</strong>
       <p>
         ${escHtml(data.error)}<br />
-        ${isFsd()
-          ? html`<br />fsd is at <code>${escHtml(state.serverUrl)}</code>.`
-          : html`<br />Make sure Everything is running with the HTTP server enabled at
-              <code>${escHtml(state.serverUrl)}</code>.<br />
-              <br /><em>
-                Note: CORS must be enabled or you need to serve this page from the same origin as Everything.
-              </em>`}
+        <br />fsd is at <code>${escHtml(state.serverUrl)}</code>: check that it's running, or change the
+        address in Settings.
       </p>
     </div>`;
     resultCount.textContent = "Connection error";

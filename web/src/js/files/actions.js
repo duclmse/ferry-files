@@ -2,7 +2,6 @@
 // selection bar, files dropped on the list, and the Delete and Ctrl/Cmd+Z keys.
 import { elementEvt, idEvt, id } from "../utils/utils.js";
 import { state } from "../state.js";
-import { isFsd } from "../server/server.js";
 import { fullPath } from "../utils/path.js";
 import { selection } from "./selection.js";
 import { newFolder, remove, rename, transfer, trash, undoTrash, upload, undoOffered } from "./ops.js";
@@ -46,7 +45,7 @@ elementEvt(document, "click", (e) => {
 // Files dropped on the list go into the folder shown.
 const main = id("main-content");
 if (main) {
-  const can = (e) => isFsd() && state.search.folderPath && [...(e.dataTransfer?.types || [])].includes("Files");
+  const can = (e) => state.search.folderPath && [...(e.dataTransfer?.types || [])].includes("Files");
   elementEvt(main, "dragover", (e) => {
     if (!can(e)) return;
     e.preventDefault();
@@ -69,7 +68,7 @@ elementEvt(document, "keydown", (e) => {
 
 // Delete moves what's selected to the Trash, Shift+Delete deletes it for good; not while typing.
 elementEvt(document, "keydown", (e) => {
-  if (e.key !== "Delete" || !isFsd() || !selection.size) return;
+  if (e.key !== "Delete" || !selection.size) return;
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (picker.overlay?.classList.contains("open")) return;
   e.preventDefault();

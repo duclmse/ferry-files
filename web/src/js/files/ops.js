@@ -1,6 +1,5 @@
 // Changing files through fsd's /fs/* routes: new folder, rename, copy, move, Trash, delete,
-// upload. fsd asks for its token for all of them (Settings › fsd token); Everything's server
-// can't change files, so none of this is offered there.
+// upload. fsd asks for its token for all of them (Settings › fsd token).
 import { debug, idEvt, id, showToast } from "../utils/utils.js";
 import { state } from "../state.js";
 import { fsdJson } from "../server/server.js";

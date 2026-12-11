@@ -867,7 +867,7 @@ export async function loadXlsx(url, body, name) {
     });
   }
 
-  // Everything's HTTP server is read-only, so edits can only be exported as a new file —
+  // Edits are exported as a new file —
   // showSaveFilePicker lets the user overwrite the original if they pick the same location.
   async function downloadBlob(blob, filename) {
     if (window.showSaveFilePicker) {

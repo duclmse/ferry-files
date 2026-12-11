@@ -3,8 +3,7 @@
 import { EXT_TYPES } from "../utils/filetype.js";
 import { fsdWords, nameOrder } from "../wasm/logic.js";
 
-// Build an Everything query suffix for the active file-type filter (fsd reads it alike).
-// Everything syntax:  folder:   file:   ext:jpg;png;gif
+// The query words for the file-type filter:  folder:   file:   ext:jpg;png;gif
 export function filterQuerySuffix(filter) {
   if (!filter || filter === "all") return "";
   if (filter === "folder") return " folder:";
@@ -62,7 +61,7 @@ export function sortedItems(items, sort = "name", asc = true) {
 
 
 // ── Size and date ─────────────────────────────────────────────────────────────
-// The words both servers know (`size:large`, `dm:today`), with the same bounds as fsd's (Everything's).
+// fsd's words for sizes and dates (`size:large`, `dm:today`), with the same bounds as fsd's.
 
 const KB = 1024,
   MB = 1024 * KB;

@@ -1,10 +1,10 @@
-// Settings: the server's address and kind, fsd's token and index, hidden files.
+// Settings: fsd's address, token and index, hidden files.
 import { persist, debug, id, elementEvt, idEvt, showToast, idAddClass, idRemoveClass } from "../utils/utils.js";
 import { state } from "../state.js";
 import { doSearch } from "../search.js";
 import { serverChanged } from "../server/fetch.js";
 import { renderPlaces } from "../sidebar.js";
-import { detectServer, fsdJson, isFsd, serverKind } from "../server/server.js";
+import { detectServer, fsdJson } from "../server/server.js";
 import { html } from "../utils/html.js";
 import { escHtml } from "../utils/xml.js";
 
@@ -14,7 +14,7 @@ serverUrl.value = state.serverUrl;
 // ─── Settings modal
 export function openSettings() {
   idAddClass("settings-overlay", "open");
-  if (isFsd()) showIndex();
+  showIndex();
 }
 
 // ─── fsd's index: what /stats and /watch_paths say
@@ -78,29 +78,9 @@ idEvt("settings-overlay", "click", (e) => {
   if (e.target === e.currentTarget) closeSettings();
 });
 
-// ─── Server URL, kind and token
-function showServerType() {
-  document.querySelectorAll("[data-server-type]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.serverType === state.serverType);
-  });
-  const kind = serverKind();
-  const found = id("server-type-found");
-  if (found)
-    found.textContent =
-      state.serverType === "auto"
-        ? `Found: ${kind === "fsd" ? "fsd" : "Everything (or no answer)"}.`
-        : "";
-  id("token-field")?.classList.toggle("hidden", kind !== "fsd");
-  id("index-field")?.classList.toggle("hidden", kind !== "fsd");
-  document.body.classList.toggle("fsd", kind === "fsd");
-  const logo = id("logo-text");
-  if (logo) logo.innerHTML = kind === "fsd" ? "fs<span>d</span>" : "Every<span>thing</span>";
-  document.title = kind === "fsd" ? "fsd" : "Everything Search";
-}
-
+// ─── Server URL and token
 async function serverMoved() {
   await serverChanged();
-  showServerType();
   renderPlaces();
   if (state.search.query || state.search.folderPath) doSearch(0);
 }
@@ -110,14 +90,6 @@ elementEvt(serverUrl, "change", () => {
   debug("[ui] server URL change", { url: state.serverUrl });
   persist("serverUrl", state.serverUrl);
   serverMoved();
-});
-
-document.querySelectorAll("[data-server-type]").forEach((b) => {
-  elementEvt(b, "click", () => {
-    state.serverType = b.dataset.serverType;
-    persist("serverType", state.serverType);
-    serverMoved();
-  });
 });
 
 const tokenInput = id("server-token");
@@ -135,4 +107,4 @@ elementEvt(hiddenToggle, "change", () => {
   if (state.search.folderPath || state.search.query) doSearch(0);
 });
 
-detectServer().then(showServerType);
+detectServer();

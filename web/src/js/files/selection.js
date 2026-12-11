@@ -1,6 +1,5 @@
 // What's selected (checkboxes, Ctrl/Cmd+click) and the bar that shows what can be done with it.
 import { elementEvt, qa, id } from "../utils/utils.js";
-import { isFsd } from "../server/server.js";
 import { html } from "../utils/html.js";
 import { fullPath } from "../utils/path.js";
 
@@ -48,12 +47,10 @@ function _renderBar() {
       </svg>
       Save to disk
     </button>
-    ${isFsd()
-      ? html`<button class="sel-bar-btn" id="sel-copy-btn">Copy to…</button>
-          <button class="sel-bar-btn" id="sel-move-btn">Move to…</button>
-          <button class="sel-bar-btn" id="sel-trash-btn">Move to Trash</button>
-          <button class="sel-bar-btn sel-bar-danger" id="sel-delete-btn">Delete for good…</button>`
-      : ""}
+    <button class="sel-bar-btn" id="sel-copy-btn">Copy to…</button>
+    <button class="sel-bar-btn" id="sel-move-btn">Move to…</button>
+    <button class="sel-bar-btn" id="sel-trash-btn">Move to Trash</button>
+    <button class="sel-bar-btn sel-bar-danger" id="sel-delete-btn">Delete for good…</button>
     <button class="sel-bar-btn sel-bar-clear" id="sel-clear-btn">Clear</button>
   `;
 }

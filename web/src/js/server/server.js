@@ -1,27 +1,15 @@
-// Which server the page talks to (fsd or voidtools Everything), and fsd's token and errors.
-import { debug, persist } from "../utils/utils.js";
+// fsd, the server the page talks to: its address, what it can do, its token and errors.
+import { debug } from "../utils/utils.js";
 import { state } from "../state.js";
-
-// ── Which server ──────────────────────────────────────────────────────────────
-// The page talks to fsd (its own server, which serves this page) or to voidtools Everything's
-// HTTP server. fsd answers GET /health with JSON; Everything answers it with a page or 404.
 
 export const base = () => (state.serverUrl || "").replace(/\/$/, "");
 
-/** "fsd" or "everything": the one chosen in Settings, else the one found at the address. */
-export function serverKind() {
-  return state.serverType === "auto" ? state.detectedType || "everything" : state.serverType;
-}
+let _asking = null;
 
-export const isFsd = () => serverKind() === "fsd";
-
-let _detecting = null;
-
-/** Finds which server is at the address, once per address (Settings' choice wins), and what fsd can do. */
+/** Asks fsd's /health, once per address, what it can do: put in the Trash and take back out. */
 export function detectServer(force = false) {
-  if (force) _detecting = null;
-  _detecting ??= (async () => {
-    if (!state.serverUrl || state.serverType === "everything") return serverKind();
+  if (force) _asking = null;
+  _asking ??= (async () => {
     let body = null;
     try {
       const res = await fetch(`${base()}/health`, { signal: AbortSignal.timeout(3000) });
@@ -30,15 +18,9 @@ export function detectServer(force = false) {
     // An fsd before the Trash ignores `trash=true` and deletes for good: offered only when it says so.
     state.fsdTrash = body?.trash === true;
     state.fsdRestore = body?.restore === true;
-    if (state.serverType === "auto") {
-      const kind = body && typeof body.status === "string" ? "fsd" : "everything";
-      state.detectedType = kind;
-      persist("detectedType", kind);
-    }
-    debug("[fetch] server detected", { url: state.serverUrl, kind: serverKind(), trash: state.fsdTrash });
-    return serverKind();
+    debug("[fetch] server asked", { url: state.serverUrl, trash: state.fsdTrash, restore: state.fsdRestore });
   })();
-  return _detecting;
+  return _asking;
 }
 
 /** Headers for fsd's API: the token, when one is set in Settings. */

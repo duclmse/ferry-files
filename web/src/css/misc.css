@@ -298,15 +298,12 @@ a.down-link:hover {
   text-overflow: ellipsis;
 }
 
-/* fsd's file actions: offered only when the server is fsd (body.fsd) */
-.ctx-fsd-only { display: none; }
-body.fsd .ctx-fsd-only { display: flex; }
-body.fsd .ctx-sep.ctx-fsd-only { display: block; }
-body.fsd .ctx-menu:not(.for-folder) .ctx-fsd-folder { display: none; }
+/* fsd's file actions; a folder's own only on a folder */
+.ctx-menu:not(.for-folder) .ctx-fsd-folder { display: none; }
 .ctx-item.ctx-danger { color: #e5534b; }
 
 .addr-actions { display: none; gap: 4px; margin-left: auto; padding-right: 4px; }
-body.fsd .address-bar.in-folder .addr-actions { display: flex; }
+.address-bar.in-folder .addr-actions { display: flex; }
 .addr-action {
   font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 4px; cursor: pointer;
   border: 1px solid var(--border, #333); background: transparent; color: inherit; white-space: nowrap;

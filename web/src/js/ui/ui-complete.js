@@ -1,4 +1,4 @@
-// The search box's suggestions: fsd's and Everything's parameters from their first letters
+// The search box's suggestions: fsd's parameters from their first letters
 // (`size:` from "si"), then a parameter's values (`dm:lastweek`), worked out by ferry-logic in
 // Rust (../wasm/logic.js), as Ferry's palette does. Tab or a click takes one; ↑ ↓ pick; Enter
 // takes the one picked, else searches as before; Escape closes the list first.
