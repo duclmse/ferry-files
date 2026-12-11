@@ -3,10 +3,11 @@
 use super::*;
 
 impl Ferry {
-    /// Shows the Developer view, or the folders again when it's shown.
+    /// ⇧⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
+    /// already (as ⇧⌘1 does for the files).
     pub(super) fn open_developer(&mut self, cx: &mut Context<Self>) {
-        if self.dev_on && self.sidebar_on && self.panel.is_none() {
-            self.dev_on = false;
+        if self.tool_on() == "developer" {
+            self.sidebar_on = false;
         } else {
             self.dev_on = true;
             self.sidebar_on = true;

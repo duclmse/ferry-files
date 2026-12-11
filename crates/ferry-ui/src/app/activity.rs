@@ -80,10 +80,11 @@ impl Ferry {
             .child(button(
                 "act-dev",
                 Icon::Code,
-                format!(
-                    "Developer: databases and scripts ({})",
-                    k("⇧⌘2", "Ctrl+Shift+2")
-                ),
+                if on == "developer" {
+                    format!("Hide Developer ({})", k("⇧⌘2", "Ctrl+Shift+2"))
+                } else {
+                    format!("Developer ({})", k("⇧⌘2", "Ctrl+Shift+2"))
+                },
                 on == "developer",
                 Box::new(|this, _, cx| this.open_developer(cx)),
                 cx,

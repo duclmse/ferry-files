@@ -416,14 +416,14 @@ pub fn bind_all(
         if key.is_some() {
             // The command's own keys do nothing where each was bound now.
             if let Ok(off) = load(cmd.key, Box::new(NoAction), &predicate) {
-                extra.push(off);
+                extra.extend(off);
             }
             for (k, ctx) in cmd.extra {
                 let Ok(p) = KeyBindingContextPredicate::parse(ctx) else {
                     continue;
                 };
                 if let Ok(off) = load(k, Box::new(NoAction), &Rc::new(p)) {
-                    extra.push(off);
+                    extra.extend(off);
                 }
             }
         }
@@ -431,7 +431,7 @@ pub fn bind_all(
         for k in key.into_iter().chain(others).filter(|k| !k.is_empty()) {
             if let Ok(action) = cx.build_action(cmd.action, None) {
                 if let Ok(on) = load(k, action, &predicate) {
-                    extra.push(on);
+                    extra.extend(on);
                 }
             }
         }
@@ -439,19 +439,95 @@ pub fn bind_all(
     cx.bind_keys(extra);
 }
 
+/// `key`, and its [`mac_twin`] when it has one, bound to `action` where `predicate` holds.
 fn load(
     key: &str,
     action: Box<dyn gpui::Action>,
     predicate: &Rc<KeyBindingContextPredicate>,
-) -> Result<KeyBinding, gpui::InvalidKeystrokeError> {
-    KeyBinding::load(
-        key,
-        action,
-        Some(predicate.clone()),
-        false,
-        None,
-        &gpui::DummyKeyboardMapper,
-    )
+) -> Result<Vec<KeyBinding>, gpui::InvalidKeystrokeError> {
+    let one = |k: &str, a: Box<dyn gpui::Action>| {
+        KeyBinding::load(
+            k,
+            a,
+            Some(predicate.clone()),
+            false,
+            None,
+            &gpui::DummyKeyboardMapper,
+        )
+    };
+    let mut out = vec![];
+    if let Some(twin) = mac_twin(key) {
+        out.push(one(&twin, action.boxed_clone())?);
+    }
+    out.push(one(key, action)?);
+    Ok(out)
+}
+
+/// Shift and the key it changes, on a US keyboard, for those that aren't letters.
+const SHIFTED: &[(char, char)] = &[
+    ('1', '!'),
+    ('2', '@'),
+    ('3', '#'),
+    ('4', '$'),
+    ('5', '%'),
+    ('6', '^'),
+    ('7', '&'),
+    ('8', '*'),
+    ('9', '('),
+    ('0', ')'),
+    ('-', '_'),
+    ('=', '+'),
+    ('[', '{'),
+    (']', '}'),
+    ('\\', '|'),
+    (';', ':'),
+    ('\'', '"'),
+    (',', '<'),
+    ('.', '>'),
+    ('/', '?'),
+    ('`', '~'),
+];
+
+/// A Mac reports Shift with a key that isn't a letter as the character the two type, without
+/// Shift (⇧⌘1 comes as ⌘!), so a binding with it never matches as written: the same keys as
+/// the Mac reports them ("secondary-shift-1" as "secondary-!"), there.
+pub fn mac_twin(key: &str) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    twin_of(key)
+}
+
+fn twin_of(key: &str) -> Option<String> {
+    let (mods, last) = key.rsplit_once('-')?;
+    let mut c = last.chars();
+    let (Some(k), None) = (c.next(), c.next()) else {
+        return None;
+    };
+    let shifted = SHIFTED.iter().find(|(plain, _)| *plain == k)?.1;
+    let mods: Vec<&str> = mods.split('-').filter(|m| *m != "shift").collect();
+    if mods.len() == key.split('-').count() - 1 {
+        return None;
+    }
+    Some(match mods.as_slice() {
+        [] => shifted.to_string(),
+        m => format!("{}-{shifted}", m.join("-")),
+    })
+}
+
+/// A key as the Mac reports it with Shift folded in ("secondary-!") written as it's pressed
+/// ("secondary-shift-1"), so it's kept and shown as people know it.
+fn untwin(key: &str) -> String {
+    let (mods, last) = key.rsplit_once('-').unwrap_or(("", key));
+    let mut c = last.chars();
+    let (Some(k), None) = (c.next(), c.next()) else {
+        return key.to_string();
+    };
+    match SHIFTED.iter().find(|(_, shifted)| *shifted == k) {
+        Some((plain, _)) if mods.is_empty() => format!("shift-{plain}"),
+        Some((plain, _)) => format!("{mods}-shift-{plain}"),
+        None => key.to_string(),
+    }
 }
 
 /// A key as the system writes it: "secondary-shift-n" as ⇧⌘N on the Mac, Ctrl+Shift+N elsewhere.
@@ -533,6 +609,9 @@ pub fn as_binding(k: &gpui::Keystroke) -> String {
         s.push('-');
     }
     s.push_str(&k.key);
+    if mac && !m.shift {
+        return untwin(&s);
+    }
     s
 }
 
@@ -546,6 +625,21 @@ pub fn only_modifiers(k: &gpui::Keystroke) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shifted_keys_have_the_twin_a_mac_reports() {
+        use super::{twin_of, untwin};
+        assert_eq!(twin_of("secondary-shift-1").as_deref(), Some("secondary-!"));
+        assert_eq!(twin_of("secondary-shift-]").as_deref(), Some("secondary-}"));
+        assert_eq!(twin_of("shift-/").as_deref(), Some("?"));
+        assert_eq!(twin_of("secondary-1"), None);
+        assert_eq!(twin_of("secondary-shift-t"), None);
+        assert_eq!(twin_of("ctrl-shift-tab"), None);
+        assert_eq!(untwin("secondary-!"), "secondary-shift-1");
+        assert_eq!(untwin("alt-secondary-{"), "alt-secondary-shift-[");
+        assert_eq!(untwin("?"), "shift-/");
+        assert_eq!(untwin("secondary-t"), "secondary-t");
+    }
+
     use super::*;
 
     #[test]
