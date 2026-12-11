@@ -125,6 +125,10 @@ pub struct Browse {
     places: Vec<(String, String)>,
     path_field: Entity<TextField>,
     name_field: Option<Entity<TextField>>,
+    /// A new folder's name being typed, over the list.
+    new_folder: Option<(Entity<TextField>, Subscription)>,
+    /// A folder just made, picked once the listing has it.
+    pick_next: Option<String>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     focus_first: bool,
@@ -175,6 +179,8 @@ impl Browse {
             places,
             path_field,
             name_field,
+            new_folder: None,
+            pick_next: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             focus_first: true,
@@ -219,6 +225,7 @@ impl Browse {
         self.dir = dir.clone();
         self.picked.clear();
         self.anchor = None;
+        self.new_folder = None;
         let shown = platform::shown(&dir);
         self.path_field.update(cx, |f, cx| f.set_text(&shown, cx));
         let dev = self.dev.clone();
@@ -235,6 +242,16 @@ impl Browse {
                     Ok(es) => {
                         this.entries = shown_entries(es);
                         this.error = None;
+                        // A folder just made: picked, so the button takes it (or goes in).
+                        if let Some(p) = this.pick_next.take() {
+                            if let Some(i) = this.entries.iter().position(|e| e.path == p) {
+                                this.picked = BTreeSet::from([i]);
+                                this.anchor = Some(i);
+                                this.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
+                                cx.notify();
+                                return;
+                            }
+                        }
                     }
                     Err(e) => {
                         this.entries.clear();
@@ -247,6 +264,57 @@ impl Browse {
         })
         .detach();
         cx.notify();
+    }
+
+    /// New folder: a name to type over the list, "New folder" picked to be typed over.
+    fn start_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = "New folder";
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(name, 0..name.len(), cx);
+            f.set_hint("The new folder's name");
+            f
+        });
+        let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(n) => this.make_folder(n.trim().to_string(), cx),
+            FieldEvent::Cancel => {
+                this.new_folder = None;
+                this.focus_first = true;
+                cx.notify();
+            }
+            FieldEvent::Changed(_) => {}
+        });
+        window.focus(&field.focus_handle(cx));
+        self.new_folder = Some((field, sub));
+        cx.notify();
+    }
+
+    /// Makes folder `name` in the folder shown, and picks it.
+    fn make_folder(&mut self, name: String, cx: &mut Context<Self>) {
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            self.error = Some("Give the folder a name, without “/”.".into());
+            cx.notify();
+            return;
+        }
+        let path = device::join(&self.dir, &name);
+        if platform::native(&path).exists() {
+            self.error = Some(format!("“{name}” is here already."));
+            cx.notify();
+            return;
+        }
+        match self.dev.mkdir(&path) {
+            Ok(()) => {
+                self.new_folder = None;
+                self.error = None;
+                self.focus_first = true;
+                self.pick_next = Some(path);
+                let dir = self.dir.clone();
+                self.open(dir, cx);
+            }
+            Err(e) => {
+                self.error = Some(format!("Couldn't make “{name}”: {e}"));
+                cx.notify();
+            }
+        }
     }
 
     fn up(&mut self, cx: &mut Context<Self>) {
@@ -374,10 +442,20 @@ impl Browse {
         // A field being typed in has these keys itself (Enter and Esc come as its events).
         let typing = self.path_field.read(cx).focused(window)
             || self
+                .new_folder
+                .as_ref()
+                .is_some_and(|(f, _)| f.read(cx).focused(window))
+            || self
                 .name_field
                 .as_ref()
                 .is_some_and(|f| f.read(cx).focused(window));
         if typing {
+            return;
+        }
+        let m = &ev.keystroke.modifiers;
+        if ev.keystroke.key == "n" && m.secondary() && m.shift && self.dir != "/" {
+            self.start_new_folder(window, cx);
+            cx.stop_propagation();
             return;
         }
         match ev.keystroke.key.as_str() {
@@ -592,7 +670,15 @@ impl Render for Browse {
                         t,
                         cx.listener(|this, _, _, cx| this.up(cx)),
                     ))
-                    .child(div().flex_1().min_w_0().child(self.path_field.clone())),
+                    .child(div().flex_1().min_w_0().child(self.path_field.clone()))
+                    .child(icon_button(
+                        "browse-new-folder",
+                        Icon::FolderPlus,
+                        "New folder (⇧⌘N)",
+                        self.dir != "/",
+                        t,
+                        cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)),
+                    )),
             )
             .child(
                 div()
@@ -611,7 +697,21 @@ impl Render for Browse {
                             .border_color(t.line)
                             .bg(t.bg)
                             .p_1()
-                            .child(self.rows(t, cx)),
+                            .flex()
+                            .flex_col()
+                            .children(self.new_folder.as_ref().map(|(f, _)| {
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_0p5()
+                                    .child(icon(Icon::FolderPlus, t.accent))
+                                    .child(div().flex_1().min_w_0().child(f.clone()))
+                            }))
+                            .child(div().flex_1().min_h_0().child(self.rows(t, cx))),
                     ),
             )
             .when_some(self.name_field.clone(), |d, f| {
