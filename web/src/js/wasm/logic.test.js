@@ -18,10 +18,12 @@ function serve(files) {
     now--;
     const all = files[url];
     if (!all) return new Response("", { status: 404 });
-    const m = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range ?? "");
+    const m = /bytes=(\d*)-(\d*)/.exec(init.headers?.Range ?? "");
     if (!m) return new Response(all);
-    const start = Number(m[1]);
-    const end = Math.min(Number(m[2]), all.length - 1);
+    // As fsd's parse_range: "a-b", "a-" and the last n bytes, "-n".
+    const start = m[1] === "" ? Math.max(0, all.length - Number(m[2])) : Number(m[1]);
+    const end = m[1] === "" || m[2] === "" ? all.length - 1 : Math.min(Number(m[2]), all.length - 1);
+    if (start > end) return new Response("", { status: 416, headers: { "Content-Range": `bytes */${all.length}` } });
     asked.push([start, end]);
     return new Response(all.slice(start, end + 1), {
       status: 206,
@@ -134,6 +136,8 @@ describe("ferry-logic in the page", () => {
     file.close();
     const fetched = asked.reduce((n, [s, e]) => n + e - s + 1, 0);
     expect(fetched).toBeLessThan(200 * 1024);
+    // One request: the end, which holds the directory and the small entry after the big one.
+    expect(asked.length).toBe(1);
   });
 
   it("reads a tar's entries a header at a time", () => {

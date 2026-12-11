@@ -1,106 +1,32 @@
-// Reading part of a file: the end of a zip (its directory), a range of it, or the start of any
-// file for the hex view. Everything's server may not honour Range; these cope.
-import { debug } from "../utils/utils.js";
+// Reading part of a file from fsd, which answers a Range with 206 and the file's size in
+// Content-Range: the end of a file (a zip's directory) with its size, or a range of it. A
+// server that sends something else is an error: falling back to the whole file could pull
+// gigabytes into the tab.
 
-// ── Range fetch helpers ───────────────────────────────────────────────────────
-// Everything's HTTP server echoes the requested range end as Content-Length
-// even when the file is smaller, causing ERR_CONTENT_LENGTH_MISMATCH. All
-// Range callers retry with a plain fetch on network failure.
-
-export async function fetchRangeFallback(url, rangeHeader) {
-  try {
-    debug("[fetch] fetchRangeFallback", { url, rangeHeader });
-    return await fetch(url, { headers: { Range: rangeHeader } });
-  } catch {
-    debug("[fetch] fetchRangeFallback plain fallback", { url });
-    return fetch(url);
-  }
+/** The file's size from a 206's or 416's Content-Range ("bytes 0-9/100", "bytes *\/0"). */
+function sizeOf(res) {
+  const m = /\/(\d+)\s*$/.exec(res.headers.get("Content-Range") ?? "");
+  return m ? Number(m[1]) : NaN;
 }
 
-// ── ZIP-specific fetch helpers ────────────────────────────────────────────────
-// Everything's HTTP server sometimes base64-encodes response bodies for ZIP files.
-
-function _isBase64(buf) {
-  const n = Math.min(buf.length, 512);
-  for (let i = 0; i < n; i++) {
-    const b = buf[i];
-    if (
-      !(
-        (b >= 65 && b <= 90) ||
-        (b >= 97 && b <= 122) ||
-        (b >= 48 && b <= 57) ||
-        b === 43 ||
-        b === 47 ||
-        b === 61 ||
-        b === 10 ||
-        b === 13
-      )
-    ) {
-      return false;
-    }
-  }
-  return true;
+/** The answer to `range` ("0-99", "-100") of the file at `url`: a 206, or for an empty file
+ * (which has no bytes to give) the 416 that says its size is 0; else an error. */
+async function ranged(url, range) {
+  const res = await fetch(url, { headers: { Range: `bytes=${range}` } });
+  if (res.status === 206 || (res.status === 416 && sizeOf(res) === 0)) return res;
+  res.body?.cancel();
+  throw new Error(res.ok ? "The server sent the whole file, not the part asked for." : `HTTP ${res.status}`);
 }
 
-async function _decodeBase64(res) {
-  const raw = new Uint8Array(await res.arrayBuffer());
-  if (!_isBase64(raw)) return raw;
-  try {
-    const b64 = new TextDecoder("ascii").decode(raw).replace(/\s/g, "");
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  } catch {
-    return raw;
-  }
+/** The last `size` bytes of the file at `url` (all of a smaller one): `{ buf, totalSize }`. */
+export async function fetchTail(url, size) {
+  const res = await ranged(url, `-${size}`);
+  const totalSize = sizeOf(res);
+  if (!(totalSize >= 0)) throw new Error("The server didn't say how big the file is.");
+  return { buf: new Uint8Array(await res.arrayBuffer()), totalSize };
 }
 
-// Returns { buf, totalSize } where totalSize is the file's absolute byte length.
-// Strategy: probe with bytes=0-0 first to read the correct total from Content-Range,
-// then fetch the exact absolute tail range. This avoids Everything's suffix-range
-// bug where bytes=-N causes ERR_CONTENT_LENGTH_MISMATCH on the first request.
-export async function fetchTail(url, size = 65536) {
-  const probe = await fetch(url, { headers: { Range: "bytes=0-0" } });
-  if (!probe.ok && probe.status !== 206) {
-    throw new Error(`HTTP ${probe.status} fetching ZIP tail`);
-  }
-  // Drain the single probe byte so the connection can be reused.
-  await probe.arrayBuffer();
-
-  const cr = probe.headers.get("Content-Range"); // "bytes 0-0/TOTAL"
-  const m = cr?.match(/bytes \d+-\d+\/(\d+)/);
-
-  if (m) {
-    const totalSize = Number(m[1]);
-    const start = Math.max(0, totalSize - size);
-    const res = await fetch(url, { headers: { Range: `bytes=${start}-${totalSize - 1}` } });
-    if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status} (tail fetch)`);
-    return { buf: await _decodeBase64(res), totalSize };
-  }
-
-  // Server returned no Content-Range — ranges not supported, fall back to full fetch.
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ZIP tail`);
-  const buf = await _decodeBase64(res);
-  return { buf, totalSize: buf.byteLength };
-}
-
-/**
- * Bytes `start` to `end` of the file, or more: `{ start, buf }`, where a server that ignores
- * ranges gives the whole file (start 0) rather than each range fetching all of it again.
- */
-export async function fetchPiece(url, start, end) {
-  const res = await fetchRangeFallback(url, `bytes=${start}-${end}`);
-  if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status} (range ${start}-${end})`);
-  const buf = await _decodeBase64(res);
-  return res.headers.get("Content-Range") ? { start, buf } : { start: 0, buf };
-}
-
+/** Bytes `start` to `end` (both included) of the file at `url`. */
 export async function fetchRange(url, start, end) {
-  const res = await fetchRangeFallback(url, `bytes=${start}-${end}`);
-  if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status} (range ${start}-${end})`);
-  const buf = await _decodeBase64(res);
-  // Plain-fetch fallback returns 200 with no Content-Range — slice the needed window
-  return res.headers.get("Content-Range") ? buf : buf.slice(start, end + 1);
+  return new Uint8Array(await (await ranged(url, `${start}-${end}`)).arrayBuffer());
 }

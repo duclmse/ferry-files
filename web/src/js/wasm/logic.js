@@ -8,7 +8,7 @@
 // says which ranges it needs (`{need: [{start, len}]}`), the page fetches them together and
 // asks again.
 import { WASM } from "./logic.wasm.js";
-import { fetchPiece, fetchTail } from "../server/range.js";
+import { fetchRange, fetchTail } from "../server/range.js";
 
 let rust = null;
 
@@ -99,9 +99,9 @@ export async function openFile(url) {
         if (!v?.need) return v;
         const ahead = v.need.length === 1 ? READ_AHEAD : 0;
         const pieces = await Promise.all(
-          v.need.map(({ start, len }) => fetchPiece(url, start, Math.min(totalSize, start + Math.max(len, ahead)) - 1)),
+          v.need.map(({ start, len }) => fetchRange(url, start, Math.min(totalSize, start + Math.max(len, ahead)) - 1)),
         );
-        if (open) for (const piece of pieces) put(piece.start, piece.buf);
+        if (open) v.need.forEach(({ start }, i) => put(start, pieces[i]));
       }
     },
     close() {

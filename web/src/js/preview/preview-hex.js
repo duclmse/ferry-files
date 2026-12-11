@@ -1,5 +1,4 @@
 import { escHtml, fmtSize, debug, id } from "../utils/utils.js";
-import { fetchRangeFallback } from "../server/range.js";
 
 const HEX_CHUNK = 64 * 1024;
 
@@ -26,7 +25,7 @@ export async function loadHex(url, body, meta = {}) {
     const knownSize = Number.parseInt(meta.size, 10) || 0;
     const useRange = knownSize === 0 || knownSize > HEX_CHUNK;
     const res = useRange
-      ? await fetchRangeFallback(url, `bytes=0-${HEX_CHUNK - 1}`)
+      ? await fetch(url, { headers: { Range: `bytes=0-${HEX_CHUNK - 1}` } })
       : await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
@@ -72,7 +71,7 @@ export async function loadHex(url, body, meta = {}) {
         btn.textContent = "Loading…";
         try {
           const end = Math.min(loaded + HEX_CHUNK - 1, totalSize - 1);
-          const r = await fetchRangeFallback(url, `bytes=${loaded}-${end}`);
+          const r = await fetch(url, { headers: { Range: `bytes=${loaded}-${end}` } });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const moreBytes = new Uint8Array(await r.arrayBuffer());
           pre.appendChild(document.createTextNode("\n" + _renderHex(moreBytes, loaded)));

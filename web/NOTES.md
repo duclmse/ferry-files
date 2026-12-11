@@ -66,7 +66,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | **Server layer** (`server/`) | |
 | `server/server.js`   | Which server (`detectServer`, `serverKind`, `isFsd`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
 | `server/fetch.js`    | `fetchResults()` (search and folders, both servers), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
-| `server/range.js`    | `fetchTail()`, `fetchRange()`, `fetchRangeFallback()`: parts of files for zips, tars and the hex view |
+| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`: parts of files from fsd for zips, tars and documents; anything but a 206 is an error |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
 | **Files layer** (`files/`) | |
 | `files/selection.js` | `selection`, `toggleSelection()`, `isSelected()`, `clearSelection()`, the selection bar |
