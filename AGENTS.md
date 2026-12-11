@@ -24,6 +24,7 @@ FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferr
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
 scripts/build-ferry.sh --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
+scripts/build-web.sh                          # fsd's web page and its WebAssembly (web/NOTES.md); .ps1 on Windows
 ```
 
 `with_a_real_fsd` builds fsd itself (`target/ferry-fsd`), so it's left out of

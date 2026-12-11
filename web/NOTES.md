@@ -9,6 +9,9 @@ keyboard navigation.
 
 ## Build
 
+`scripts/build-web.sh` (`.ps1` on Windows) does all of it: `npm install` when needed, `npm run wasm`,
+`npm run build` and `npm test`, then prints the two files' sizes. The steps:
+
 `npm install`, then `npm run build`: Vite with `vite-plugin-singlefile` writes one
 `../crates/fs-daemon/web/index.html`, which `rest.rs` takes in with `include_bytes!` (cargo doesn't run
 npm, so rebuild the page and commit it with a change to `src/`). `npm test` runs vitest; `npm run dev`
