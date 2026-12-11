@@ -1,5 +1,5 @@
 // ZIP column viewer — main-content area
-// Backend: HTTP Range requests via zip.js (no full download, no third-party lib)
+// Backend: zip.js (fsd's /fs/zip lists the zip and unpacks the entry shown)
 
 import { openZip, extractEntry } from "./zip.js";
 import { id, elementEvt, idRemoveClass } from "../utils/dom.js";
@@ -469,7 +469,9 @@ async function _previewEntry(local, entryIndex) {
     { keepZipViewer: true, loading: true }
   );
 
-  const method = entry.compression === 0 ? "STORED" : entry.compression === 8 ? "DEFLATE" : `method-${entry.compression}`;
+  // fsd names the method; WebAssembly's reader gives its number.
+  const c = entry.compression;
+  const method = typeof c === "string" ? c : c === 0 ? "STORED" : c === 8 ? "DEFLATE" : `method-${c}`;
   console.log(`[zip] preview "${name}" — ${method}, compressed=${entry.compressedSize}, uncompressed=${entry.uncompressedSize} (${((entry.compressedSize / entry.uncompressedSize) * 100).toFixed(1)}%)`);
 
   try {
