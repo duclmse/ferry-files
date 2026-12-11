@@ -1058,6 +1058,23 @@ impl Pane {
         self.notice.as_ref().map(Notice::state)
     }
 
+    /// Whether the notice only says something (done, or an error), with nothing to press or
+    /// watch: the list of notifications has it, so it needn't be a card of its own.
+    pub(crate) fn notice_only_says(&self) -> bool {
+        matches!(self.notice, Some(Notice::Done(_) | Notice::Error(_)))
+    }
+
+    /// Drops a notice that only says `words`: taken out of the list of notifications, it
+    /// isn't shown again as a card.
+    pub(crate) fn forget_notice(&mut self, words: &str, cx: &mut Context<Self>) {
+        if let Some(Notice::Done(w) | Notice::Error(w)) = &self.notice {
+            if w == words {
+                self.notice = None;
+                cx.notify();
+            }
+        }
+    }
+
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
         self.notice = Some(if error {
             Notice::Error(words)

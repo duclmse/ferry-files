@@ -347,19 +347,21 @@ impl Ferry {
     fn history_card(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::scrollbar::Scrollbars;
         let t = theme(cx);
+        let n = self.history.len();
         let rows: Vec<gpui::AnyElement> = self
             .history
             .iter()
             .rev()
             .enumerate()
             .map(|(i, l)| {
-                div()
-                    .id(("logged", i))
+                // Its place in the list, oldest first, for its × to take it out.
+                let at = n - 1 - i;
+                let group = SharedString::from(format!("logged-{i}"));
+                let says = div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(t.line)
                     .child(
                         div()
                             .flex()
@@ -374,6 +376,41 @@ impl Ferry {
                         div()
                             .text_color(if l.error { t.danger } else { t.text })
                             .child(l.words.clone()),
+                    );
+                div()
+                    .id(("logged", i))
+                    .group(group.clone())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(says)
+                    // Shown on hovering the row.
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(0.)
+                            .group_hover(group, |s| s.opacity(1.))
+                            .child(icon_button(
+                                ("logged-drop", i),
+                                Icon::Close,
+                                "Remove",
+                                true,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(l) = this.history.remove(at) {
+                                        let tabs: Vec<Entity<Pane>> =
+                                            this.tabs.iter().flatten().cloned().collect();
+                                        for tab in tabs {
+                                            tab.update(cx, |p, cx| p.forget_notice(&l.words, cx));
+                                        }
+                                    }
+                                    cx.notify();
+                                }),
+                            )),
                     )
                     .into_any_element()
             })
@@ -456,6 +493,10 @@ impl Ferry {
         cards.extend(self.progress(cx));
         let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
         for (k, tab) in tabs.into_iter().enumerate() {
+            // The list open shows what a notice says: only those with more get a card.
+            if self.history_open && tab.read(cx).notice_only_says() {
+                continue;
+            }
             if let Some(note) = tab.update(cx, |p, cx| p.notice_line(cx)) {
                 // Each in its own id, as the panes' buttons are named alike.
                 cards.push(div().id(("note", k)).child(note).into_any_element());
