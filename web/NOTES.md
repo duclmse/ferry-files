@@ -16,9 +16,10 @@ serves the page from Vite, where it talks to the address in Settings.
 
 Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and the page share), built
 for WebAssembly through `crates/ferry-wasm`. `npm run wasm` (Rust's `wasm32-unknown-unknown` target)
-writes it into `src/js/wasm/logic.wasm.js` as base64, so the one HTML file carries it; run it, then
-`npm run build`, after a change to either crate, and commit the file. `wasm/logic.js` starts it on
-first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
+writes it into `src/js/wasm/logic.wasm.js` gzipped, as base64, so the one HTML file carries it; run it,
+then `npm run build`, after a change to either crate, and commit the file. `wasm/logic.js` unpacks it
+as the page starts (the browser's `DecompressionStream`, a top-level `await`, so its calls stay
+synchronous), starts it on first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
 search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
 (`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
 (`docxHtml`, `preview/preview-docx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a

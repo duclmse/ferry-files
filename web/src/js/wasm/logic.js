@@ -7,16 +7,21 @@
 // A file on the server (a zip, a Word document, an EPUB book) is read in pieces: the module
 // says which ranges it needs (`{need: [{start, len}]}`), the page fetches them in one request
 // and asks again.
-import { WASM } from "./logic.wasm.js";
+import { WASM_GZ } from "./logic.wasm.js";
 import { fetchRanges, fetchTail } from "../server/range.js";
+
+// The page carries the module gzipped; unpacking it here, as the page starts, takes a few
+// milliseconds and keeps the calls below synchronous (search words are built as one types).
+const WASM = new Uint8Array(
+  await new Response(
+    new Blob([Uint8Array.from(atob(WASM_GZ), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip")),
+  ).arrayBuffer(),
+);
 
 let rust = null;
 
 function exports() {
-  if (!rust) {
-    const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
-    rust = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
-  }
+  rust ??= new WebAssembly.Instance(new WebAssembly.Module(WASM), {}).exports;
   return rust;
 }
 
