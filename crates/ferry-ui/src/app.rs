@@ -721,6 +721,7 @@ impl Ferry {
         };
         // A settings file that couldn't be read is said so, before a server list's problem.
         let note = saved.warning.clone().map(|w| (w, true)).or(note);
+        crate::browse::know(&saved.favs, &saved.recent);
         let mut this = Ferry {
             st,
             panes: vec![],

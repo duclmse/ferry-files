@@ -204,6 +204,7 @@ impl Ferry {
     /// Keeps what's remembered between runs: the favourites and the panes' folders (those on
     /// the computer).
     pub(super) fn remember(&self, cx: &gpui::App) {
+        crate::browse::know(&self.favs, &self.recent);
         // Not before the launch has settled: the panes are still stand-ins for the session.
         if self.started && !self.quitting {
             crate::store::save_soon(self.to_save(cx), cx);

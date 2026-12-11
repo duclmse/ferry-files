@@ -3,22 +3,29 @@
 //! GPUI's `prompt_for_paths` and `prompt_for_new_path` do, so their callers read them the same
 //! way. The window draws the one asked for last (`showing`); a new ask cancels the one before.
 
+mod edit;
+mod list;
+mod places;
+
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::{theme, Theme};
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{self, Device, Entry};
 use ferry_core::platform;
 use futures::channel::oneshot;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, uniform_list, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window,
+    div, px, App, AppContext, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    UniformListScrollHandle, Window,
 };
-use std::collections::BTreeSet;
+use list::{shown_entries, View};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// What a pick answers: the paths picked, or None when it was cancelled.
 pub type Paths = Result<Option<Vec<PathBuf>>, String>;
@@ -36,17 +43,75 @@ pub fn showing(cx: &App) -> Option<Entity<Browse>> {
     cx.try_global::<Showing>().and_then(|s| s.0.clone())
 }
 
-/// The folder the last pick was made in, where the next one starts.
-static LAST_DIR: Mutex<Option<String>> = Mutex::new(None);
+/// The folder each kind of ask was last answered in (`Ask::key`), where its next one starts;
+/// "" is the last of any kind, for a kind not asked before.
+static LAST_DIR: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// The dialog's size, as it was last dragged to.
+static SIZE: Mutex<(f32, f32)> = Mutex::new((760., 520.));
+/// Hidden items shown, and the order, as last set.
+static VIEW: Mutex<View> = Mutex::new(View::START);
+/// The sidebar's favourites and the computer's folders shown lately, newest first, for the
+/// places list.
+static KNOWN: Mutex<(Vec<String>, Vec<String>)> = Mutex::new((Vec::new(), Vec::new()));
+
+/// The app's favourites and recent folders (app paths), for the dialog's places.
+pub fn know(favs: &[String], recent: &[String]) {
+    if let Ok(mut k) = KNOWN.lock() {
+        if k.0 != favs || k.1 != recent {
+            *k = (favs.to_vec(), recent.to_vec());
+        }
+    }
+}
+
+/// Files of some kinds alone to be picked: the others are dimmed.
+#[derive(Clone, Copy)]
+pub struct Kinds {
+    /// What they are, said in the dialog ("Pictures").
+    pub label: &'static str,
+    /// Their extensions, in lower case.
+    pub exts: &'static [&'static str],
+}
+
+impl Kinds {
+    fn fit(&self, name: &str) -> bool {
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, x)| x.to_ascii_lowercase())
+            .unwrap_or_default();
+        self.exts.contains(&ext.as_str())
+    }
+}
+
+pub const PICTURES: Kinds = Kinds {
+    label: "Pictures",
+    exts: &["jpg", "jpeg", "png", "gif", "webp", "svg"],
+};
+
+pub const FILE_LISTS: Kinds = Kinds {
+    label: "Everything file lists",
+    exts: &["efu"],
+};
 
 /// Asks for files or folders on the computer, as `prompt_for_paths` does.
 pub fn paths(cx: &mut App, o: gpui::PathPromptOptions) -> oneshot::Receiver<Paths> {
+    ask_paths(cx, o, None)
+}
+
+/// [`paths`] for files of `kinds` alone.
+pub fn paths_of(
+    cx: &mut App,
+    o: gpui::PathPromptOptions,
+    kinds: Kinds,
+) -> oneshot::Receiver<Paths> {
+    ask_paths(cx, o, Some(kinds))
+}
+
+fn ask_paths(
+    cx: &mut App,
+    o: gpui::PathPromptOptions,
+    kinds: Option<Kinds>,
+) -> oneshot::Receiver<Paths> {
     let (tx, rx) = oneshot::channel();
-    let start = LAST_DIR
-        .lock()
-        .ok()
-        .and_then(|d| d.clone())
-        .unwrap_or_else(home);
     let title = o.prompt.map(|p| p.to_string()).unwrap_or_else(|| {
         if o.directories && !o.files {
             "Choose".into()
@@ -54,29 +119,48 @@ pub fn paths(cx: &mut App, o: gpui::PathPromptOptions) -> oneshot::Receiver<Path
             "Open".into()
         }
     });
+    let key = format!("{title}|{}{}", u8::from(o.files), u8::from(o.directories));
+    let start = last_dir(&key, true).unwrap_or_else(home);
     let ask = Ask {
         title,
         files: o.files,
         dirs: o.directories,
         multiple: o.multiple,
         save_name: None,
+        kinds,
+        key,
     };
     show(ask, start, Answer::Paths(tx), cx);
     rx
 }
 
-/// Asks where to save a file, starting in `dir` with `name`, as `prompt_for_new_path` does.
+/// Asks where to save a file, starting in `dir` with `name`, as `prompt_for_new_path` does
+/// (in the folder the last save went to, when there was one).
 pub fn new_path(cx: &mut App, dir: &Path, name: Option<&str>) -> oneshot::Receiver<NewPath> {
     let (tx, rx) = oneshot::channel();
+    let key = "save".to_string();
+    let start = last_dir(&key, false).unwrap_or_else(|| platform::app_path(dir));
     let ask = Ask {
         title: "Save".into(),
         files: true,
         dirs: false,
         multiple: false,
         save_name: Some(name.unwrap_or_default().to_string()),
+        kinds: None,
+        key,
     };
-    show(ask, platform::app_path(dir), Answer::Save(tx), cx);
+    show(ask, start, Answer::Save(tx), cx);
     rx
+}
+
+/// Where an ask of kind `key` starts: where the last one was answered (or, with `any`, where
+/// any was), if that folder is still there.
+fn last_dir(key: &str, any: bool) -> Option<String> {
+    let map = LAST_DIR.lock().ok()?;
+    let d = map
+        .get(key)
+        .or_else(|| any.then(|| map.get("")).flatten())?;
+    platform::native(d).is_dir().then(|| d.clone())
 }
 
 fn home() -> String {
@@ -102,6 +186,9 @@ struct Ask {
     multiple: bool,
     /// Saving: the name to start with.
     save_name: Option<String>,
+    kinds: Option<Kinds>,
+    /// The kind of ask, for where the next of its kind starts.
+    key: String,
 }
 
 enum Answer {
@@ -109,26 +196,41 @@ enum Answer {
     Save(oneshot::Sender<NewPath>),
 }
 
+/// The dialog's corner, dragged to size it.
+struct Corner;
+
 pub struct Browse {
     ask: Ask,
     answer: Option<Answer>,
     dev: Arc<Device>,
-    /// The folder shown (an app path) and what's in it, as shown.
+    /// The folder shown (an app path), what's in it, and that as shown.
     dir: String,
+    listed: Vec<Entry>,
     entries: Vec<Entry>,
     error: Option<String>,
+    /// A problem to say once the listing asked for is in (the Trash refused something).
+    error_next: Option<String>,
     /// Counts the listings asked for, so only the last one asked is shown.
     asked: u64,
     picked: BTreeSet<usize>,
     /// Where a Shift-click's range starts.
     anchor: Option<usize>,
+    /// The folders gone back from and forward from.
+    back: Vec<String>,
+    fwd: Vec<String>,
     places: Vec<(String, String)>,
+    /// The path typed in place of the folders' names.
+    typing_path: bool,
     path_field: Entity<TextField>,
     name_field: Option<Entity<TextField>>,
-    /// A new folder's name being typed, over the list.
-    new_folder: Option<(Entity<TextField>, Subscription)>,
-    /// A folder just made, picked once the listing has it.
-    pick_next: Option<String>,
+    /// A new folder or a new name being typed, over the list.
+    edit: Option<edit::Edit>,
+    /// Paths to pick once the listing has them (a folder just made, a file dropped).
+    pick_next: Vec<String>,
+    /// The menu open, where, and whether for the items picked (or for the folder).
+    menu: Option<(Point<Pixels>, bool)>,
+    /// The letters typed to go to a name, and when the last one was.
+    jump: (String, Option<Instant>),
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     focus_first: bool,
@@ -149,8 +251,16 @@ impl Browse {
         let path_field = cx.new(|cx| TextField::new(&start, 0..0, cx));
         let mut subs = vec![
             cx.subscribe(&path_field, |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit(p) => this.typed_path(p.trim().to_string(), cx),
-                FieldEvent::Cancel => this.finish(None, cx),
+                FieldEvent::Submit(p) => {
+                    this.typing_path = false;
+                    this.focus_first = true;
+                    this.typed_path(p.trim().to_string(), cx)
+                }
+                FieldEvent::Cancel => {
+                    this.typing_path = false;
+                    this.focus_first = true;
+                    cx.notify();
+                }
                 FieldEvent::Changed(_) => {}
             }),
         ];
@@ -163,7 +273,8 @@ impl Browse {
             subs.push(cx.subscribe(f, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit(_) => this.confirm(cx),
                 FieldEvent::Cancel => this.finish(None, cx),
-                FieldEvent::Changed(_) => {}
+                // The note under it follows the name.
+                FieldEvent::Changed(_) => cx.notify(),
             }));
         }
         let mut b = Browse {
@@ -171,22 +282,29 @@ impl Browse {
             answer: Some(answer),
             dev,
             dir: String::new(),
+            listed: vec![],
             entries: vec![],
             error: None,
+            error_next: None,
             asked: 0,
             picked: BTreeSet::new(),
             anchor: None,
+            back: vec![],
+            fwd: vec![],
             places,
+            typing_path: false,
             path_field,
             name_field,
-            new_folder: None,
-            pick_next: None,
+            edit: None,
+            pick_next: vec![],
+            menu: None,
+            jump: (String::new(), None),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             focus_first: true,
             _subs: subs,
         };
-        b.open(start, cx);
+        b.show_dir(start, cx);
         b
     }
 
@@ -207,7 +325,8 @@ impl Browse {
     fn finish(&mut self, picked: Option<Vec<PathBuf>>, cx: &mut Context<Self>) {
         if picked.is_some() {
             if let Ok(mut d) = LAST_DIR.lock() {
-                *d = Some(self.dir.clone());
+                d.insert(self.ask.key.clone(), self.dir.clone());
+                d.insert(String::new(), self.dir.clone());
             }
         }
         self.answer(picked);
@@ -218,16 +337,41 @@ impl Browse {
         cx.refresh_windows();
     }
 
-    /// Lists the folder `dir`.
+    /// Goes to the folder `dir`, for Back to come back.
     fn open(&mut self, dir: String, cx: &mut Context<Self>) {
+        if dir != self.dir {
+            self.back.push(std::mem::take(&mut self.dir));
+            self.fwd.clear();
+        }
+        self.show_dir(dir, cx);
+    }
+
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.back.pop() {
+            self.fwd.push(std::mem::take(&mut self.dir));
+            self.show_dir(d, cx);
+        }
+    }
+
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.fwd.pop() {
+            self.back.push(std::mem::take(&mut self.dir));
+            self.show_dir(d, cx);
+        }
+    }
+
+    /// Lists the folder `dir`.
+    fn show_dir(&mut self, dir: String, cx: &mut Context<Self>) {
         self.asked += 1;
         let asked = self.asked;
+        if dir != self.dir {
+            self.edit = None;
+            self.typing_path = false;
+        }
         self.dir = dir.clone();
         self.picked.clear();
         self.anchor = None;
-        self.new_folder = None;
-        let shown = platform::shown(&dir);
-        self.path_field.update(cx, |f, cx| f.set_text(&shown, cx));
+        self.menu = None;
         let dev = self.dev.clone();
         cx.spawn(async move |this, cx| {
             let listed = cx
@@ -240,25 +384,27 @@ impl Browse {
                 }
                 match listed {
                     Ok(es) => {
-                        this.entries = shown_entries(es);
-                        this.error = None;
-                        // A folder just made: picked, so the button takes it (or goes in).
-                        if let Some(p) = this.pick_next.take() {
-                            if let Some(i) = this.entries.iter().position(|e| e.path == p) {
-                                this.picked = BTreeSet::from([i]);
-                                this.anchor = Some(i);
-                                this.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
-                                cx.notify();
-                                return;
-                            }
-                        }
+                        this.listed = es;
+                        this.entries = shown_entries(this.listed.clone(), view());
+                        this.error = this.error_next.take();
                     }
                     Err(e) => {
+                        this.listed.clear();
                         this.entries.clear();
                         this.error = Some(e);
                     }
                 }
                 this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                // A folder just made, or a file dropped: picked, so the button takes it.
+                let next = std::mem::take(&mut this.pick_next);
+                let found: BTreeSet<usize> = next
+                    .iter()
+                    .filter_map(|p| this.entries.iter().position(|e| e.path == *p))
+                    .collect();
+                if let Some(&first) = found.iter().next() {
+                    this.pick_one(first, cx);
+                    this.picked = found;
+                }
                 cx.notify();
             });
         })
@@ -266,62 +412,79 @@ impl Browse {
         cx.notify();
     }
 
-    /// New folder: a name to type over the list, "New folder" picked to be typed over.
-    fn start_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = "New folder";
-        let field = cx.new(|cx| {
-            let mut f = TextField::new(name, 0..name.len(), cx);
-            f.set_hint("The new folder's name");
-            f
-        });
-        let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
-            FieldEvent::Submit(n) => this.make_folder(n.trim().to_string(), cx),
-            FieldEvent::Cancel => {
-                this.new_folder = None;
-                this.focus_first = true;
-                cx.notify();
-            }
-            FieldEvent::Changed(_) => {}
-        });
-        window.focus(&field.focus_handle(cx));
-        self.new_folder = Some((field, sub));
-        cx.notify();
+    /// Lists the folder shown again.
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        let dir = self.dir.clone();
+        self.show_dir(dir, cx);
     }
 
-    /// Makes folder `name` in the folder shown, and picks it.
-    fn make_folder(&mut self, name: String, cx: &mut Context<Self>) {
-        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
-            self.error = Some("Give the folder a name, without “/”.".into());
-            cx.notify();
-            return;
+    /// The order or hidden items changed: the listing shown again, what's picked kept.
+    fn set_view(&mut self, f: impl FnOnce(&mut View), cx: &mut Context<Self>) {
+        let mut v = view();
+        f(&mut v);
+        if let Ok(mut at) = VIEW.lock() {
+            *at = v;
         }
-        let path = device::join(&self.dir, &name);
-        if platform::native(&path).exists() {
-            self.error = Some(format!("“{name}” is here already."));
-            cx.notify();
-            return;
-        }
-        match self.dev.mkdir(&path) {
-            Ok(()) => {
-                self.new_folder = None;
-                self.error = None;
-                self.focus_first = true;
-                self.pick_next = Some(path);
-                let dir = self.dir.clone();
-                self.open(dir, cx);
-            }
-            Err(e) => {
-                self.error = Some(format!("Couldn't make “{name}”: {e}"));
-                cx.notify();
-            }
-        }
+        let picked: Vec<String> = self
+            .picked
+            .iter()
+            .filter_map(|&i| self.entries.get(i).map(|e| e.path.clone()))
+            .collect();
+        self.entries = shown_entries(self.listed.clone(), v);
+        self.picked = picked
+            .iter()
+            .filter_map(|p| self.entries.iter().position(|e| e.path == *p))
+            .collect();
+        self.anchor = self.picked.iter().next().copied();
+        self.menu = None;
+        cx.notify();
     }
 
     fn up(&mut self, cx: &mut Context<Self>) {
         if self.dir != "/" {
             let up = device::dirname(&self.dir);
+            let from = self.dir.clone();
+            self.pick_next = vec![from];
             self.open(if up.is_empty() { "/".into() } else { up }, cx);
         }
+    }
+
+    /// Picks the item `i` alone and shows it; saving, a file gives its name.
+    fn pick_one(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.picked = BTreeSet::from([i]);
+        self.anchor = Some(i);
+        self.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
+        if let (Some(f), Some(e)) = (&self.name_field, self.entries.get(i)) {
+            if !e.dir {
+                let name = e.name.clone();
+                f.update(cx, |f, cx| f.set_text(&name, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the item can be picked: a folder, or a file of the kinds asked for.
+    fn can_pick(&self, e: &Entry) -> bool {
+        e.dir || (self.ask.files && self.ask.kinds.is_none_or(|k| k.fit(&e.name)))
+    }
+
+    /// The path to be typed in place of the folders' names, starting with `with` (or the
+    /// folder's, chosen to be typed over).
+    fn type_path(&mut self, with: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, all) = match with {
+            Some(w) => (w.to_string(), false),
+            None => (platform::shown(&self.dir), true),
+        };
+        self.path_field.update(cx, |f, cx| {
+            f.set_text(&text, cx);
+            if all {
+                f.choose_all(cx);
+            }
+        });
+        window.focus(&self.path_field.focus_handle(cx));
+        self.typing_path = true;
+        self.menu = None;
+        cx.notify();
     }
 
     /// A path typed: a folder is shown, a file is picked (or named, saving).
@@ -329,11 +492,15 @@ impl Browse {
         if p.is_empty() {
             return;
         }
+        let p = match p.strip_prefix('~') {
+            Some(rest) => format!("{}{rest}", platform::shown(&home())),
+            None => p,
+        };
         let native = PathBuf::from(&p);
         let app = if native.is_absolute() {
             platform::app_path(&native)
         } else {
-            p.clone()
+            device::join(&self.dir, &p)
         };
         let real = platform::native(&app);
         if real.is_dir() {
@@ -349,6 +516,37 @@ impl Browse {
         } else {
             self.error = Some(format!("{p} isn't there."));
             cx.notify();
+        }
+    }
+
+    /// Files or folders dropped from elsewhere: a folder is gone to, files are picked where
+    /// they are (saving, the file gives its name).
+    fn dropped(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        let paths: Vec<&PathBuf> = paths.paths().iter().collect();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let app = platform::app_path(first);
+        if first.is_dir() && paths.len() == 1 {
+            self.open(app, cx);
+            return;
+        }
+        let dir = device::dirname(&app);
+        if let Some(f) = &self.name_field {
+            let name = device::basename(&app).to_string();
+            f.update(cx, |f, cx| f.set_text(&name, cx));
+        }
+        let take = if self.ask.multiple { paths.len() } else { 1 };
+        self.pick_next = paths
+            .iter()
+            .take(take)
+            .map(|p| platform::app_path(p))
+            .filter(|p| device::dirname(p) == dir)
+            .collect();
+        if dir == self.dir {
+            self.relist(cx);
+        } else {
+            self.open(dir, cx);
         }
     }
 
@@ -370,7 +568,9 @@ impl Browse {
         let m = ev.modifiers();
         if self.ask.multiple && m.shift {
             let from = self.anchor.unwrap_or(i);
-            self.picked = (from.min(i)..=from.max(i)).collect();
+            self.picked = (from.min(i)..=from.max(i))
+                .filter(|&j| self.entries.get(j).is_some_and(|e| self.can_pick(e)))
+                .collect();
         } else if self.ask.multiple && m.secondary() {
             if !self.picked.remove(&i) {
                 self.picked.insert(i);
@@ -422,7 +622,9 @@ impl Browse {
         let chosen: Vec<Entry> = self
             .picked
             .iter()
-            .filter_map(|&i| self.entries.get(i).cloned())
+            .filter_map(|&i| self.entries.get(i))
+            .filter(|e| self.can_pick(e))
+            .cloned()
             .collect();
         match pick_of(&chosen, self.ask.files, self.ask.dirs) {
             Pick::Open(dir) => self.open(dir, cx),
@@ -442,9 +644,9 @@ impl Browse {
         // A field being typed in has these keys itself (Enter and Esc come as its events).
         let typing = self.path_field.read(cx).focused(window)
             || self
-                .new_folder
+                .edit
                 .as_ref()
-                .is_some_and(|(f, _)| f.read(cx).focused(window))
+                .is_some_and(|e| e.field.read(cx).focused(window))
             || self
                 .name_field
                 .as_ref()
@@ -452,39 +654,83 @@ impl Browse {
         if typing {
             return;
         }
-        let m = &ev.keystroke.modifiers;
-        if ev.keystroke.key == "n" && m.secondary() && m.shift && self.dir != "/" {
-            self.start_new_folder(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        match ev.keystroke.key.as_str() {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        let cmd = m.secondary();
+        let key = k.key.as_str();
+        match key {
+            "escape" if self.menu.is_some() => {
+                self.menu = None;
+                cx.notify();
+            }
             "escape" => self.finish(None, cx),
             "enter" => self.confirm(cx),
+            "backspace" | "delete" if cmd => self.trash_picked(cx),
             "backspace" => self.up(cx),
+            "up" if cmd => self.up(cx),
+            "down" if cmd => {
+                let one = self.picked.iter().next().and_then(|&i| self.entries.get(i));
+                if let Some(e) = one.filter(|e| e.dir).cloned() {
+                    self.open(e.path, cx);
+                }
+            }
+            "[" | "left" if cmd => self.go_back(cx),
+            "]" | "right" if cmd => self.go_forward(cx),
+            "n" if cmd && m.shift => self.start_new_folder(window, cx),
+            // ⇧⌘. on a Mac comes as the character Shift makes.
+            "." | ">" if cmd && (m.shift || key == ">") => {
+                self.set_view(|v| v.hidden = !v.hidden, cx)
+            }
+            "l" if cmd => self.type_path(None, window, cx),
+            "f2" => self.start_rename(window, cx),
             "up" | "down" if !self.entries.is_empty() => {
                 let last = self.entries.len() - 1;
                 let at = self.picked.iter().next().copied();
-                let i = match (ev.keystroke.key.as_str(), at) {
+                let i = match (key, at) {
                     ("up", Some(i)) => i.saturating_sub(1),
                     ("down", Some(i)) => (i + 1).min(last),
                     ("up", None) => last,
                     _ => 0,
                 };
-                self.picked = BTreeSet::from([i]);
-                self.anchor = Some(i);
-                self.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
-                if let (Some(f), Some(e)) = (&self.name_field, self.entries.get(i)) {
-                    if !e.dir {
-                        let name = e.name.clone();
-                        f.update(cx, |f, cx| f.set_text(&name, cx));
-                    }
-                }
-                cx.notify();
+                self.pick_one(i, cx);
             }
-            _ => return,
+            _ => {
+                let ch = k.key_char.as_deref().filter(|c| {
+                    !cmd && !m.control && !m.alt && c.chars().count() == 1 && !c.trim().is_empty()
+                });
+                match ch {
+                    // A path typed from the start.
+                    Some(c @ ("/" | "~")) => {
+                        let c = c.to_string();
+                        self.type_path(Some(&c), window, cx)
+                    }
+                    Some(c) => {
+                        let c = c.to_string();
+                        self.jump_to(&c, cx)
+                    }
+                    None => return,
+                }
+            }
         }
         cx.stop_propagation();
+    }
+
+    /// A letter typed with the list in hand: the first name starting with the letters typed
+    /// lately is picked.
+    fn jump_to(&mut self, c: &str, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let stale = self
+            .jump
+            .1
+            .is_none_or(|t| now.duration_since(t).as_millis() > 1000);
+        if stale {
+            self.jump.0.clear();
+        }
+        self.jump.0.push_str(c);
+        self.jump.1 = Some(now);
+        if let Some(i) = list::starting_with(&self.entries, &self.jump.0) {
+            self.pick_one(i, cx);
+        }
     }
 
     /// What the main button says.
@@ -504,109 +750,87 @@ impl Browse {
         }
     }
 
-    fn places_list(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w(px(150.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .children(self.places.iter().enumerate().map(|(n, (label, path))| {
-                let on = *path == self.dir;
-                let p = path.clone();
-                div()
-                    .id(("browse-place", n))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h(px(crate::theme::size::CTL_SM))
-                    .rounded(crate::theme::size::r6())
-                    .when(on, |d| d.bg(t.selected))
-                    .hover(|s| s.bg(t.hover_strong))
-                    .child(icon(
-                        if p == "/" { Icon::Drive } else { Icon::Folder },
-                        t.muted,
-                    ))
-                    .child(div().truncate().child(label.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(p.clone(), cx)))
-            }))
+    /// The note by the buttons: what went wrong, or, saving, what the name typed would do.
+    fn note(&self, t: Theme, cx: &App) -> Option<(String, gpui::Rgba)> {
+        if let Some(e) = self.error.clone().filter(|_| !self.entries.is_empty()) {
+            return Some((e, t.danger));
+        }
+        let f = self.name_field.as_ref()?;
+        let name = f.read(cx).text().trim();
+        let there = (!name.is_empty() && !name.contains(['/', '\\']))
+            .then(|| platform::native(&device::join(&self.dir, name)))
+            .filter(|p| p.exists())
+            .map(|p| p.is_dir());
+        save_note(name, self.ask.save_name.as_deref().unwrap_or(""), there).map(|n| (n, t.warn))
     }
 
-    fn rows(&self, t: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if let Some(e) = &self.error {
-            if self.entries.is_empty() {
-                return div()
-                    .p_3()
-                    .text_color(t.danger)
-                    .child(e.clone())
-                    .into_any_element();
-            }
-        }
-        if self.entries.is_empty() {
-            return div()
-                .p_3()
-                .text_color(t.subtle)
-                .child("Empty")
-                .into_any_element();
-        }
-        uniform_list(
-            "browse-rows",
-            self.entries.len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let t = theme(cx);
-                range
-                    .filter_map(|i| this.entries.get(i).map(|e| (i, e.clone())))
-                    .map(|(i, e)| {
-                        let on = this.picked.contains(&i);
-                        // A file that can't be picked here (picking folders) is shown dimmed.
-                        let dim = !e.dir && !this.ask.files;
-                        div()
-                            .id(("browse-row", i))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .h(px(crate::theme::size::CTL_SM))
-                            .rounded(crate::theme::size::r6())
-                            .when(on, |d| d.bg(t.selected))
-                            .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                            .when(dim, |d| d.text_color(t.disabled))
-                            .child(icon(
-                                if e.dir { Icon::Folder } else { Icon::File },
-                                if dim { t.disabled } else { t.muted },
-                            ))
-                            .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
-                            .child(div().flex_none().text_xs().text_color(t.subtle).child(
-                                if e.dir {
-                                    String::new()
-                                } else {
-                                    crate::folder::human_size(e.size)
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(120.))
-                                    .text_xs()
-                                    .text_color(t.subtle)
-                                    .child(crate::folder::date(e.mtime)),
-                            )
-                            .when(!dim, |d| {
-                                d.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                                    this.row_click(i, ev, cx)
-                                }))
-                            })
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(self.scroll.clone())
-        .size_full()
-        .into_any_element()
+    fn toolbar(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let hidden = view().hidden;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(icon_button(
+                "browse-back",
+                Icon::Back,
+                "Back (⌘[)",
+                !self.back.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
+            ))
+            .child(icon_button(
+                "browse-forward",
+                Icon::Forward,
+                "Forward (⌘])",
+                !self.fwd.is_empty(),
+                t,
+                cx.listener(|this, _, _, cx| this.go_forward(cx)),
+            ))
+            .child(icon_button(
+                "browse-up",
+                Icon::Up,
+                "The folder it's in (Backspace)",
+                self.dir != "/",
+                t,
+                cx.listener(|this, _, _, cx| this.up(cx)),
+            ))
+            .child(div().flex_1().min_w_0().child(if self.typing_path {
+                self.path_field.clone().into_any_element()
+            } else {
+                self.crumbs(t, cx).into_any_element()
+            }))
+            .child(
+                div()
+                    .rounded(crate::theme::size::r8())
+                    .when(hidden, |d| d.bg(t.hover_strong))
+                    .child(icon_button(
+                        "browse-hidden",
+                        Icon::Eye,
+                        if hidden {
+                            "Hide hidden files (⇧⌘.)"
+                        } else {
+                            "Show hidden files (⇧⌘.)"
+                        },
+                        true,
+                        t,
+                        cx.listener(|this, _, _, cx| this.set_view(|v| v.hidden = !v.hidden, cx)),
+                    )),
+            )
+            .child(icon_button(
+                "browse-new-folder",
+                Icon::FolderPlus,
+                "New folder (⇧⌘N)",
+                self.dir != "/",
+                t,
+                cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)),
+            ))
     }
+}
+
+/// Hidden items shown, and the order, as last set.
+fn view() -> View {
+    VIEW.lock().map(|v| *v).unwrap_or(View::START)
 }
 
 impl Render for Browse {
@@ -618,23 +842,33 @@ impl Render for Browse {
                 None => window.focus(&self.focus),
             }
         }
+        let only = self.ask.kinds.map(|k| k.label);
         let what = match (self.ask.files, self.ask.dirs, self.ask.multiple) {
-            _ if self.name_field.is_some() => "Where to save it",
-            (true, false, false) => "Pick a file",
-            (true, false, true) => "Pick files (Ctrl or Shift for more)",
-            (false, true, false) => "Pick a folder, or go into it and press the button",
-            (false, true, true) => "Pick folders",
-            _ => "Pick files or folders",
+            _ if self.name_field.is_some() => "Where to save it".to_string(),
+            (true, false, false) => match only {
+                Some(l) => format!("Pick a file: {l}"),
+                None => "Pick a file".into(),
+            },
+            (true, false, true) => match only {
+                Some(l) => format!("Pick files: {l} (Ctrl or Shift for more)"),
+                None => "Pick files (Ctrl or Shift for more)".into(),
+            },
+            (false, true, false) => "Pick a folder, or go into it and press the button".into(),
+            (false, true, true) => "Pick folders".into(),
+            _ => "Pick files or folders".into(),
         };
-        let note = self.error.clone().filter(|_| !self.entries.is_empty());
+        let note = self.note(t, cx);
         let words = self.button_words();
+        let (w, h) = SIZE.lock().map(|s| *s).unwrap_or((760., 520.));
         div()
             .id("browse")
+            .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::keys))
-            .w(px(760.))
-            .h(px(520.))
+            .w(px(w))
+            .h(px(h))
             .max_w_full()
+            .max_h_full()
             .p_4()
             .flex()
             .flex_col()
@@ -642,7 +876,26 @@ impl Render for Browse {
             .bg(t.overlay)
             .text_color(t.text)
             .rounded(crate::theme::size::r12())
+            .border_2()
+            .border_color(gpui::transparent_black())
             .shadow(t.dialog())
+            .drag_over::<gpui::ExternalPaths>(|s, _, _, cx| s.border_color(theme(cx).accent))
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.dropped(paths, cx)),
+            )
+            // The corner dragged: the dialog, kept in the middle, grows on both sides.
+            .on_drag_move(cx.listener(|_, e: &DragMoveEvent<Corner>, window, cx| {
+                let mid = e.bounds.center();
+                let room = window.viewport_size();
+                let w = (2. * f32::from(e.event.position.x - mid.x))
+                    .clamp(560., (f32::from(room.width) - 40.).max(560.));
+                let h = (2. * f32::from(e.event.position.y - mid.y))
+                    .clamp(380., (f32::from(room.height) - 40.).max(380.));
+                if let Ok(mut s) = SIZE.lock() {
+                    *s = (w, h);
+                }
+                cx.notify();
+            }))
             .child(
                 div()
                     .flex()
@@ -656,30 +909,7 @@ impl Render for Browse {
                     )
                     .child(div().text_xs().text_color(t.muted).child(what)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(icon_button(
-                        "browse-up",
-                        Icon::Up,
-                        "The folder it's in (Backspace)",
-                        self.dir != "/",
-                        t,
-                        cx.listener(|this, _, _, cx| this.up(cx)),
-                    ))
-                    .child(div().flex_1().min_w_0().child(self.path_field.clone()))
-                    .child(icon_button(
-                        "browse-new-folder",
-                        Icon::FolderPlus,
-                        "New folder (⇧⌘N)",
-                        self.dir != "/",
-                        t,
-                        cx.listener(|this, _, window, cx| this.start_new_folder(window, cx)),
-                    )),
-            )
+            .child(self.toolbar(t, cx))
             .child(
                 div()
                     .flex_1()
@@ -688,31 +918,7 @@ impl Render for Browse {
                     .flex_row()
                     .gap_3()
                     .child(self.places_list(t, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .rounded(crate::theme::size::r8())
-                            .border_1()
-                            .border_color(t.line)
-                            .bg(t.bg)
-                            .p_1()
-                            .flex()
-                            .flex_col()
-                            .children(self.new_folder.as_ref().map(|(f, _)| {
-                                div()
-                                    .flex_none()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_0p5()
-                                    .child(icon(Icon::FolderPlus, t.accent))
-                                    .child(div().flex_1().min_w_0().child(f.clone()))
-                            }))
-                            .child(div().flex_1().min_h_0().child(self.rows(t, cx))),
-                    ),
+                    .child(self.list_box(t, cx)),
             )
             .when_some(self.name_field.clone(), |d, f| {
                 d.child(
@@ -736,8 +942,7 @@ impl Render for Browse {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(t.danger)
-                            .children(note),
+                            .children(note.map(|(n, c)| div().text_color(c).child(n))),
                     )
                     .child(word_button(
                         "browse-cancel",
@@ -756,6 +961,17 @@ impl Render for Browse {
                         cx.listener(|this, _, _, cx| this.confirm(cx)),
                     )),
             )
+            .child(
+                div()
+                    .id("browse-corner")
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .size(px(14.))
+                    .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+                    .on_drag(Corner, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+            )
+            .children(self.menu_view(t, cx))
     }
 }
 
@@ -764,18 +980,6 @@ impl Drop for Browse {
     fn drop(&mut self) {
         self.answer(None);
     }
-}
-
-/// A folder's items as the dialog lists them: no hidden ones, folders first, then by name. Files
-/// stay when only folders are picked, shown dimmed, so the folder is known by them.
-fn shown_entries(mut es: Vec<Entry>) -> Vec<Entry> {
-    es.retain(|e| !e.is_hidden());
-    es.sort_by(|a, b| {
-        b.dir
-            .cmp(&a.dir)
-            .then_with(|| ferry_core::device::name_order(&a.name, &b.name))
-    });
-    es
 }
 
 /// Where saving `name` in the folder `dir` writes, or why it can't.
@@ -790,6 +994,33 @@ fn save_target(dir: &str, name: &str) -> Result<PathBuf, String> {
         return Err("Pick a drive or a folder to save in.".into());
     }
     Ok(platform::native(&device::join(dir, name)))
+}
+
+/// What saving as `name` would do, said before Save is pressed: `there` is what's in the folder
+/// by that name already (true: a folder), `start` the name asked with.
+fn save_note(name: &str, start: &str, there: Option<bool>) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    if name.contains(['/', '\\']) {
+        return Some("A name can't have / or \\ in it.".into());
+    }
+    match there {
+        Some(true) => return Some(format!("“{name}” is a folder: give the file another name.")),
+        Some(false) => return Some(format!("“{name}” is here already: saving replaces it.")),
+        None => {}
+    }
+    let ext = |n: &str| {
+        n.rfind('.')
+            .filter(|&i| i > 0)
+            .map(|i| n[i + 1..].to_ascii_lowercase())
+    };
+    let want = ext(start)?;
+    match ext(name) {
+        Some(got) if got == want => None,
+        Some(got) => Some(format!("It ends .{got}, not .{want}.")),
+        None => Some(format!("It has no .{want} at the end.")),
+    }
 }
 
 /// What the main button does with the items `chosen`.
@@ -825,7 +1056,7 @@ fn pick_of(chosen: &[Entry], files: bool, dirs: bool) -> Pick {
 mod tests {
     use super::*;
 
-    fn e(name: &str, dir: bool) -> Entry {
+    pub(super) fn e(name: &str, dir: bool) -> Entry {
         Entry {
             name: name.into(),
             path: format!("/x/{name}"),
@@ -834,13 +1065,6 @@ mod tests {
             mtime: 0,
             hidden: false,
         }
-    }
-
-    #[test]
-    fn folders_come_first_and_hidden_ones_go() {
-        let got = shown_entries(vec![e("b.txt", false), e(".git", true), e("A", true)]);
-        let names: Vec<_> = got.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["A", "b.txt"]);
     }
 
     #[test]
@@ -868,5 +1092,30 @@ mod tests {
         assert!(save_target("/x", "a/b").is_err());
         assert!(save_target("/x", "..").is_err());
         assert!(save_target("/x", "a.txt").is_ok());
+    }
+
+    #[test]
+    fn the_name_to_save_is_told_about_as_it_is_typed() {
+        assert_eq!(save_note("", "a.txt", None), None);
+        assert_eq!(save_note("b.txt", "a.txt", None), None);
+        assert_eq!(save_note("b.TXT", "a.txt", None), None);
+        assert!(save_note("b.md", "a.txt", None)
+            .unwrap()
+            .contains(".md, not .txt"));
+        assert!(save_note("b", "a.txt", None).unwrap().contains("no .txt"));
+        assert!(save_note("b", "notes", None).is_none());
+        assert!(save_note("b.txt", "a.txt", Some(false))
+            .unwrap()
+            .contains("replaces"));
+        assert!(save_note("b.txt", "a.txt", Some(true))
+            .unwrap()
+            .contains("folder"));
+    }
+
+    #[test]
+    fn kinds_go_by_the_extension() {
+        assert!(PICTURES.fit("a.JPG"));
+        assert!(!PICTURES.fit("a.txt"));
+        assert!(!PICTURES.fit("png"));
     }
 }
