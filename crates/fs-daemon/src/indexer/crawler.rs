@@ -806,9 +806,10 @@ fn indexed_dir(sqlite: &FileStore, path: &str) -> bool {
 /// Created, modified and deleted events, applied in order: plain files are
 /// collected per path, last event winning, and written in one transaction;
 /// a folder's subtree work flushes them first so it sees them in order.
-fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) {
+fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) -> Spent {
     let mut batch = FileBatch::default();
     let count = events.len();
+    let waited = crate::store::memory_store::lock_wait();
     for event in events {
         let (path, deleted) = match event {
             IndexEvent::Created(p) | IndexEvent::Modified(p) => (p, false),
@@ -816,9 +817,11 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) {
             _ => continue,
         };
         let path_str = path.to_string_lossy().into_owned();
+        let stat = std::time::Instant::now();
         let meta = if deleted {
             None
         } else {
+            batch.spent.stats += 1;
             match std::fs::metadata(&path) {
                 Ok(meta) => Some(meta),
                 // FSEvents reports an unpaired rename's old side, or a
@@ -827,12 +830,18 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) {
                 Err(_) => continue,
             }
         };
+        batch.spent.stat += stat.elapsed();
         let Some(meta) = meta else {
-            if indexed_dir(&stores.sqlite, &path_str) {
+            let lookup = std::time::Instant::now();
+            let was_dir = indexed_dir(&stores.sqlite, &path_str);
+            batch.spent.lookup += lookup.elapsed();
+            if was_dir {
                 batch.flush(cfg, stores);
                 let start = std::time::Instant::now();
                 remove_path(&stores.sqlite, &stores.tantivy, &path_str);
                 log_if_slow(start, "removed folder", &path_str);
+                batch.spent.folders_removed += 1;
+                batch.spent.remove += start.elapsed();
             } else {
                 batch.remove(path_str);
             }
@@ -843,18 +852,22 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) {
         // is reported alone; its contents arrive with no events. Its parent
         // is indexed; a path that names an indexed folder another way (an
         // alias) has an unindexed parent too, and must not be walked again.
-        if meta.is_dir()
+        let lookup = std::time::Instant::now();
+        let unseen = meta.is_dir()
             && !batch.has(&record.path)
             && matches!(stores.sqlite.get_by_path(&record.path), Ok(None))
-            && parent_indexed(cfg, &stores.sqlite, &batch, &path)
-        {
+            && parent_indexed(cfg, &stores.sqlite, &batch, &path);
+        batch.spent.lookup += lookup.elapsed();
+        if unseen {
             match ExclusionEngine::shared(cfg) {
                 Ok(excl) => {
                     let start = std::time::Instant::now();
                     for child in records_under(&path, &excl) {
                         batch.upsert(child);
+                        batch.spent.walked += 1;
                     }
                     log_if_slow(start, "walked unseen folder", &record.path);
+                    batch.spent.walk += start.elapsed();
                 }
                 Err(e) => tracing::warn!("exclusions: {e}"),
             }
@@ -870,6 +883,119 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) {
         .metrics
         .events_processed
         .fetch_add(count as u64, Ordering::Relaxed);
+    batch.spent.lock_wait = crate::store::memory_store::lock_wait() - waited;
+    batch.spent
+}
+
+/// Where an event batch's time went, logged when the batch is slow.
+#[derive(Default)]
+struct Spent {
+    /// Reading the changed paths' metadata, and how many.
+    stat: std::time::Duration,
+    stats: usize,
+    /// Asking the index whether a path is there, or a folder.
+    lookup: std::time::Duration,
+    /// Walking folders that arrived with no events of their contents, and
+    /// the entries found.
+    walk: std::time::Duration,
+    walked: usize,
+    /// Removing deleted folders with what was under them, and how many.
+    remove: std::time::Duration,
+    folders_removed: usize,
+    /// Writing the changed rows, and how many.
+    store: std::time::Duration,
+    rows: usize,
+    /// Content and archive work for changed files.
+    side: std::time::Duration,
+    /// Checking each touched folder's indexed children on disk: folders,
+    /// children checked, and gone ones removed.
+    sweep: std::time::Duration,
+    swept: usize,
+    checked: usize,
+    gone: usize,
+    /// Of all the above, the time spent waiting for the store's lock.
+    lock_wait: std::time::Duration,
+    /// Events that aren't plain creations, changes or deletions (renames,
+    /// archives), applied one by one, and how many.
+    other: std::time::Duration,
+    others: usize,
+    /// Dropping excluded paths.
+    exclude: std::time::Duration,
+}
+
+impl Spent {
+    fn add(&mut self, o: Spent) {
+        self.stat += o.stat;
+        self.stats += o.stats;
+        self.lookup += o.lookup;
+        self.walk += o.walk;
+        self.walked += o.walked;
+        self.remove += o.remove;
+        self.folders_removed += o.folders_removed;
+        self.store += o.store;
+        self.rows += o.rows;
+        self.side += o.side;
+        self.sweep += o.sweep;
+        self.swept += o.swept;
+        self.checked += o.checked;
+        self.gone += o.gone;
+        self.lock_wait += o.lock_wait;
+        self.other += o.other;
+        self.others += o.others;
+        self.exclude += o.exclude;
+    }
+}
+
+impl std::fmt::Display for Spent {
+    /// The parts that took any time: `stat 0.2s (25), sweep 3.1s (4 folders,
+    /// 2210 checked, 0 gone), …`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts = [
+            ("stat", self.stat, format!("{}", self.stats)),
+            ("lookup", self.lookup, String::new()),
+            ("walk", self.walk, format!("{} found", self.walked)),
+            (
+                "remove folders",
+                self.remove,
+                format!("{}", self.folders_removed),
+            ),
+            ("store", self.store, format!("{} rows", self.rows)),
+            ("side work", self.side, String::new()),
+            (
+                "sweep",
+                self.sweep,
+                format!(
+                    "{} folders, {} checked, {} gone",
+                    self.swept, self.checked, self.gone
+                ),
+            ),
+            ("other events", self.other, format!("{}", self.others)),
+            ("exclusions", self.exclude, String::new()),
+            (
+                "of which waiting for the store",
+                self.lock_wait,
+                String::new(),
+            ),
+        ];
+        let mut first = true;
+        for (name, took, detail) in parts {
+            if took < std::time::Duration::from_millis(10) {
+                continue;
+            }
+            if !first {
+                f.write_str(", ")?;
+            }
+            first = false;
+            write!(f, "{name} {:.2}s", took.as_secs_f64())?;
+            if !detail.is_empty() {
+                write!(f, " ({detail})")?;
+            }
+        }
+        if first {
+            f.write_str("nothing measured")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -877,6 +1003,7 @@ struct FileBatch {
     /// The latest change per path: an upsert, or `None` for a removal.
     changes: std::collections::HashMap<String, Option<FileRecord>>,
     parents: std::collections::BTreeSet<String>,
+    spent: Spent,
 }
 
 impl FileBatch {
@@ -901,15 +1028,20 @@ impl FileBatch {
                 None => removes.push(path),
             }
         }
-        if let Err(e) = stores.sqlite.apply_changes(&upserts, &removes) {
-            tracing::warn!("watcher batch of {}: {e}", upserts.len() + removes.len());
-            return;
-        }
-        for path in &removes {
+        let start = std::time::Instant::now();
+        self.spent.rows += upserts.len() + removes.len();
+        let applied = stores.sqlite.apply_changes(&upserts, &removes);
+        for path in removes.iter().filter(|_| applied.is_ok()) {
             if let Err(e) = stores.tantivy.remove(path) {
                 tracing::warn!("tantivy remove: {e}");
             }
         }
+        self.spent.store += start.elapsed();
+        if let Err(e) = applied {
+            tracing::warn!("watcher batch of {}: {e}", upserts.len() + removes.len());
+            return;
+        }
+        let start = std::time::Instant::now();
         // Content limits depend on the watch root (network mounts).
         let mut side: std::collections::HashMap<PathBuf, SideWork> =
             std::collections::HashMap::new();
@@ -926,6 +1058,7 @@ impl FileBatch {
                 .or_insert_with_key(|root| SideWork::new(cfg, root, stores, None))
                 .run(record);
         }
+        self.spent.side += start.elapsed();
     }
 
     /// Stale-sibling reconciliation. notify-debouncer-full's FSEvents rename
@@ -935,6 +1068,7 @@ impl FileBatch {
     /// renamed-away file's row could stay with no event ever firing for it.
     /// Each touched folder's recorded children are checked on disk.
     fn sweep(&mut self, stores: &Stores) {
+        let start = std::time::Instant::now();
         let due: Vec<String> = std::mem::take(&mut self.parents)
             .into_iter()
             .filter(|parent| sweep_due(parent))
@@ -944,14 +1078,18 @@ impl FileBatch {
             return;
         };
         for children in all.into_values() {
+            self.spent.swept += 1;
+            self.spent.checked += children.len();
             for child in children {
                 // A vanished child may be a folder; dropping only its row
                 // would orphan its contents, which catch-up never finds again.
                 if std::fs::symlink_metadata(&child).is_err() {
                     remove_path(&stores.sqlite, &stores.tantivy, &child);
+                    self.spent.gone += 1;
                 }
             }
         }
+        self.spent.sweep += start.elapsed();
     }
 }
 
@@ -975,6 +1113,7 @@ pub async fn process_events(
     };
     let start = std::time::Instant::now();
     let received = events.len();
+    let mut spent = Spent::default();
     let events = match ExclusionEngine::shared(&cfg) {
         Ok(excl) => without_excluded(events, &excl, &cfg.watch_paths),
         Err(e) => {
@@ -982,6 +1121,7 @@ pub async fn process_events(
             events
         }
     };
+    spent.exclude = start.elapsed();
     let kept = events.len();
     let applied = stores.metrics.has_subscribers().then(|| Notice::Applied {
         events: kept as u32,
@@ -996,7 +1136,8 @@ pub async fn process_events(
             run.push(event);
             continue;
         }
-        flush_run(&mut run, &cfg, &stores).await;
+        spent.add(flush_run(&mut run, &cfg, &stores).await);
+        let one = std::time::Instant::now();
         process_event(
             event,
             Arc::clone(&config),
@@ -1006,15 +1147,17 @@ pub async fn process_events(
             Arc::clone(&stores.registry),
         )
         .await;
+        spent.other += one.elapsed();
+        spent.others += 1;
     }
-    flush_run(&mut run, &cfg, &stores).await;
+    spent.add(flush_run(&mut run, &cfg, &stores).await);
     if let Some(notice) = applied.filter(|_| kept > 0) {
         stores.metrics.notify(notice);
     }
     let took = start.elapsed();
     if took > SLOW {
         tracing::info!(
-            "slow event batch: {kept} of {received} events applied in {:.1}s",
+            "slow event batch: {kept} of {received} events applied in {:.1}s: {spent}",
             took.as_secs_f64()
         );
     }
@@ -1088,15 +1231,15 @@ fn without_excluded(
         .collect()
 }
 
-async fn flush_run(run: &mut Vec<IndexEvent>, cfg: &Arc<Config>, stores: &Stores) {
+async fn flush_run(run: &mut Vec<IndexEvent>, cfg: &Arc<Config>, stores: &Stores) -> Spent {
     if run.is_empty() {
-        return;
+        return Spent::default();
     }
     let events = std::mem::take(run);
     let (cfg, stores) = (Arc::clone(cfg), stores.clone());
     tokio::task::spawn_blocking(move || apply_file_events(events, &cfg, &stores))
         .await
-        .ok();
+        .unwrap_or_default()
 }
 
 /// Removes an archive's row and its entries, from both stores.
