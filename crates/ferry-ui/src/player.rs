@@ -290,6 +290,8 @@ pub struct PlayerView {
     /// Waiting to see whether a press is held (its number, so a later press isn't ended by an
     /// earlier one's timer): the mouse's and → or L's, with the key held.
     mouse_wait: Option<u64>,
+    /// Where the mouse went down on the picture: moved far from it, it's a drag, not a hold.
+    pressed_at: Option<gpui::Point<Pixels>>,
     key_wait: Option<u64>,
     waits: u64,
     held_key: Option<String>,
@@ -518,6 +520,7 @@ impl PlayerView {
             sec: 0,
             turns: Arc::new(AtomicU8::new(turns)),
             mouse_wait: None,
+            pressed_at: None,
             key_wait: None,
             waits: 0,
             held_key: None,
@@ -662,16 +665,30 @@ impl Render for PlayerView {
             .items_center()
             .justify_center()
             .bg(gpui::rgb(0x000000))
-            .child(
-                canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .child({
+                // Moves are watched over the whole window, as whatever lies over the picture
+                // takes the hover: a press that moves is a drag, not a hold.
+                let me = cx.entity().downgrade();
+                canvas(
+                    move |b, _, _| area.set(Some(b)),
+                    move |_, _, window, _| {
+                        let me = me.clone();
+                        window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                let _ = me.update(cx, |this, cx| this.pressed_move(ev, cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full()
+            })
             .child(picture)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.run.is_some() {
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if this.run.is_some() && crate::settings::prefs(cx).hold_play {
+                        this.pressed_at = Some(ev.position);
                         this.wait(false, cx)
                     }
                 }),

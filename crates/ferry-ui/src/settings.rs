@@ -136,6 +136,9 @@ pub struct Prefs {
     pub sub_color: String,
     #[serde(default = "seventy")]
     pub sub_box: u32,
+    /// Holding the picture, → or L plays faster; off, → and L only skip on.
+    #[serde(default = "yes")]
+    pub hold_play: bool,
     /// The speed the player plays at while held (`player::HOLD_SPEEDS`).
     #[serde(default = "two")]
     pub hold_speed: f64,
@@ -255,6 +258,7 @@ impl Default for Prefs {
             sub_size: hundred(),
             sub_color: String::new(),
             sub_box: seventy(),
+            hold_play: true,
             hold_speed: two(),
             turn_controls: false,
             preview_plays: false,

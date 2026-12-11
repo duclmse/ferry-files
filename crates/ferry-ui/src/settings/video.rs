@@ -1,5 +1,5 @@
-//! Settings > Video: whether the preview plays a video when it's selected, the speed held to play
-//! at, whether the controls turn with a video turned on its side, the languages of the subtitles
+//! Settings > Video: whether the preview plays a video when it's selected, whether the controls
+//! turn with a video turned on its side, whether holding plays faster and at what speed, the languages of the subtitles
 //! the player shows first, and how subtitles look.
 
 use super::*;
@@ -34,92 +34,90 @@ impl SettingsView {
         let speed = prefs(cx).hold_speed;
         let turn = prefs(cx).turn_controls;
         let plays = prefs(cx).preview_plays;
+        let hold = prefs(cx).hold_play;
+        let tick = |id: &'static str,
+                    on: bool,
+                    words: &'static str,
+                    tip: &'static str,
+                    flip: fn(&mut Prefs),
+                    cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .cursor_pointer()
+                .child(crate::widgets::check_box(on, t))
+                .child(words)
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.set(flip, cx)))
+        };
         div()
             .p_4()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .id("preview-plays")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .py_1()
-                    .child(crate::widgets::check_box(plays, t))
-                    .child("Play in the preview when selected")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set(move |p| p.preview_plays = !plays, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .mb_2()
-                    .child("Off: a video waits on its first picture until you press Play."),
-            )
+            .child(tick(
+                "preview-plays",
+                plays,
+                "Play in the preview when selected",
+                "Off: a video waits on its first picture until you press Play.",
+                |p| p.preview_plays = !p.preview_plays,
+                cx,
+            ))
+            .child(tick(
+                "turn-controls",
+                turn,
+                "Turn the controls with the video",
+                "A video turned on its side gets its controls along its bottom edge.",
+                |p| p.turn_controls = !p.turn_controls,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .child(div().mr_2().child("Hold to play at"))
+                    .child(div().mr_2().child(tick(
+                        "hold-play",
+                        hold,
+                        "Hold to play at",
+                        "While the picture, → or L is held. Off: → and L skip on 10 seconds.",
+                        |p| p.hold_play = !p.hold_play,
+                        cx,
+                    )))
                     .children(crate::player::HOLD_SPEEDS.iter().map(|&s| {
                         crate::widgets::word_button(
                             ("hold-speed", (s * 10.0) as usize),
                             None,
                             crate::player::speed_label(s),
-                            s == speed,
+                            hold && s == speed,
                             t,
                             cx.listener(move |this, _, _, cx| {
-                                this.set(move |p| p.hold_speed = s, cx)
+                                this.set(
+                                    move |p| {
+                                        p.hold_speed = s;
+                                        p.hold_play = true;
+                                    },
+                                    cx,
+                                )
                             }),
                         )
                     })),
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .mb_2()
-                    .child("While the picture, → or L is held."),
+                    .mt_2()
+                    .child("Subtitle languages, the first a video has showing first"),
             )
-            .child(
-                div()
-                    .id("turn-controls")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .py_1()
-                    .child(crate::widgets::check_box(turn, t))
-                    .child("Turn the controls with the video")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set(move |p| p.turn_controls = !turn, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .mb_2()
-                    .child("A video turned on its side gets its controls along its bottom edge."),
-            )
-            .child("Subtitle languages")
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child("The subtitles in the first of these that a video has show first."),
-            )
-            .children(
-                self.langs
-                    .as_ref()
-                    .map(|(f, _)| div().max_w(px(320.)).child(f.clone())),
-            )
+            .children(self.langs.as_ref().map(|(f, _)| {
+                // A set width: in a column of unknown width the field's line came out
+                // 0 wide, and what was typed didn't show.
+                div().w(px(320.)).max_w_full().flex().child(f.clone())
+            }))
             .when(!langs.is_empty(), |d| {
                 d.child(
                     div()
