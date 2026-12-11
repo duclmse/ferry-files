@@ -229,6 +229,9 @@ pub fn cors_layer(origins: &[String]) -> CorsLayer {
         .allow_origin(AllowOrigin::list(allowed))
         .allow_methods(AllowMethods::mirror_request())
         .allow_headers(AllowHeaders::mirror_request())
+        // A page reading a file in parts needs its size and version, which scripts can't see
+        // from another origin unless named.
+        .expose_headers([axum::http::header::CONTENT_RANGE, axum::http::header::ETAG])
 }
 
 // ---------------------------------------------------------------------------
@@ -756,6 +759,27 @@ mod tests {
         assert_eq!(allowed(&[ui], site).await, None);
         assert_eq!(allowed(&[ui], ui).await.as_deref(), Some(ui));
         assert_eq!(allowed(&["*"], site).await.as_deref(), Some("*"));
+    }
+
+    #[tokio::test]
+    async fn a_listed_origin_sees_a_files_size_and_version() {
+        use axum::{body::Body, http::Request, routing::get, Router};
+        use tower::ServiceExt;
+        let ui = "https://ui.example";
+        let app = Router::new()
+            .route("/x", get(|| async { "ok" }))
+            .layer(super::cors_layer(&[ui.to_owned()]));
+        let request = Request::builder()
+            .uri("/x")
+            .header("origin", ui)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        let exposed = response.headers()["access-control-expose-headers"]
+            .to_str()
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(exposed.contains("content-range") && exposed.contains("etag"));
     }
 
     use super::*;

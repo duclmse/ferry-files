@@ -294,6 +294,37 @@ async fn ranges_come_back_as_the_parts_of_one_answer() {
 }
 
 #[tokio::test]
+async fn a_changed_file_fails_if_match() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), b"0123456789").unwrap();
+    let path = tmp.path().to_string_lossy().into_owned();
+    let read = |if_match: &str| {
+        axum::http::Request::builder()
+            .uri(format!("/fs/read?path={}", pct(&path)))
+            .header(header::RANGE, "bytes=0-1")
+            .header(header::IF_MATCH, if_match)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first = app.clone().oneshot(read("*")).await.unwrap();
+    assert_eq!(first.status(), StatusCode::PARTIAL_CONTENT);
+    let etag = first.headers()[header::ETAG].to_str().unwrap().to_owned();
+    let same = app
+        .clone()
+        .oneshot(read(&format!("\"x\", {etag}")))
+        .await
+        .unwrap();
+    assert_eq!(same.status(), StatusCode::PARTIAL_CONTENT);
+
+    std::fs::write(tmp.path(), b"0123456789 and more").unwrap();
+    let changed = app.oneshot(read(&etag)).await.unwrap();
+    assert_eq!(changed.status(), StatusCode::PRECONDITION_FAILED);
+    assert_ne!(changed.headers()[header::ETAG].to_str().unwrap(), etag);
+}
+
+#[tokio::test]
 async fn overlapping_ranges_are_refused() {
     use tower::ServiceExt;
     let app = make_test_app(make_test_state());

@@ -12,41 +12,51 @@ function sizeOf(res) {
   return m ? Number(m[1]) : NaN;
 }
 
-/** The answer to `range` ("0-99", "-100") of the file at `url`: a 206, or for an empty file
- * (which has no bytes to give) the 416 that says its size is 0; else an error. */
-async function ranged(url, range) {
-  const res = await fetch(url, { headers: { Range: `bytes=${range}` } });
+/**
+ * The answer to `range` ("0-99", "-100") of the file at `url`: a 206, or for an empty file
+ * (which has no bytes to give) the 416 that says its size is 0; else an error. With `etag`
+ * (from the file's first answer), fsd refuses if the file has changed since.
+ */
+async function ranged(url, range, etag) {
+  const headers = { Range: `bytes=${range}` };
+  if (etag) headers["If-Match"] = etag;
+  const res = await fetch(url, { headers });
   if (res.status === 206 || (res.status === 416 && sizeOf(res) === 0)) return res;
   res.body?.cancel();
+  if (res.status === 412) throw new Error("The file changed while it was being read. Open it again.");
   throw new Error(res.ok ? "The server sent the whole file, not the part asked for." : `HTTP ${res.status}`);
 }
 
-/** The last `size` bytes of the file at `url` (all of a smaller one): `{ buf, totalSize }`. */
+/**
+ * The last `size` bytes of the file at `url` (all of a smaller one): `{ buf, totalSize, etag }`,
+ * where `etag` is the version of the file they're from, for reading its other parts.
+ */
 export async function fetchTail(url, size) {
   const res = await ranged(url, `-${size}`);
   const totalSize = sizeOf(res);
   if (!(totalSize >= 0)) throw new Error("The server didn't say how big the file is.");
-  return { buf: new Uint8Array(await res.arrayBuffer()), totalSize };
+  return { buf: new Uint8Array(await res.arrayBuffer()), totalSize, etag: res.headers.get("ETag") };
 }
 
-/** Bytes `start` to `end` (both included) of the file at `url`. */
-export async function fetchRange(url, start, end) {
-  return new Uint8Array(await (await ranged(url, `${start}-${end}`)).arrayBuffer());
+/** Bytes `start` to `end` (both included) of the file at `url` (of version `etag`, if given). */
+export async function fetchRange(url, start, end, etag) {
+  return new Uint8Array(await (await ranged(url, `${start}-${end}`, etag)).arrayBuffer());
 }
 
 /**
- * The bytes of each `[start, end]` (both included) of the file at `url`, in the order given:
- * one request for up to MOST_RANGES of them. The ranges mustn't overlap (fsd refuses that).
+ * The bytes of each `[start, end]` (both included) of the file at `url` (of version `etag`, if
+ * given), in the order given: one request for up to MOST_RANGES of them. The ranges mustn't
+ * overlap (fsd refuses that).
  */
-export async function fetchRanges(url, ranges) {
+export async function fetchRanges(url, ranges, etag) {
   const batches = [];
   for (let i = 0; i < ranges.length; i += MOST_RANGES) batches.push(ranges.slice(i, i + MOST_RANGES));
-  return (await Promise.all(batches.map((b) => _fetchBatch(url, b)))).flat();
+  return (await Promise.all(batches.map((b) => _fetchBatch(url, b, etag)))).flat();
 }
 
-async function _fetchBatch(url, ranges) {
-  if (ranges.length === 1) return [await fetchRange(url, ...ranges[0])];
-  const res = await ranged(url, ranges.map(([s, e]) => `${s}-${e}`).join(","));
+async function _fetchBatch(url, ranges, etag) {
+  if (ranges.length === 1) return [await fetchRange(url, ...ranges[0], etag)];
+  const res = await ranged(url, ranges.map(([s, e]) => `${s}-${e}`).join(","), etag);
   const kind = res.headers.get("Content-Type") ?? "";
   const buf = new Uint8Array(await res.arrayBuffer());
   const boundary = /^multipart\/byteranges;.*boundary="?([^";]+)"?/i.exec(kind)?.[1];

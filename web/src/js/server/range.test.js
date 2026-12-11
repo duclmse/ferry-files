@@ -45,6 +45,23 @@ describe("parts of files from fsd", () => {
     expect((await fetchTail("/empty", 4)).totalSize).toBe(0);
   });
 
+  it("reads the rest of a file as the version its end was, and says when it changed", async () => {
+    const sent = [];
+    let version = '"v1"';
+    vi.stubGlobal("fetch", async (_url, init) => {
+      sent.push(init.headers["If-Match"]);
+      const ok = !init.headers["If-Match"] || init.headers["If-Match"] === version;
+      return ok
+        ? new Response("ab", { status: 206, headers: { "Content-Range": "bytes 98-99/100", ETag: version } })
+        : new Response("", { status: 412, headers: { ETag: version } });
+    });
+    const { etag } = await fetchTail("/f", 2);
+    expect(text((await fetchRanges("/f", [[98, 99]], etag))[0])).toBe("ab");
+    version = '"v2"';
+    await expect(fetchRanges("/f", [[98, 99]], etag)).rejects.toThrow("changed");
+    expect(sent).toEqual([undefined, '"v1"', '"v1"']);
+  });
+
   it("refuses a whole file sent for a part", async () => {
     vi.stubGlobal("fetch", async () => new Response("everything", { status: 200 }));
     await expect(fetchTail("/f", 4)).rejects.toThrow("whole file");

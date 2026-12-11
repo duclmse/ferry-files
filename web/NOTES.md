@@ -62,7 +62,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | **Server layer** (`server/`) | |
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
 | `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
-| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, tars and documents; anything but a 206 is an error |
+| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, tars and documents; anything but a 206 is an error. A file's later parts are asked `If-Match` its end's `ETag`, so one that changed while read fails (412) rather than mixing versions |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
 | **Files layer** (`files/`) | |
 | `files/selection.js` | `selection`, `toggleSelection()`, `isSelected()`, `clearSelection()`, the selection bar |

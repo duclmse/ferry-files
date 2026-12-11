@@ -84,7 +84,7 @@ const READ_AHEAD = 256 * 1024;
  * where `ask` calls the module's `fn` on it, fetching the ranges it needs.
  */
 export async function openFile(url) {
-  const { buf, totalSize } = await fetchTail(url, TAIL);
+  const { buf, totalSize, etag } = await fetchTail(url, TAIL);
   const x = exports();
   const n = x.file_open(totalSize);
   const put = (start, bytes) => x.file_put(n, start, ...give(x, bytes));
@@ -101,6 +101,7 @@ export async function openFile(url) {
         const pieces = await fetchRanges(
           url,
           v.need.map(({ start, len }) => [start, Math.min(totalSize, start + Math.max(len, ahead)) - 1]),
+          etag,
         );
         if (open) v.need.forEach(({ start }, i) => put(start, pieces[i]));
       }

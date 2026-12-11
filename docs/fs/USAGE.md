@@ -477,7 +477,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                       |
 | `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
 | `GET /health`                                             | `{"status": "ok", "trash": true, "restore": true}`, never needs a token. `trash`: `/fs/delete` has `trash=true`; `restore`: `/fs/restore` exists |
-| `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer |
+| `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
 | `PUT /fs/write?path=`                                     | Writes the request body to a file (token)                                        |
 | `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token)                                         |
