@@ -50,6 +50,8 @@ pub enum DbEvent {
     /// The scripts were moved to this folder (its menu's Change the folder): for the kept
     /// connection to keep.
     SqlDir(String),
+    /// Show in Ferry, from the scripts' menu: this file or folder (an app path) in a tab.
+    Show(String),
 }
 
 pub struct DbView {
@@ -1005,19 +1007,23 @@ impl DbView {
                 "Close the database",
                 true,
                 t,
-                cx.listener(|this, _, _, cx| {
-                    if this.unsaved(cx) {
-                        this.show_unsaved(cx);
-                        this.note = Some((
-                            "The script has changes not saved: ⌘S saves them.".into(),
-                            true,
-                        ));
-                        cx.notify();
-                    } else {
-                        cx.emit(DbEvent::Close)
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.close(cx)),
             ))
+    }
+
+    /// Closes the database, as its × does: not while a script has changes not saved, which
+    /// are shown instead.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.unsaved(cx) {
+            self.show_unsaved(cx);
+            self.note = Some((
+                "The script has changes not saved: ⌘S saves them.".into(),
+                true,
+            ));
+            cx.notify();
+        } else {
+            cx.emit(DbEvent::Close)
+        }
     }
 }
 

@@ -91,6 +91,9 @@ pub struct Prefs {
     /// Database connections used before (passwords in the keychain).
     #[serde(default)]
     pub db_conns: Vec<crate::db::connect::Saved>,
+    /// Connections' passwords kept in Ferry's own file, not the system's keychain.
+    #[serde(default)]
+    pub secrets_in_ferry: bool,
     /// The sidebar's width and the preview's, as last dragged (px).
     #[serde(default = "sidebar_w")]
     pub sidebar_w: f32,
@@ -237,6 +240,7 @@ impl Default for Prefs {
             keys: Default::default(),
             more_keys: Default::default(),
             db_conns: vec![],
+            secrets_in_ferry: false,
             sidebar_w: sidebar_w(),
             preview_w: preview_w(),
             tree_w: tree_w(),

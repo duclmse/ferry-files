@@ -119,6 +119,7 @@ fn main() {
             let saved_accent = saved.prefs.accent;
             let (start, saved) = (start.clone(), saved.clone());
             let opened = cx.open_window(options, move |window, cx| {
+                ferry_core::servers::secrets::keep_in_ferry(saved.prefs.secrets_in_ferry);
                 cx.set_global(saved.prefs.clone());
                 cx.set_global(app::look(&saved.prefs, window.appearance()));
                 crate::scripts::find_again(cx);

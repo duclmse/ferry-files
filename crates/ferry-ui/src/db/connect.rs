@@ -350,7 +350,7 @@ impl ConnectView {
                     .map_or(f.default.clone(), |x| x.1.clone());
                 let secret = f.kind == "secret";
                 let hint = if secret && from.is_some() {
-                    format!("{} (kept in the keychain; type to change it)", f.label)
+                    format!("{} (saved; type to change it)", f.label)
                 } else if f.choices.is_empty() {
                     f.label.clone()
                 } else {

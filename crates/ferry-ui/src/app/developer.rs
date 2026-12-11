@@ -345,14 +345,27 @@ impl Ferry {
                 }),
             )
         };
+        let live = prefs(cx)
+            .db_conns
+            .get(i)
+            .is_some_and(|s| self.live_db(s).is_some());
         let m = crate::widgets::menu_box(t)
             .child(item(
                 "dev-db-connect",
                 Icon::Plug,
-                "Connect",
+                if live { "Show" } else { "Connect" },
                 cx,
                 |this, i, window, cx| this.connect_db(i, window, cx),
             ))
+            .when(live, |m| {
+                m.child(item(
+                    "dev-db-disconnect",
+                    Icon::Unplug,
+                    "Disconnect",
+                    cx,
+                    |this, i, window, cx| this.disconnect_db(i, window, cx),
+                ))
+            })
             .child(item(
                 "dev-db-edit",
                 Icon::Edit,
@@ -433,11 +446,14 @@ impl Ferry {
                 this.dbs.retain(|d| d.view.entity_id() != id);
                 cx.notify();
             }),
-            cx.subscribe(&view, move |this, _, ev: &crate::db::DbEvent, cx| {
-                if let crate::db::DbEvent::SqlDir(dir) = ev {
-                    this.keep_sql_dir(id, dir.clone(), cx);
-                }
-            }),
+            cx.subscribe(
+                &view,
+                move |this, _, ev: &crate::db::DbEvent, cx| match ev {
+                    crate::db::DbEvent::SqlDir(dir) => this.keep_sql_dir(id, dir.clone(), cx),
+                    crate::db::DbEvent::Show(path) => this.show_in_tab(path.clone(), cx),
+                    crate::db::DbEvent::Close => {}
+                },
+            ),
         ];
         self.dbs.push(OpenDb {
             from,
@@ -502,6 +518,36 @@ impl Ferry {
             self.activate(side, window, cx);
         }
         cx.notify();
+    }
+
+    /// Show in Ferry: the computer's file or folder `path` picked in a new tab, its folder's,
+    /// as the database stays in its own.
+    fn show_in_tab(&mut self, path: String, cx: &mut Context<Self>) {
+        let dir = dirname(&path);
+        let (handle, me) = (self.window, cx.entity());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                me.update(cx, |this, cx| {
+                    let tab = this.open_tab(Some(("pc".into(), dir)), window, cx);
+                    tab.update(cx, |p, cx| p.show_file("pc", path, cx));
+                })
+            });
+        });
+    }
+
+    /// Disconnect, from kept connection `i`'s menu: its database closed where it's shown, as
+    /// its × does, which lets the connection go. A script not saved is shown instead.
+    fn disconnect_db(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = prefs(cx).db_conns.get(i).cloned() else {
+            return;
+        };
+        let Some((view, _)) = self.live_db(&saved) else {
+            return;
+        };
+        if view.read(cx).unsaved(cx) {
+            self.show_db(&view, window, cx);
+        }
+        view.update(cx, |v, cx| v.close(cx));
     }
 
     /// Connect, from kept connection `i`'s menu. Already connected, it's shown again rather

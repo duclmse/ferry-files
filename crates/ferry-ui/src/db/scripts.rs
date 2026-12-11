@@ -545,8 +545,8 @@ impl DbView {
         m = m.child(item(
             "db-script-m-reveal",
             Icon::OpenOut,
-            format!("Show in {}", ferry_core::platform::FILE_MANAGER).into(),
-            Box::new(move |_, _, cx| cx.reveal_path(&ferry_core::platform::native(&path))),
+            "Show in Ferry".into(),
+            Box::new(move |_, _, cx| cx.emit(super::DbEvent::Show(path.clone()))),
             cx,
         ));
         if let Some((p, is_dir)) = &on {

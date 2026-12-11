@@ -58,6 +58,78 @@ impl SettingsView {
             .collect()
     }
 
+    /// Where passwords are kept: the keychain, or Ferry's own file.
+    fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let on = prefs_ref(cx).secrets_in_ferry;
+        div()
+            .pb_3()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("secrets-in-ferry")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .child(crate::widgets::check_box(on, t))
+                    .child("Keep passwords in Ferry, not in the system's keychain")
+                    .on_click(cx.listener(|this, _, _, cx| this.flip_secrets(cx))),
+            )
+            .child(
+                div()
+                    .pl(px(24.))
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(if on {
+                        "In a file in Ferry's data that only your account can read. It isn't \
+                         encrypted: anyone using your account, or a copy of its files, can read \
+                         them. Unticked, they move back to the keychain."
+                    } else {
+                        "Ticked, the passwords saved move to a file in Ferry's data that only \
+                         your account can read, and the keychain isn't asked for them again. \
+                         The file isn't encrypted."
+                    }),
+            )
+    }
+
+    /// Passwords kept the other way: chosen, and those saved for the servers and databases
+    /// moved there, in the background (the keychain may ask for each).
+    fn flip_secrets(&mut self, cx: &mut Context<Self>) {
+        let to_ferry = !prefs_ref(cx).secrets_in_ferry;
+        let mut ids: Vec<String> = (self.servers)(cx)
+            .into_iter()
+            .map(|r| r.conn.id)
+            .chain(prefs_ref(cx).db_conns.iter().map(|s| s.secret.clone()))
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ferry_core::servers::secrets::keep_in_ferry(to_ferry);
+        self.set(move |p| p.secrets_in_ferry = to_ferry, cx);
+        cx.spawn(async move |this, cx| {
+            let (moved, problem) = cx
+                .background_executor()
+                .spawn(async move { ferry_core::servers::secrets::move_all(&ids) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let to = if to_ferry { "Ferry" } else { "the keychain" };
+                this.note = Some(match problem {
+                    Some(e) => (format!("Moved {moved} passwords to {to}, but: {e}"), true),
+                    None => (
+                        format!("Passwords are kept in {to} now; {moved} moved."),
+                        false,
+                    ),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn conns_tab(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let q = self.query(cx);
@@ -161,6 +233,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(top)
+            .child(self.secrets_choice(cx))
             .child(list)
             .when(empty && typed.is_empty(), |d| {
                 d.child(div().text_color(t.muted).child("No connections yet."))
