@@ -19,7 +19,8 @@ pub struct FsdStatus {
     pub ours: bool,
     /// Ferry's settings for fsd, an app path.
     pub config: String,
-    /// "off" (not answering), "indexing", "ready", or "unknown" in a build without fsd searches.
+    /// "off" (not answering), "indexing", "ready", "asking" (from `status_here`, before fsd is
+    /// asked), or "unknown" in a build without fsd searches.
     pub state: &'static str,
     /// The folders fsd indexes (app paths), and how many files and folders it has.
     pub roots: Vec<String>,
@@ -928,7 +929,17 @@ pub fn set_settings(settings: &FsdSettings) -> Result<FsdSaved, String> {
     }
 }
 
+/// How fsd is doing: [`status_here`], then what the fsd answering says.
 pub fn status() -> FsdStatus {
+    let mut s = status_here();
+    ask(&mut s);
+    s
+}
+
+/// What can be known without asking fsd, which may be slow to answer: its program, its
+/// service and its settings file. `state` is "asking" until [`status`] has fsd's answer
+/// ("unknown" in a build that can't ask).
+pub fn status_here() -> FsdStatus {
     let reg = registered();
     // On macOS Ferry's service runs its own copy, which is what Full Disk Access is given to.
     let running = reg
@@ -942,7 +953,11 @@ pub fn status() -> FsdStatus {
         service: reg.as_ref().map(|r| r.place.clone()),
         ours: reg.as_ref().is_some_and(ours),
         config: app_path(&config_path()),
-        state: "unknown",
+        state: if cfg!(feature = "fsd") {
+            "asking"
+        } else {
+            "unknown"
+        },
         roots: vec![],
         entries: 0,
         sees_protected: None,
@@ -957,6 +972,12 @@ pub fn status() -> FsdStatus {
             s.warnings = service_warnings(&exe);
         }
     }
+    s
+}
+
+/// Fills in what the fsd answering says about itself and its index.
+#[cfg_attr(not(feature = "fsd"), allow(unused_variables))]
+fn ask(s: &mut FsdStatus) {
     #[cfg(feature = "fsd")]
     if let Ok(Some(i)) = crate::fsd::about() {
         if s.ours && !is_ferrys_config(&i.config_path) {
@@ -993,7 +1014,6 @@ pub fn status() -> FsdStatus {
             s.problem = Some(e);
         }
     }
-    s
 }
 
 /// Installs fsd as a service with Ferry's settings and starts it: for this user while they're
