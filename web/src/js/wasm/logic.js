@@ -123,6 +123,14 @@ export function zipEntry(file, index) {
   return file.ask("zip_read", null, index);
 }
 
+/**
+ * A zip entry's packed `data`, fetched by the page (fsd lists the zip), unpacked: `method` 0
+ * (stored) or 8 (deflated), to `size` bytes, checked against `crc`.
+ */
+export function zipUnpack(data, method, size, crc) {
+  return call("zip_unpack", data, method, size, crc);
+}
+
 /** A zip of `files` (`[{ name, data: Uint8Array, deflate }]`), in that order. */
 export function zipWrite(files) {
   const enc = new TextEncoder();

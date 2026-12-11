@@ -383,6 +383,29 @@ pub extern "C" fn zip_read(n: usize, index: usize) -> u64 {
     }))
 }
 
+/// A zip entry's packed data, which the page fetched itself (fsd lists the zip): unpacked
+/// (`method` 0 stored, 8 deflated) to `size` bytes and checked against `crc`, as bytes.
+///
+/// # Safety
+/// As `take_bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn zip_unpack(
+    method: u32,
+    size: f64,
+    crc: u32,
+    p: *mut u8,
+    len: usize,
+) -> u64 {
+    // SAFETY: passed on as the caller promises.
+    let data = unsafe { take_bytes(p, len) };
+    let method = u16::try_from(method).unwrap_or(u16::MAX);
+    answer(
+        ferry_logic::zip::unpack(method, size as u64, crc, data)
+            .map(Answer::Bytes)
+            .map_err(|e| format!("It can't be unpacked: {e}.")),
+    )
+}
+
 /// A zip of the files the page wrote at `p`: each a name's length (4 bytes, little-endian), the
 /// name, the data's length and the data, then 1 to deflate it or 0 to store it. The zip's bytes.
 ///

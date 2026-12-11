@@ -198,12 +198,7 @@ impl<R: Read + Seek> Zip<R> {
         }
         let (start, want) = self.span(i).expect("entry i is there");
         let mut got = read_at(&mut self.src, start, want)?;
-        if u32_at(&got, 0) != Some(LOCAL) {
-            return Err(damaged("an entry's local header is missing"));
-        }
-        let head = 30
-            + u16_at(&got, 26).unwrap_or_default() as u64
-            + u16_at(&got, 28).unwrap_or_default() as u64;
+        let head = local_header_len(&got)?;
         let data = if head + e.packed <= got.len() as u64 {
             got.drain(..head as usize);
             got.truncate(e.packed as usize);
@@ -211,15 +206,7 @@ impl<R: Read + Seek> Zip<R> {
         } else {
             read_at(&mut self.src, e.offset + head, e.packed)?
         };
-        let out = match e.method {
-            0 if data.len() as u64 == e.size => data,
-            0 => return Err(damaged("a stored entry's sizes differ")),
-            _ => inflate(&data, e.size as usize)?,
-        };
-        if crc32(&out) != e.crc {
-            return Err(damaged("an entry's data doesn't match its checksum"));
-        }
-        Ok(out)
+        unpack(e.method, e.size, e.crc, data)
     }
 
     /// The entry named `name` unpacked (as `read`), or None when there's none.
@@ -229,6 +216,35 @@ impl<R: Read + Seek> Zip<R> {
             None => Ok(None),
         }
     }
+}
+
+/// How long the local header at the start of `b` is, its name and extra field included: an
+/// entry's data starts that far past the offset the directory gives.
+pub fn local_header_len(b: &[u8]) -> Result<u64, Error> {
+    if u32_at(b, 0) != Some(LOCAL) {
+        return Err(damaged("an entry's local header is missing"));
+    }
+    let name = u16_at(b, 26).ok_or_else(|| damaged("an entry's local header is cut short"))?;
+    let extra = u16_at(b, 28).ok_or_else(|| damaged("an entry's local header is cut short"))?;
+    Ok(30 + name as u64 + extra as u64)
+}
+
+/// An entry's packed `data` (stored, method 0, or deflated, 8) unpacked to the `size` bytes
+/// the directory gives, and checked against its checksum `crc`.
+pub fn unpack(method: u16, size: u64, crc: u32, data: Vec<u8>) -> Result<Vec<u8>, Error> {
+    let out = match method {
+        0 if data.len() as u64 == size => data,
+        0 => return Err(damaged("a stored entry's sizes differ")),
+        8 => inflate(
+            &data,
+            usize::try_from(size).map_err(|_| Error::TooBig(size))?,
+        )?,
+        m => return Err(Error::Method(m)),
+    };
+    if crc32(&out) != crc {
+        return Err(damaged("an entry's data doesn't match its checksum"));
+    }
+    Ok(out)
 }
 
 /// Deflate unpacks to at most this many times its packed size.
@@ -635,6 +651,26 @@ mod tests {
         assert_eq!(z.read_name("é.txt", 1).unwrap().unwrap(), b"x");
         assert_eq!(z.read_name("nope", 1).unwrap(), None);
         assert_eq!(z.read(1, 10), Err(Error::TooBig(long.len() as u64)));
+    }
+
+    #[test]
+    fn unpacks_an_entry_from_its_bytes_alone() {
+        let long = "words ".repeat(200);
+        let zip = write([("a.txt", long.as_bytes(), true)]).unwrap();
+        let e = Zip::open(Cursor::new(&zip)).unwrap().entries[0].clone();
+        let local = &zip[e.offset as usize..];
+        let head = local_header_len(local).unwrap() as usize;
+        let data = local[head..head + e.packed as usize].to_vec();
+        assert_eq!(
+            unpack(e.method, e.size, e.crc, data.clone()).unwrap(),
+            long.as_bytes()
+        );
+        assert!(matches!(
+            unpack(e.method, e.size, e.crc ^ 1, data.clone()),
+            Err(Error::Damaged(_))
+        ));
+        assert_eq!(unpack(12, e.size, e.crc, data), Err(Error::Method(12)));
+        assert!(local_header_len(&local[head..]).is_err());
     }
 
     #[test]

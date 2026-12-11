@@ -22,8 +22,9 @@ first use and calls it with text or a file's bytes in and JSON out, without wasm
 search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
 (`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
 (`docxHtml`, `preview/preview-docx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a
-chapter at a time, in a sandboxed frame). A plain zip on fsd is fsd's to list and unpack (`/fs/zip`,
-`archive/zip.js`); the module reads one only where fsd can't, as a zip unpacked from another zip.
+chapter at a time, in a sandboxed frame). A plain zip on fsd is listed by fsd (`/fs/zip`,
+`archive/zip.js`); the page fetches a file's bytes and the module unpacks them (`zipUnpack`). It reads
+a whole zip itself only where fsd can't list it, as a zip unpacked from another zip.
 
 ## fsd
 
@@ -35,7 +36,7 @@ chapter at a time, in a sandboxed frame). A plain zip on fsd is fsd's to list an
 | search | `/search?q=` with the choices written into the query (`fsdQuery` in `server/query.js`) |
 | a folder | `/fs/read?path=` (whole; narrowed, sorted, paged here) |
 | a file | `/fs/read?path=` (Range works) |
-| a zip's files, one unpacked | `/fs/zip?path=`, `&entry=N` |
+| a zip's directory | `/fs/zip?path=` (its files are then ranges of `/fs/read`) |
 | places | `/fs/drives`, else `/watch_paths` and `/` |
 
 Items keep the shape Everything gave (`type`, `name`, `path` = the folder, `size`, `date_modified` in
@@ -64,7 +65,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | **Server layer** (`server/`) | |
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
 | `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
-| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for Word documents, EPUB books, tars and zips WebAssembly reads; anything but a 206 is an error. A file's later parts are asked `If-Match` its end's `ETag`, so one that changed while read fails (412) rather than mixing versions |
+| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, Word documents, EPUB books and tars; anything but a 206 is an error. A file's later parts are asked `If-Match` its end's `ETag`, so one that changed while read fails (412) rather than mixing versions |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
 | **Files layer** (`files/`) | |
 | `files/selection.js` | `selection`, `toggleSelection()`, `isSelected()`, `clearSelection()`, the selection bar |
@@ -74,11 +75,11 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
 | `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
-| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched in one request), `zipEntries`, `zipEntry`, `zipWrite`, `tarScan` |
+| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched in one request), `zipEntries`, `zipEntry`, `zipUnpack` (an entry's bytes the page fetched itself), `zipWrite`, `tarScan` |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |
-| `zip.js`             | `openZip(url)`, `extractEntry(url, entry)` — a zip on fsd is listed and unpacked by fsd (`/fs/zip`, each entry asked `If-Match` its listing's `ETag`); any other URL (a zip unpacked from a zip, as a blob) by ferry-logic's reader (`wasm/logic.js`). The last few listings are kept |
+| `zip.js`             | `openZip(url)`, `extractEntry(url, entry)` — a zip on fsd is listed by fsd (`/fs/zip`: each entry's offset, sizes and checksum), and an entry is one range of `/fs/read` asked `If-Match` the listing's `ETag`, unpacked by `zipUnpack`; any other URL (a zip unpacked from a zip, as a blob) is read by ferry-logic's reader (`wasm/logic.js`). The last few listings are kept |
 | `zip-viewer.js`      | `openZipInMain(item, onSelect, colIdx)`, `destroyZipViewer()` — ZIP browsing in overlay or column mode                                       |
 | **UI layer**         |                                                                                                                                              |
 | `ui.js`              | Thin orchestrator: imports sub-modules, document-level click handler (closes dropdowns/ctx menu), re-exports public API                      |
@@ -145,7 +146,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 2. `_loadZip` pushes a loading col into `state.finder.cols` via `openArchiveCol(..., loading=true)`.
 3. Lists the zip (`archive/zip.js`: fsd's `/fs/zip`) → builds node tree in a Worker.
 4. On completion, updates the finder col with items and `onFolderOpen`/`onFileOpen` callbacks.
-5. Clicking a file entry calls `_previewEntry` → fsd sends the entry unpacked → blob URL → `updatePreview`.
+5. Clicking a file entry calls `_previewEntry` → its range of the zip from `/fs/read`, unpacked by `zipUnpack` → blob URL → `updatePreview`.
 6. Clicking a folder entry calls `openArchiveCol` recursively for that subtree.
 
 ### Clicking a file item → preview pane (`preview/preview.js`)

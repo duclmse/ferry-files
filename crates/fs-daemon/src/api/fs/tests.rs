@@ -1260,7 +1260,7 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
 // /fs/zip
 // ---------------------------------------------------------------------------
 
-/// A zip with a folder, a stored file and a deflated file bigger than one chunk.
+/// A zip with a folder, a stored file and a deflated file.
 fn sample_zip() -> (tempfile::NamedTempFile, Vec<u8>) {
     use std::io::Write;
     let big: Vec<u8> = (0..300_000u32).map(|i| (i % 97) as u8).collect();
@@ -1298,8 +1298,32 @@ async fn zip_get(
     (status, headers, body.to_vec())
 }
 
+/// What a client does with a listed entry: its bytes from the offset on, past the local
+/// header, unpacked.
+fn unpack_listed(zip: &[u8], e: &serde_json::Value) -> Vec<u8> {
+    use std::io::Read;
+    let at = e["offset"].as_u64().unwrap() as usize;
+    let local = &zip[at..];
+    assert_eq!(&local[..4], b"PK\x03\x04");
+    let head = 30
+        + u16::from_le_bytes([local[26], local[27]]) as usize
+        + u16::from_le_bytes([local[28], local[29]]) as usize;
+    let data = &local[head..head + e["compressedSize"].as_u64().unwrap() as usize];
+    match e["method"].as_u64().unwrap() {
+        0 => data.to_vec(),
+        8 => {
+            let mut out = Vec::new();
+            flate2::read::DeflateDecoder::new(data)
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        }
+        m => panic!("method {m}"),
+    }
+}
+
 #[tokio::test]
-async fn a_zip_lists_its_files_without_a_token() {
+async fn a_zip_lists_where_each_file_is_without_a_token() {
     let (tmp, big) = sample_zip();
     let path = pct(&tmp.path().to_string_lossy());
     let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}"), None).await;
@@ -1313,28 +1337,18 @@ async fn a_zip_lists_its_files_without_a_token() {
         .collect();
     assert_eq!(names, ["docs/a.txt", "big.bin"]);
     assert_eq!(entries[0]["index"], 1);
-    assert_eq!(entries[0]["uncompressedSize"], 5);
+    assert_eq!(entries[0]["method"], 0);
+    assert_eq!(entries[1]["method"], 8);
+    assert_eq!(entries[1]["encrypted"], false);
     assert_eq!(entries[1]["uncompressedSize"], big.len());
-    assert!(entries[1]["compressedSize"].as_u64().unwrap() < big.len() as u64);
-}
 
-#[tokio::test]
-async fn a_zips_file_comes_back_unpacked() {
-    let (tmp, big) = sample_zip();
-    let path = pct(&tmp.path().to_string_lossy());
-
-    let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}&entry=1"), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"hello");
-    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
-
-    let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}&entry=2"), None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        headers[header::CONTENT_LENGTH],
-        big.len().to_string().as_str()
-    );
-    assert_eq!(body, big);
+    let zip = std::fs::read(tmp.path()).unwrap();
+    assert_eq!(unpack_listed(&zip, &entries[0]), b"hello");
+    let got = unpack_listed(&zip, &entries[1]);
+    assert_eq!(got, big);
+    let mut crc = flate2::Crc::new();
+    crc.update(&got);
+    assert_eq!(entries[1]["crc"], crc.sum());
 }
 
 #[tokio::test]
@@ -1344,24 +1358,15 @@ async fn a_changed_zip_fails_if_match() {
     let (_, headers, _) = zip_get(&format!("/fs/zip?path={path}"), None).await;
     let tag = headers[header::ETAG].to_str().unwrap().to_owned();
 
-    let (status, _, _) = zip_get(&format!("/fs/zip?path={path}&entry=1"), Some(&tag)).await;
+    let (status, _, _) = zip_get(&format!("/fs/zip?path={path}"), Some(&tag)).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, headers, _) =
-        zip_get(&format!("/fs/zip?path={path}&entry=1"), Some("\"other\"")).await;
+    let (status, headers, _) = zip_get(&format!("/fs/zip?path={path}"), Some("\"other\"")).await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
     assert_eq!(headers[header::ETAG], tag.as_str());
 }
 
 #[tokio::test]
-async fn what_isnt_a_zip_file_or_entry_says_so() {
-    let (tmp, _) = sample_zip();
-    let path = pct(&tmp.path().to_string_lossy());
-    let (status, _, _) = zip_get(&format!("/fs/zip?path={path}&entry=9"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, body) = zip_get(&format!("/fs/zip?path={path}&entry=0"), None).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(String::from_utf8_lossy(&body).contains("folder"));
-
+async fn what_isnt_a_zip_says_so() {
     let text = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(text.path(), "not a zip").unwrap();
     let text_path = pct(&text.path().to_string_lossy());
@@ -1369,7 +1374,7 @@ async fn what_isnt_a_zip_file_or_entry_says_so() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("can't be read as a zip file"));
 
-    let gone = format!("{}-gone", tmp.path().to_string_lossy());
+    let gone = format!("{}-gone", text.path().to_string_lossy());
     let (status, _, _) = zip_get(&format!("/fs/zip?path={}", pct(&gone)), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -1,5 +1,5 @@
 // ZIP column viewer — main-content area
-// Backend: zip.js (fsd's /fs/zip lists the zip and unpacks the entry shown)
+// Backend: zip.js (fsd's /fs/zip lists the zip; an entry is a range of it, unpacked in WebAssembly)
 
 import { openZip, extractEntry } from "./zip.js";
 import { id, elementEvt, idRemoveClass } from "../utils/dom.js";

@@ -12,6 +12,9 @@ function sizeOf(res) {
   return m ? Number(m[1]) : NaN;
 }
 
+/** A file that changed since the version its parts are asked for (fsd's 412 to If-Match). */
+export class FileChanged extends Error {}
+
 /**
  * The answer to `range` ("0-99", "-100") of the file at `url`: a 206, or for an empty file
  * (which has no bytes to give) the 416 that says its size is 0; else an error. With `etag`
@@ -23,7 +26,7 @@ async function ranged(url, range, etag) {
   const res = await fetch(url, { headers });
   if (res.status === 206 || (res.status === 416 && sizeOf(res) === 0)) return res;
   res.body?.cancel();
-  if (res.status === 412) throw new Error("The file changed while it was being read. Open it again.");
+  if (res.status === 412) throw new FileChanged("The file changed while it was being read. Open it again.");
   throw new Error(res.ok ? "The server sent the whole file, not the part asked for." : `HTTP ${res.status}`);
 }
 
