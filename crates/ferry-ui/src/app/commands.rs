@@ -178,6 +178,12 @@ impl Ferry {
             act("App", "Close tab", k("⌘W", "Ctrl+W"), Box::new(CloseTab)),
             act(
                 "App",
+                "Open a file in this folder by name…",
+                k("⌘O", "Ctrl+O"),
+                Box::new(QuickOpen),
+            ),
+            act(
+                "App",
                 "Reopen closed tab",
                 k("⇧⌘T", "Ctrl+Shift+T"),
                 Box::new(ReopenTab),
@@ -307,6 +313,42 @@ impl Ferry {
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.choices(cx);
         let v = cx.new(|cx| PaletteView::new(all, window, cx));
+        self.show_palette(v, window, cx);
+    }
+
+    /// ⌘O: quick open, the palette finding a file in the active pane's folder (and the folders
+    /// in it) by name, read in the background.
+    pub(super) fn quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (src, dev, root, hidden, name) = self.active_pane().read(cx).quick_source();
+        let v = cx.new(|cx| PaletteView::quick(format!("A file in {name}, by name"), window, cx));
+        self.show_palette(v.clone(), window, cx);
+        cx.spawn(async move |_, cx| {
+            let r = root.clone();
+            let (files, all) = cx
+                .background_executor()
+                .spawn(async move { crate::palette::files_under(&dev, &r, hidden) })
+                .await;
+            let top = format!("{}/", root.trim_end_matches('/'));
+            let choices = files
+                .into_iter()
+                .map(|e| Choice {
+                    group: "File",
+                    label: e.path.strip_prefix(&top).unwrap_or(&e.path).to_string(),
+                    keys: "",
+                    cmd: Cmd::Open(src.clone(), e),
+                })
+                .collect();
+            let _ = v.update(cx, |p, cx| p.set_quick(choices, all, cx));
+        })
+        .detach();
+    }
+
+    fn show_palette(
+        &mut self,
+        v: Entity<PaletteView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let sub = cx.subscribe_in(&v, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
             let pane = this.active_pane();
@@ -323,6 +365,9 @@ impl Ferry {
                 }
                 PaletteEvent::Run(Cmd::Show(path)) => {
                     pane.update(cx, |p, cx| p.show_file("pc", path.clone(), cx))
+                }
+                PaletteEvent::Run(Cmd::Open(src, e)) => {
+                    pane.update(cx, |p, cx| p.open_found(src, e.clone(), cx))
                 }
                 PaletteEvent::OpenTab {
                     query,

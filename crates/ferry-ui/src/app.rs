@@ -79,6 +79,7 @@ actions!(
         SyncOther,
         RunScript,
         OpenPalette,
+        QuickOpen,
         OpenSettings,
         ShowShortcuts,
         OpenBackups,
@@ -124,6 +125,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("secondary-shift-2", OpenDeveloper, c),
         KeyBinding::new("secondary-z", UndoLast, c),
         KeyBinding::new("secondary-shift-p", OpenPalette, c),
+        KeyBinding::new("secondary-o", QuickOpen, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
     // ? types itself into a field.
@@ -490,6 +492,8 @@ pub struct Ferry {
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     /// The sidebar headings' menu, for choosing the sections, where it was opened.
     side_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// A tab's menu: where it was opened, and the tab (side, index).
+    tab_menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
     /// they're being listed.
     side_open: SideOpen,
@@ -760,6 +764,7 @@ impl Ferry {
             workspaces: saved.workspaces.clone(),
             ws_name: None,
             side_menu: None,
+            tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
             side_rename: None,
@@ -959,6 +964,7 @@ impl Render for Ferry {
             .on_action(
                 cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &QuickOpen, window, cx| this.quick_open(window, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )

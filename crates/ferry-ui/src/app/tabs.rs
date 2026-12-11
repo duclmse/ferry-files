@@ -471,6 +471,13 @@ impl Ferry {
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.show_tab(side, i, window, cx)),
                     )
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            this.tab_menu = Some((ev.position, side, i));
+                            cx.notify();
+                        }),
+                    )
                     // A middle click closes it, as in a browser.
                     .when(!only, |d| {
                         d.on_mouse_up(
@@ -530,6 +537,7 @@ impl Ferry {
                     })),
             )
             .scrollbars();
+        let menu = self.tab_menu_view(side, cx);
         // The first side's strip ends with the button that splits the window in two, or joins
         // it again; outside the strip, so it stays put when the tabs scroll.
         Some(
@@ -541,6 +549,7 @@ impl Ferry {
                 .h(px(34.))
                 .pb_1()
                 .child(strip)
+                .children(menu)
                 .when(side == 0, |d| {
                     d.child(icon_button(
                         "split",
@@ -555,6 +564,116 @@ impl Ferry {
                         cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
                     ))
                 }),
+        )
+    }
+
+    /// A tab's menu, when it's one of `side`'s: closing it or the others, opening a closed tab
+    /// again, and copying its folder's path.
+    fn tab_menu_view(&self, side: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, s, i) = self.tab_menu?;
+        let tab = self.tabs.get(side)?.get(i).filter(|_| s == side)?;
+        let t = theme(cx);
+        let n = self.tabs[side].len();
+        let only = self.tabs.iter().map(Vec::len).sum::<usize>() < 2;
+        let path = {
+            let p = tab.read(cx);
+            (p.kind() == crate::pane::TabKind::Files).then(|| p.tab_tip(cx).to_string())
+        };
+        let item = |id: &'static str,
+                    ic: Icon,
+                    label: &'static str,
+                    keys: &'static str,
+                    enabled: bool,
+                    f: fn(&mut Self, usize, usize, &mut Window, &mut Context<Self>),
+                    cx: &mut Context<Self>| {
+            crate::widgets::menu_item(
+                id,
+                ic,
+                label,
+                keys,
+                enabled,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    this.tab_menu = None;
+                    f(this, side, i, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let m = crate::widgets::menu_box(t)
+            .child(item(
+                "tm-close",
+                Icon::Close,
+                "Close tab",
+                crate::pane::keys("⌘W", "Ctrl+W"),
+                !only,
+                |this, s, i, w, cx| this.close_tab_of(s, i, w, cx),
+                cx,
+            ))
+            .child(item(
+                "tm-others",
+                Icon::Close,
+                "Close other tabs",
+                "",
+                n > 1,
+                |this, s, i, w, cx| {
+                    for j in (0..this.tabs[s].len()).rev().filter(|&j| j != i) {
+                        this.close_tab_of(s, j, w, cx);
+                    }
+                },
+                cx,
+            ))
+            .child(item(
+                "tm-right",
+                Icon::Close,
+                "Close tabs to the right",
+                "",
+                i + 1 < n,
+                |this, s, i, w, cx| {
+                    for j in (i + 1..this.tabs[s].len()).rev() {
+                        this.close_tab_of(s, j, w, cx);
+                    }
+                },
+                cx,
+            ))
+            .child(crate::widgets::separator(t))
+            .child(item(
+                "tm-reopen",
+                Icon::Restore,
+                "Reopen closed tab",
+                crate::pane::keys("⇧⌘T", "Ctrl+Shift+T"),
+                !self.closed.is_empty(),
+                |this, _, _, w, cx| this.reopen_tab(&ReopenTab, w, cx),
+                cx,
+            ))
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "tm-copy",
+                Icon::Copy,
+                "Copy path",
+                "",
+                path.is_some(),
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.tab_menu = None;
+                    if let Some(p) = &path {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(p.clone()));
+                    }
+                    cx.notify();
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("tab-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tab_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
         )
     }
 

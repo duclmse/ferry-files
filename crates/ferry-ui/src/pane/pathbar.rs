@@ -525,6 +525,8 @@ impl Pane {
             )
             .children(all.into_iter().enumerate().map(|(i, (name, path))| {
                 let last = i + 1 == n;
+                // The archive and the folders in it, in the accent: they can't be changed.
+                let archived = name != "…" && ferry_core::inside::is_inside(&path);
                 let src = self.src.clone();
                 div()
                     .flex()
@@ -541,11 +543,19 @@ impl Pane {
                             .items_center()
                             .rounded(crate::theme::size::r4())
                             .cursor(gpui::CursorStyle::PointingHand)
-                            .when(last, |d| {
-                                d.text_color(t.text).font_weight(gpui::FontWeight::MEDIUM)
+                            .when(last, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+                            .text_color(match (archived, last) {
+                                (true, _) => t.accent,
+                                (false, true) => t.text,
+                                (false, false) => t.muted,
                             })
-                            .when(!last, |d| d.text_color(t.muted))
-                            .hover(|s| s.bg(t.hover_strong).text_color(t.text))
+                            .hover(move |s| {
+                                s.bg(t.hover_strong).text_color(if archived {
+                                    t.accent
+                                } else {
+                                    t.text
+                                })
+                            })
                             .child(name)
                             // A press here is a click on the folder, not on the bar.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

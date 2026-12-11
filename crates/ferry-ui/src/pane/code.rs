@@ -34,6 +34,9 @@ impl Return {
     }
 }
 
+/// What an Editor tab's menu item does.
+type DocAct = Box<dyn Fn(&mut Pane, &mut Context<Pane>)>;
+
 /// How many of the Editor's closed tabs ⇧⌘T can open again.
 const CLOSED_DOCS_KEPT: usize = 20;
 
@@ -336,6 +339,250 @@ impl Pane {
                 }
             }
         }
+    }
+
+    /// Where quick open looks: the device, the folder shown, whether hidden files are, and the
+    /// folder's name.
+    pub fn quick_source(&self) -> (String, Arc<Device>, String, bool, String) {
+        let name = match self.path.as_str() {
+            "/" => self.label.clone(),
+            p => ferry_core::inside::shown_name(basename(p)).to_string(),
+        };
+        (
+            self.src.clone(),
+            self.dev.clone(),
+            self.path.clone(),
+            self.hidden,
+            name,
+        )
+    }
+
+    /// A file picked in quick open: a text file edited in the Editor; any other shown in the
+    /// Editor's preview tab when that's shown, else picked in its folder.
+    pub fn open_found(&mut self, src: &str, e: Entry, cx: &mut Context<Self>) {
+        if src != self.src {
+            return;
+        }
+        if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
+            self.open_editor(e.path, cx);
+        } else if self.view == View::Code {
+            self.peek_doc(e, cx);
+        } else {
+            self.show_file(src, e.path, cx);
+        }
+    }
+
+    /// The file in tab `at` (None for the preview tab).
+    fn tab_file(&self, at: Option<usize>, cx: &App) -> Option<String> {
+        match at {
+            Some(i) => self.docs.get(i).map(|d| Self::doc_path(d, cx)),
+            None => self.peek.as_ref().map(|(e, _)| e.path.clone()),
+        }
+    }
+
+    /// The file shown in the Editor, if one is.
+    fn shown_file(&self, cx: &App) -> Option<String> {
+        self.tab_file((!self.peek_on).then_some(self.doc_at), cx)
+    }
+
+    /// Opens the tree's folders down to `path` and scrolls it there. A file outside the tree's
+    /// folder makes its own folder the tree's.
+    pub(super) fn reveal_in_tree(&mut self, path: String, cx: &mut Context<Self>) {
+        let root = self.path.trim_end_matches('/').to_string();
+        let inside = root.is_empty() || path.starts_with(&format!("{root}/"));
+        if self.found.is_none() && !inside {
+            let src = self.src.clone();
+            self.go(&src, dirname(&path), cx);
+        } else {
+            let mut dir = dirname(&path);
+            while dir.len() > root.len() {
+                if !self.code_open.contains_key(&dir) {
+                    self.code_open.insert(dir.clone(), None);
+                    self.list_code_dir(dir.clone(), cx);
+                }
+                let up = dirname(&dir);
+                if up == dir {
+                    break;
+                }
+                dir = up;
+            }
+            self.code_rows = None;
+        }
+        self.tree_reveal = Some(path);
+        cx.notify();
+    }
+
+    /// Scrolls the tree to the file asked for by [`reveal_in_tree`](Self::reveal_in_tree), once
+    /// it's among `rows` (after `before` rows that aren't items); dropped once every folder is
+    /// read and it still isn't.
+    fn follow_reveal(&mut self, rows: &[(Entry, usize)], before: usize) {
+        let Some(p) = &self.tree_reveal else {
+            return;
+        };
+        if let Some(i) = rows.iter().position(|(e, _)| e.path == *p) {
+            self.tree_scroll.scroll_to_item(i + before);
+            self.tree_reveal = None;
+        } else if !self.loading && self.code_open.values().all(Option::is_some) {
+            self.tree_reveal = None;
+        }
+    }
+
+    /// Closes the Editor's tabs that `close` picks, but not one with changes not saved, which
+    /// stays open, said; the tab `then` (None: the preview tab) is shown after.
+    fn close_docs(
+        &mut self,
+        close: impl Fn(Option<usize>) -> bool,
+        then: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let keep = self.tab_file(then, cx);
+        let mut kept = 0;
+        for i in (0..self.docs.len()).rev().filter(|&i| close(Some(i))) {
+            if matches!(&self.docs[i], Doc::Text { ed, .. } if ed.read(cx).is_dirty()) {
+                kept += 1;
+            } else {
+                self.drop_doc_at(i, cx);
+            }
+        }
+        if self.peek.is_some() && close(None) {
+            self.close_peek(cx);
+        }
+        match then {
+            None => self.peek_on = self.peek.is_some(),
+            Some(_) => {
+                let at = self
+                    .docs
+                    .iter()
+                    .position(|d| Some(Self::doc_path(d, cx)) == keep);
+                if let Some(at) = at {
+                    self.show_doc(at, cx);
+                }
+            }
+        }
+        if kept > 0 {
+            let tabs = if kept == 1 { "tab" } else { "tabs" };
+            self.tell(
+                format!("{kept} {tabs} with changes not saved stayed open."),
+                false,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// An Editor tab's menu: closing it or others, opening a closed one again, its path, and
+    /// where it is in the tree.
+    pub(super) fn doc_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, tab) = self.doc_menu?;
+        let path = self.tab_file(tab, cx)?;
+        let t = theme(cx);
+        let n = self.docs.len() + usize::from(self.peek.is_some());
+        // The preview tab is drawn last.
+        let right = match tab {
+            Some(i) => i + 1 < self.docs.len() || self.peek.is_some(),
+            None => false,
+        };
+        let reopen = self.closed_docs.iter().any(|c| c.src == self.src);
+        let item = |id: &'static str,
+                    ic: Icon,
+                    label: &'static str,
+                    keys: &'static str,
+                    enabled: bool,
+                    f: DocAct,
+                    cx: &mut Context<Self>| {
+            menu_item(
+                id,
+                ic,
+                label,
+                keys,
+                enabled,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.doc_menu = None;
+                    f(this, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let shown = self.shown_path(&path);
+        let m = menu_box(t)
+            .child(item(
+                "dm-close",
+                Icon::Close,
+                "Close",
+                crate::pane::keys("⌘W", "Ctrl+W"),
+                true,
+                Box::new(move |this, cx| match tab {
+                    Some(i) => this.close_doc(i, cx),
+                    None => this.close_peek(cx),
+                }),
+                cx,
+            ))
+            .child(item(
+                "dm-others",
+                Icon::Close,
+                "Close others",
+                "",
+                n > 1,
+                Box::new(move |this, cx| this.close_docs(|j| j != tab, tab, cx)),
+                cx,
+            ))
+            .child(item(
+                "dm-right",
+                Icon::Close,
+                "Close tabs to the right",
+                "",
+                right,
+                Box::new(move |this, cx| {
+                    let i = tab.unwrap_or(usize::MAX);
+                    this.close_docs(|j| j.is_none_or(|j| j > i), tab, cx)
+                }),
+                cx,
+            ))
+            .child(separator(t))
+            .child(item(
+                "dm-reopen",
+                Icon::Restore,
+                "Reopen closed tab",
+                crate::pane::keys("⌥⇧⌘T", "Alt+Ctrl+Shift+T"),
+                reopen,
+                Box::new(|this, cx| this.reopen_doc(cx)),
+                cx,
+            ))
+            .child(separator(t))
+            .child(item(
+                "dm-copy",
+                Icon::Copy,
+                "Copy path",
+                "",
+                true,
+                Box::new(move |_, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.clone()))
+                }),
+                cx,
+            ))
+            .child(item(
+                "dm-tree",
+                Icon::Path,
+                "Show in tree",
+                "",
+                true,
+                Box::new(move |this, cx| this.reveal_in_tree(path.clone(), cx)),
+                cx,
+            ));
+        Some(
+            deferred(
+                anchored().position(at).snap_to_window().child(
+                    m.id("doc-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.doc_menu = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 
     /// Shows `e`, a file that isn't text, in the preview tab, or its own tab when it has one.
@@ -1004,6 +1251,8 @@ impl Pane {
             _ => None,
         };
         let rows = self.code_rows();
+        self.follow_reveal(&rows, usize::from(adding.is_some()));
+        let has_shown = shown.is_some();
         let rows = rows.iter().cloned().enumerate().map(|(i, (e, depth))| {
             let text = e.dir || Self::edits_as_text(&e.name);
             let open = self.code_open.contains_key(&e.path);
@@ -1097,17 +1346,41 @@ impl Pane {
             .bg(t.side)
             .child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(t.muted)
-                    .truncate()
-                    .child(root),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .pl_3()
+                    .pr_1()
+                    .h(px(32.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.muted)
+                            .truncate()
+                            .child(root),
+                    )
+                    .when(has_shown, |d| {
+                        d.child(icon_button(
+                            "tree-reveal",
+                            Icon::Path,
+                            "Show the open file in the tree",
+                            true,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(p) = this.shown_file(cx) {
+                                    this.reveal_in_tree(p, cx)
+                                }
+                            }),
+                        ))
+                    }),
             )
             .child(
                 div()
                     .id("code-tree")
+                    .track_scroll(&self.tree_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1216,6 +1489,13 @@ impl Pane {
                     MouseButton::Middle,
                     cx.listener(move |this, _, _, cx| this.close_doc(i, cx)),
                 )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        this.doc_menu = Some((ev.position, Some(i)));
+                        cx.notify();
+                    }),
+                )
             }))
             // The preview tab, for a file that isn't text: its name in italics. Double-clicked,
             // it's kept open in a tab of its own.
@@ -1255,6 +1535,13 @@ impl Pane {
                 .on_mouse_up(
                     MouseButton::Middle,
                     cx.listener(|this, _, _, cx| this.close_peek(cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        this.doc_menu = Some((ev.position, None));
+                        cx.notify();
+                    }),
                 )
             }))
             .scrollbars();

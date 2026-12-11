@@ -10,7 +10,7 @@ use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{icon_button, toggle_button, word_button};
-use ferry_core::device::Entry;
+use ferry_core::device::{Device, Entry};
 use ferry_core::find::FindOpts;
 use gpui::{
     actions, div, prelude::*, px, uniform_list, Action, App, Context, Entity, EventEmitter,
@@ -53,6 +53,8 @@ pub enum Cmd {
     /// Show this file of the computer's, selected, in its folder.
     #[cfg_attr(not(feature = "fsd"), allow(dead_code))]
     Show(String),
+    /// Open this file on this device in the active pane (quick open).
+    Open(String, Entry),
 }
 
 pub struct Choice {
@@ -93,7 +95,65 @@ pub struct PaletteView {
     inside: bool,
     at: usize,
     scroll: UniformListScrollHandle,
+    /// Quick open: the files of a folder, by name, in place of the commands; whether they're
+    /// still being read.
+    quick: Option<bool>,
     _sub: Subscription,
+}
+
+/// Folders quick open doesn't go into: what tools make, big, and not looked in by name.
+const SKIPPED: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".build",
+    "__pycache__",
+    ".venv",
+];
+/// How many files and folders quick open reads at most, so a big folder (a disk's top) stays
+/// quick.
+const QUICK_FILES: usize = 20_000;
+const QUICK_DIRS: usize = 2_000;
+
+/// The files in `root` and the folders in it, for quick open, the nearest first; and whether
+/// that's all of them.
+pub fn files_under(dev: &Device, root: &str, hidden: bool) -> (Vec<Entry>, bool) {
+    let mut out = vec![];
+    let mut dirs = std::collections::VecDeque::from([root.to_string()]);
+    let mut read = 0;
+    while let Some(dir) = dirs.pop_front() {
+        if read >= QUICK_DIRS || out.len() >= QUICK_FILES {
+            return (out, false);
+        }
+        read += 1;
+        for e in crate::folder::read_with(dev, &dir, hidden).unwrap_or_default() {
+            if e.dir {
+                if !SKIPPED.contains(&e.name.as_str()) {
+                    dirs.push_back(e.path);
+                }
+            } else {
+                out.push(e);
+            }
+        }
+    }
+    (out, true)
+}
+
+/// How well `path` (in lowercase) fits the words typed, the best first: each in its name,
+/// each in its path, or each in its path with letters between; None when not at all.
+fn quick_rank(path: &str, words: &[String]) -> Option<u8> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if words.iter().all(|w| name.contains(w.as_str())) {
+        return Some(0);
+    }
+    if words.iter().all(|w| path.contains(w.as_str())) {
+        return Some(1);
+    }
+    let spread = |w: &str| {
+        let mut rest = path.chars();
+        w.chars().all(|c| rest.any(|p| p == c))
+    };
+    words.iter().all(|w| spread(w)).then_some(2)
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -154,14 +214,65 @@ impl PaletteView {
             inside,
             at: 0,
             scroll: UniformListScrollHandle::new(),
+            quick: None,
             _sub: sub,
         };
         this.filter("", cx);
         this
     }
 
+    /// Quick open: the palette finding a file of a folder by its name, `hint` saying which
+    /// folder. Its files come with [`set_quick`](Self::set_quick).
+    pub fn quick(hint: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(vec![], window, cx);
+        this.field.update(cx, |f, _| f.set_hint(&hint));
+        this.quick = Some(true);
+        this.finding = Some("Reading the folder…".into());
+        this
+    }
+
+    /// Quick open's files, read; `all` false when there were more than it reads.
+    pub fn set_quick(&mut self, files: Vec<Choice>, all: bool, cx: &mut Context<Self>) {
+        self.all = files;
+        self.quick = Some(false);
+        let text = self.field.read(cx).text().to_string();
+        self.filter(&text, cx);
+        if !all && self.finding.is_none() {
+            self.finding = Some(format!(
+                "Only the first {} files are looked through.",
+                self.all.len()
+            ));
+        }
+    }
+
+    fn filter_quick(&mut self, text: &str, cx: &mut Context<Self>) {
+        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        let mut ranked: Vec<(u8, usize, usize)> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let label = c.label.to_lowercase();
+                quick_rank(&label, &words).map(|r| (r, label.len(), i))
+            })
+            .collect();
+        ranked.sort_unstable();
+        self.shown = ranked.into_iter().map(|(_, _, i)| i).collect();
+        self.finding = match self.quick {
+            Some(true) => Some("Reading the folder…".into()),
+            _ if self.shown.is_empty() && !words.is_empty() => Some("Nothing matches.".into()),
+            _ if self.all.is_empty() => Some("No files here.".into()),
+            _ => None,
+        };
+        self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    }
+
     fn filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.at = 0;
+        if self.quick.is_some() {
+            return self.filter_quick(text, cx);
+        }
         let q = match read_typed(text) {
             Typed::Files(q) => q,
             Typed::Commands { only_acts, words } => {
@@ -405,50 +516,54 @@ impl Render for PaletteView {
             .into_any_element()
         };
         let has_found = self.files.is_some() && !self.found.is_empty();
-        // The field, with the file search's options inside its box.
-        let field_box = crate::widgets::search_box(&self.field, false, window, cx)
-            .flex_none()
-            .child(opt(
-                "pal-inside",
-                "≡",
-                "Find the words inside files instead of in names",
-                inside,
-                |_, i| *i = !*i,
-                cx,
-            ))
-            .child(opt(
-                "pal-case",
-                "Aa",
-                "Match case, finding files",
-                o.case && !inside,
-                |o, _| o.case = !o.case,
-                cx,
-            ))
-            .child(opt(
-                "pal-word",
-                "ab",
-                "Match whole word, finding files",
-                o.word && !inside,
-                |o, _| o.word = !o.word,
-                cx,
-            ))
-            .child(opt(
-                "pal-regex",
-                ".*",
-                "Use regular expression, finding files",
-                o.regex && !inside,
-                |o, _| o.regex = !o.regex,
-                cx,
-            ))
-            .child(div().w_px().h(px(16.)).mx_0p5().bg(t.line))
-            .child(icon_button(
-                "pal-tab",
-                Icon::NewTab,
-                "Open in new tab",
-                has_found,
-                t,
-                cx.listener(|this, _, _, cx| this.open_tab(cx)),
-            ));
+        // The field, with the file search's options inside its box; quick open has none.
+        let field_box = crate::widgets::search_box(&self.field, false, window, cx).flex_none();
+        let field_box = if self.quick.is_some() {
+            field_box
+        } else {
+            field_box
+                .child(opt(
+                    "pal-inside",
+                    "≡",
+                    "Find the words inside files instead of in names",
+                    inside,
+                    |_, i| *i = !*i,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-case",
+                    "Aa",
+                    "Match case, finding files",
+                    o.case && !inside,
+                    |o, _| o.case = !o.case,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-word",
+                    "ab",
+                    "Match whole word, finding files",
+                    o.word && !inside,
+                    |o, _| o.word = !o.word,
+                    cx,
+                ))
+                .child(opt(
+                    "pal-regex",
+                    ".*",
+                    "Use regular expression, finding files",
+                    o.regex && !inside,
+                    |o, _| o.regex = !o.regex,
+                    cx,
+                ))
+                .child(div().w_px().h(px(16.)).mx_0p5().bg(t.line))
+                .child(icon_button(
+                    "pal-tab",
+                    Icon::NewTab,
+                    "Open in new tab",
+                    has_found,
+                    t,
+                    cx.listener(|this, _, _, cx| this.open_tab(cx)),
+                ))
+        };
         // Below what fsd found: the rest of it.
         let files_row = (self.files.is_some() && self.next.is_some()).then(|| {
             div()
@@ -540,6 +655,19 @@ impl Render for PaletteView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_open_ranks_names_then_paths_then_spread_letters() {
+        let w = |s: &str| {
+            s.split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(quick_rank("src/pane/code.rs", &w("code")), Some(0));
+        assert_eq!(quick_rank("src/pane/code.rs", &w("pane code")), Some(1));
+        assert_eq!(quick_rank("src/pane/code.rs", &w("pncd")), Some(2));
+        assert_eq!(quick_rank("src/pane/code.rs", &w("xyz")), None);
+    }
 
     #[test]
     fn every_word_typed_is_in_it() {

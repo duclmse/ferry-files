@@ -382,6 +382,11 @@ pub struct Pane {
     code_rows: Option<Rc<Vec<(Entry, usize)>>>,
     /// The tree's menu, where it was asked for and the item it's about (none: the tree's own).
     tree_menu: Option<(gpui::Point<Pixels>, Option<Entry>)>,
+    /// An Editor tab's menu: where it was opened, and the tab (None for the preview tab).
+    doc_menu: Option<(gpui::Point<Pixels>, Option<usize>)>,
+    tree_scroll: gpui::ScrollHandle,
+    /// A file to scroll the tree to once its folders there are read (Show in tree).
+    tree_reveal: Option<String>,
     /// A database file open, shown in place of the files.
     dbv: Option<(Entity<crate::db::DbView>, Subscription)>,
     /// A book open to read or edit, shown in place of the files.
@@ -621,6 +626,9 @@ impl Pane {
             timeline: Default::default(),
             code_rows: None,
             tree_menu: None,
+            doc_menu: None,
+            tree_scroll: gpui::ScrollHandle::new(),
+            tree_reveal: None,
             term: None,
             script_run: None,
             term_on: false,
@@ -1155,6 +1163,7 @@ impl Render for Pane {
                         .children(self.script_strip(cx)),
                 )
                 .children(self.tree_menu_view(cx))
+                .children(self.doc_menu_view(cx))
                 .into_any_element();
         }
         // Clipped: the header's columns keep their widths, so in a pane narrowed by the preview

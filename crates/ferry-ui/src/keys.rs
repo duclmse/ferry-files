@@ -274,6 +274,13 @@ pub const COMMANDS: &[Command] = &[
         "secondary-shift-p",
     ),
     c(
+        "quick_open",
+        "Open a file in the folder by name",
+        "ferry::QuickOpen",
+        "Ferry",
+        "secondary-o",
+    ),
+    c(
         "palette_tab",
         "Open what the palette found in a new tab",
         "palette::PalOpenTab",
