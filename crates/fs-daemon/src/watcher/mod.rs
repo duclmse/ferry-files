@@ -270,6 +270,7 @@ async fn run_notify(
                         if events.iter().any(|e| e.need_rescan()) {
                             recovery.request(since, "notify asked for a rescan".into());
                         }
+                        recovery.mark();
                         since = live::unix_now().saturating_sub(lag);
                         let index_events = batch_to_events(events, &formats);
                         for ev in index_events {

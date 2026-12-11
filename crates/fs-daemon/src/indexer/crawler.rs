@@ -691,27 +691,17 @@ pub fn mark_swept<'a>(parents: impl IntoIterator<Item = &'a str>) {
 /// Removes `path` and, for a folder, everything indexed under it: a folder
 /// moved out of the tree is reported alone, and its contents went with it.
 pub(crate) fn remove_path(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
-    let under = if indexed_dir(sqlite, path) {
-        sqlite.paths_under(path).unwrap_or_default()
-    } else {
-        Vec::new()
+    let removed = match sqlite.remove_tree(path) {
+        Ok(removed) => removed,
+        Err(e) => {
+            tracing::warn!("remove {path}: {e}");
+            return;
+        }
     };
-    for p in under
-        .iter()
-        .map(String::as_str)
-        .chain(std::iter::once(path))
-    {
+    for p in &removed {
         if let Err(e) = tantivy.remove(p) {
             tracing::warn!("tantivy remove: {e}");
         }
-    }
-    if !under.is_empty() {
-        if let Err(e) = sqlite.remove_directory(path) {
-            tracing::warn!("remove subtree {path}: {e}");
-        }
-    }
-    if let Err(e) = sqlite.remove_file(path) {
-        tracing::warn!("remove {path}: {e}");
     }
 }
 
@@ -945,13 +935,15 @@ impl FileBatch {
     /// renamed-away file's row could stay with no event ever firing for it.
     /// Each touched folder's recorded children are checked on disk.
     fn sweep(&mut self, stores: &Stores) {
-        for parent in std::mem::take(&mut self.parents) {
-            if !sweep_due(&parent) {
-                continue;
-            }
-            let Ok(children) = stores.sqlite.children_of(&parent) else {
-                continue;
-            };
+        let due: Vec<String> = std::mem::take(&mut self.parents)
+            .into_iter()
+            .filter(|parent| sweep_due(parent))
+            .collect();
+        // One pass over the index for every folder, not one each.
+        let Ok(all) = stores.sqlite.children_of_many(&due) else {
+            return;
+        };
+        for children in all.into_values() {
             for child in children {
                 // A vanished child may be a folder; dropping only its row
                 // would orphan its contents, which catch-up never finds again.

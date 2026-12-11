@@ -575,6 +575,53 @@ fn children_of_finds_children_added_before_their_folder() {
 }
 
 #[test]
+fn children_of_many_answers_as_children_of_does_for_each() {
+    let store = make_store();
+    for r in [
+        sample("/w/early.rs"),
+        dir("/w"),
+        sample("/w/late.rs"),
+        dir("/w/d"),
+        sample("/w/d/deep.rs"),
+        sample("/wx/other.rs"),
+    ] {
+        store.upsert_file(&r);
+    }
+    let dirs = ["/w", "/w/d", "/missing"].map(String::from);
+    let all = store.children_of_many(&dirs);
+    for d in &dirs {
+        let mut many = all[d].clone();
+        many.sort();
+        let mut one = store.children_of(d).unwrap();
+        one.sort();
+        assert_eq!(many, one, "{d}");
+    }
+    assert!(store.children_of_many(&[]).is_empty());
+}
+
+#[test]
+fn remove_tree_takes_a_folder_with_what_is_under_it_and_a_file_alone() {
+    let store = make_store();
+    for r in [
+        dir("/w"),
+        dir("/w/d"),
+        sample("/w/d/deep.rs"),
+        sample("/w/keep.rs"),
+        sample("/wx/other.rs"),
+    ] {
+        store.upsert_file(&r);
+    }
+    let mut gone = store.remove_tree("/w/d");
+    gone.sort();
+    assert_eq!(gone, ["/w/d", "/w/d/deep.rs"]);
+    assert_eq!(store.remove_tree("/w/keep.rs"), ["/w/keep.rs"]);
+    assert!(store.remove_tree("/nowhere").is_empty());
+    assert!(store.get_by_path("/w").unwrap().is_some());
+    assert!(store.get_by_path("/wx/other.rs").unwrap().is_some());
+    assert!(store.get_by_path("/w/d/deep.rs").unwrap().is_none());
+}
+
+#[test]
 fn archive_members_share_the_archive_entry() {
     let store = make_store();
     let mut zip = sample("/a/x.zip");

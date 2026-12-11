@@ -590,6 +590,27 @@ impl FileStore {
         }
     }
 
+    /// Removes `path` and, for a folder, everything under it; returns the
+    /// paths removed, for the full-text index to forget.
+    pub fn remove_tree(&self, path: &str) -> Result<Vec<String>> {
+        match self {
+            FileStore::Sqlite(s) => {
+                let mut removed = match s.get_by_path(path)? {
+                    Some(r) if r.is_dir => s.paths_under(path)?,
+                    Some(_) => Vec::new(),
+                    None => return Ok(Vec::new()),
+                };
+                if !removed.is_empty() {
+                    s.remove_directory(path)?;
+                }
+                s.remove_file(path)?;
+                removed.push(path.to_owned());
+                Ok(removed)
+            }
+            FileStore::Memory(m) => Ok(m.remove_tree(path)),
+        }
+    }
+
     pub fn remove_directory(&self, path: &str) -> Result<usize> {
         match self {
             FileStore::Sqlite(s) => s.remove_directory(path),
@@ -690,6 +711,21 @@ impl FileStore {
         match self {
             FileStore::Sqlite(s) => s.children_of(parent_path),
             FileStore::Memory(m) => m.children_of(parent_path),
+        }
+    }
+
+    /// `children_of` for each of `dirs`; the memory store answers them all in
+    /// one pass over the index.
+    pub fn children_of_many(
+        &self,
+        dirs: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        match self {
+            FileStore::Sqlite(s) => dirs
+                .iter()
+                .map(|d| Ok((d.clone(), s.children_of(d)?)))
+                .collect(),
+            FileStore::Memory(m) => Ok(m.children_of_many(dirs)),
         }
     }
 
