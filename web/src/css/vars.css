@@ -1,0 +1,223 @@
+/* ─── CSS VARIABLES + BASE RESET ─── */
+
+:root {
+  --bg: #0e0e10;
+  --bg2: #17171a;
+  --bg3: #1f1f24;
+  --bg4: #2a2a30;
+  --border: rgba(255, 255, 255, 0.08);
+  --border2: rgba(255, 255, 255, 0.14);
+  --text: #f0f0f3;
+  --text2: #9a9aaa;
+  --text3: #5e5e70;
+  --accent: #6c63ff;
+  --accent2: #4e47cc;
+  --accent-glow: rgba(108, 99, 255, 0.18);
+  --folder: #f5a623;
+  --success: #2ecc71;
+  --danger: #e74c3c;
+  --info: #3498db;
+  --font: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-ui: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --radius: 8px;
+  --radius-lg: 12px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f5f5f7;
+    --bg2: #ffffff;
+    --bg3: #ececef;
+    --bg4: #e0e0e5;
+    --border: rgba(0, 0, 0, 0.08);
+    --border2: rgba(0, 0, 0, 0.14);
+    --text: #111118;
+    --text2: #555568;
+    --text3: #999aaa;
+    --accent-glow: rgba(108, 99, 255, 0.10);
+  }
+}
+
+[data-theme="light"] {
+  --bg: #f5f5f7;
+  --bg2: #ffffff;
+  --bg3: #ececef;
+  --bg4: #e0e0e5;
+  --border: rgba(0, 0, 0, 0.08);
+  --border2: rgba(0, 0, 0, 0.14);
+  --text: #111118;
+  --text2: #555568;
+  --text3: #999aaa;
+  --accent-glow: rgba(108, 99, 255, 0.10);
+}
+
+[data-theme="dark"] {
+  --bg: #0e0e10;
+  --bg2: #17171a;
+  --bg3: #1f1f24;
+  --bg4: #2a2a30;
+  --border: rgba(255, 255, 255, 0.08);
+  --border2: rgba(255, 255, 255, 0.14);
+  --text: #f0f0f3;
+  --text2: #9a9aaa;
+  --text3: #5e5e70;
+  --accent-glow: rgba(108, 99, 255, 0.18);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.6;
+  min-height: 100dvh;
+  max-height: 100dvh;
+}
+
+/* ─── SCROLLBAR THEMING ─── */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border2);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text3);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox — applied per-element where scrolling occurs */
+#main-content,
+.preview-pane,
+.cols-wrap,
+.col-inner,
+.fcp-body,
+.sidebar,
+.breadcrumb {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border2) transparent;
+}
+
+/* ─── CONTENT SPLIT LAYOUT ─── */
+
+.content-split-container {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  height: calc(100dvh - 55px); /* header(55) — toolbar now lives inside #main */
+  min-height: 300px;
+}
+
+#main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: 0;
+}
+
+#main-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#split-handle {
+  width: 2px;
+  flex-shrink: 0;
+  background: var(--border);
+  cursor: col-resize;
+  display: none;
+  transition: background 0.15s;
+  z-index: 5;
+}
+
+#split-handle:hover,
+#split-handle:active {
+  background: var(--accent);
+  opacity: 0.7;
+}
+
+#split-handle.visible {
+  display: block;
+}
+
+.preview-pane {
+  flex-shrink: 0;
+  display: none;
+  flex-direction: column;
+  width: 600px;
+  min-width: 200px;
+  overflow: hidden;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  container-type: inline-size;
+  container-name: preview;
+}
+
+.preview-pane.open {
+  display: flex;
+}
+
+.preview-pane.maximized {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 100% !important;
+  z-index: 80;
+}
+
+/* Mobile: pane overlays the content area */
+@media (max-width: 768px) {
+  .content-split-container {
+    position: relative;
+  }
+
+  .preview-pane.open {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100% !important;
+    z-index: 80;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+
+  #split-handle {
+    display: none !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .content-split-container {
+    height: calc(100vh - 50px);
+    height: calc(100dvh - 50px); /* dynamic viewport — adjusts when browser chrome shows/hides */
+  }
+
+  .preview-pane {
+    display: none;
+  }
+}
+

@@ -476,12 +476,13 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `PUT /config`, `POST /config/reload`                      | Replaces the file with the body, or applies it after a hand edit (token)         |
 | `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                       |
 | `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
-| `GET /health`                                             | `{"status": "ok"}`, never needs a token                                          |
+| `GET /health`                                             | `{"status": "ok", "trash": true, "restore": true}`, never needs a token. `trash`: `/fs/delete` has `trash=true`; `restore`: `/fs/restore` exists |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content               |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
 | `PUT /fs/write?path=`                                     | Writes the request body to a file (token)                                        |
 | `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token)                                         |
-| `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token)                                                 |
+| `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token); `&trash=true` moves it to the Trash of fsd's account instead, refused where there's none |
+| `POST /fs/restore?path=`                                  | Puts back the item last moved to the Trash from `path` (token). On macOS only items this fsd moved since it started; refused if something is at `path` now |
 | `POST /fs/mkdir?path=`                                    | Creates a folder with its parents (token)                                        |
 | `/archive/...`                                            | The archive service, when enabled (section 10)                                   |
 
@@ -495,6 +496,19 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 `api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:
 `/fs/read` needs no token in `"writes"` mode.
 
+**fsd's page.** Open `http://localhost:7700/` in a browser for a file browser
+on fsd: search with the query language above, folders to open, previews of
+pictures, video, sound, PDFs, text and zips, and bookmarks. Its filter
+button narrows by kind, size and date at once, with or without words typed.
+With the token (Settings in the page, kept in that browser) it also makes
+folders, renames, copies and moves (to a folder picked by browsing, with
+progress), moves to the Trash (with undo) or deletes for good, and uploads (drop files on a
+folder's list). Settings shows the index's counts and can update it. It finds
+by itself whether it talks to fsd or to voidtools Everything's HTTP server,
+whose pages it came from. Its source is `web/` in the repo; `npm run build`
+there writes `crates/fs-daemon/web/index.html`, which fsd builds in. Reading
+and searching need no token unless `auth_mode` is `"all"`.
+
 **Your own pages.** `api.web_dir` names a folder (an absolute path) that REST
 serves at every path no API route takes: `index.html` at `/`, and the rest by
 their paths in the folder, so `/js/app.js` is `<web_dir>/js/app.js`. A page
@@ -507,6 +521,7 @@ setting.
 - `..` can't leave the folder, but links inside it are followed.
 - A change of folder (`fs config set api.web_dir …`, or the file and a
   reload) applies at once. While the folder is missing, its paths answer 404.
+- Set, it takes `/` from fsd's own page.
 - Ferry sets it in Settings > Search > Web pages.
 
 ```toml

@@ -1,0 +1,695 @@
+/* viewer.css — preview pane content styles for rich file types */
+
+/* ─── Source bar (Markdown / CSV "View source" toggle) ─── */
+
+.fcp-source-bar {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* ─── Markdown ─── */
+
+.fcp-md {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  line-height: 1.7;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.fcp-md h1,
+.fcp-md h2,
+.fcp-md h3,
+.fcp-md h4,
+.fcp-md h5,
+.fcp-md h6 {
+  margin: 1.25em 0 0.4em;
+  line-height: 1.3;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.fcp-md h1 {
+  font-size: 1.55em;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.3em;
+}
+
+.fcp-md h2 {
+  font-size: 1.3em;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.25em;
+}
+
+.fcp-md h3 {
+  font-size: 1.1em;
+}
+
+.fcp-md p {
+  margin: 0.6em 0;
+}
+
+.fcp-md ul,
+.fcp-md ol {
+  margin: 0.6em 0;
+  padding-left: 1.6em;
+}
+
+.fcp-md li {
+  margin: 0.2em 0;
+}
+
+.fcp-md blockquote {
+  margin: 0.8em 0;
+  padding: 0.2em 0.9em;
+  border-left: 3px solid var(--border2);
+  color: var(--text2);
+}
+
+.fcp-md hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.2em 0;
+}
+
+.fcp-md a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.fcp-md a:hover {
+  text-decoration: underline;
+}
+
+.fcp-md img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.fcp-md table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.8em 0;
+  font-size: 12.5px;
+}
+
+.fcp-md th,
+.fcp-md td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+}
+
+.fcp-md th {
+  background: var(--bg3);
+  font-weight: 600;
+}
+
+.fcp-md code {
+  font-family: "Consolas", "Menlo", "Monaco", monospace;
+  font-size: 0.88em;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.1em 0.35em;
+}
+
+.fcp-md pre {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+
+.fcp-md pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ─── Table (CSV + XLSX) ─── */
+
+.fcp-xlsx-cell-bar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+  min-height: 26px;
+}
+
+.fcp-xlsx-cell-ref {
+  flex-shrink: 0;
+  width: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text2);
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+}
+
+.fcp-xlsx-cell-type {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text2);
+  border-left: 1px solid var(--border);
+  min-width: 32px;
+  justify-content: center;
+}
+
+.fcp-xlsx-fx-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 7px;
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--text2);
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.fcp-xlsx-fx-btn:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-fx-btn.fcp-xlsx-fx-active {
+  color: var(--accent);
+  background: var(--bg3);
+}
+
+.fcp-xlsx-fx-btn.fcp-xlsx-fx-hidden {
+  display: none;
+}
+
+.fcp-xlsx-cell-val {
+  flex: 1;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  max-height: 72px;
+  cursor: text;
+  user-select: text;
+}
+
+.fcp-xlsx-save-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.fcp-xlsx-save-btn:hover {
+  background: var(--bg3);
+}
+
+.fcp-xlsx-save-btn:disabled {
+  color: var(--text2);
+  cursor: default;
+}
+
+.fcp-xlsx-save-btn.fcp-xlsx-save-hidden {
+  display: none;
+}
+
+.fcp-xlsx-cell-input {
+  width: 100%;
+  border: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: 0;
+  margin: 0;
+}
+
+.fcp-table td.fcp-xlsx-cell-active,
+.fcp-table th.fcp-xlsx-cell-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.fcp-xlsx-bar {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg2);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.fcp-xlsx-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 0 6px 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border2) transparent;
+}
+
+.fcp-xlsx-hamburger {
+  flex-shrink: 0;
+  width: 28px;
+  background: var(--bg2);
+  border: none;
+  border-left: 1px solid var(--border);
+  color: var(--text3);
+  cursor: pointer;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.1s, background 0.1s;
+  padding-bottom: 4px;
+}
+
+.fcp-xlsx-hamburger:hover,
+.fcp-xlsx-hamburger.open {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-sheet-menu {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 2px);
+  right: 0;
+  min-width: 160px;
+  max-width: 260px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  z-index: 200;
+  padding: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border2) transparent;
+}
+
+.fcp-xlsx-sheet-menu.open {
+  display: block;
+}
+
+.fcp-xlsx-menu-item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text2);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.1s, color 0.1s;
+}
+
+.fcp-xlsx-menu-item:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-menu-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fcp-xlsx-tab {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  font-size: 11.5px;
+  border: 1px solid transparent;
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  background: transparent;
+  color: var(--text2);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fcp-xlsx-tab:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-tab.active {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 600;
+  margin-top: -1px;
+}
+
+.fcp-xlsx-dirty-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.fcp-table-wrap {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.fcp-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 100%;
+  font-family: var(--font);
+}
+
+.fcp-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg3);
+}
+
+.fcp-table th,
+.fcp-table td {
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fcp-table th {
+  font-weight: 600;
+  color: var(--text2);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+}
+
+.fcp-table td {
+  color: var(--text);
+}
+
+.fcp-table tbody tr:hover {
+  background: var(--bg3);
+}
+
+/* ─── XLSX grid: row-number gutter / column-letter header / range selection ─── */
+
+.fcp-xlsx-grid .fcp-xlsx-colhead {
+  text-align: center;
+  min-width: 56px;
+}
+
+.fcp-xlsx-grid .fcp-xlsx-corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 40px;
+}
+
+.fcp-xlsx-grid .fcp-xlsx-rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg3);
+  text-align: center;
+  color: var(--text2);
+}
+
+.fcp-xlsx-grid td.fcp-xlsx-cell-selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ctx-item.fcp-xlsx-ctx-disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.fcp-xlsx-fmt-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.fcp-xlsx-fmt-btn {
+  width: 24px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.fcp-xlsx-fmt-btn:hover {
+  background: var(--bg3);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.fcp-xlsx-fmt-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.fcp-xlsx-fmt-color {
+  width: 24px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text2);
+  border-radius: 4px;
+  cursor: pointer;
+  position: relative;
+}
+
+.fcp-xlsx-fmt-color:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-fmt-color input[type="color"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fcp-xlsx-tab-add {
+  flex-shrink: 0;
+  width: 24px;
+  align-self: center;
+  margin-left: 2px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.fcp-xlsx-tab-add:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.fcp-xlsx-tab-input {
+  width: 90px;
+}
+
+/* ─── Font preview ─── */
+
+.fcp-font {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.fcp-font-row {
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ─── EPUB ─── */
+
+.fcp-epub {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.fcp-epub-chapter {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+.fcp-epub-chapter h1,
+.fcp-epub-chapter h2,
+.fcp-epub-chapter h3 {
+  margin: 1.1em 0 0.4em;
+  line-height: 1.3;
+}
+
+.fcp-epub-chapter p {
+  margin: 0.55em 0;
+}
+
+.fcp-epub-chapter img {
+  max-width: 100%;
+}
+
+hr.fcp-epub-sep {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 24px 0;
+}
+
+/* ─── DOCX ─── */
+
+.fcp-docx {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+.fcp-docx h1,
+.fcp-docx h2,
+.fcp-docx h3,
+.fcp-docx h4,
+.fcp-docx h5,
+.fcp-docx h6 {
+  margin: 1.1em 0 0.35em;
+  line-height: 1.3;
+}
+
+.fcp-docx p {
+  margin: 0.55em 0;
+}
+
+.fcp-docx img {
+  max-width: 100%;
+}
+
+.fcp-docx table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.8em 0;
+  font-size: 13px;
+}
+
+.fcp-docx th,
+.fcp-docx td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+}
+
+.fcp-docx th {
+  background: var(--bg3);
+  font-weight: 600;
+}
+
+/* ─── TAR / GZ archive listing ─── */
+
+.fcp-tar-table .fcp-tar-name {
+  white-space: normal;
+  word-break: break-all;
+  max-width: none;
+}
+
+.fcp-tar-size,
+.fcp-tar-date {
+  text-align: right;
+  color: var(--text2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.fcp-tar-text {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 16px;
+  margin: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

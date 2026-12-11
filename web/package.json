@@ -1,0 +1,22 @@
+{
+  "name": "fsd-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "fsd's web page: a file browser for fsd or voidtools Everything's HTTP server",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:debug": "cross-env VITE_DEBUG=1 vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "cross-env": "^10.1.0",
+    "vite": "^8.0.7",
+    "vite-plugin-html": "^3.2.2",
+    "vite-plugin-singlefile": "^2.3.2",
+    "vitest": "^4.1.10"
+  }
+}

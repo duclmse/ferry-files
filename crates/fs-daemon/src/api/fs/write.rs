@@ -305,6 +305,16 @@ pub(super) async fn delete_handler(
         Err(e) => return internal(e.to_string()).into_response(),
     };
 
+    if params.trash {
+        let r = tokio::task::spawn_blocking(move || super::trash::to_trash(&path))
+            .await
+            .map_err(|e| e.to_string());
+        return match r {
+            Ok(Ok(())) => Json(OkResponse { ok: true }).into_response(),
+            Ok(Err(e)) | Err(e) => internal(e).into_response(),
+        };
+    }
+
     if params.stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(16);
         tokio::task::spawn_blocking(move || {

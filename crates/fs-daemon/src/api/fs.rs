@@ -33,10 +33,12 @@ mod drives;
 mod read;
 #[cfg(test)]
 mod tests;
+mod trash;
 mod write;
 
 use drives::drives_handler;
 use read::{head_handler, read_handler};
+use trash::restore_handler;
 use write::{copy_handler, delete_handler, mkdir_handler, move_handler, write_handler};
 
 pub(crate) use common::parse_range;
@@ -54,6 +56,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/fs/move", post(move_handler))
         .route("/fs/delete", delete(delete_handler))
         .route("/fs/mkdir", post(mkdir_handler))
+        .route("/fs/restore", post(restore_handler))
         .route_layer(from_fn_with_state(state.clone(), require_token));
 
     Router::new()

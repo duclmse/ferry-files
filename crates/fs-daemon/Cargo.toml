@@ -12,7 +12,7 @@ path = "src/main.rs"
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
 default = ["http", "grpc", "ipc"]
-http    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http", "os-login"]
+http    = ["dep:async-stream", "dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "os-login"]
 grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
@@ -114,6 +114,14 @@ libc       = { version = "0.2", optional = true }
 libc = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDate", "CFRunLoop", "CFString", "CFUUID"] }
 objc2-core-services   = { version = "0.3", default-features = false, features = ["std", "libc", "FSEvents"] }
+
+# /fs/delete?trash=true: NSFileManager says where an item went, which /fs/restore needs (the trash
+# crate doesn't, and has no list of the Mac's Trash).
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"], optional = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# /fs/delete?trash=true and /fs/restore: the Trash or Recycle Bin, with its list.
+trash = { version = "5.4.0", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sd-notify = "0.5"

@@ -1,0 +1,116 @@
+/* ─── ADDRESS BAR ─── */
+
+.address-bar {
+  flex-shrink: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 0 1rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 35px;
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.breadcrumb::-webkit-scrollbar {
+  display: none;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text2);
+  cursor: pointer;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  font-family: var(--font-ui);
+  transition: background 0.1s, color 0.1s;
+}
+
+.crumb:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.crumb.active {
+  color: var(--text);
+  font-weight: 500;
+  cursor: default;
+}
+
+.crumb.active:hover {
+  background: none;
+}
+
+.crumb-sep {
+  color: var(--text3);
+  font-size: 11px;
+  user-select: none;
+  flex-shrink: 0;
+  padding: 0 1px;
+}
+
+.path-input {
+  flex: 1;
+  height: 28px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  padding: 0 8px;
+  outline: none;
+  display: none;
+}
+
+.path-input.visible {
+  display: block;
+}
+
+.path-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.addr-edit-btn {
+  width: 26px;
+  height: 26px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.1s;
+}
+
+.addr-edit-btn:hover {
+  border-color: var(--border2);
+  color: var(--text2);
+  background: var(--bg3);
+}
+
+/* ─── RESPONSIVE ─── */
+
+@media (max-width: 768px) {
+  .address-bar {
+    padding: 0 0.5rem;
+  }
+}

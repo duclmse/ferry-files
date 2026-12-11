@@ -1,0 +1,127 @@
+/* ─── STACK VIEW ─── */
+
+.stack-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 1px solid var(--border);
+  margin-top: 10px;
+}
+
+.stack-header:hover .stack-title {
+  color: var(--text);
+}
+
+.stack-chevron {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text3);
+  transition: transform 0.18s;
+  flex-shrink: 0;
+}
+
+.stack-chevron svg {
+  width: 13px;
+  height: 13px;
+}
+
+.stack-header.collapsed .stack-chevron {
+  transform: rotate(-90deg);
+}
+
+.stack-type-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.stack-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text2);
+  flex: 1;
+}
+
+.stack-count {
+  font-size: 11px;
+  color: var(--text3);
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-family: var(--font);
+}
+
+.stack-body {
+  overflow: hidden;
+  transition: max-height 0.22s ease;
+}
+
+.stack-body.collapsed {
+  max-height: 0 !important;
+}
+
+/* Stack uses thumb-grid inside */
+.stack-body .thumb-grid {
+  padding: 4px 0 8px;
+}
+
+.stack-pile-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+/* Stack pile effect on the header icon — layered mini cards */
+.stack-pile {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.stack-pile-card {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border2);
+  background: var(--bg3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+
+.stack-pile-card:nth-child(1) {
+  top: 0;
+  left: 8px;
+  z-index: 3;
+  background: var(--bg2);
+}
+
+.stack-pile-card:nth-child(2) {
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  opacity: 0.75;
+}
+
+.stack-pile-card:nth-child(3) {
+  top: 8px;
+  left: 0;
+  z-index: 1;
+  opacity: 0.45;
+}

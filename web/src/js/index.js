@@ -1,0 +1,91 @@
+import { state } from "./state.js";
+import { debug, elementEvt, id, idEvt, toggleClass, removeClass } from "./utils/utils.js";
+import "./files/download.js";
+import "./files/actions.js";
+import { createEmptyCol, initColResizing, navigateColToPath } from "./view/finder.js";
+import { renderAddress } from "./view/address.js";
+import { updateSortMenu, setViewButtons, initFilterUI, readUrlParams, openFolderInApp, goHome } from "./ui/ui.js";
+import { initPreviewResizing } from "./preview/preview.js";
+import { doSearch } from "./search.js";
+
+// Apply persisted UI state to controls
+initAddressBar();
+initColResizing();
+initPreviewResizing();
+updateSortMenu();
+setViewButtons(state.view);
+initFilterUI();
+
+// Show initial address bar state for non-col views
+if (state.view !== "col") renderAddress(state.search.query);
+
+// ─── Browser back/forward
+elementEvt(globalThis, "popstate", () => {
+  const path = readUrlParams();
+  debug('[index] popstate', { path, query: state.search.query });
+  if (path) {
+    openFolderInApp(path);
+  } else {
+    doSearch();
+  }
+});
+
+// ─── Initialize from URL parameters (or trigger search if query was in URL)
+const initPath = readUrlParams();
+debug('[index] init', { view: state.view, query: state.search.query, initPath });
+if (initPath) {
+  state.finder.cols = [createEmptyCol()];
+  await openFolderInApp(initPath);
+} else {
+  // Always run doSearch(), even with no query — its empty-state branches render the
+  // dynamic welcome view (which replaces the static placeholder baked into index.html,
+  // and is what shows the probed drives list) and correctly handle a persisted col view.
+  doSearch();
+}
+
+function initAddressBar() {
+  const editBtn   = id('addr-edit');
+  const pathInput = id('path-input');
+  const bc        = id('address-bc');
+
+  // Delegated breadcrumb clicks — open path in current view (folder navigation, not search)
+  idEvt('address-bc', 'click', (e) => {
+    const btn = e.target.closest('.crumb[data-nav-path]');
+    if (!btn) return;
+    const target = btn.dataset.navPath; // "" = root
+
+    debug('[column] breadcrumb click', { target: target || '(root)', view: state.view });
+
+    if (!target) {
+      goHome();
+      return;
+    }
+
+    if (state.view === 'col') navigateColToPath(target);
+    else openFolderInApp(target); // list/thumb/stack: navigate to folder (switches to col view)
+  });
+
+  elementEvt(editBtn, 'click', () => {
+    const open = toggleClass(pathInput, 'visible');
+    debug('[column] addr-edit click', { open, currentValue: pathInput.value });
+    bc.style.display = open ? 'none' : '';
+    if (open) { pathInput.focus(); pathInput.select(); }
+  });
+
+  elementEvt(pathInput, 'keydown', (e) => {
+    if (e.key === 'Enter') {
+      const typed = pathInput.value.trim();
+      debug('[column] path-input Enter', { typed, view: state.view });
+      removeClass(pathInput, 'visible');
+      bc.style.display = '';
+      if (!typed) return;
+      if (state.view === 'col') navigateColToPath(typed);
+      else openFolderInApp(typed);
+    }
+    if (e.key === 'Escape') {
+      debug('[column] path-input Escape');
+      removeClass(pathInput, 'visible');
+      bc.style.display = '';
+    }
+  });
+}

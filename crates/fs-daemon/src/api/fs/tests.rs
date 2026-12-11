@@ -121,6 +121,7 @@ async fn every_mutating_route_requires_the_token() {
         ("POST", "/fs/move"),
         ("DELETE", "/fs/delete?path=/x"),
         ("POST", "/fs/mkdir?path=/x"),
+        ("POST", "/fs/restore?path=/x"),
     ];
     for (method, uri) in routes {
         let app = make_unauthorized_app(make_test_state());
@@ -444,6 +445,48 @@ async fn delete_file() {
         .unwrap();
     assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
     assert!(!p.exists());
+}
+
+// Moving to the Trash itself isn't tried here: it would fill the Trash of whoever runs the tests.
+#[tokio::test]
+async fn delete_to_trash_finds_the_path_first() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::TempDir::new().unwrap();
+    let gone = tmp.path().join("not-there");
+    let req = axum::http::Request::builder()
+        .method("DELETE")
+        .uri(format!(
+            "/fs/delete?path={}&trash=true",
+            pct(&gone.to_string_lossy())
+        ))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(req).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn restore_leaves_what_is_there_now() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::TempDir::new().unwrap();
+    let here = tmp.path().join("here.txt");
+    std::fs::write(&here, "new").unwrap();
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri(format!("/fs/restore?path={}", pct(&here.to_string_lossy())))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(req).await.unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("again"));
+    assert_eq!(std::fs::read_to_string(&here).unwrap(), "new");
 }
 
 #[tokio::test]
@@ -967,8 +1010,13 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
         }
     };
 
-    // No folder: nothing but the API.
-    assert_eq!(get("/").await.0, StatusCode::NOT_FOUND);
+    // No folder: fsd's own page at /, and nothing else but the API.
+    let (status, kind, body) = get("/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(kind.unwrap().starts_with("text/html"));
+    assert!(body.contains("<html"), "{}", &body[..body.len().min(200)]);
+    assert_eq!(get("/index.html").await.0, StatusCode::OK);
+    assert_eq!(get("/js/app.js").await.0, StatusCode::NOT_FOUND);
     config.write().await.api.web_dir = Some(site.path().to_path_buf());
 
     let (status, kind, body) = get("/").await;
@@ -984,7 +1032,11 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
     assert_ne!(body, "secret");
     assert_ne!(status, StatusCode::OK);
     // The API keeps its routes and its token.
-    assert!(get("/health").await.2.contains("ok"));
+    let health = get("/health").await.2;
+    assert!(health.contains("ok"));
+    // The page offers the Trash only when fsd says it has it.
+    assert!(health.contains(r#""trash":true"#), "{health}");
+    assert!(health.contains(r#""restore":true"#), "{health}");
     assert_eq!(get("/config").await.0, StatusCode::UNAUTHORIZED);
     // Another folder is followed at once.
     let other = tempfile::tempdir().unwrap();

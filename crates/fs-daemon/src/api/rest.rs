@@ -101,6 +101,11 @@ pub struct StatsApiResponse {
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
+    /// `/fs/delete?trash=true` moves to the Trash. An fsd before it ignores the parameter and
+    /// deletes for good, so a client asks here first.
+    trash: bool,
+    /// `POST /fs/restore?path=` puts back what `trash=true` moved from there.
+    restore: bool,
 }
 
 #[derive(Serialize)]
@@ -149,17 +154,34 @@ pub fn router(state: AppState) -> Router {
     .with_state(state)
 }
 
+/// fsd's own web page, a file browser built from the repo's `web/` folder into
+/// one file (`npm run build` there writes it here; cargo doesn't run npm).
+const PAGE: &str = include_str!("../../web/index.html");
+
 /// The paths no API route takes: a file of `api.web_dir`, `index.html` for a
-/// folder. Read from the config each time, so a change of folder applies at
-/// once. Outside the token layer, as a page loads before it can send one. `..`
-/// can't leave the folder (`ServeDir` refuses it), but a link inside it is
-/// followed: what's in the folder is the operator's to choose.
+/// folder; with no folder set, fsd's own page at `/`. Read from the config
+/// each time, so a change of folder applies at once. Outside the token layer,
+/// as a page loads before it can send one. `..` can't leave the folder
+/// (`ServeDir` refuses it), but a link inside it is followed: what's in the
+/// folder is the operator's to choose.
 async fn web_page(
     State(state): State<AppState>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
     let dir = state.config.read().await.api.web_dir.clone();
     let Some(dir) = dir else {
+        let page = matches!(request.uri().path(), "/" | "/index.html")
+            && matches!(
+                *request.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD
+            );
+        if page {
+            return (
+                [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                PAGE,
+            )
+                .into_response();
+        }
         return api_error(StatusCode::NOT_FOUND, "Not found").into_response();
     };
     match tower::ServiceExt::oneshot(tower_http::services::ServeDir::new(dir), request).await {
@@ -577,7 +599,11 @@ pub(crate) fn notice_json(n: &fs_protocol::ipc_protocol::Notice) -> serde_json::
 }
 
 async fn health_handler() -> impl IntoResponse {
-    Json(HealthResponse { status: "ok" })
+    Json(HealthResponse {
+        status: "ok",
+        trash: true,
+        restore: true,
+    })
 }
 
 async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {

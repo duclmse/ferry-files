@@ -375,7 +375,8 @@ pub struct ApiConfig {
     pub rest_cors_origins: Vec<String>,
 
     /// A folder of web pages REST serves at the paths no API route takes:
-    /// `index.html` at `/`, and the rest by their paths in it. Served without
+    /// `index.html` at `/`, and the rest by their paths in it. Unset, fsd's
+    /// own page (`web/` in the repo, built in) is served at `/`. Served without
     /// a token whatever `auth_mode` is, as a page loads before it can send
     /// one; the API calls it makes need the token as any other caller's do.
     /// Followed as it changes.

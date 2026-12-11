@@ -1,0 +1,256 @@
+/* ─── SIDEBAR PANEL ─── */
+
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 240px;
+  height: 100vh;
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(-100%);
+  transition: transform 0.22s ease;
+  overflow: hidden;
+}
+
+.sidebar.open {
+  transform: translateX(0);
+}
+
+/* ─── SIDEBAR BACKDROP (mobile) ─── */
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 149;
+}
+
+/* ─── LAYOUT SHIFT WHEN SIDEBAR IS OPEN (desktop) ─── */
+
+header,
+.content-split-container {
+  transition: margin-left 0.22s ease;
+}
+
+body.sidebar-open header,
+body.sidebar-open .content-split-container {
+  margin-left: 240px;
+}
+
+/* On mobile, sidebar overlays (no layout shift) */
+@media (max-width: 768px) {
+  body.sidebar-open header,
+  body.sidebar-open .content-split-container {
+    margin-left: 0;
+  }
+
+  .sidebar-backdrop.open {
+    display: block;
+  }
+}
+
+/* ─── SIDEBAR HEADER ─── */
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  height: 55px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--bg3);
+}
+
+.sidebar-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text3);
+}
+
+/* ─── SIDEBAR TOGGLE (header) ─── */
+
+.sidebar-toggle {
+  width: 32px;
+  height: 32px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.12s;
+}
+
+.sidebar-toggle:hover {
+  color: var(--text2);
+  border-color: var(--border);
+  background: var(--bg3);
+}
+
+body.sidebar-open .sidebar-toggle {
+  color: var(--accent);
+  border-color: var(--accent-glow);
+  background: var(--accent-glow);
+}
+
+/* ─── ACCORDION SECTIONS ─── */
+
+.sidebar-section {
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.sidebar-section-hdr {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: none;
+  border: none;
+  color: var(--text2);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s, color 0.1s;
+  user-select: none;
+}
+
+.sidebar-section-hdr:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.sidebar-section-hdr svg:first-child {
+  color: var(--text3);
+  flex-shrink: 0;
+}
+
+.sidebar-section-hdr span {
+  flex: 1;
+}
+
+.sb-chevron {
+  color: var(--text3);
+  flex-shrink: 0;
+  transition: transform 0.18s;
+}
+
+.sidebar-section-hdr.collapsed .sb-chevron {
+  transform: rotate(-90deg);
+}
+
+.sidebar-section-body {
+  overflow: hidden;
+  max-height: 600px;
+  transition: max-height 0.2s ease;
+  padding-bottom: 4px;
+}
+
+.sidebar-section-body.collapsed {
+  max-height: 0;
+  padding-bottom: 0;
+}
+
+/* ─── SIDEBAR ITEMS ─── */
+
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 12px;
+  cursor: pointer;
+  transition: background 0.1s;
+  border-radius: 0;
+}
+
+.sb-item:hover {
+  background: var(--bg3);
+}
+
+.sb-item.active {
+  background: var(--accent-glow);
+}
+
+.sb-item.active .sb-item-label {
+  color: var(--accent);
+}
+
+.sb-item-icon {
+  color: var(--text3);
+  flex-shrink: 0;
+}
+
+.sb-item .icon-magnifier {
+  width: 12px;
+  height: 12px;
+}
+
+.sb-item.active .sb-item-icon {
+  color: var(--accent);
+}
+
+.sb-item.active .sb-item-icon * {
+  fill: currentColor;
+  stroke: none;
+}
+
+.sb-item-label {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-family: var(--font);
+}
+
+.sb-item:hover .sb-item-label {
+  color: var(--text);
+}
+
+.sb-item-del {
+  width: 18px;
+  height: 18px;
+  background: none;
+  border: none;
+  color: var(--text3);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.1s, background 0.1s, color 0.1s;
+}
+
+.sb-item:hover .sb-item-del {
+  opacity: 1;
+}
+
+.sb-item-del:hover {
+  background: var(--bg4);
+  color: var(--danger);
+}
+
+.sb-empty {
+  padding: 12px 14px;
+  font-size: 11px;
+  color: var(--text3);
+  line-height: 1.6;
+}

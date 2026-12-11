@@ -114,8 +114,12 @@ grpc_port = 7701
 # /fs/read needs no token, so it would let any website read local files.
 rest_cors_origins = []
 
+# Without web_dir, fsd serves its own page at /: a file browser that searches and
+# lists folders through this API (and copies, moves, renames and deletes with the
+# token). It's built from the repo's web/ folder.
+#
 # A folder of your own web pages (an absolute path), served at the paths no API
-# route takes: index.html at /, the rest by their paths in it. They need no
+# route takes in place of fsd's: index.html at /, the rest by their paths in it. They need no
 # token in any auth_mode, so put nothing there you wouldn't show anyone who can
 # reach the port; the API calls they make need the token as usual. Same origin,
 # so no rest_cors_origins entry is needed. A change applies at once.

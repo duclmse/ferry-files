@@ -1,0 +1,156 @@
+/* ─── SELECTION BAR ─── */
+
+.sel-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  z-index: 500;
+  box-shadow: 0 -2px 16px rgba(0, 0, 0, 0.25);
+  animation: sel-bar-in 0.15s ease;
+}
+
+.sel-bar.hidden {
+  display: none;
+}
+
+@keyframes sel-bar-in {
+  from { transform: translateY(100%); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+
+.sel-bar-count {
+  font-size: 13px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.sel-bar-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.sel-bar-btn:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.sel-bar-clear {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+/* ─── SELECTION COLUMN (LIST VIEW) ─── */
+
+.td-sel {
+  width: 32px;
+  padding: 0 4px 0 8px !important;
+  text-align: center;
+}
+
+.sel-cb {
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+tr.sel-active td {
+  background: var(--accent-glow) !important;
+}
+
+/* ─── SELECTION OVERLAY (THUMB VIEW) ─── */
+
+.thumb-preview {
+  position: relative;
+}
+
+.sel-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.1s;
+  line-height: 1;
+}
+
+.thumb-card:hover .sel-check,
+.thumb-card.sel-active .sel-check {
+  opacity: 1;
+}
+
+.sel-check-input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--accent);
+  margin: 0;
+  display: block;
+}
+
+.thumb-card.sel-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.thumb-card.sel-active .thumb-preview {
+  background: var(--accent-glow);
+}
+
+/* ─── SELECTION OVERLAY (FINDER/COLUMN VIEW) ─── */
+
+.item {
+  position: relative;
+}
+
+.sel-check-finder {
+  width: 0;
+  height: 16px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: width 0.12s ease, opacity 0.12s ease;
+  cursor: pointer;
+}
+
+.item:hover .sel-check-finder,
+.item.sel-active .sel-check-finder {
+  width: 18px;
+  opacity: 1;
+}
+
+.sel-check-finder-input {
+  width: 13px;
+  height: 13px;
+  cursor: pointer;
+  accent-color: var(--accent);
+  margin: 0;
+  display: block;
+  flex-shrink: 0;
+}
+
+.item.sel-active:not(.selected) {
+  background: var(--accent-glow);
+}
+
+.sel-bar-btn.sel-bar-danger { background: #b62324; border-color: #b62324; color: #fff; }

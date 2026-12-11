@@ -47,6 +47,9 @@ pub(super) struct PathParam {
     pub(super) path: Option<String>,
     #[serde(default)]
     pub(super) stream: bool,
+    /// For /fs/delete: to the Trash (Recycle Bin), not gone for good.
+    #[serde(default)]
+    pub(super) trash: bool,
 }
 
 #[derive(Deserialize)]

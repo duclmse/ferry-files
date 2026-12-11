@@ -1,0 +1,120 @@
+/* ─── LIST VIEW ─── */
+
+.list-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.list-table thead tr {
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border2);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.list-table th {
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--text3);
+  font-weight: 500;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.list-table th:hover {
+  color: var(--text2);
+}
+
+.list-table th.sorted {
+  color: var(--accent);
+}
+
+.th-arrow {
+  margin-left: 4px;
+  opacity: 0.6;
+}
+
+.list-table tbody tr {
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.list-table tbody tr:hover {
+  background: var(--bg3);
+}
+
+.list-table td {
+  padding: 9px 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.td-icon {
+  width: 32px;
+  padding-right: 0;
+}
+
+.td-name {
+  width: 40%;
+}
+
+.td-path {
+  width: auto;
+  max-width: 200px;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.td-size {
+  width: 100px;
+  text-align: right;
+  color: var(--text2);
+  font-family: var(--font);
+  font-size: 12px;
+}
+
+.td-date {
+  width: 140px;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+/* ─── COLUMN VISIBILITY ─── */
+
+.hide-path .td-path,
+.hide-size .td-size,
+.hide-date .td-date {
+  display: none;
+}
+
+/* ─── RESPONSIVE ─── */
+
+@media (max-width: 768px) {
+  .td-name {
+    width: 60%;
+  }
+
+  .td-path {
+    display: none;
+  }
+
+  .td-size,
+  .td-date {
+    width: 20%;
+  }
+}
+
+@media (max-width: 480px) {
+  .td-size {
+    display: none;
+  }
+}
