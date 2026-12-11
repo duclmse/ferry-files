@@ -92,6 +92,9 @@ enum Mode {
     Info,
 }
 
+/// Where a submenu's item is, and how wide the window is: to open the submenu where there's room.
+type SubRoom = (gpui::Bounds<gpui::Pixels>, gpui::Pixels);
+
 /// The side panel's tabs, on the left of the page.
 #[derive(Clone, Copy, PartialEq)]
 enum Pane {
@@ -120,6 +123,11 @@ pub struct BookView {
     renaming: Option<(Entity<TextField>, Subscription)>,
     /// Where a Contents row's menu is open (it acts on `row`).
     toc_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// Its Rename ▸ submenu: open, where its item is (with the window's width, to open it to
+    /// the side with room), and where the submenu is, so a click in it isn't outside the menu.
+    toc_sub: bool,
+    toc_sub_room: Rc<std::cell::Cell<Option<SubRoom>>>,
+    toc_sub_at: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The chapter as text: (heading level, 0 for a paragraph; its words), and its pictures by
     /// path (`PICTURE` blocks).
     /// Shared with the list that draws it, so drawing a block doesn't copy its words.
@@ -236,6 +244,9 @@ impl BookView {
             toc: vec![],
             row: None,
             toc_menu: None,
+            toc_sub: false,
+            toc_sub_room: Rc::default(),
+            toc_sub_at: Rc::default(),
             renaming: None,
             text: Rc::new(vec![]),
             pictures: Rc::new(HashMap::new()),

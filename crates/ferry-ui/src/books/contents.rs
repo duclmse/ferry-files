@@ -10,6 +10,7 @@ use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{menu_box, menu_item, separator};
+use ferry_core::books::case;
 use ferry_core::books::epub::{contents_rows, ContentsRow};
 use gpui::{div, prelude::*, px, Context, Focusable, Window};
 
@@ -336,6 +337,7 @@ impl BookView {
                                 this.renaming = None;
                             }
                             this.toc_menu = Some(ev.position);
+                            this.toc_sub = false;
                             cx.notify();
                         }),
                     )
@@ -397,6 +399,12 @@ impl BookView {
                     cx.notify();
                 }),
             )
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                if *on && this.toc_sub {
+                    this.toc_sub = false;
+                    cx.notify();
+                }
+            }))
         };
         let menu = menu_box(t)
             .id("toc-menu")
@@ -413,14 +421,7 @@ impl BookView {
                 },
                 cx,
             ))
-            .child(item(
-                "toc-rename",
-                Icon::Rename,
-                "Rename",
-                true,
-                |this, window, cx| this.start_rename(window, cx),
-                cx,
-            ))
+            .child(self.rename_menu(&row, cx))
             .child(separator(t))
             .when(chapter.is_some(), |d| {
                 d.child(item(
@@ -504,13 +505,132 @@ impl BookView {
                         }),
                     ))
             })
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.toc_menu = None;
-                cx.notify();
+            .on_mouse_down_out(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                let in_sub = this.toc_sub
+                    && this
+                        .toc_sub_at
+                        .get()
+                        .is_some_and(|b| b.contains(&ev.position));
+                if !in_sub {
+                    this.toc_menu = None;
+                    cx.notify();
+                }
             }));
         Some(gpui::deferred(
             gpui::anchored().position(at).snap_to_window().child(menu),
         ))
+    }
+
+    /// Rename ▸: beside it, renaming in place, and the name in Title Case or in UPPERCASE.
+    fn rename_menu(&self, row: &ContentsRow, cx: &mut Context<Self>) -> gpui::AnyElement {
+        /// As wide as the submenu is likely to be, to tell whether it fits on the right.
+        const SUB_W: f32 = 240.;
+        let t = theme(cx);
+        let room = self.toc_sub_room.clone();
+        let trigger = menu_item(
+            "toc-rename",
+            Icon::Rename,
+            "Rename",
+            "›",
+            true,
+            t,
+            |_, _, _| {},
+        )
+        .relative()
+        .child(
+            gpui::canvas(
+                move |b, window, _| room.set(Some((b, window.viewport_size().width))),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .when(self.toc_sub, |d| d.bg(t.hover_strong))
+        .on_hover(cx.listener(|this, on: &bool, _, cx| {
+            if *on && !this.toc_sub {
+                this.toc_sub = true;
+                cx.notify();
+            }
+        }))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.toc_sub = true;
+            cx.notify();
+        }));
+        if !self.toc_sub {
+            return trigger.into_any_element();
+        }
+        let name = self.row_label(row);
+        let case = |id: &'static str,
+                    i: Icon,
+                    label: &'static str,
+                    to: fn(&str) -> String,
+                    cx: &mut Context<Self>| {
+            let renamed = to(&name);
+            menu_item(
+                id,
+                i,
+                label,
+                "",
+                renamed != name,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    this.toc_menu = None;
+                    this.toc_sub = false;
+                    this.rename_row(renamed.clone(), cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let sub_at = self.toc_sub_at.clone();
+        let sub = menu_box(t)
+            .id("toc-rename-sub")
+            .occlude()
+            .child(menu_item(
+                "toc-rename-in-place",
+                Icon::Rename,
+                "Rename…",
+                "",
+                true,
+                t,
+                cx.listener(|this, _, window, cx| {
+                    this.toc_menu = None;
+                    this.toc_sub = false;
+                    this.start_rename(window, cx);
+                    cx.notify();
+                }),
+            ))
+            .child(separator(t))
+            .child(case(
+                "toc-title-case",
+                Icon::Text,
+                "Title Case",
+                case::title,
+                cx,
+            ))
+            .child(case(
+                "toc-upper-case",
+                Icon::Format,
+                "UPPERCASE",
+                case::upper,
+                cx,
+            ))
+            // Where it is, so a click in it doesn't count as outside the menu.
+            .child(
+                gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+        let left = self
+            .toc_sub_room
+            .get()
+            .is_some_and(|(b, w)| b.right() + px(SUB_W + 8.) > w);
+        let beside = div()
+            .absolute()
+            .top(px(-6.))
+            .when(left, |d| d.right_full().pr_1())
+            .when(!left, |d| d.left_full().pl_1())
+            .child(sub);
+        trigger.child(beside).into_any_element()
     }
 
     /// The chapter picked in Contents, when a chapter's row is picked.
