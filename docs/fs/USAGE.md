@@ -490,7 +490,9 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 
 - `/fs/*` paths must be absolute; `..` is refused.
 - Copy, move and delete take `?stream=true` and then report progress as
-  server-sent events: `{processed, total, current, done, error?}`.
+  server-sent events: `{processed, total, current, done, error?, bytes_done,
+  bytes_total}`. `processed` counts files; a file of 4 MB or more reports its
+  bytes as it copies, about four times a second.
 
 **Browsers.** A browser may read responses only from origins listed in
 `api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:

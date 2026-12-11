@@ -489,6 +489,77 @@ async fn restore_leaves_what_is_there_now() {
     assert_eq!(std::fs::read_to_string(&here).unwrap(), "new");
 }
 
+/// The `data:` events of a finished server-sent event stream.
+async fn sse_events(resp: axum::response::Response) -> Vec<serde_json::Value> {
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&body)
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .map(|d| serde_json::from_str(d.trim()).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn copy_stream_counts_bytes_too() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    // Over the size whose copy is watched for its bytes.
+    let big = vec![7u8; 5 * 1024 * 1024];
+    std::fs::write(src.join("big.bin"), &big).unwrap();
+    std::fs::write(src.join("small.txt"), b"small").unwrap();
+    let dst = tmp.path().join("dst");
+
+    let body = serde_json::json!({ "from": src, "to": dst });
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/fs/copy?stream=true")
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    let events = sse_events(app.oneshot(req).await.unwrap()).await;
+    let all = (big.len() + 5) as u64;
+    let last = events.last().unwrap();
+    assert_eq!(last["done"], true, "{events:?}");
+    assert!(last.get("error").is_none(), "{last}");
+    assert_eq!(last["total"], 2);
+    assert_eq!(last["bytes_total"], all);
+    assert_eq!(last["bytes_done"], all);
+    assert!(events
+        .iter()
+        .all(|e| e["bytes_done"].as_u64().unwrap() <= all));
+    assert_eq!(std::fs::read(dst.join("big.bin")).unwrap(), big);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_stream_removes_a_link_not_what_it_reaches() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::TempDir::new().unwrap();
+    let kept = tmp.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    std::fs::write(kept.join("inside.txt"), b"keep").unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&kept, &link).unwrap();
+    let req = axum::http::Request::builder()
+        .method("DELETE")
+        .uri(format!(
+            "/fs/delete?path={}&stream=true",
+            pct(&link.to_string_lossy())
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let events = sse_events(app.oneshot(req).await.unwrap()).await;
+    assert_eq!(events.last().unwrap()["done"], true);
+    assert!(link.symlink_metadata().is_err());
+    assert!(kept.join("inside.txt").exists());
+}
+
 #[tokio::test]
 async fn delete_stream_returns_sse() {
     use tower::ServiceExt;

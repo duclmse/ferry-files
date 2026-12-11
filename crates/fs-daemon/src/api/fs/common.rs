@@ -40,6 +40,10 @@ pub struct ProgressEvent {
     pub done: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Bytes copied (or deleted) so far and in all: a single large file moves `processed` only
+    /// once, at its end.
+    pub bytes_done: u64,
+    pub bytes_total: u64,
 }
 
 #[derive(Deserialize)]

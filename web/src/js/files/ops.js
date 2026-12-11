@@ -7,7 +7,7 @@ import { fsdJson } from "../server/server.js";
 import { baseName, fullPath, joinPath, parentOf } from "../utils/path.js";
 import { clearSelection } from "./selection.js";
 import { doSearch } from "../search.js";
-import { fromTo, hideProgress, showProgress } from "./progress.js";
+import { fromTo, hideProgress, putFile, showProgress } from "./progress.js";
 import { pickFolder } from "./picker.js";
 
 const q = (p) => encodeURIComponent(p);
@@ -151,8 +151,9 @@ export function upload(files, inFolder) {
   const list = [...files];
   run(async () => {
     for (const [i, file] of list.entries()) {
-      showProgress(`Uploading ${list.length > 1 ? `${i + 1} of ${list.length}: ` : ""}"${file.name}"`, i / list.length);
-      await fsdJson(`/fs/write?path=${q(joinPath(inFolder, file.name))}`, { method: "PUT", body: file });
+      const label = `Uploading ${list.length > 1 ? `${i + 1} of ${list.length}: ` : ""}"${file.name}"`;
+      showProgress(label, 0);
+      await putFile(joinPath(inFolder, file.name), file, label);
     }
   }, `Uploaded ${list.length === 1 ? `"${list[0].name}"` : `${list.length} files`} to ${baseName(inFolder)}`);
 }

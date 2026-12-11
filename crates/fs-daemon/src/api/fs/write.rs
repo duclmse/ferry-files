@@ -121,40 +121,10 @@ pub(super) async fn copy_handler(
     if qp.stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(16);
         tokio::task::spawn_blocking(move || {
-            let total = count_entries(&src);
-            send_progress(
-                &tx,
-                ProgressEvent {
-                    processed: 0,
-                    total,
-                    current: String::new(),
-                    done: false,
-                    error: None,
-                },
-            );
-            let mut processed = 0;
-            match copy_recursive_tracked(&src, &dst, &tx, &mut processed, total) {
-                Ok(()) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed: total,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: None,
-                    },
-                ),
-                Err(e) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: Some(e),
-                    },
-                ),
-            }
+            let mut t = Tracker::for_tree(&tx, &src);
+            t.send("", false, None);
+            let r = copy_recursive_tracked(&src, &dst, &mut t);
+            t.finish(r.err());
         });
         make_sse(rx)
     } else {
@@ -202,56 +172,18 @@ pub(super) async fn move_handler(
         tokio::task::spawn_blocking(move || {
             // Try atomic rename first (O(1), same filesystem).
             if std::fs::rename(&src, &dst).is_ok() {
-                send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed: 1,
-                        total: 1,
-                        current: src.display().to_string(),
-                        done: true,
-                        error: None,
-                    },
-                );
+                let mut t = Tracker::new(&tx, 1, 0);
+                t.processed = 1;
+                t.send(&src.display().to_string(), true, None);
                 return;
             }
             // Fall back to copy+delete across filesystems.
-            let total = count_entries(&src);
-            send_progress(
-                &tx,
-                ProgressEvent {
-                    processed: 0,
-                    total,
-                    current: String::new(),
-                    done: false,
-                    error: None,
-                },
-            );
-            let mut processed = 0;
-            let r = copy_recursive_tracked(&src, &dst, &tx, &mut processed, total).and_then(|()| {
+            let mut t = Tracker::for_tree(&tx, &src);
+            t.send("", false, None);
+            let r = copy_recursive_tracked(&src, &dst, &mut t).and_then(|()| {
                 std::fs::remove_dir_all(&src).map_err(|e| format!("remove source: {e}"))
             });
-            match r {
-                Ok(()) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed: total,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: None,
-                    },
-                ),
-                Err(e) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: Some(e),
-                    },
-                ),
-            }
+            t.finish(r.err());
         });
         make_sse(rx)
     } else {
@@ -318,40 +250,10 @@ pub(super) async fn delete_handler(
     if params.stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(16);
         tokio::task::spawn_blocking(move || {
-            let total = count_entries(&path);
-            send_progress(
-                &tx,
-                ProgressEvent {
-                    processed: 0,
-                    total,
-                    current: String::new(),
-                    done: false,
-                    error: None,
-                },
-            );
-            let mut processed = 0;
-            match delete_recursive_tracked(&path, &tx, &mut processed, total) {
-                Ok(()) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed: total,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: None,
-                    },
-                ),
-                Err(e) => send_progress(
-                    &tx,
-                    ProgressEvent {
-                        processed,
-                        total,
-                        current: String::new(),
-                        done: true,
-                        error: Some(e),
-                    },
-                ),
-            }
+            let mut t = Tracker::for_tree(&tx, &path);
+            t.send("", false, None);
+            let r = delete_recursive_tracked(&path, &mut t);
+            t.finish(r.err());
         });
         make_sse(rx)
     } else {
@@ -398,21 +300,116 @@ pub(super) async fn mkdir_handler(
 // Blocking helpers - called only from spawn_blocking
 // ---------------------------------------------------------------------------
 
-/// Count all files under `root` (directories not counted; they have no size
-/// progress to report).  Iterative to avoid stack overflow on deep trees.
-fn count_entries(root: &Path) -> usize {
-    let mut count = 0usize;
+/// Files under `root` and their bytes (directories not counted; they have no
+/// size progress to report). Iterative to avoid stack overflow on deep trees.
+fn count_tree(root: &Path) -> (usize, u64) {
+    let (mut files, mut bytes) = (0usize, 0u64);
     let mut stack = vec![root.to_path_buf()];
     while let Some(p) = stack.pop() {
-        if p.is_file() {
-            count += 1;
-        } else if p.is_dir() {
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.is_dir() {
             if let Ok(rd) = std::fs::read_dir(&p) {
                 stack.extend(rd.flatten().map(|e| e.path()));
             }
+        } else {
+            files += 1;
+            bytes += meta.len();
         }
     }
-    count
+    (files, bytes)
+}
+
+/// Where a streamed copy, move or delete has got to, sent as `ProgressEvent`s.
+struct Tracker<'a> {
+    tx: &'a ProgressTx,
+    processed: usize,
+    total: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+}
+
+impl<'a> Tracker<'a> {
+    fn new(tx: &'a ProgressTx, total: usize, bytes_total: u64) -> Self {
+        Self {
+            tx,
+            processed: 0,
+            total,
+            bytes_done: 0,
+            bytes_total,
+        }
+    }
+
+    fn for_tree(tx: &'a ProgressTx, root: &Path) -> Self {
+        let (total, bytes_total) = count_tree(root);
+        Self::new(tx, total, bytes_total)
+    }
+
+    fn send(&self, current: &str, done: bool, error: Option<String>) {
+        self.send_at(self.bytes_done, current, done, error);
+    }
+
+    fn send_at(&self, bytes_done: u64, current: &str, done: bool, error: Option<String>) {
+        send_progress(
+            self.tx,
+            ProgressEvent {
+                processed: self.processed,
+                total: self.total,
+                current: current.to_string(),
+                done,
+                error,
+                bytes_done,
+                bytes_total: self.bytes_total,
+            },
+        );
+    }
+
+    /// The last event: all of it when there's no error, else as far as it got.
+    fn finish(&mut self, error: Option<String>) {
+        if error.is_none() {
+            self.processed = self.total;
+            self.bytes_done = self.bytes_total;
+        }
+        self.send("", true, error);
+    }
+}
+
+/// Files smaller than this are copied without watching their bytes arrive.
+const WATCHED_COPY: u64 = 4 * 1024 * 1024;
+
+/// Copies one file with `std::fs::copy`, which keeps the system's fast ways (a clone on APFS or
+/// Btrfs, a server-side copy on SMB) that a copy loop of our own would lose; a large one is
+/// watched growing at `dst` meanwhile, for its bytes.
+fn copy_file_tracked(src: &Path, dst: &Path, len: u64, t: &mut Tracker) -> Result<(), String> {
+    if len < WATCHED_COPY {
+        std::fs::copy(src, dst).map_err(|e| format!("copy failed: {e}"))?;
+    } else {
+        let finished = std::sync::atomic::AtomicBool::new(false);
+        let current = src.display().to_string();
+        let r = std::thread::scope(|scope| {
+            let watch = scope.spawn(|| {
+                use std::sync::atomic::Ordering;
+                while !finished.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    if finished.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let now = std::fs::metadata(dst)
+                        .map(|m| m.len().min(len))
+                        .unwrap_or(0);
+                    t.send_at(t.bytes_done + now, &current, false, None);
+                }
+            });
+            let r = std::fs::copy(src, dst);
+            finished.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = watch.join();
+            r
+        });
+        r.map_err(|e| format!("copy failed: {e}"))?;
+    }
+    t.bytes_done += len;
+    Ok(())
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -438,71 +435,38 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
-fn copy_recursive_tracked(
-    src: &Path,
-    dst: &Path,
-    tx: &ProgressTx,
-    processed: &mut usize,
-    total: usize,
-) -> Result<(), String> {
+fn copy_recursive_tracked(src: &Path, dst: &Path, t: &mut Tracker) -> Result<(), String> {
     let meta = std::fs::metadata(src).map_err(|e| format!("cannot read source: {e}"))?;
     if meta.is_file() {
         if let Some(p) = dst.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        std::fs::copy(src, dst).map_err(|e| format!("copy failed: {e}"))?;
-        *processed += 1;
-        send_progress(
-            tx,
-            ProgressEvent {
-                processed: *processed,
-                total,
-                current: src.display().to_string(),
-                done: false,
-                error: None,
-            },
-        );
+        copy_file_tracked(src, dst, meta.len(), t)?;
+        t.processed += 1;
+        t.send(&src.display().to_string(), false, None);
     } else if meta.is_dir() {
         std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
         for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            copy_recursive_tracked(
-                &entry.path(),
-                &dst.join(entry.file_name()),
-                tx,
-                processed,
-                total,
-            )?;
+            copy_recursive_tracked(&entry.path(), &dst.join(entry.file_name()), t)?;
         }
     }
     Ok(())
 }
 
-fn delete_recursive_tracked(
-    path: &Path,
-    tx: &ProgressTx,
-    processed: &mut usize,
-    total: usize,
-) -> Result<(), String> {
-    if path.is_dir() {
+fn delete_recursive_tracked(path: &Path, t: &mut Tracker) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
         for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            delete_recursive_tracked(&entry.path(), tx, processed, total)?;
+            delete_recursive_tracked(&entry.path(), t)?;
         }
         std::fs::remove_dir(path).map_err(|e| e.to_string())
     } else {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
-        *processed += 1;
-        send_progress(
-            tx,
-            ProgressEvent {
-                processed: *processed,
-                total,
-                current: path.display().to_string(),
-                done: false,
-                error: None,
-            },
-        );
+        t.processed += 1;
+        t.bytes_done += meta.len();
+        t.send(&path.display().to_string(), false, None);
         Ok(())
     }
 }

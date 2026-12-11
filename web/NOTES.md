@@ -39,9 +39,9 @@ search with nothing typed. They become query terms (`narrowSuffix`: `ext:`/`fold
 
 `files/ops.js` changes files through fsd's `/fs/*` routes with the token from Settings (`Authorization:
 Bearer`): new folder, rename (a move), copy and move (`?stream=true`, read as server-sent events for the
-progress strip; the folder is chosen in a picker that browses `/fs/read`), Trash (`/fs/delete?trash=true`,
+progress strip, in bytes when fsd sends them; the folder is chosen in a picker that browses `/fs/read`), Trash (`/fs/delete?trash=true`,
 offered only when `/health` says `trash: true`, since an older fsd would delete for good; what can't go
-there may be deleted for good once asked), delete, upload (`PUT /fs/write`, or drop files on the list).
+there may be deleted for good once asked), delete, upload (`PUT /fs/write` through XMLHttpRequest for its byte progress, or drop files on the list).
 Delete is the Trash, Shift+Delete for good. After a move to the Trash an undo bar shows for 10 s (and
 Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`. Shown only with fsd (`body.fsd`). Settings shows `/stats`
 and `/watch_paths`, and Update index posts `/reindex`.
