@@ -3,12 +3,15 @@ name = "ferry-wasm"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "ferry-logic for fsd's web page: WebAssembly functions that take and give JSON text"
+description = "ferry-logic for fsd's web page: WebAssembly functions that take text or a file's bytes and give JSON"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Without zip: its deflate would need wasm-bindgen here.
-ferry-logic = { path = "../ferry-logic", default-features = false }
+ferry-logic = { path = "../ferry-logic" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+ferry-logic = { path = "../ferry-logic", features = ["test-support"] }

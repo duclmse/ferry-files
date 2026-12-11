@@ -8,8 +8,8 @@ description = "Ferry's logic that needs nothing of the computer it runs on, for 
 [features]
 default = ["zip"]
 # What reads zip files: EPUB books (`books::epub`, `books::rich`) and Office documents
-# (`office`). Off for the web page: zip's deflate needs wasm-bindgen's glue there (getrandom).
-zip = ["dep:zip", "dep:image", "dep:percent-encoding"]
+# (`office`).
+zip = ["dep:zip", "dep:flate2", "dep:percent-encoding"]
 # The sample book (`books::epub::sample`), for other crates' tests.
 test-support = ["zip"]
 
@@ -23,8 +23,9 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Links inside an EPUB.
 percent-encoding = { version = "2", optional = true }
-# A Word document's pictures: their size, read from their headers.
-image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 # The editor's Timeline compares a save with the text now, line by line.
 similar = { version = "2", default-features = false, features = ["text"] }
-zip = { version = "9", optional = true, default-features = false, features = ["deflate"] }
+# Deflate through flate2's pure-Rust miniz_oxide, the smallest in the web page's WebAssembly.
+# Ferry asks zip for its faster zlib-rs itself (ferry-core), which cargo then builds here too.
+zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", optional = true, default-features = false, features = ["rust_backend"] }

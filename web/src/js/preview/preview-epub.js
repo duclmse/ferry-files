@@ -1,66 +1,63 @@
-import { openZip, extractEntry } from "../archive/zip.js";
+// An EPUB book, read by ferry-logic (`books::epub`, in WebAssembly) as Ferry reads it: its title
+// and authors, the chapters with the contents' names, and one chapter at a time with its
+// pictures. A chapter is shown in a sandboxed frame, so nothing in the book runs in the page.
+import { fetchBytes } from "./bytes.js";
+import { openEpub } from "../wasm/logic.js";
+import { escHtml } from "../utils/xml.js";
 import { q } from "../utils/dom.js";
 
-function _norm(path) { return path.replace(/\\/g, "/"); }
+// The book shown: one at a time stays open in the module.
+let _book = null;
 
-async function _getText(url, entries, path) {
-  const norm = _norm(path).toLowerCase();
-  const e = entries.find(e => _norm(e.filename).toLowerCase() === norm);
-  if (!e) return null;
-  return new TextDecoder("utf-8").decode(await extractEntry(url, e));
-}
-
-function _extractBody(html) {
-  return (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? html)
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<link[^>]+>/gi, "")
-    .replace(/<img([^>]+)src="(?!data:)([^"]+)"/gi, "<img$1src=\"\""); // strip relative img src
+/** The frame's page: the chapter in the page's colours and a reading face. */
+function _page(body) {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    body { margin: 20px 24px; background: ${v("--bg")}; color: ${v("--text")};
+      font: 15px/1.7 Georgia, "Iowan Old Style", serif; word-break: break-word; }
+    a { color: ${v("--accent")}; }
+    img, svg, video { max-width: 100%; height: auto; }
+    h1, h2, h3 { line-height: 1.3; }
+    table { border-collapse: collapse; }
+    td, th { border: 1px solid ${v("--border2")}; padding: 4px 8px; }
+  </style></head><body>${body}</body></html>`;
 }
 
 export async function loadEpub(url, body) {
-  const { entries } = await openZip(url);
-
-  // 1. container.xml → OPF path
-  const containerXml = await _getText(url, entries, "META-INF/container.xml");
-  if (!containerXml) throw new Error("Not a valid EPUB (missing META-INF/container.xml)");
-
-  const opfPath = containerXml.match(/full-path="([^"]+)"/i)?.[1];
-  if (!opfPath) throw new Error("Cannot find OPF path in container.xml");
-
-  const opfDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
-
-  // 2. OPF → manifest + spine
-  const opfXml = await _getText(url, entries, opfPath);
-  if (!opfXml) throw new Error(`Cannot find OPF file: ${opfPath}`);
-
-  const manifest = {};
-  for (const m of opfXml.matchAll(/<item\s[^>]*\bid="([^"]+)"[^>]+href="([^"]+)"/gi))
-    manifest[m[1]] = m[2].split("#")[0];
-
-  const spine = [...opfXml.matchAll(/<itemref\s[^>]*\bidref="([^"]+)"/gi)]
-    .map(m => manifest[m[1]])
-    .filter(Boolean);
-
-  if (!spine.length) throw new Error("EPUB spine is empty");
-
-  // 3. Extract first 3 chapters
-  const MAX_CHAPTERS = 3;
-  const chapters = [];
-  for (const href of spine.slice(0, MAX_CHAPTERS)) {
-    const text = await _getText(url, entries, opfDir + href);
-    if (text) chapters.push(_extractBody(text));
-  }
-
+  const bytes = await fetchBytes(url, "book");
   if (!body.isConnected) return;
-  body.innerHTML = `<div class="fcp-epub">${
-    chapters.map(c => `<div class="fcp-epub-chapter">${c}</div>`)
-      .join('<hr class="fcp-epub-sep">')
-  }</div>`;
+  _book?.close();
+  const book = (_book = openEpub(bytes));
+  const by = book.creators?.length ? ` — ${escHtml(book.creators.join(", "))}` : "";
+  const options = book.chapters
+    .map((c, i) => `<option value="${i}">${" ".repeat(Math.max(0, c.depth - 1))}${escHtml(c.label)}</option>`)
+    .join("");
+  body.innerHTML = `<div class="fcp-epub">
+    <div class="fcp-epub-about"><strong>${escHtml(book.title || "Untitled")}</strong>${by}</div>
+    <div class="fcp-epub-bar">
+      <button class="fcp-action" data-step="-1" title="Previous chapter">‹</button>
+      <select class="fcp-epub-chapters" title="Chapter">${options}</select>
+      <button class="fcp-action" data-step="1" title="Next chapter">›</button>
+    </div>
+    <iframe class="fcp-epub-page" sandbox="" title="Chapter"></iframe>
+  </div>`;
 
-  if (spine.length > MAX_CHAPTERS) {
-    const note = document.createElement("div");
-    note.className = "fcp-hex-notice";
-    note.textContent = `Showing ${MAX_CHAPTERS} of ${spine.length} chapters`;
-    q(".fcp-epub", body).appendChild(note);
-  }
+  const pick = q(".fcp-epub-chapters", body);
+  const frame = q(".fcp-epub-page", body);
+  const show = (i) => {
+    const n = Math.min(Math.max(i, 0), book.chapters.length - 1);
+    pick.value = String(n);
+    try {
+      frame.srcdoc = _page(book.chapter(book.chapters[n].path));
+    } catch (e) {
+      frame.srcdoc = _page(`<p>${escHtml(e.message)}</p>`);
+    }
+    q('[data-step="-1"]', body).disabled = n === 0;
+    q('[data-step="1"]', body).disabled = n === book.chapters.length - 1;
+  };
+  pick.addEventListener("change", () => show(Number(pick.value)));
+  for (const b of body.querySelectorAll("[data-step]"))
+    b.addEventListener("click", () => show(Number(pick.value) + Number(b.dataset.step)));
+  show(0);
 }

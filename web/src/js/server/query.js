@@ -1,6 +1,7 @@
 // What the servers are asked, and what's done with their answers here: no state, no page, so
 // the tests can load it.
 import { EXT_TYPES } from "../utils/filetype.js";
+import { fsdWords, nameOrder } from "../wasm/logic.js";
 
 // Build an Everything query suffix for the active file-type filter (fsd reads it alike).
 // Everything syntax:  folder:   file:   ext:jpg;png;gif
@@ -15,24 +16,12 @@ export function filterQuerySuffix(filter) {
 const FSD_SORT = { name: "name", size: "size", date_modified: "dm", date_created: "dc" };
 
 /**
- * What fsd is asked for `q`: the words with the regex, case and whole-word choices on each
- * (its modifiers apply to the term after them), in `path` when given, of the kind chosen, sorted.
+ * What fsd is asked for `q`: the words with the regex, case and whole-word choices on each, as
+ * Ferry's palette sends them (ferry-logic's `fsd_query`), in `path` when given, of the kind
+ * chosen, sorted.
  */
 export function fsdQuery(q, { path, filter, size, date, sort, asc, regex, caseSensitive, wholeWord } = {}) {
-  const mods = (caseSensitive ? "case:" : "") + (wholeWord && !regex ? "ww:" : "");
-  let words;
-  if (!q) {
-    words = "";
-  } else if (regex) {
-    words = `${mods}regex:"${q.replaceAll('"', '\\"')}"`;
-  } else {
-    // A word with a function in it (`ext:`, `size:>1mb`) is left as it is.
-    words = q
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((w) => (mods && !/^[a-z]+:/i.test(w) ? mods + w : w))
-      .join(" ");
-  }
+  const words = fsdWords(q || "", { caseSensitive, wholeWord, regex });
   const scope = path ? ` path:"${path}"` : "";
   // Files inside archives fsd indexes can't be read by path (`/fs/read`): left out unless asked.
   const inner = /\b(no)?archive(of)?:/i.test(q) ? "" : " noarchive:";
@@ -49,22 +38,25 @@ export function ofKind(item, filter) {
   return EXT_TYPES[filter]?.includes(ext) ?? true;
 }
 
-/** `items` in the order chosen: folders first, then by the sort key. */
+/** `items` in the order chosen: folders first, then by the sort key; names as Ferry orders them. */
 export function sortedItems(items, sort = "name", asc = true) {
   const dir = asc ? 1 : -1;
-  const key = {
+  let key = {
     size: (i) => Number(i.size) || 0,
     date_modified: (i) => Number(i.date_modified) || 0,
     date_created: (i) => Number(i.date_modified) || 0,
   }[sort];
+  if (!key) {
+    // Each item's place among the names, from one call rather than one a comparison.
+    const rank = new Map();
+    nameOrder(items.map((i) => i.name)).forEach((at, n) => rank.set(items[at], n));
+    key = (i) => rank.get(i);
+  }
   return [...items].sort((a, b) => {
     const fa = a.type === "folder",
       fb = b.type === "folder";
     if (fa !== fb) return fa ? -1 : 1;
-    const c = key
-      ? key(a) - key(b)
-      : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
-    return c * dir;
+    return (key(a) - key(b)) * dir;
   });
 }
 

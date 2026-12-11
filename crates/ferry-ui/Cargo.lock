@@ -2265,7 +2265,7 @@ name = "ferry-logic"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "image",
+ "flate2",
  "percent-encoding",
  "regex",
  "serde",

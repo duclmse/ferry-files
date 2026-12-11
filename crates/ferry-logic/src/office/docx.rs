@@ -1198,10 +1198,7 @@ fn picture(el: &El, cx: &mut Cx) -> Result<Option<Pic>, String> {
     let bytes = cx.budget.bytes(cx.zip, &target, left).unwrap_or_default();
     let index = bytes.map(|b| {
         cx.picture_bytes += b.len() as u64;
-        let size = image::ImageReader::new(std::io::Cursor::new(&b))
-            .with_guessed_format()
-            .ok()
-            .and_then(|r| r.into_dimensions().ok());
+        let size = super::picture_size::picture_size(&b);
         cx.pictures.push(Picture {
             bytes: b,
             ext,

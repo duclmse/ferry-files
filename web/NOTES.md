@@ -19,7 +19,12 @@ Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and th
 for WebAssembly through `crates/ferry-wasm`. `npm run wasm` (Rust's `wasm32-unknown-unknown` target)
 writes it into `src/js/wasm/logic.wasm.js` as base64, so the one HTML file carries it; run it, then
 `npm run build`, after a change to either crate, and commit the file. `wasm/logic.js` starts it on
-first use and calls it with text in and JSON out, without wasm-bindgen.
+first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
+search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
+(`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
+(`docxHtml`, `preview/preview-docx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a
+chapter at a time, in a sandboxed frame). zip links getrandom's browser backend, whose wasm-bindgen
+imports nothing calls; `logic.js` fills them with functions that throw.
 
 ## Two servers
 
@@ -71,7 +76,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
 | `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
-| `wasm/logic.js`      | ferry-logic in the page: `complete(text)`, what the last word of a search can become (`size:`, `dm:lastweek`) |
+| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub` |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |

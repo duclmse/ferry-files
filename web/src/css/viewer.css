@@ -578,91 +578,133 @@
   text-overflow: ellipsis;
 }
 
-/* ─── EPUB ─── */
+/* ─── EPUB: the book's name, its chapters to pick from, and one chapter in a frame ─── */
 
 .fcp-epub {
   flex: 1;
-  overflow-y: auto;
-  padding: 20px 24px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-.fcp-epub-chapter {
+.fcp-epub-about {
+  padding: 10px 14px 0;
+  font-size: 13px;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fcp-epub-about strong {
   color: var(--text);
-  font-size: 14px;
-  line-height: 1.75;
-  word-break: break-word;
+  font-weight: 600;
 }
 
-.fcp-epub-chapter h1,
-.fcp-epub-chapter h2,
-.fcp-epub-chapter h3 {
-  margin: 1.1em 0 0.4em;
-  line-height: 1.3;
+.fcp-epub-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
 }
 
-.fcp-epub-chapter p {
-  margin: 0.55em 0;
+.fcp-epub-chapters {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  background: var(--bg3);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font: 12px var(--font-ui);
 }
 
-.fcp-epub-chapter img {
-  max-width: 100%;
-}
-
-hr.fcp-epub-sep {
+.fcp-epub-page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   border: none;
-  border-top: 1px solid var(--border);
-  margin: 24px 0;
+  background: var(--bg);
 }
 
-/* ─── DOCX ─── */
+/* ─── DOCX: the document on a page of paper, as Word shows it ─── */
 
 .fcp-docx {
   flex: 1;
-  overflow-y: auto;
-  padding: 20px 24px;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.75;
+  overflow: auto;
+  padding: 20px;
+  background: var(--bg2);
+}
+
+.fcp-docx-page {
+  max-width: 816px;
+  margin: 0 auto;
+  padding: 56px 64px;
+  background: #fff;
+  color: #1b1b1f;
+  font-family: Calibri, Carlito, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.15;
   word-break: break-word;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
-.fcp-docx h1,
-.fcp-docx h2,
-.fcp-docx h3,
-.fcp-docx h4,
-.fcp-docx h5,
-.fcp-docx h6 {
-  margin: 1.1em 0 0.35em;
-  line-height: 1.3;
+.fcp-docx-page h1,
+.fcp-docx-page h2,
+.fcp-docx-page h3,
+.fcp-docx-page h4,
+.fcp-docx-page h5,
+.fcp-docx-page h6 {
+  font-weight: 600;
 }
 
-.fcp-docx p {
-  margin: 0.55em 0;
+.fcp-docx-page h1 { font-size: 2em; }
+.fcp-docx-page h2 { font-size: 1.5em; }
+.fcp-docx-page h3 { font-size: 1.25em; }
+.fcp-docx-page h4,
+.fcp-docx-page h5,
+.fcp-docx-page h6 { font-size: 1.1em; }
+
+.fcp-docx-page a {
+  color: #2563eb;
 }
 
-.fcp-docx img {
+.fcp-docx-page img {
   max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
 }
 
-.fcp-docx table {
+.fcp-docx-page table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.8em 0;
-  font-size: 13px;
+  margin: 0.5em 0;
 }
 
-.fcp-docx th,
-.fcp-docx td {
-  border: 1px solid var(--border);
-  padding: 5px 10px;
-  text-align: left;
+.fcp-docx-page td {
+  border: 1px solid #c8c8cc;
+  padding: 4px 8px;
+  vertical-align: top;
 }
 
-.fcp-docx th {
-  background: var(--bg3);
-  font-weight: 600;
+.fcp-docx-page td > :first-child {
+  margin-top: 0 !important;
+}
+
+.fcp-docx-page td > :last-child {
+  margin-bottom: 0 !important;
+}
+
+.fcp-docx-mark {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: -1.6em;
+}
+
+hr.fcp-docx-break {
+  border: none;
+  border-top: 1px dashed #c8c8cc;
+  margin: 2em 0;
 }
 
 /* ─── TAR / GZ archive listing ─── */

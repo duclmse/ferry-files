@@ -5,10 +5,14 @@ describe("fsd queries", () => {
   it("put the choices on each word, and scope, kind and order after", () => {
     expect(fsdQuery("notes", { sort: "name", asc: true })).toBe("notes noarchive: sort:name-asc");
     expect(fsdQuery("a b", { caseSensitive: true, wholeWord: true, sort: "size", asc: false })).toBe(
-      "case:ww:a case:ww:b noarchive: sort:size-desc"
+      "case: ww: a case: ww: b noarchive: sort:size-desc"
     );
-    expect(fsdQuery("a ext:txt", { caseSensitive: true })).toBe("case:a ext:txt noarchive: sort:name-desc");
-    expect(fsdQuery('a"b', { regex: true, asc: true })).toBe('regex:"a\\"b" noarchive: sort:name-asc');
+    expect(fsdQuery("a ext:txt", { caseSensitive: true })).toBe("case: a ext:txt noarchive: sort:name-desc");
+    // fsd's quotes can't hold a quote: \x22 is the same character to the regex.
+    expect(fsdQuery('a"b', { regex: true, asc: true })).toBe('regex: "a\\x22b" noarchive: sort:name-asc');
+    expect(fsdQuery('"my file" x', { caseSensitive: true, asc: true })).toBe(
+      'case: "my file" case: x noarchive: sort:name-asc'
+    );
     expect(fsdQuery("x", { path: "/a b", filter: "folder", sort: "date_modified", asc: true })).toBe(
       'x path:"/a b" noarchive: folder: sort:dm-asc'
     );
@@ -23,6 +27,9 @@ describe("fsd queries", () => {
       { type: "file", name: "a9", size: 3 },
     ];
     expect(sortedItems(items).map((i) => i.name)).toEqual(["z", "a9", "a10", "b"]);
+    expect(sortedItems([{ name: "B" }, { name: "a" }, { name: "b" }], "name", false).map((i) => i.name)).toEqual(
+      ["b", "B", "a"]
+    );
     expect(sortedItems(items, "size", false).map((i) => i.name)).toEqual(["z", "a10", "a9", "b"]);
   });
 });

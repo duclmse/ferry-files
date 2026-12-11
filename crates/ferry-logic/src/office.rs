@@ -12,6 +12,7 @@ use std::io::{Cursor, Read};
 
 mod delimited;
 mod docx;
+mod picture_size;
 mod scan;
 mod xlsx;
 
