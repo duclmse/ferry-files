@@ -1,22 +1,8 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Builds and runs Ferry and fs on Windows. scripts/ferry.sh is the same in bash, for macOS and
-Linux: change the two together.
-
-.DESCRIPTION
-  scripts\ferry.ps1 run [app]       Ferry, the desktop app, with an fsd and its web page
-  scripts\ferry.ps1 run web         fsd's web page in the browser, with an fsd to serve it
-  scripts\ferry.ps1 build [app]     Ferry's bundle, with fsd, PDFium and ffmpeg
-  scripts\ferry.ps1 build fs        fs on its own (fsd, fs and sftpd), in a folder to install
-  scripts\ferry.ps1 build web       fsd's web page and its WebAssembly
-  scripts\ferry.ps1 libs [NAME...]  the libraries the app loads: pdfium, ffmpeg
-
-scripts\ferry.ps1 COMMAND -Help says more about each. Options are written -Name or --name.
-
-.EXAMPLE
-powershell -ExecutionPolicy Bypass -File scripts\ferry.ps1 run -Web
-powershell -ExecutionPolicy Bypass -File scripts\ferry.ps1 build -Debug
+Builds and runs Ferry and fs on Windows. scripts/ferry.sh is the bash twin: change both together.
+scripts\ferry.ps1 -Help lists the commands; COMMAND -Help their options.
 #>
 # No param block: with one, -Debug would be PowerShell's own switch rather than the build's.
 # Each command reads its own options from what follows it.
@@ -34,105 +20,62 @@ $Usage = @{
     '' = @'
 usage: scripts\ferry.ps1 COMMAND [OPTIONS]
 
-  run [app]       Ferry, the desktop app, with an fsd and its web page
-  run web         fsd's web page in the browser, with an fsd to serve it
-  build [app]     Ferry's bundle, with fsd, PDFium and ffmpeg
-  build fs        fs on its own (fsd, fs and sftpd), in a folder to install
-  build web       fsd's web page and its WebAssembly
-  libs [NAME...]  the libraries the app loads: pdfium, ffmpeg
+  run [app]        the desktop app, with fsd (-Web: and fsd's web page)
+  run web          fsd's web page, with fsd
+  build [app]      the app bundle
+  build fs         fs alone, in a folder to install elsewhere
+  build web        fsd's web page and its WebAssembly
+  libs [NAME...]   pdfium, ffmpeg into libs\
 
-scripts\ferry.ps1 COMMAND -Help says more about each. Options are written -Name or --name.
+COMMAND -Help for options; write them -Name or --name.
 '@
     'build' = @'
-usage: scripts\ferry.ps1 build [app] [-Debug] [-RebuildFsd] [-Fsd C:\path\fsd.exe]
-                                [-FsdFeatures LIST] [-Zip]
+usage: scripts\ferry.ps1 build [app] [-Debug] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
-Builds Ferry (crates\ferry-ui) and bundles it with what it runs with, in a Ferry folder in
-crates\ferry-ui\target\<profile>\bundle:
-- Ferry.exe, with the app's icon built in (build.rs). -Debug: a debug build (faster to build;
-  it looks for fsd, PDFium and ffmpeg in libs too).
-- ferry-fsd.exe, the search daemon, where fsd_service.rs looks first. It's built from the
-  workspace's fs-daemon into libs\fsd, so it speaks the app's protocol version, and built again
-  only when it's missing or its crates have changed since (-RebuildFsd: always). -Fsd
-  C:\path\fsd.exe (or FERRY_FSD) bundles that one instead. The build has fs-daemon's ipc
-  feature (the named pipe Ferry asks on) and http (fsd's HTTP server, which Ferry's settings
-  for its service turn on); -FsdFeatures LIST names the others instead of http (http,grpc adds
-  the gRPC server, none leaves ipc alone), and libs\fsd's is built again when it has other
-  features. Ferry's settings turn gRPC off: set grpc_enabled = true under [api] in its
-  config.toml (%LOCALAPPDATA%\ferry-files\fsd) to use it.
-- pdfium.dll and an LGPL ffmpeg (ferry.ps1 libs), fetched into libs when missing.
-- licenses, PDFium's, ffmpeg's and UnRAR's.
-With -Zip, the folder is also zipped as Ferry-<version>-windows-<arch>.zip beside it.
+Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with fsd (as ferry-fsd.exe),
+PDFium and ffmpeg; what's missing from libs\ is built or fetched first.
+  -Debug             debug build
+  -RebuildFsd        rebuild libs\fsd even if it's up to date
+  -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
+  -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; none)
+  -Zip               also zip the bundle
 '@
     'build fs' = @'
 usage: scripts\ferry.ps1 build fs [-NoRestart] [-Zip]
 
-Builds fs for Windows (fsd, fs and the sftpd extension, release mode) and bundles it in a folder
-to copy to another PC and install there.
-
-The build is scripts\fs\setup.ps1 build's, which stops an fsd running from target\release first
-and starts it again after (-NoRestart leaves it stopped). The bundle is target\release\bundle\fs:
-  fsd.exe, fs.exe
-  extensions\sftpd     the extension with its extension.toml
-  setup.ps1            scripts\fs\setup.ps1, whose install installs from the folder it's in: to
-                       Program Files\fs, with a config indexing every drive inside the PC
-                       (setup.ps1 install -Service also registers the FsDaemon service; needs
-                       admin)
-  config.example.toml  every setting at its default (scripts\fs\config.default.toml)
-  USAGE.md             docs\fs\USAGE.md
-With -Zip, the folder is also zipped as fs-<version>-windows-<arch>.zip beside it.
+Builds fsd, fs and sftpd (release, via scripts\fs\setup.ps1 build) and bundles them with
+setup.ps1, a sample config and USAGE.md in target\release\bundle\fs.
+  -NoRestart   leave a running target\release fsd stopped after the build
+  -Zip         also zip the folder
 '@
     'build web' = @'
 usage: scripts\ferry.ps1 build web [-NoTest]
 
-Builds fsd's web page into crates\fs-daemon\web: ferry-logic as WebAssembly (logic.wasm, shrunk
-with wasm-opt), then the page (index.html), then runs the page's tests (-NoTest skips them). fsd
-builds both files in and cargo doesn't run npm, so run this after a change to web\src,
-crates\ferry-logic or crates\ferry-wasm, and commit the two files. ferry.ps1 run builds them
-when they're stale.
-
-Needs Node.js with npm, and Rust's wasm32-unknown-unknown target
-(rustup target add wasm32-unknown-unknown). npm install runs first when web\node_modules is
-missing or older than web\package.json.
+Builds crates\fs-daemon\web\logic.wasm and index.html (commit both), then runs the page's tests.
+Needs npm and the wasm32-unknown-unknown target.
+  -NoTest   skip the tests
 '@
     'libs' = @'
 usage: scripts\ferry.ps1 libs [pdfium] [ffmpeg]
 
-Puts the libraries the app loads at runtime in libs\ (both when none is named). What's there
-already at the version wanted is left as it is. ferry.ps1 build runs this for what's missing and
-puts it in the app's bundle; a debug build run from the source tree finds it in libs too.
-- PDFium (libs\pdfium): bblanchon/pdfium-binaries' pdfium.dll, for the PDF preview to render
-  pages with. Its version matches pdfium-render's pdfium_8125 bindings. PDFium is BSD-3-Clause
-  (with Apache and other third-party licenses): they go in the bundle too.
-- ffmpeg (libs\ffmpeg): BtbN/FFmpeg-Builds' LGPL build of ffmpeg 9.1, the ffmpeg and ffprobe
-  programs with the DLLs they use, for the preview to play videos and sounds. Without it, the
-  app uses an ffmpeg on the PATH, if there is one. LGPL, not GPL: it has no x264 or x265.
-The VERSION.txt stamps are written as ferry.sh libs writes them, and its versions are these:
-change both scripts together.
+Puts the libraries the app loads into libs\ (default: both); up-to-date ones are kept.
+  pdfium   PDFium 8125, for PDF previews
+  ffmpeg   LGPL ffmpeg 9.1 (BtbN's build), for video and sound
+Versions are also in ferry.sh.
 '@
     'run' = @'
 usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-Config FILE] [-Watch DIR] [FOLDER...]
        scripts\ferry.ps1 run web [-Config FILE] [-Watch DIR] [-NoOpen]
 
-run (or run app) runs Ferry, the desktop app, from crates\ferry-ui (cargo run; -Release for a
-release build), on FOLDER if given; -Web also opens fsd's web page in the browser, so the app
-and the page share the one fsd. run web opens the page alone. Both first:
-  - build fsd's web page and its WebAssembly (ferry.ps1 build web -NoTest) when a source is
-    newer than what fsd embeds: web\, crates\ferry-logic, crates\ferry-wasm;
-  - look for an fsd answering on the config's pipe. The app asks fsd only on the usual one
-    (\\.\pipe\fs). One running is used, with a warning when the page it serves isn't the one
-    built, as fsd embeds the page when it's compiled. For the page, its REST server is turned
-    on if it's off (fs config set api.rest_enabled true, which writes the config file);
-  - otherwise start one. run starts the fsd the app bundles (libs\fsd\bin\fsd.exe, built when
-    it's older than its crates, as ferry.ps1 build does) and leaves it running when the app
-    quits, for the next run; it says how to stop it. run web starts a debug fsd
-    (target\debug\fsd.exe), which runs until Ctrl+C.
-run also fetches PDFium and ffmpeg into libs\ when they're missing.
-
-The config: -Config FILE, else FS_CONFIG, else the one Ferry's Settings > Search writes for its
-fsd service (%LOCALAPPDATA%\ferry-files\fsd\config.toml), else target\ferry-run\config.toml,
-written the first time: the usual pipe, its own data, REST on port 7780, no gRPC, watching
--Watch DIR (the repo by default, without its target\, .git\ and node_modules\).
+run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both rebuild the page
+when stale and use the fsd answering on the config's pipe, or start one: run leaves its fsd
+running after the app quits (it prints how to stop it); run web's stops on Ctrl+C. run also
+rebuilds libs\fsd and fetches PDFium and ffmpeg when needed. The app only uses the default pipe.
+  -Release       release build of the app
+  -Web           also open the web page
+  -Config FILE   default: FS_CONFIG, Ferry's own fsd config, else target\ferry-run\config.toml
+  -Watch DIR     what a new target\ferry-run config watches (default: the repo)
+  -NoOpen        print the page's address only
 '@
 }
 
@@ -262,11 +205,8 @@ function Build-App([string[]]$list) {
         Select-Object -First 1).Matches[0].Groups[1].Value
     $dir = Join-Path $out 'bundle\Ferry'
 
-    # The bundle is kept between builds. What goes in it is listed first (its path in the bundle,
-    # and the file it comes from); then a file is copied only when it differs from the one there
-    # (size or time: a copy keeps its source's time), and a file the bundle no longer gets is
-    # removed. A build that changed nothing copies nothing, and a Ferry running from the bundle
-    # is in the way only when its own program changed.
+    # The bundle is kept between builds: listed first (path in bundle -> source), then only
+    # changed files (size or time) are copied and what it no longer gets is removed.
     $files = [ordered]@{}
     $addTree = {
         param([string]$to, [string]$from)
