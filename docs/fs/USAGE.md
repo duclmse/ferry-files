@@ -55,7 +55,7 @@ scripts\fs\setup.ps1 build                # fsd, fs and the sftpd extension, rel
 scripts\fs\setup.ps1 install              # copies fsd.exe and fs.exe, writes a config that
                                           # indexes every drive inside the PC (not USB ones)
 scripts\fs\setup.ps1 install -Service     # the same, and registers the Windows service (admin)
-scripts\build-fs.ps1 [-Zip]               # setup.ps1 build, then a folder (and zip) to install
+scripts\ferry.ps1 build fs [-Zip]        # setup.ps1 build, then a folder (and zip) to install
                                           # on another PC: target\release\bundle\fs, with
                                           # setup.ps1 (run setup.ps1 install there)
 
@@ -63,7 +63,7 @@ scripts\build-fs.ps1 [-Zip]               # setup.ps1 build, then a folder (and 
 scripts/fs/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
 scripts/fs/setup.sh install               # user install (~/.local/bin), config, user service
 sudo scripts/fs/setup.sh install --system # system-wide, with a system service
-scripts/build-fs.sh [--zip]               # setup.sh build with sftpd, then a folder (and
+scripts/ferry.sh build fs [--zip]         # setup.sh build with sftpd, then a folder (and
                                           # tarball) to install on another computer:
                                           # target/release/bundle/fs, with setup.sh
                                           # (run setup.sh install there)

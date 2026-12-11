@@ -10,10 +10,10 @@ The bundle step fetches or builds these, with each one's licence file:
 
 | Library                                                                                | Licence                                                      | Where its licence comes from                                                                          |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| PDFium                                                                                 | BSD-3-Clause, plus the third-party licences it is built with | `scripts/fetch-libs.sh` (`.ps1` on Windows) → `PDFium-LICENSE.txt`, `PDFium-third-party-LICENSES.txt` |
-| FFmpeg (an LGPL build, loaded at runtime, never linked in; built from source on macOS) | LGPL-2.1-or-later                                            | `scripts/fetch-libs.sh` (`.ps1` on Windows) → `FFmpeg-LICENSE.txt`                                    |
-| dav1d (macOS, when meson and ninja are installed)                                      | BSD-2-Clause                                                 | `scripts/fetch-libs.sh` → `dav1d-LICENSE.txt`                                                         |
-| libmtp, libusb (macOS)                                                                 | LGPL-2.1-or-later                                            | `scripts/bundle-libmtp.sh` → `libmtp-COPYING.txt`, `libusb-COPYING.txt`                               |
+| PDFium                                                                                 | BSD-3-Clause, plus the third-party licences it is built with | `scripts/ferry.sh libs` (`ferry.ps1` on Windows) → `PDFium-LICENSE.txt`, `PDFium-third-party-LICENSES.txt` |
+| FFmpeg (an LGPL build, loaded at runtime, never linked in; built from source on macOS) | LGPL-2.1-or-later                                            | `scripts/ferry.sh libs` (`ferry.ps1` on Windows) → `FFmpeg-LICENSE.txt`                                    |
+| dav1d (macOS, when meson and ninja are installed)                                      | BSD-2-Clause                                                 | `scripts/ferry.sh libs` → `dav1d-LICENSE.txt`                                                         |
+| libmtp, libusb (macOS)                                                                 | LGPL-2.1-or-later                                            | `scripts/ferry.sh libs libmtp` → `libmtp-COPYING.txt`, `libusb-COPYING.txt`                           |
 
 Rust crates compiled into the app keep the licences in their own packages;
 `cargo tree` lists them.
@@ -22,7 +22,7 @@ Rust crates compiled into the app keep the licences in their own packages;
 
 `ferry-ext-archive`, in the app through ferry-core's `archive` feature (on by
 default in `crates/ferry-ui`), uses the `unrar` crate, which builds RARLAB's
-UnRAR source. `scripts/build-ferry.sh` and `build-ferry.ps1` put UnRAR's licence
+UnRAR source. `scripts/ferry.sh build` and `ferry.ps1 build` put UnRAR's licence
 in the bundle's `licenses` folder (`UnRAR-license.txt`); anyone who ships the
 app otherwise must keep it with it. It includes this paragraph:
 

@@ -112,7 +112,7 @@ fn exe_name() -> String {
     format!("fsd{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// What the fsd the app carries is called. `scripts/build-ferry.sh` builds it into libs/fsd and
+/// What the fsd the app carries is called. `scripts/ferry.sh build` builds it into libs/fsd and
 /// puts it next to the app's program as ferry-fsd (in Contents/MacOS on macOS).
 fn bundled_name() -> String {
     format!("ferry-fsd{}", std::env::consts::EXE_SUFFIX)
@@ -142,7 +142,7 @@ fn fsd_exe() -> Option<PathBuf> {
         .map(Path::to_path_buf);
     dirs.extend(here);
     dirs.extend(dev);
-    // The one scripts/build-ferry.sh builds, for a debug build run from the source tree.
+    // The one scripts/ferry.sh build builds, for a debug build run from the source tree.
     #[cfg(debug_assertions)]
     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1003,7 +1003,7 @@ pub fn install() -> Result<FsdStatus, String> {
         let exe = fsd_exe().ok_or_else(|| {
             // A development build carries none until the build script makes it.
             let how = if cfg!(debug_assertions) {
-                "Build it with scripts/build-ferry.sh --debug, then try again."
+                "Build it with scripts/ferry.sh build --debug, then try again."
             } else {
                 "Put it where it can be found, then try again."
             };

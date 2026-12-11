@@ -113,9 +113,9 @@ Needs Rust, plus Xcode's command-line tools with the Metal toolchain on macOS
 Linux.
 
 ```sh
-cd crates/ferry-ui && cargo run --release   # run it
-scripts/build-ferry.sh [--debug] [--zip]      # build the bundle
-scripts\build-ferry.ps1 [-Debug] [-Zip]       # the same on Windows
+scripts/ferry.sh run [--release] [--web]     # run it, with an fsd (and fsd's web page)
+scripts/ferry.sh build [--debug] [--zip]     # build the bundle
+scripts\ferry.ps1 build [-Debug] [-Zip]      # the same on Windows (ferry.ps1 run, too)
 cargo test -p ferry-core                      # backend tests
 cd crates/ferry-ui && cargo test              # the app's tests
 ```
@@ -126,7 +126,7 @@ a plain `cargo run` goes without:
 
 - **fsd**, built from `crates/fs-daemon` and carried as `ferry-fsd`. Without it
   there's no search of the computer.
-- **PDFium** (`scripts/fetch-libs.sh`, `.ps1` on Windows). Without it there's
+- **PDFium** (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Without it there's
   no PDF preview.
 - **ffmpeg**, an LGPL build. Without it, or one on the PATH, MKV, AVI, WMV and
   the like don't play.

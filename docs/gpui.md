@@ -98,9 +98,9 @@ change, Settings > Search's index) is the `fsd` feature, on by default here.
 Changes to ferry-core are tested at the root: `cargo test -p ferry-core` (and
 with `--features fsd`). A change there must keep this crate building.
 
-`scripts/build-ferry.sh [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]`
+`scripts/ferry.sh build [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]`
 (at the repo root; on Windows from Git Bash, or
-`scripts/build-ferry.ps1 [-Debug] [-RebuildFsd] [-FsdFeatures LIST] [-Zip]` from
+`scripts/ferry.ps1 build [-Debug] [-RebuildFsd] [-FsdFeatures LIST] [-Zip]` from
 PowerShell) builds the app and bundles it into `target/<profile>/bundle/` here:
 `Ferry.app` on macOS, a `Ferry` folder elsewhere. It builds fsd into `libs/fsd`
 (when missing or older than its crates) and carries it as `ferry-fsd`, fetches
@@ -109,7 +109,7 @@ built from source, a few minutes the first time), and on macOS bundles libmtp
 and libusb.
 
 PDFium and ffmpeg: a debug build looks in `libs/pdfium` and `libs/ffmpeg` (its
-`lib` and `bin`; `scripts/fetch-libs.sh`, or `.ps1` on Windows), a release build
+`lib` and `bin`; `scripts/ferry.sh libs`, or `ferry.ps1` on Windows), a release build
 in its bundle. ffmpeg on the PATH works too.
 
 The icon (`assets/icon.svg`, a folder with a two-headed arrow; `icon.png` and

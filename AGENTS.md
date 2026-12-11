@@ -23,14 +23,23 @@ cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, a
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
-scripts/build-ferry.sh --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
-scripts/build-web.sh                          # fsd's web page and its WebAssembly (web/NOTES.md); .ps1 on Windows
-scripts/run-web.sh                            # that page in the browser, with an fsd to serve it, building what's stale
+scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
+scripts/ferry.sh build --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
+scripts/ferry.sh build web                    # fsd's web page and its WebAssembly (web/NOTES.md)
+scripts/ferry.sh run web                      # that page in the browser, with an fsd to serve it
+scripts/ferry.sh libs                         # PDFium and ffmpeg into libs/ (libmtp too, on macOS)
+scripts/ferry.sh build fs                     # fs alone, in a folder to install elsewhere
 ```
 
 `with_a_real_fsd` builds fsd itself (`target/ferry-fsd`), so it's left out of
 the usual tests. CI runs the ferry-core tests, ferry-ui's tests and
-`scripts/build-ferry.sh --debug`.
+`scripts/ferry.sh build --debug`.
+
+`scripts/ferry.sh` is every build and run script in one (`scripts/ferry.sh
+COMMAND --help`); `scripts/ferry.ps1` is the same on Windows, with the same
+commands and `-Name` options: change the two together. `scripts/fs/setup.sh`
+and `.ps1` (fs's install), `fmt-stdin.sh`, `free-mtp.sh` and
+`copy-lua-scripts.py` stay on their own.
 
 fsd searches are the `fsd` cargo feature of ferry-core. It's on by default in
 `crates/ferry-ui` (`cargo build --no-default-features` there leaves it off); in
@@ -39,7 +48,7 @@ tar archives are ferry-core's `archive` feature the same way (on in ferry-ui,
 off in ferry-core), and so is `libav`, ffmpeg's libraries in the app. Keep both
 ways building without warnings.
 
-`scripts/build-ferry.sh` bundles the app with fsd as `ferry-fsd`:
+`scripts/ferry.sh build` bundles the app with fsd as `ferry-fsd`:
 
 - fsd is built from `crates/fs-daemon` into `libs/fsd` only when it's missing,
   older than its crates, or built with other features. `FERRY_FSD=path` bundles
@@ -53,7 +62,7 @@ ways building without warnings.
   `Ferry/` folder elsewhere. The bundle is kept between builds: only a changed
   file is copied in (on macOS, a source newer than its signed copy, and the app
   is signed again only then), and what it no longer gets is removed.
-- `scripts/build-ferry.ps1` does the same on Windows, with its own copies of the
+- `scripts/ferry.ps1 build` does the same on Windows, with its own copies of the
   PDFium and ffmpeg fetches: change the two scripts together.
 - A debug build of ferry-core looks for fsd in `libs/fsd/bin`; plain
   `cargo build` needs none. Settings > Search (`fsd_service.rs`) installs it
@@ -155,7 +164,7 @@ isn't the user's own session.
   `stop_copies`, `MTP_HINT`).
 - **PDFium** is loaded at runtime (`preview/pdfium.rs`, `pdfium-render` with the
   `pdfium_8125` bindings), from the bundle or `libs/pdfium`
-  (`scripts/fetch-libs.sh`, `.ps1` on Windows). Keep the scripts' version and
+  (`scripts/ferry.sh libs`, `ferry.ps1` on Windows). Keep the scripts' version and
   the cargo feature in step. It is the only PDF reader in the app (lopdf is a
   dev-dependency, for building test PDFs), so the rest of the app must not
   require it: without it there is no PDF preview. The last two PDFs opened stay
@@ -180,7 +189,7 @@ isn't the user's own session.
     `password::with` gives it to the readers, and
     `ferry_ext_archive::with_password` passes it on.
 - **ffmpeg** (`preview/ffmpeg.rs`) plays and decodes what the app can't itself.
-  - It's an LGPL build in `libs/ffmpeg` (`scripts/fetch-libs.sh` or `.ps1`:
+  - It's an LGPL build in `libs/ffmpeg` (`scripts/ferry.sh libs` or `ferry.ps1`:
     BtbN's for Linux and Windows, built from source for macOS and carried in
     `Contents/Frameworks`), else one on the PATH. Never link it in or bundle a
     GPL build. `ffmpeg::available()` says whether there is one.

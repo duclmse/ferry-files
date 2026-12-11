@@ -1,7 +1,7 @@
 //! Videos and sounds, and HEIF photos, decoded with ffmpeg (`decode`): by ffmpeg's libraries in
 //! this program with the `libav` feature, else by the ffmpeg and ffprobe programs.
 //!
-//! The app carries an LGPL build of ffmpeg (`scripts/fetch-libs.sh`), in a folder of its own; one
+//! The app carries an LGPL build of ffmpeg (`scripts/ferry.sh libs`), in a folder of its own; one
 //! on the PATH is used when it isn't there. ffmpeg reads a file on the computer itself, and one on
 //! a phone or server through `serve`.
 
@@ -41,7 +41,7 @@ fn roots() -> Vec<PathBuf> {
         out.push(dir.join("../lib/Ferry Files/ffmpeg"));
         out.push(dir.join("ffmpeg"));
     }
-    // The repo's libs folder (scripts/fetch-libs.sh), for debug builds run from the tree.
+    // The repo's libs folder (scripts/ferry.sh libs), for debug builds run from the tree.
     #[cfg(debug_assertions)]
     out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../libs/ffmpeg"));
     out
