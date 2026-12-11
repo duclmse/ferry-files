@@ -461,8 +461,11 @@ impl Pane {
                 .text_color(if e.dir { t.accent } else { t.subtle })
                 .into_any_element(),
         };
+        let tip: SharedString = e.name.clone().into();
         div()
             .id(("tile", i))
+            // Its whole name, which the tile cuts short.
+            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             .w(px(TILE_W))
             .h(px(TILE_H))
             .p_0p5()

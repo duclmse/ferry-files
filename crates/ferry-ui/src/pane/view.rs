@@ -321,9 +321,14 @@ impl Pane {
             .when(self.view == View::Columns, |d| {
                 d.children(super::strip::col_end(e.dir, t).map(|c| div().pr_2().child(c)))
             })
-            // A found item's column has no room for its folder: it's in the tooltip.
-            .when(self.view == View::Columns && self.found.is_some(), |d| {
-                let tip: SharedString = self.shown_path(&e_path).into();
+            // Its whole name, which a narrow column cuts short. A found item's column has no
+            // room for its folder either: there it's the whole path.
+            .map(|d| {
+                let tip: SharedString = if self.view == View::Columns && self.found.is_some() {
+                    self.shown_path(&e_path).into()
+                } else {
+                    e.name.clone().into()
+                };
                 d.tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.click_row(i, ev, cx)))
