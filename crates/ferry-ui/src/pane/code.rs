@@ -140,6 +140,19 @@ fn archive_file(e: &Entry) -> Entry {
     }
 }
 
+/// The folders of the tree topped by `root` to open for `path` to show in it: each it's in
+/// below `root`, the nearest first (an archive's folder too, "b.zip!").
+fn folders_down(root: &str, path: &str) -> Vec<String> {
+    let root = root.trim_end_matches('/');
+    let mut out = vec![];
+    let mut dir = dirname(path);
+    while dir.len() > root.len() && dir != "/" && dir.starts_with(root) {
+        let up = dirname(&dir);
+        out.push(std::mem::replace(&mut dir, up));
+    }
+    out
+}
+
 /// Folders first, then by name.
 fn tree_order(es: &[Entry]) -> Vec<Entry> {
     let mut es = es.to_vec();
@@ -400,17 +413,11 @@ impl Pane {
             let src = self.src.clone();
             self.go(&src, dirname(&path), cx);
         } else {
-            let mut dir = dirname(&path);
-            while dir.len() > root.len() {
+            for dir in folders_down(&self.path, &path) {
                 if !self.code_open.contains_key(&dir) {
                     self.code_open.insert(dir.clone(), None);
-                    self.list_code_dir(dir.clone(), cx);
+                    self.list_code_dir(dir, cx);
                 }
-                let up = dirname(&dir);
-                if up == dir {
-                    break;
-                }
-                dir = up;
             }
             self.code_rows = None;
         }
@@ -1420,10 +1427,10 @@ impl Pane {
             )
             .when(self.tree_folded, |d| d.child(div().flex_1()))
             .when(!self.tree_folded, |d| {
-                d.child(
+                // Its bar keeps the position in `tree_scroll`, which Show in tree scrolls.
+                d.child(crate::scrollbar::div_with(
                     div()
                         .id("code-tree")
-                        .track_scroll(&self.tree_scroll)
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -1447,9 +1454,9 @@ impl Pane {
                                 this.tree_menu = Some((ev.position, None));
                                 cx.notify();
                             }),
-                        )
-                        .scrollbars(),
-                )
+                        ),
+                    &self.tree_scroll,
+                ))
             })
             .children(self.timeline_view(cx))
             .child(
@@ -1652,6 +1659,24 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn showing_a_file_opens_each_folder_down_to_it() {
+        use super::folders_down;
+        assert_eq!(
+            folders_down("/p", "/p/src/pane/code.rs"),
+            ["/p/src/pane", "/p/src"]
+        );
+        assert_eq!(folders_down("/p/", "/p/src/a.rs"), ["/p/src"]);
+        assert!(folders_down("/p", "/p/a.rs").is_empty());
+        // The tree at the top of the disk: "/" itself isn't one of its folders.
+        assert_eq!(folders_down("/", "/a/b.rs"), ["/a"]);
+        // In an archive shown as a folder.
+        assert_eq!(
+            folders_down("/p", "/p/b.zip!/docs/c.txt"),
+            ["/p/b.zip!/docs", "/p/b.zip!"]
+        );
+    }
+
     use super::*;
 
     #[test]
