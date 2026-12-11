@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { zipWrite } from "../wasm/logic.js";
+import { zipWrite } from "../test/zip-write.js";
 import { extractEntry, fsdZipUrl, openZip } from "./zip.js";
 
 afterEach(() => vi.unstubAllGlobals());

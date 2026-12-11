@@ -27,7 +27,7 @@ export const PREVIEW_EXTS = {
   font:     ["ttf", "otf", "woff", "woff2"],
   epub:     ["epub"],
   docx:     ["docx", "odt"],
-  xlsx:     ["xlsx", "xls", "ods"],
+  xlsx:     ["xlsx", "xlsm"],
   tar:      ["tar", "tgz", "gz"],
   markdown: ["md", "markdown", "mdx"],
   csv:      ["csv"],

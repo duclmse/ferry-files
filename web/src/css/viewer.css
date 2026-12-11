@@ -217,45 +217,6 @@
   user-select: text;
 }
 
-.fcp-xlsx-save-btn {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 10px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent);
-  background: transparent;
-  border: none;
-  border-left: 1px solid var(--border);
-  cursor: pointer;
-}
-
-.fcp-xlsx-save-btn:hover {
-  background: var(--bg3);
-}
-
-.fcp-xlsx-save-btn:disabled {
-  color: var(--text2);
-  cursor: default;
-}
-
-.fcp-xlsx-save-btn.fcp-xlsx-save-hidden {
-  display: none;
-}
-
-.fcp-xlsx-cell-input {
-  width: 100%;
-  border: none;
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  padding: 0;
-  margin: 0;
-}
-
 .fcp-table td.fcp-xlsx-cell-active,
 .fcp-table th.fcp-xlsx-cell-active {
   outline: 2px solid var(--accent);
@@ -383,16 +344,6 @@
   margin-top: -1px;
 }
 
-.fcp-xlsx-dirty-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: middle;
-}
-
 .fcp-table-wrap {
   flex: 1;
   overflow: auto;
@@ -463,104 +414,7 @@
   color: var(--text2);
 }
 
-.fcp-xlsx-grid td.fcp-xlsx-cell-selected {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.ctx-item.fcp-xlsx-ctx-disabled {
-  opacity: 0.4;
-  cursor: default;
-  pointer-events: none;
-}
-
-.fcp-xlsx-fmt-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 6px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  flex-shrink: 0;
-}
-
-.fcp-xlsx-fmt-btn {
-  width: 24px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  color: var(--text2);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.fcp-xlsx-fmt-btn:hover {
-  background: var(--bg3);
-  color: var(--text);
-  border-color: var(--border);
-}
-
-.fcp-xlsx-fmt-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 2px;
-  background: var(--border);
-  flex-shrink: 0;
-}
-
-.fcp-xlsx-fmt-color {
-  width: 24px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  color: var(--text2);
-  border-radius: 4px;
-  cursor: pointer;
-  position: relative;
-}
-
-.fcp-xlsx-fmt-color:hover {
-  background: var(--bg3);
-  color: var(--text);
-}
-
-.fcp-xlsx-fmt-color input[type="color"] {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.fcp-xlsx-tab-add {
-  flex-shrink: 0;
-  width: 24px;
-  align-self: center;
-  margin-left: 2px;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text2);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-}
-
-.fcp-xlsx-tab-add:hover {
-  background: var(--bg3);
-  color: var(--text);
-}
-
-.fcp-xlsx-tab-input {
-  width: 90px;
-}
-
 /* ─── Font preview ─── */
-
 .fcp-font {
   flex: 1;
   overflow-y: auto;

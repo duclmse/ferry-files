@@ -136,18 +136,18 @@ export function zipUnpack(data, method, size, crc) {
   return call("zip_unpack", data, method, size, crc);
 }
 
-/** A zip of `files` (`[{ name, data: Uint8Array, deflate }]`), in that order. */
-export function zipWrite(files) {
-  const enc = new TextEncoder();
-  const parts = [];
-  const u32 = (n) => new Uint8Array(new Uint32Array([n]).buffer);
-  for (const { name, data, deflate = true } of files) {
-    const n = enc.encode(name);
-    parts.push(u32(n.length), n, u32(data.length), data, new Uint8Array([deflate ? 1 : 0]));
+/**
+ * The spreadsheet at `url`, read only: `{ sheets: [{ name, cols, widths, merges: [[r0, c0, r1, c1]],
+ * moreRows, rows }] }`, a cell being its text, or `{ t, r, k, v, f }` when it's aligned right, has a
+ * kind other than text (`k`), or a stored value (`v`) or formula (`f`). Only its sheets are fetched.
+ */
+export async function xlsxSheets(url) {
+  const file = await openFile(url);
+  try {
+    return await file.ask("xlsx");
+  } finally {
+    file.close();
   }
-  const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
-  return call("zip_write", all);
 }
 
 /** A Word document at `url` as HTML, every part of it escaped; only the parts it uses are fetched. */

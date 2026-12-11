@@ -22,7 +22,7 @@ as the page starts (the browser's `DecompressionStream`, a top-level `await`, so
 synchronous), starts it on first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
 search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
 (`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
-(`docxHtml`, `preview/preview-docx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a
+(`docxHtml`, `preview/preview-docx.js`), a spreadsheet's sheets (`xlsxSheets`, `preview/preview-xlsx.js`) and EPUB books (`openEpub`, `preview/preview-epub.js`: a
 chapter at a time, in a sandboxed frame). A plain zip on fsd is listed by fsd (`/fs/zip`,
 `archive/zip.js`); the page fetches a file's bytes and the module unpacks them (`zipUnpack`). It reads
 a whole zip itself only where fsd can't list it, as a zip unpacked from another zip.
@@ -99,7 +99,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `view/index.js`      | Re-exports all four view render functions                                                                                                    |
 | **Preview layer**    |                                                                                                                                              |
 | `preview/preview.js` | `updatePreview(item)`, `clearPreview()`, `navigateImage(delta)`, `initPreviewResizing()`                                                     |
-| `preview/xlsx/`      | The spreadsheet preview: `preview-xlsx.js` draws it from `workbook`, `model`, `styles`, `numfmt` and `render` |
+| `preview/preview-xlsx.js` | The spreadsheet preview, read only: ferry-logic reads the sheets (`xlsxSheets`), `showWorkbook` draws them |
 | `index.js`           | Entry point: boot sequence, URL param init, popstate handler, address bar                                                                    |
 
 ## Action flow

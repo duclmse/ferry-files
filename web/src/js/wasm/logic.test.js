@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { complete, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, zipEntries, zipEntry, zipWrite } from "./logic.js";
+import { complete, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, xlsxSheets, zipEntries, zipEntry } from "./logic.js";
+import { zipWrite } from "../test/zip-write.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -131,6 +132,31 @@ describe("ferry-logic in the page", () => {
     // The chapter was fetched with the open's read-ahead: one request for the three pictures.
     expect(asked.requests).toBe(1);
     expect(asked.length).toBe(3);
+  });
+
+  it("reads a spreadsheet's sheets, fetching only its sheets", async () => {
+    const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+    const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const asked = serve({
+      "/b.xlsx": zipOf({
+        "[Content_Types].xml": "<Types/>",
+        "xl/workbook.xml": `<workbook ${ns} xmlns:r="${rel}"><sheets><sheet name="One" sheetId="1" r:id="rId1"/><sheet name="Two" sheetId="2" r:id="rId2"/></sheets></workbook>`,
+        "xl/_rels/workbook.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`,
+        "xl/sharedStrings.xml": `<sst ${ns}><si><t>name</t></si><si><t>pear</t></si></sst>`,
+        "xl/worksheets/sheet1.xml": `<worksheet ${ns}><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><f>B1*3</f><v>6</v></c></row></sheetData><mergeCells><mergeCell ref="A1:A2"/></mergeCells></worksheet>`,
+        "xl/worksheets/sheet2.xml": `<worksheet ${ns}><sheetData/></worksheet>`,
+        "docProps/big.bin": "z".repeat(1024 * 1024),
+      }),
+    });
+    const wb = await xlsxSheets("/b.xlsx");
+    expect(wb.sheets.map((s) => s.name)).toEqual(["One", "Two"]);
+    const [one] = wb.sheets;
+    expect(one.cols).toBe(2);
+    expect(one.merges).toEqual([[0, 0, 1, 0]]);
+    expect(one.rows[0][0]).toBe("name");
+    expect(one.rows[1][1]).toMatchObject({ t: "6", r: true, k: "Number", f: "B1*3" });
+    expect(wb.sheets[1].rows).toEqual([]);
+    expect(asked.reduce((n, [s, e]) => n + e - s + 1, 0)).toBeLessThan(100 * 1024);
   });
 
   it("lists a zip and reads an entry, fetching only the end and that entry", async () => {

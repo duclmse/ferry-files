@@ -13,6 +13,7 @@
 
 mod docx;
 mod epub;
+mod sheet;
 
 use ferry_logic::find::FindOpts;
 use ferry_logic::zip::{Pieces, Shared, Zip};
@@ -406,44 +407,6 @@ pub unsafe extern "C" fn zip_unpack(
     )
 }
 
-/// A zip of the files the page wrote at `p`: each a name's length (4 bytes, little-endian), the
-/// name, the data's length and the data, then 1 to deflate it or 0 to store it. The zip's bytes.
-///
-/// # Safety
-/// As `take_bytes`.
-#[no_mangle]
-pub unsafe extern "C" fn zip_write(p: *mut u8, len: usize) -> u64 {
-    // SAFETY: passed on as the caller promises.
-    let b = unsafe { take_bytes(p, len) };
-    answer(zip_write_from(&b).map(Answer::Bytes))
-}
-
-pub fn zip_write_from(b: &[u8]) -> Result<Vec<u8>, String> {
-    let bad = || "The files to zip are cut short.".to_string();
-    let mut files = vec![];
-    let mut at = 0;
-    let part = |at: &mut usize| -> Result<&[u8], String> {
-        let n = u32::from_le_bytes(
-            b.get(*at..*at + 4)
-                .ok_or_else(bad)?
-                .try_into()
-                .map_err(|_| bad())?,
-        ) as usize;
-        let s = b.get(*at + 4..*at + 4 + n).ok_or_else(bad)?;
-        *at += 4 + n;
-        Ok(s)
-    };
-    while at < b.len() {
-        let name =
-            std::str::from_utf8(part(&mut at)?).map_err(|_| "A name isn't UTF-8.".to_string())?;
-        let data = part(&mut at)?;
-        let deflate = *b.get(at).ok_or_else(bad)? == 1;
-        at += 1;
-        files.push((name, data, deflate));
-    }
-    ferry_logic::zip::write(files).map_err(|e| format!("Can't write the zip: {e}."))
-}
-
 /// A Word document (file `n`) as HTML: `{"html"}`.
 #[no_mangle]
 pub extern "C" fn docx(n: usize) -> u64 {
@@ -461,6 +424,26 @@ pub extern "C" fn docx(n: usize) -> u64 {
         let len = f.pieces.0.borrow().len();
         let doc = ferry_logic::office::read_doc_from(f.pieces.clone(), len)?;
         Ok(json!({ "html": docx::html(&doc) }).into())
+    }))
+}
+
+/// A spreadsheet (file `n`): its sheets as `sheet::json` gives them.
+#[no_mangle]
+pub extern "C" fn xlsx(n: usize) -> u64 {
+    answer(with_file(n, |f| {
+        // All the parts it reads, fetched together: the sheets are named only in the workbook.
+        f.want(|name| {
+            matches!(
+                name,
+                "xl/workbook.xml"
+                    | "xl/_rels/workbook.xml.rels"
+                    | "xl/sharedStrings.xml"
+                    | "xl/styles.xml"
+            ) || name.starts_with("xl/worksheets/") && !name.contains("/_rels/")
+        })?;
+        let len = f.pieces.0.borrow().len();
+        let wb = ferry_logic::office::read_sheet_from(f.pieces.clone(), len)?;
+        Ok(sheet::json(&wb).into())
     }))
 }
 
@@ -552,21 +535,5 @@ mod tests {
         let o = name_order_json(r#"["file 10", "File 9", "a"]"#).unwrap();
         assert_eq!(o, json!([2, 1, 0]));
         assert!(fsd_query_json("nope").is_err());
-    }
-
-    #[test]
-    fn writes_the_zip_the_page_describes() {
-        let mut b = vec![];
-        for (name, data, deflate) in [("a.txt", &b"hello"[..], 1u8), ("b", &b""[..], 0)] {
-            b.extend((name.len() as u32).to_le_bytes());
-            b.extend(name.as_bytes());
-            b.extend((data.len() as u32).to_le_bytes());
-            b.extend(data);
-            b.push(deflate);
-        }
-        let zip = zip_write_from(&b).unwrap();
-        let mut z = Zip::open(std::io::Cursor::new(zip)).unwrap();
-        assert_eq!(z.read_name("a.txt", 10).unwrap().unwrap(), b"hello");
-        assert!(zip_write_from(&b[..3]).is_err());
     }
 }

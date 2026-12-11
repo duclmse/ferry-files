@@ -19,7 +19,7 @@ import { loadHex } from "./preview-hex.js";
 import { loadFont } from "./preview-font.js";
 import { loadEpub } from "./preview-epub.js";
 import { loadDocx } from "./preview-docx.js";
-import { loadXlsx, xlsxHasUnsavedChanges, clearXlsxDirtyCheck } from "./xlsx/preview-xlsx.js";
+import { loadXlsx } from "./preview-xlsx.js";
 import { loadTar } from "./preview-tar.js";
 import { joinPath } from "../utils/path.js";
 
@@ -28,32 +28,10 @@ let _paneMaximized = false;
 let _forceView = null; // "text" | "hex" | null
 let _fontCleanup = null; // removes injected @font-face <style> on next preview
 
-// Warn on tab close/reload/navigate-away while an xlsx has edits that were never
-// downloaded — updatePreview()/clearPreview() handle switching within the app.
-window.addEventListener("beforeunload", (e) => {
-  if (!xlsxHasUnsavedChanges()) return;
-  e.preventDefault();
-  e.returnValue = "";
-});
-
-// Blocks switching/closing the preview while the currently-displayed xlsx has edits
-// that were never downloaded — otherwise they're silently discarded (loadXlsx always
-// re-fetches from scratch). window.confirm blocks synchronously, so an early return
-// here cleanly aborts before any teardown happens. Clearing the check on a pass (rather
-// than waiting for loadXlsx/_loadContent) matters because image/video/audio previews
-// skip _loadContent entirely, which would otherwise leave the flag stuck on.
-function _confirmDiscardXlsxEdits() {
-  if (!xlsxHasUnsavedChanges()) return true;
-  const ok = window.confirm(`Discard unsaved changes in "${state.selected?.name ?? "this file"}"?`);
-  if (ok) clearXlsxDirtyCheck();
-  return ok;
-}
-
 export function updatePreview(
   item,
   { keepZipViewer = false, loading = false, error = null, forceView = null } = {}
 ) {
-  if (!_confirmDiscardXlsxEdits()) return;
   if (!keepZipViewer) { destroyZipViewer(); destroyTarViewer(); }
   if (textViewer.paneView) {
     textViewer.paneView.destroy();
@@ -75,7 +53,6 @@ export function updatePreview(
 }
 
 export function clearPreview({ keepZipViewer = false } = {}) {
-  if (!_confirmDiscardXlsxEdits()) return;
   if (!keepZipViewer) { destroyZipViewer(); destroyTarViewer(); }
   debug("[preview] clearPreview");
   const media = q("#preview-pane audio, #preview-pane video");
@@ -443,7 +420,7 @@ async function _loadContent(name, url, meta = {}) {
         break;
 
       case "xlsx":
-        await loadXlsx(url, body, name);
+        await loadXlsx(url, body);
         break;
 
       case "tar":
