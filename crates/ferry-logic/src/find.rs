@@ -251,7 +251,7 @@ impl NameFilter {
                 } else {
                     name.to_lowercase().chars().collect()
                 };
-                crate::files::find::glob(p, &n)
+                glob(p, &n)
             }
             NameFilter::Match(re, word) => {
                 let mut at = 0;
@@ -268,6 +268,17 @@ impl NameFilter {
                 false
             }
         }
+    }
+}
+
+/// Whether `name` fits `pattern`, where * stands for any run of characters and ? for one. Both
+/// already lowercased.
+pub fn glob(pattern: &[char], name: &[char]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some(('*', rest)) => (0..=name.len()).any(|i| glob(rest, &name[i..])),
+        Some(('?', rest)) => !name.is_empty() && glob(rest, &name[1..]),
+        Some((c, rest)) => name.first() == Some(c) && glob(rest, &name[1..]),
     }
 }
 

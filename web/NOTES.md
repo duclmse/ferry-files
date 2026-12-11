@@ -15,6 +15,12 @@ keyboard navigation.
 npm, so rebuild the page and commit it with a change to `src/`). `npm test` runs vitest; `npm run dev`
 serves the page from Vite, where it talks to the address in Settings.
 
+Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and the page share), built
+for WebAssembly through `crates/ferry-wasm`. `npm run wasm` (Rust's `wasm32-unknown-unknown` target)
+writes it into `src/js/wasm/logic.wasm.js` as base64, so the one HTML file carries it; run it, then
+`npm run build`, after a change to either crate, and commit the file. `wasm/logic.js` starts it on
+first use and calls it with text in and JSON out, without wasm-bindgen.
+
 ## Two servers
 
 `server/server.js` asks `GET /health`: fsd answers JSON `{status}`, so the page knows which it talks to
@@ -65,6 +71,8 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
 | `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
+| `wasm/logic.js`      | ferry-logic in the page: `complete(text)`, what the last word of a search can become (`size:`, `dm:lastweek`) |
+| `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |
 | `zip.js`             | `openZip(url)`, `extractEntry(url, entry)` — orchestrates fetch, cache, decompression                                                        |

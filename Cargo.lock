@@ -2151,6 +2151,7 @@ dependencies = [
  "fast_image_resize",
  "ferry-db-protocol",
  "ferry-ext-archive",
+ "ferry-logic",
  "fs-protocol",
  "futures-core",
  "getrandom 0.3.4",
@@ -2246,6 +2247,27 @@ dependencies = [
  "tempfile",
  "unrar",
  "zip",
+]
+
+[[package]]
+name = "ferry-logic"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "image",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "similar",
+ "zip",
+]
+
+[[package]]
+name = "ferry-wasm"
+version = "0.1.0"
+dependencies = [
+ "ferry-logic",
+ "serde_json",
 ]
 
 [[package]]

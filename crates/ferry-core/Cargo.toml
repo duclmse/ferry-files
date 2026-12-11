@@ -20,6 +20,8 @@ libav = []
 test-support = ["dep:tempfile"]
 
 [dependencies]
+# Its logic that needs nothing of the computer, shared with the web page.
+ferry-logic = { path = "../ferry-logic" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
@@ -158,6 +160,8 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
+# The EPUB tests here start from its sample book.
+ferry-logic = { path = "../ferry-logic", features = ["test-support"] }
 # The PDF tests build their sample PDFs with it.
 lopdf = { version = "0.47.0", default-features = false }
 tempfile = "3"

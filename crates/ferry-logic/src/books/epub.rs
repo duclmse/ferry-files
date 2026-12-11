@@ -18,6 +18,9 @@ mod part;
 mod search;
 mod toc;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod sample;
+
 pub use check::Issue;
 pub use part::{Cut, Moved};
 pub use search::match_ranges;

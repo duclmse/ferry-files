@@ -12,10 +12,10 @@ pub mod devices;
 pub mod diff;
 pub mod dupes;
 pub mod files;
-pub mod find;
+pub use ferry_logic::find;
 #[cfg(feature = "fsd")]
 pub mod fsd;
-pub mod fsd_query;
+pub use ferry_logic::fsd_query;
 pub mod fsd_service;
 pub mod idle;
 pub mod import;

@@ -1,8 +1,9 @@
 # CLAUDE.md - fs
 
 These rules cover the fs crates, `crates/fs-*`. `crates/ferry-db-*`,
-`crates/ferry-ext-archive`, `crates/ferry-core` and `crates/ferry-ui` are
-Ferry's and follow the root `AGENTS.md`.
+`crates/ferry-ext-archive`, `crates/ferry-core`, `crates/ferry-logic`,
+`crates/ferry-wasm` and `crates/ferry-ui` are Ferry's and follow the root
+`AGENTS.md`.
 
 ## Build commands
 

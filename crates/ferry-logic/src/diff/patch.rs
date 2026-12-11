@@ -72,7 +72,7 @@ fn path_of(s: &str, git: bool) -> Option<String> {
 }
 
 /// `@@ -12,5 +12,6 @@ …`: where the hunk starts on each side and how many lines it has.
-pub(crate) fn hunk_head(line: &str) -> Option<(usize, usize, usize, usize)> {
+pub fn hunk_head(line: &str) -> Option<(usize, usize, usize, usize)> {
     let rest = line.strip_prefix("@@ -")?;
     let (ranges, _) = rest.split_once(" @@")?;
     let (old, new) = ranges.split_once(" +")?;

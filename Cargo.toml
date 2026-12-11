@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/ferry-core",
+    "crates/ferry-logic",
+    "crates/ferry-wasm",
     "crates/ferry-db-mysql",
     "crates/ferry-db-protocol",
     "crates/ferry-db-redis",
@@ -47,6 +49,13 @@ opt-level = 2
 [profile.release]
 lto = true
 codegen-units = 1
+
+# fsd's web page's WebAssembly (`ferry-wasm`): small, as it's inlined in the page.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+strip = true
 
 # fs's binaries ship stripped, as they did before the merge.
 [profile.release.package.fs-daemon]

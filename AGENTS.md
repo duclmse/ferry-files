@@ -68,6 +68,16 @@ ferry-core takes callbacks for that (`emit: impl Fn(Progress)` in `transfer`,
 (`ferry_core::runtime`). Its `test-support` feature gives other crates' tests
 its sample database (`db::testdb`).
 
+Logic that needs nothing of the computer it runs on (no files, devices,
+threads, clock or C libraries) goes in `crates/ferry-logic`: listed items and
+paths, find and rename rules, fsd's query syntax and its completion, EPUB
+books in memory, diffs, Office documents. ferry-core re-exports each module
+under its old name (`ferry_core::fsd_query`, `ferry_core::books::epub`) and
+keeps what touches devices (`rename::rename_all`, `diff::apply`). ferry-logic
+must build for `wasm32-unknown-unknown`, as fsd's web page runs it through
+`crates/ferry-wasm` (`web/NOTES.md`); what reads zip files is behind its `zip`
+feature, which the web build leaves off.
+
 Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs
 crate; fsd doesn't depend on ferry-core either. Code both need goes in

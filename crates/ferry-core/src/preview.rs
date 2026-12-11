@@ -6,7 +6,6 @@ pub mod colour;
 pub mod ffmpeg;
 pub mod highlight;
 pub mod media;
-pub mod office;
 pub mod packed;
 pub mod password;
 pub mod pdf;
@@ -18,3 +17,5 @@ pub mod subs;
 pub mod text;
 pub mod thumbs;
 pub mod zipped;
+
+pub use ferry_logic::office;

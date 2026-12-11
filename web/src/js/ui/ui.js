@@ -4,6 +4,7 @@ import { doSearch } from "../search.js";
 import { initSidebar } from "../sidebar.js";
 import { closeSearchTypeDrop } from "./ui-filter.js";
 import { openFolderInApp } from "./ui-input.js";
+import "./ui-complete.js";
 import "./ui-main.js";
 import "./ui-overlays.js";
 import "./ui-settings.js";
