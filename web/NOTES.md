@@ -76,13 +76,11 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
 | `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
-| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub` |
+| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched together), `zipEntries`, `zipEntry`, `zipWrite`, `tarScan` |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |
-| `zip.js`             | `openZip(url)`, `extractEntry(url, entry)` — orchestrates fetch, cache, decompression                                                        |
-| `zip-parser.js`      | Pure binary parsing: `parseEOCD()`, `parseCentralDirectory()`, `dosDate()`                                                                   |
-| `zip-cache.js`       | IndexedDB + in-memory cache for ZIP central directory entries (24-hour TTL)                                                                  |
+| `zip.js`             | `openZip(url)`, `extractEntry(url, entry)` — ferry-logic's zip reader (`wasm/logic.js`), the last few zips kept open with the ranges fetched |
 | `zip-viewer.js`      | `openZipInMain(item, onSelect, colIdx)`, `destroyZipViewer()` — ZIP browsing in overlay or column mode                                       |
 | **UI layer**         |                                                                                                                                              |
 | `ui.js`              | Thin orchestrator: imports sub-modules, document-level click handler (closes dropdowns/ctx menu), re-exports public API                      |
@@ -147,9 +145,9 @@ and `/watch_paths`, and Update index posts `/reindex`.
 
 1. The finder click handler calls `openZipInMain(item, updatePreview, colIdx)`.
 2. `_loadZip` pushes a loading col into `state.finder.cols` via `openArchiveCol(..., loading=true)`.
-3. Fetches ZIP tail → parses EOCD → fetches central directory → builds node tree in a Worker.
+3. Opens the zip with ferry-logic (`archive/zip.js` → `wasm/logic.js`): fetches its tail, and the directory if it isn't there → builds node tree in a Worker.
 4. On completion, updates the finder col with items and `onFolderOpen`/`onFileOpen` callbacks.
-5. Clicking a file entry calls `_previewEntry` → range-fetches compressed bytes → decompresses → blob URL → `updatePreview`.
+5. Clicking a file entry calls `_previewEntry` → ferry-logic fetches the entry's range and unpacks it → blob URL → `updatePreview`.
 6. Clicking a folder entry calls `openArchiveCol` recursively for that subtree.
 
 ### Clicking a file item → preview pane (`preview/preview.js`)

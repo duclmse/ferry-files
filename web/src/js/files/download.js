@@ -1,6 +1,6 @@
 import { debug, elementEvt, showToast } from "../utils/utils.js";
 import { downloadUrl, fetchResults } from "../server/fetch.js";
-import { openZip, extractEntry, fetchAndDecompress } from "../archive/zip.js";
+import { openZip, extractEntry } from "../archive/zip.js";
 import { openTar, extractTarEntry } from "../archive/tar.js";
 import { fullPath } from "../utils/path.js";
 import { selection } from "./selection.js";
@@ -63,11 +63,18 @@ async function _writeItem(dirHandle, name, url) {
     await _writeTar(archDir, url);
   } else if (lname.endsWith(".gz")) {
     const outName = name.slice(0, -3);
-    const bytes = await fetchAndDecompress(url, "gzip");
+    const bytes = await _gunzip(url);
     await _saveBytes(dirHandle, outName, bytes);
   } else {
     await _streamToFile(dirHandle, name, url);
   }
+}
+
+/** A .gz file unpacked by the browser as it streams. */
+async function _gunzip(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+  return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
 async function _writeFolder(dirHandle, item) {

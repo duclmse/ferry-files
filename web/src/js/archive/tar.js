@@ -14,8 +14,7 @@
 import { load, save } from "./tar-cache.js";
 import { fetchRange } from "../server/range.js";
 import { debug } from "../utils/utils.js";
-
-const DEC = new TextDecoder();
+import { tarScan } from "../wasm/logic.js";
 
 // ─── Buffered stream reader ───────────────────────────────────────────────────
 // exact(n)   — reads exactly n bytes; returns Uint8Array or null on early EOF.
@@ -68,6 +67,13 @@ export function makeReader(reader) {
         }
       }
     },
+    /** What's left before the end (fewer than asked of `exact`). */
+    async rest() {
+      while (!eof) await _pull();
+      const out = buf;
+      buf = new Uint8Array(0);
+      return out;
+    },
     release() {
       try {
         reader.cancel();
@@ -76,107 +82,43 @@ export function makeReader(reader) {
   };
 }
 
-// ─── TAR header helpers ───────────────────────────────────────────────────────
+// ─── Entries, read by ferry-logic as the stream comes (`tar`, in WebAssembly) ────
+// It says how many bytes to skip (an entry's data) and how many to hand over (a header, a long
+// name, pax records), so only headers go into WebAssembly.
+// trackOffsets = true  → plain .tar, dataOffset = streamOffset
+// trackOffsets = false → .tar.gz, dataOffset = null
 
-function _octal(buf, off, len) {
-  let v = DEC.decode(buf.subarray(off, off + len))
-    .replace(/\0/g, "")
-    .trim();
-  return parseInt(v, 8) || 0;
-}
-
-function _str(buf, off, len) {
-  const s = buf.subarray(off, off + len);
-  const n = s.indexOf(0);
-  return DEC.decode(n === -1 ? s : s.subarray(0, n));
-}
-
-function _checksum(block) {
-  let sum = 0;
-  for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : block[i]; // checksum field treated as spaces
-  return sum;
-}
-
-export function isTar(block) {
-  if (block.length < 512) return false;
-  const magic = DEC.decode(block.subarray(257, 263));
-  if (magic.startsWith("ustar")) return true;
-  // old-style POSIX tar: no magic — verify stored checksum
-  const stored = parseInt(DEC.decode(block.subarray(148, 156)).replace(/\0/g, "").trim(), 8);
-  if (!stored) return false;
-  const computed = _checksum(block);
-  return computed === stored || computed === (stored | 0x8000);
-}
-
-// ─── Stream parser ────────────────────────────────────────────────────────────
-// Reads TAR headers sequentially, discarding file data without buffering it.
-// trackOffsets = true  → plain .tar, dataOffset = streamOffset = pos
-// trackOffsets = false → .tar.gz, dataOffset = null, streamOffset = pos
-
-export async function parseTarStream(br, firstHdr, trackOffsets) {
+export async function scanTar(br, trackOffsets) {
+  const scan = tarScan();
   const entries = [];
-  let longName = null;
-  let empties = 0;
-  let pos = 512; // bytes consumed; firstHdr (512 B) already counted
-  let hdr = firstHdr;
-
-  while (hdr) {
-    if (hdr.every((b) => b === 0)) {
-      if (++empties >= 2) break;
-      hdr = await br.exact(512);
-      if (hdr) pos += 512;
-      continue;
+  try {
+    let next = { skip: 0, want: 512 };
+    while (next) {
+      if (next.skip) await br.discard(next.skip);
+      const bytes = (await br.exact(next.want)) ?? (await br.rest());
+      let r;
+      try {
+        r = scan.step(bytes);
+      } catch (e) {
+        if (!entries.length && /not a valid tar/i.test(e.message)) throw new NotTarError();
+        throw e;
+      }
+      if (r.entry) {
+        const e = r.entry;
+        entries.push({
+          name: e.name,
+          size: e.isDir ? null : e.size,
+          mtime: e.mtime ? new Date(e.mtime * 1000) : null,
+          isDir: e.isDir,
+          dataOffset: e.isDir || !trackOffsets ? null : e.offset,
+          streamOffset: e.isDir ? null : e.offset,
+        });
+      }
+      next = r.next;
     }
-    empties = 0;
-
-    const type = String.fromCharCode(hdr[156] || 48);
-    const size = _octal(hdr, 124, 12);
-    const padded = Math.ceil(size / 512) * 512;
-    const entryPos = pos; // data starts here (right after this 512-byte header)
-
-    if (type === "L" || type === "K") {
-      const data = await br.exact(padded);
-      if (type === "L" && data) longName = DEC.decode(data.subarray(0, size)).replace(/\0/g, "");
-      pos += padded;
-      hdr = await br.exact(512);
-      if (hdr) pos += 512;
-      continue;
-    }
-
-    if (type === "x" || type === "g") {
-      await br.discard(padded);
-      pos += padded;
-      longName = null;
-      hdr = await br.exact(512);
-      if (hdr) pos += 512;
-      continue;
-    }
-
-    const rawName = _str(hdr, 0, 100);
-    const prefix = _str(hdr, 345, 155);
-    const name = longName ?? (prefix ? `${prefix}/${rawName}` : rawName);
-    longName = null;
-
-    const mtime = _octal(hdr, 136, 12);
-    const isDir = type === "5" || name.endsWith("/");
-
-    if (name && name !== "./" && name !== ".") {
-      entries.push({
-        name: name.replace(/\/$/, ""),
-        size: isDir ? null : size,
-        mtime: mtime ? new Date(mtime * 1000) : null,
-        isDir,
-        dataOffset: isDir ? null : trackOffsets ? entryPos : null,
-        streamOffset: isDir ? null : entryPos,
-      });
-    }
-
-    await br.discard(padded);
-    pos += padded;
-    hdr = await br.exact(512);
-    if (hdr) pos += 512;
+  } finally {
+    scan.close();
   }
-
   return entries;
 }
 
@@ -210,10 +152,7 @@ export async function openTar(url) {
 
   const br = makeReader(stream.getReader());
   try {
-    const hdr0 = await br.exact(512);
-    if (!hdr0 || !isTar(hdr0)) throw new NotTarError();
-
-    const entries = await parseTarStream(br, hdr0, !isGz);
+    const entries = await scanTar(br, !isGz);
     debug("[tar] parsed", { count: entries.length, url });
 
     save(url, entries); // fire-and-forget; memory layer is synchronous

@@ -5,7 +5,7 @@
 use crate::books::xml::{self, Kind, Tok};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read};
 
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
@@ -414,21 +414,15 @@ impl Book {
         version: String,
     ) -> Result<Book> {
         let mut zip =
-            zip::ZipArchive::new(src).map_err(|e| format!("Not a readable EPUB (zip): {e}"))?;
-        let mut files = Vec::with_capacity(zip.len());
-        for i in 0..zip.len() {
-            let mut f = zip
-                .by_index(i)
-                .map_err(|e| format!("Can't read the EPUB: {e}"))?;
-            if f.is_dir() {
+            crate::zip::Zip::open(src).map_err(|e| format!("Not a readable EPUB (zip): {e}"))?;
+        let mut files = Vec::with_capacity(zip.entries.len());
+        for i in 0..zip.entries.len() {
+            let name = zip.entries[i].name.clone();
+            if zip.entries[i].is_dir() {
                 continue;
             }
-            let name = f
-                .name()
-                .map_err(|e| format!("Can't read the EPUB: {e}"))?
-                .into_owned();
-            let mut buf = Vec::with_capacity(f.size() as usize);
-            f.read_to_end(&mut buf)
+            let buf = zip
+                .read(i, u64::MAX)
                 .map_err(|e| format!("Can't read {name} in the EPUB: {e}"))?;
             files.push((name, buf));
         }
@@ -668,22 +662,15 @@ impl Book {
 
     /// The book as an EPUB zip: `mimetype` first and stored, everything else deflated, in the original order.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        use zip::write::SimpleFileOptions;
-        use zip::CompressionMethod;
-        let err = |e: &dyn std::fmt::Display| format!("Can't build the EPUB: {e}");
-        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        w.start_file("mimetype", stored).map_err(|e| err(&e))?;
-        w.write_all(b"application/epub+zip").map_err(|e| err(&e))?;
-        for (name, data) in &self.files {
-            if name == "mimetype" {
-                continue;
-            }
-            w.start_file(name.as_str(), deflated).map_err(|e| err(&e))?;
-            w.write_all(data).map_err(|e| err(&e))?;
-        }
-        Ok(w.finish().map_err(|e| err(&e))?.into_inner())
+        let rest = self
+            .files
+            .iter()
+            .filter(|(name, _)| name != "mimetype")
+            .map(|(name, data)| (name.as_str(), data.as_slice(), true));
+        crate::zip::write(
+            std::iter::once(("mimetype", &b"application/epub+zip"[..], false)).chain(rest),
+        )
+        .map_err(|e| format!("Can't build the EPUB: {e}"))
     }
 }
 

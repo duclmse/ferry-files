@@ -1,7 +1,7 @@
 // An EPUB book, read by ferry-logic (`books::epub`, in WebAssembly) as Ferry reads it: its title
 // and authors, the chapters with the contents' names, and one chapter at a time with its
-// pictures. A chapter is shown in a sandboxed frame, so nothing in the book runs in the page.
-import { fetchBytes } from "./bytes.js";
+// pictures, each fetched as it's shown. A chapter is shown in a sandboxed frame, so nothing in
+// the book runs in the page.
 import { openEpub } from "../wasm/logic.js";
 import { escHtml } from "../utils/xml.js";
 import { q } from "../utils/dom.js";
@@ -25,10 +25,10 @@ function _page(body) {
 }
 
 export async function loadEpub(url, body) {
-  const bytes = await fetchBytes(url, "book");
-  if (!body.isConnected) return;
+  const book = await openEpub(url);
   _book?.close();
-  const book = (_book = openEpub(bytes));
+  _book = book;
+  if (!body.isConnected) return;
   const by = book.creators?.length ? ` — ${escHtml(book.creators.join(", "))}` : "";
   const options = book.chapters
     .map((c, i) => `<option value="${i}">${" ".repeat(Math.max(0, c.depth - 1))}${escHtml(c.label)}</option>`)
@@ -45,19 +45,24 @@ export async function loadEpub(url, body) {
 
   const pick = q(".fcp-epub-chapters", body);
   const frame = q(".fcp-epub-page", body);
-  const show = (i) => {
+  // The chapter asked for last: an earlier one still fetching doesn't replace it.
+  let shown = 0;
+  const show = async (i) => {
     const n = Math.min(Math.max(i, 0), book.chapters.length - 1);
+    shown = n;
     pick.value = String(n);
-    try {
-      frame.srcdoc = _page(book.chapter(book.chapters[n].path));
-    } catch (e) {
-      frame.srcdoc = _page(`<p>${escHtml(e.message)}</p>`);
-    }
     q('[data-step="-1"]', body).disabled = n === 0;
     q('[data-step="1"]', body).disabled = n === book.chapters.length - 1;
+    let page;
+    try {
+      page = _page(await book.chapter(book.chapters[n].path));
+    } catch (e) {
+      page = _page(`<p>${escHtml(e.message)}</p>`);
+    }
+    if (shown === n && body.isConnected) frame.srcdoc = page;
   };
   pick.addEventListener("change", () => show(Number(pick.value)));
   for (const b of body.querySelectorAll("[data-step]"))
     b.addEventListener("click", () => show(Number(pick.value) + Number(b.dataset.step)));
-  show(0);
+  await show(0);
 }

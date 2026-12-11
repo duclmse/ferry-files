@@ -1,5 +1,6 @@
 import { html } from "../../utils/html.js";
 import { openZip, extractEntry } from "../../archive/zip.js";
+import { zipWrite } from "../../wasm/logic.js";
 import { escHtml } from "../../utils/xml.js";
 import { qEvt, addClass, removeClass, toggleClass, elementEvt, qa, q, id, debug, showToast } from "../../utils/utils.js";
 import {
@@ -822,7 +823,6 @@ export async function loadXlsx(url, body, name) {
   // ── Save ───────────────────────────────────────────────────────────
 
   async function buildEditedBlob() {
-    const { zipSync } = await import("https://esm.sh/fflate@0.8.2");
     const files = {};
 
     for (const entry of entries) {
@@ -861,7 +861,8 @@ export async function loadXlsx(url, body, name) {
       if (sheet.isNew) files[sheet.path] = new TextEncoder().encode(serializeSheetXml(EMPTY_SHEET_XML, sheet));
     }
 
-    return new Blob([zipSync(files)], {
+    const zip = zipWrite(Object.entries(files).map(([name, data]) => ({ name, data })));
+    return new Blob([zip], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
   }

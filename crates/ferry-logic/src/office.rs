@@ -51,7 +51,7 @@ pub trait Source: Read + std::io::Seek {}
 impl<T: Read + std::io::Seek> Source for T {}
 
 /// The ZIP inside a file.
-type Zip<'a> = zip::ZipArchive<Box<dyn Source + 'a>>;
+type Zip<'a> = crate::zip::Zip<Box<dyn Source + 'a>>;
 
 fn open_zip<'a>(mut src: Box<dyn Source + 'a>, what: &str) -> Result<Zip<'a>, String> {
     // Password-protected Office files are not ZIPs but an old "compound file".
@@ -64,7 +64,7 @@ fn open_zip<'a>(mut src: Box<dyn Source + 'a>, what: &str) -> Result<Zip<'a>, St
     }
     src.rewind()
         .map_err(|_| format!("This {what} can't be read; it may be damaged."))?;
-    zip::ZipArchive::new(src).map_err(|_| format!("This {what} can't be read; it may be damaged."))
+    Zip::open(src).map_err(|_| format!("This {what} can't be read; it may be damaged."))
 }
 
 /// What has been unpacked so far, against the total allowed.
@@ -91,15 +91,17 @@ impl Budget {
         name: &str,
         cap: u64,
     ) -> Result<Option<Vec<u8>>, String> {
-        let f = match zip.by_name(name) {
-            Ok(f) => f,
-            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-            Err(e) if e.to_string().to_lowercase().contains("password") => {
+        use crate::zip::Error;
+        let out = match zip.read_name(name, cap.min(self.left)) {
+            Ok(None) => return Ok(None),
+            Ok(Some(b)) => b,
+            Err(Error::Encrypted) => {
                 return Err(format!(
                     "This {} is password protected, so it can't be previewed.",
                     self.what
                 ))
             }
+            Err(Error::TooBig(_)) => return Err(too_big(self.what, self.packed)),
             Err(_) => {
                 return Err(format!(
                     "This {} can't be read; it may be damaged.",
@@ -107,14 +109,6 @@ impl Budget {
                 ))
             }
         };
-        let cap = cap.min(self.left);
-        let mut out = Vec::new();
-        f.take(cap + 1)
-            .read_to_end(&mut out)
-            .map_err(|_| format!("This {} can't be read; it may be damaged.", self.what))?;
-        if out.len() as u64 > cap {
-            return Err(too_big(self.what, self.packed));
-        }
         self.left -= out.len() as u64;
         Ok(Some(out))
     }

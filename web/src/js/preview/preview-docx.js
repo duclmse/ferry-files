@@ -1,10 +1,10 @@
 // A Word document, read by ferry-logic (`office::read_doc`, in WebAssembly) as Ferry's preview
 // reads it: paragraphs, lists, tables and pictures on a page of their own, every part escaped.
-import { fetchBytes } from "./bytes.js";
+// Only the parts of the file it uses are fetched.
 import { docxHtml } from "../wasm/logic.js";
 
 export async function loadDocx(url, body) {
-  const bytes = await fetchBytes(url, "document");
+  const html = await docxHtml(url);
   if (!body.isConnected) return;
-  body.innerHTML = `<div class="fcp-docx">${docxHtml(bytes)}</div>`;
+  body.innerHTML = `<div class="fcp-docx">${html}</div>`;
 }

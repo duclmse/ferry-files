@@ -1,4 +1,4 @@
-// Factory for the IDB + in-memory cache pattern shared by zip-cache and tar-cache.
+// Factory for the IDB + in-memory cache pattern tar-cache uses.
 //
 // encode(entries) → object     — shaped data to merge into the IDB record alongside { v, savedAt }
 // decode(rec)     → T[] | null — reconstructs entries from the full IDB record; null = version miss

@@ -1,45 +1,38 @@
-import { describe, expect, it } from "vitest";
-import { complete, docxHtml, fsdWords, nameOrder, openEpub } from "./logic.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { complete, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, zipEntries, zipEntry, zipWrite } from "./logic.js";
 
-/** A zip of `files` ({ path: text }), stored without compression, as Word and EPUB files are. */
-function storedZip(files) {
-  const crcTable = Array.from({ length: 256 }, (_, n) => {
-    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
-    return n >>> 0;
+afterEach(() => vi.unstubAllGlobals());
+
+/**
+ * Serves `files` ({ url: bytes }) as fsd does, with ranges; `asked` lists the ranges fetched,
+ * and `asked.most` is the most fetched at once.
+ */
+function serve(files) {
+  const asked = [];
+  asked.most = 0;
+  let now = 0;
+  vi.stubGlobal("fetch", async (url, init = {}) => {
+    now++;
+    asked.most = Math.max(asked.most, now);
+    await new Promise((r) => setTimeout(r, 1));
+    now--;
+    const all = files[url];
+    if (!all) return new Response("", { status: 404 });
+    const m = /bytes=(\d+)-(\d+)/.exec(init.headers?.Range ?? "");
+    if (!m) return new Response(all);
+    const start = Number(m[1]);
+    const end = Math.min(Number(m[2]), all.length - 1);
+    asked.push([start, end]);
+    return new Response(all.slice(start, end + 1), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${start}-${end}/${all.length}` },
+    });
   });
-  const crc = (b) => (b.reduce((c, x) => crcTable[(c ^ x) & 0xff] ^ (c >>> 8), 0xffffffff) ^ 0xffffffff) >>> 0;
-  const enc = new TextEncoder();
-  const parts = [];
-  const central = [];
-  let at = 0;
-  const head = (sig, fields) => {
-    const b = new DataView(new ArrayBuffer(fields.reduce((n, [w]) => n + w, 4)));
-    b.setUint32(0, sig, true);
-    let p = 4;
-    for (const [w, v] of fields) {
-      if (w === 2) b.setUint16(p, v, true);
-      else b.setUint32(p, v, true);
-      p += w;
-    }
-    return new Uint8Array(b.buffer);
-  };
-  for (const [path, text] of Object.entries(files)) {
-    const name = enc.encode(path);
-    const data = enc.encode(text);
-    const sum = crc(data);
-    const common = [[2, 20], [2, 0], [2, 0], [2, 0], [2, 0], [4, sum], [4, data.length], [4, data.length], [2, name.length], [2, 0]];
-    const local = head(0x04034b50, common);
-    central.push(head(0x02014b50, [[2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]]), name);
-    parts.push(local, name, data);
-    at += local.length + name.length + data.length;
-  }
-  const size = central.reduce((n, b) => n + b.length, 0);
-  const end = head(0x06054b50, [[2, 0], [2, 0], [2, central.length / 2], [2, central.length / 2], [4, size], [4, at], [2, 0]]);
-  const all = [...parts, ...central, end];
-  const out = new Uint8Array(all.reduce((n, b) => n + b.length, 0));
-  all.reduce((p, b) => (out.set(b, p), p + b.length), 0);
-  return out;
+  return asked;
 }
+
+const enc = (s) => new TextEncoder().encode(s);
+const zipOf = (files) => zipWrite(Object.entries(files).map(([name, text]) => ({ name, data: enc(text) })));
 
 describe("ferry-logic in the page", () => {
   it("completes a parameter's name, then its values", () => {
@@ -60,34 +53,119 @@ describe("ferry-logic in the page", () => {
     expect(nameOrder(["file 10", "File 9", "a"])).toEqual([2, 1, 0]);
   });
 
-  it("reads a Word document as escaped HTML, and says why one can't be read", () => {
-    const doc = storedZip({
-      "[Content_Types].xml": `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
-      "_rels/.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-      "word/document.xml": `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello &lt;world&gt;</w:t></w:r></w:p></w:body></w:document>`,
+  it("reads a Word document as escaped HTML, and says why one can't be read", async () => {
+    serve({
+      "/doc.docx": zipOf({
+        "[Content_Types].xml": `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+        "_rels/.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+        "word/document.xml": `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hello &lt;world&gt;</w:t></w:r></w:p></w:body></w:document>`,
+      }),
+      "/not.docx": new Uint8Array([1, 2, 3]),
     });
-    const html = docxHtml(doc);
+    const html = await docxHtml("/doc.docx");
     expect(html).toContain("font-weight:bold");
     expect(html).toContain("Hello &lt;world&gt;");
-    expect(() => docxHtml(new Uint8Array([1, 2, 3]))).toThrow();
+    await expect(docxHtml("/not.docx")).rejects.toThrow();
   });
 
-  it("opens a book, reads its chapters with their pictures, and closes it", () => {
-    const book = openEpub(
-      storedZip({
-        mimetype: "application/epub+zip",
-        "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
-        "OEBPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>The Book</dc:title><dc:creator>Ann</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="p" href="p.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/></spine></package>`,
-        "OEBPS/nav.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>`,
-        "OEBPS/c1.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi</p><img src="p.png" alt=""/></body></html>`,
-        "OEBPS/p.png": "PNG",
-      })
-    );
+  it("opens a book, reads its chapters with their pictures, and closes it", async () => {
+    // A picture too big to read ahead with the chapter: it's fetched when the chapter is.
+    const picture = "PNG" + "x".repeat(400 * 1024);
+    serve({
+      "/book.epub": zipWrite([
+        { name: "mimetype", data: enc("application/epub+zip"), deflate: false },
+        ...Object.entries({
+          "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+          "OEBPS/p.png": picture,
+          "OEBPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>The Book</dc:title><dc:creator>Ann</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="p" href="p.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/></spine></package>`,
+          "OEBPS/nav.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>`,
+          "OEBPS/c1.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi</p><img src="p.png" alt=""/></body></html>`,
+        }).map(([name, text]) => ({ name, data: enc(text), deflate: name !== "OEBPS/p.png" })),
+      ]),
+    });
+    const book = await openEpub("/book.epub");
     expect(book.title).toBe("The Book");
     expect(book.creators).toEqual(["Ann"]);
     expect(book.chapters).toEqual([{ path: "OEBPS/c1.xhtml", label: "One", depth: 1 }]);
-    expect(book.chapter("OEBPS/c1.xhtml")).toContain('src="data:image/png;base64,UE5H"');
+    const html = await book.chapter("OEBPS/c1.xhtml");
+    expect(html).toContain('src="data:image/png;base64,UE5H');
     book.close();
-    expect(() => book.chapter("OEBPS/c1.xhtml")).toThrow("isn't open");
+    await expect(book.chapter("OEBPS/c1.xhtml")).rejects.toThrow("closed");
+  });
+
+  it("fetches a chapter's pictures together", async () => {
+    // Pictures apart from one another (too far to fetch as one), each past the read-ahead.
+    const files = [{ name: "mimetype", data: enc("application/epub+zip"), deflate: false }];
+    const text = {
+      "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+      "content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>Pictures</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="p1" href="1.png" media-type="image/png"/><item id="p2" href="2.png" media-type="image/png"/><item id="p3" href="3.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>`,
+      "nav.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c.xhtml">C</a></li></ol></nav></body></html>`,
+      "c.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><img src="1.png"/><img src="2.png"/><img src="3.png"/></body></html>`,
+    };
+    for (const [name, t] of Object.entries(text)) files.push({ name, data: enc(t) });
+    for (const i of [1, 2, 3]) {
+      files.push({ name: `filler${i}`, data: enc("f".repeat(100 * 1024)), deflate: false });
+      files.push({ name: `${i}.png`, data: enc(`PNG${i}` + "x".repeat(300 * 1024)), deflate: false });
+    }
+    const asked = serve({ "/p.epub": zipWrite(files) });
+    const book = await openEpub("/p.epub");
+    asked.length = 0;
+    asked.most = 0;
+    const html = await book.chapter("c.xhtml");
+    book.close();
+    for (const i of [1, 2, 3]) expect(html).toContain(`data:image/png;base64,${btoa(`PNG${i}`).slice(0, 4)}`);
+    expect(asked.most).toBe(3);
+    // The chapter was fetched with the open's read-ahead: one round, the three pictures.
+    expect(asked.length).toBe(3);
+  });
+
+  it("lists a zip and reads an entry, fetching only the end and that entry", async () => {
+    const big = "y".repeat(2 * 1024 * 1024);
+    const asked = serve({
+      "/a.zip": zipWrite([
+        { name: "big.bin", data: enc(big), deflate: false },
+        { name: "dir/small.txt", data: enc("small text") },
+      ]),
+    });
+    const file = await openFile("/a.zip");
+    const entries = await zipEntries(file);
+    expect(entries.map((e) => e.filename)).toEqual(["big.bin", "dir/small.txt"]);
+    expect(new TextDecoder().decode(await zipEntry(file, 1))).toBe("small text");
+    file.close();
+    const fetched = asked.reduce((n, [s, e]) => n + e - s + 1, 0);
+    expect(fetched).toBeLessThan(200 * 1024);
+  });
+
+  it("reads a tar's entries a header at a time", () => {
+    const header = (name, size) => {
+      const h = new Uint8Array(512);
+      h.set(enc(name));
+      h.set(enc(size.toString(8).padStart(11, "0")), 124);
+      h.set(enc("00000000000"), 136);
+      h[156] = 48;
+      h.set(enc("ustar\0"), 257);
+      h.set(enc("        "), 148);
+      const sum = h.reduce((a, b) => a + b, 0);
+      h.set(enc(sum.toString(8).padStart(6, "0") + "\0"), 148);
+      return h;
+    };
+    const tar = new Uint8Array(512 * 4 + 1024);
+    tar.set(header("a.txt", 5));
+    tar.set(enc("hello"), 512);
+    tar.set(header("b.txt", 0), 1024);
+    const scan = tarScan();
+    const names = [];
+    let at = 0;
+    let next = { skip: 0, want: 512 };
+    while (next) {
+      at += next.skip;
+      const r = scan.step(tar.subarray(at, at + next.want));
+      at += next.want;
+      if (r.entry) names.push([r.entry.name, r.entry.offset]);
+      next = r.next;
+    }
+    scan.close();
+    expect(names).toEqual([["a.txt", 512], ["b.txt", 1536]]);
+    expect(() => tarScan().step(enc("nope"))).toThrow("Not a valid TAR");
   });
 });

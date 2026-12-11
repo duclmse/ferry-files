@@ -1,44 +1,47 @@
 // ferry-logic, Ferry's Rust, in the page (crates/ferry-wasm; `npm run wasm` builds it). Started
-// on first use. Text or a file's bytes go in through memory the module gives (`alloc`); the
-// answer comes back as JSON, its place and length packed in one number, and is handed back
-// (`dealloc`). A failure is `{error}`, thrown here.
+// on first use; it imports nothing. Text or bytes go in through memory the module gives
+// (`alloc`); the answer comes back as a byte saying what it is (J: JSON, B: bytes) and then it,
+// its place and length packed in one number, and is handed back (`dealloc`). A failure is
+// `{error}`, thrown here.
+//
+// A file on the server (a zip, a Word document, an EPUB book) is read in pieces: the module
+// says which ranges it needs (`{need: [{start, len}]}`), the page fetches them together and
+// asks again.
 import { WASM } from "./logic.wasm.js";
+import { fetchPiece, fetchTail } from "../server/range.js";
 
 let rust = null;
 
 function exports() {
   if (!rust) {
     const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
-    const module = new WebAssembly.Module(bytes);
-    // zip links getrandom's browser backend, which brings wasm-bindgen's imports along. Reading
-    // a zip takes no random numbers, so nothing calls them; each throws if something ever did.
-    const imports = {};
-    for (const { module: m, name, kind } of WebAssembly.Module.imports(module)) {
-      if (kind !== "function") continue;
-      imports[m] ??= {};
-      imports[m][name] = () => {
-        throw new Error(`ferry-wasm called ${m}.${name}, which this page doesn't give`);
-      };
-    }
-    rust = new WebAssembly.Instance(module, imports).exports;
+    rust = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
   }
   return rust;
 }
 
-/**
- * Calls `fn` of the module with `input` (text, or bytes as a Uint8Array) after any numbers in
- * `before`, and gives what it answers, read as JSON.
- */
-function call(fn, input, ...before) {
-  const x = exports();
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+/** `bytes` copied into memory the module gave, which it frees: `[place, length]`. */
+function give(x, bytes) {
   const at = x.alloc(bytes.length);
   new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
-  const packed = BigInt.asUintN(64, x[fn](...before, at, bytes.length));
+  return [at, bytes.length];
+}
+
+/**
+ * Calls `fn` of the module with the numbers in `nums`, then `input` if any (text, or bytes as a
+ * Uint8Array), and gives its answer: what the JSON says, or the bytes.
+ */
+function call(fn, input, ...nums) {
+  const x = exports();
+  const args = input == null ? nums : [...nums, ...give(x, typeof input === "string" ? new TextEncoder().encode(input) : input)];
+  const packed = BigInt.asUintN(64, x[fn](...args));
   const place = Number(packed >> 32n);
   const len = Number(packed & 0xffffffffn);
-  const out = new TextDecoder().decode(new Uint8Array(x.memory.buffer, place, len));
+  const raw = new Uint8Array(x.memory.buffer, place, len);
+  const kind = raw[0];
+  const out = kind === 66 /* B */ ? raw.slice(1) : new TextDecoder().decode(raw.subarray(1));
   x.dealloc(place, len);
+  if (kind === 66) return out;
   const v = JSON.parse(out);
   if (v && typeof v === "object" && !Array.isArray(v) && "error" in v) throw new Error(v.error);
   return v;
@@ -66,25 +69,113 @@ export function nameOrder(names) {
   return call("name_order", JSON.stringify(names));
 }
 
-/** A Word document (a .docx file's bytes) as HTML, every part of it escaped. */
-export function docxHtml(bytes) {
-  return call("docx", bytes).html;
+// ── Files read in pieces ────────────────────────────────────────────────────
+
+// The end of a file read first: where a zip's directory ends (with the longest comment it can
+// have), and usually the directory itself.
+const TAIL = 22 + 65535 + 20;
+// A range asked for alone is read with what follows it, up to this, as the next ask is often
+// there. Ranges asked for together are what the module knows it will read: those are read as
+// they are.
+const READ_AHEAD = 256 * 1024;
+
+/**
+ * Opens the file at `url` to read in pieces: `{ size, ask(fn, input?, ...nums), close() }`,
+ * where `ask` calls the module's `fn` on it, fetching the ranges it needs.
+ */
+export async function openFile(url) {
+  const { buf, totalSize } = await fetchTail(url, TAIL);
+  const x = exports();
+  const n = x.file_open(totalSize);
+  const put = (start, bytes) => x.file_put(n, start, ...give(x, bytes));
+  put(totalSize - buf.length, buf);
+  let open = true;
+  return {
+    size: totalSize,
+    async ask(fn, input = null, ...nums) {
+      for (;;) {
+        if (!open) throw new Error("The file was closed.");
+        const v = call(fn, input, n, ...nums);
+        if (!v?.need) return v;
+        const ahead = v.need.length === 1 ? READ_AHEAD : 0;
+        const pieces = await Promise.all(
+          v.need.map(({ start, len }) => fetchPiece(url, start, Math.min(totalSize, start + Math.max(len, ahead)) - 1)),
+        );
+        if (open) for (const piece of pieces) put(piece.start, piece.buf);
+      }
+    },
+    close() {
+      if (open) x.file_close(n);
+      open = false;
+    },
+  };
+}
+
+/** A zip's entries (but folders): `[{ index, filename, compression, compressedSize, uncompressedSize }]`. */
+export async function zipEntries(file) {
+  return (await file.ask("zip_list")).entries;
+}
+
+/** Entry `index` of a zip, unpacked. */
+export function zipEntry(file, index) {
+  return file.ask("zip_read", null, index);
+}
+
+/** A zip of `files` (`[{ name, data: Uint8Array, deflate }]`), in that order. */
+export function zipWrite(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const u32 = (n) => new Uint8Array(new Uint32Array([n]).buffer);
+  for (const { name, data, deflate = true } of files) {
+    const n = enc.encode(name);
+    parts.push(u32(n.length), n, u32(data.length), data, new Uint8Array([deflate ? 1 : 0]));
+  }
+  const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return call("zip_write", all);
+}
+
+/** A Word document at `url` as HTML, every part of it escaped; only the parts it uses are fetched. */
+export async function docxHtml(url) {
+  const file = await openFile(url);
+  try {
+    return (await file.ask("docx")).html;
+  } finally {
+    file.close();
+  }
 }
 
 /**
- * Opens an EPUB book (its bytes): `{ title, creators, chapters: [{ path, label, depth }],
- * chapter(path) → HTML of its body, pictures in it, close() }`. The book stays in the module
- * until it's closed.
+ * Opens the EPUB book at `url`: `{ title, creators, chapters: [{ path, label, depth }],
+ * chapter(path) → HTML of its body with its pictures, close() }`. Only the book's contents are
+ * fetched to open it, then a chapter and its pictures at a time.
  */
-export function openEpub(bytes) {
-  const { book, ...about } = call("epub_open", bytes);
-  let open = true;
+export async function openEpub(url) {
+  const file = await openFile(url);
+  try {
+    const about = await file.ask("epub_open");
+    return {
+      ...about,
+      chapter: async (path) => (await file.ask("epub_chapter", path)).html,
+      close: () => file.close(),
+    };
+  } catch (e) {
+    file.close();
+    throw e;
+  }
+}
+
+/**
+ * Reads a tar archive's entries as its stream comes: `{ step(bytes) → { entry, next }, close() }`.
+ * The first step takes the first header (512 bytes); each answer's `next` says how many bytes to
+ * skip and how many to hand over after them, null at the end. An entry is
+ * `{ name, size, mtime (seconds), isDir, offset (where its data starts in the stream) }`.
+ */
+export function tarScan() {
+  const x = exports();
+  const n = x.tar_open();
   return {
-    ...about,
-    chapter: (path) => call("epub_chapter", path, book).html,
-    close() {
-      if (open) exports().epub_close(book);
-      open = false;
-    },
+    step: (bytes) => call("tar_step", bytes, n),
+    close: () => x.tar_close(n),
   };
 }

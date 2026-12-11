@@ -1,8 +1,6 @@
 //! A small book for tests, here and in crates that use this one (feature `test-support`): two
 //! chapters, a nav, a picture and a style sheet it names but lacks.
 
-use std::io::{Cursor, Write};
-
 pub const OPF: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -40,9 +38,7 @@ pub const CH2: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title
 
 /// The book as an EPUB's bytes.
 pub fn sample_bytes() -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let o = zip::write::SimpleFileOptions::default();
-    for (n, d) in [
+    let files = [
         ("mimetype", "application/epub+zip"),
         (
             "META-INF/container.xml",
@@ -53,9 +49,6 @@ pub fn sample_bytes() -> Vec<u8> {
         ("OEBPS/text/ch 1.xhtml", CH1),
         ("OEBPS/text/ch2.xhtml", CH2),
         ("OEBPS/images/pic.png", "PNG"),
-    ] {
-        w.start_file(n, o).unwrap();
-        w.write_all(d.as_bytes()).unwrap();
-    }
-    w.finish().unwrap().into_inner()
+    ];
+    crate::zip::write(files.iter().map(|(n, d)| (*n, d.as_bytes(), true))).expect("a small zip")
 }

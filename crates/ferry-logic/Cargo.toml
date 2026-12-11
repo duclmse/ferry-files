@@ -7,9 +7,9 @@ description = "Ferry's logic that needs nothing of the computer it runs on, for 
 
 [features]
 default = ["zip"]
-# What reads zip files: EPUB books (`books::epub`, `books::rich`) and Office documents
-# (`office`).
-zip = ["dep:zip", "dep:flate2", "dep:percent-encoding"]
+# Zip files (`zip`) and what reads them: EPUB books (`books::epub`, `books::rich`) and Office
+# documents (`office`).
+zip = ["dep:miniz_oxide", "dep:percent-encoding"]
 # The sample book (`books::epub::sample`), for other crates' tests.
 test-support = ["zip"]
 
@@ -25,7 +25,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = { version = "2", optional = true }
 # The editor's Timeline compares a save with the text now, line by line.
 similar = { version = "2", default-features = false, features = ["text"] }
-# Deflate through flate2's pure-Rust miniz_oxide, the smallest in the web page's WebAssembly.
-# Ferry asks zip for its faster zlib-rs itself (ferry-core), which cargo then builds here too.
-zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2"] }
-flate2 = { version = "1", optional = true, default-features = false, features = ["rust_backend"] }
+# Deflate for zip files (`zip`), read in parts and written here.
+miniz_oxide = { version = "0.8", optional = true }
+
+[dev-dependencies]
+# Office tests' documents, and zips from another writer for `zip`'s tests.
+zip = { version = "9", default-features = false, features = ["deflate"] }

@@ -9,9 +9,12 @@
 //! - `books`: EPUB books in memory, their XML, chapters as text, names in another case.
 //! - `diff`: texts compared line by line, and patches.
 //! - `office`: Word documents, spreadsheets and CSV files read for the preview.
+//! - `tar`: a tar archive's entries, read from its stream a step at a time.
+//! - `zip`: zip files read a part at a time (from bytes, a reader or parts fetched over HTTP) and
+//!   written.
 //!
-//! What reads zip files (EPUB books, Office documents) is behind the `zip` feature, on unless
-//! turned off, as the web page's build does.
+//! Zip files and what reads them (EPUB books, Office documents) are behind the `zip` feature, on
+//! unless turned off.
 
 pub mod books;
 pub mod diff;
@@ -21,3 +24,6 @@ pub mod fsd_query;
 #[cfg(feature = "zip")]
 pub mod office;
 pub mod rename;
+pub mod tar;
+#[cfg(feature = "zip")]
+pub mod zip;

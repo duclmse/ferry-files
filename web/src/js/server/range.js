@@ -86,6 +86,17 @@ export async function fetchTail(url, size = 65536) {
   return { buf, totalSize: buf.byteLength };
 }
 
+/**
+ * Bytes `start` to `end` of the file, or more: `{ start, buf }`, where a server that ignores
+ * ranges gives the whole file (start 0) rather than each range fetching all of it again.
+ */
+export async function fetchPiece(url, start, end) {
+  const res = await fetchRangeFallback(url, `bytes=${start}-${end}`);
+  if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status} (range ${start}-${end})`);
+  const buf = await _decodeBase64(res);
+  return res.headers.get("Content-Range") ? { start, buf } : { start: 0, buf };
+}
+
 export async function fetchRange(url, start, end) {
   const res = await fetchRangeFallback(url, `bytes=${start}-${end}`);
   if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status} (range ${start}-${end})`);
