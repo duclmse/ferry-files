@@ -107,6 +107,11 @@ pub enum IpcRequest {
     /// list, or inside an archive that is gone) and the room removed
     /// entries still hold. Answered with `Tidied`, once done.
     Tidy,
+    /// Saves the index to its file in the daemon's data folder now, so a
+    /// copy of that file holds every change so far (`fsd export-index`).
+    /// Answered with `IndexSaved`; an error with a SQLite index, which has
+    /// no such file.
+    SaveIndex,
 }
 
 /// A change to the daemon's config.
@@ -150,6 +155,11 @@ pub enum IpcResponse {
     Info(DaemonInfo),
     Memory(MemoryReport),
     Tidied(TidyReport),
+    /// The index was saved to `path`, holding `entries` entries.
+    IndexSaved {
+        path: String,
+        entries: u64,
+    },
 }
 
 /// What tidying the index removed.

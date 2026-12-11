@@ -150,6 +150,12 @@ impl MemoryStore {
         })
     }
 
+    /// Reads the index file at `path` as a start would, and returns how
+    /// many entries it holds; an error says what is wrong with it.
+    pub fn check_snapshot(path: &Path) -> Result<usize> {
+        Self::load_snapshot(path).map(|s| s.len())
+    }
+
     fn load_snapshot(path: &Path) -> Result<IndexState> {
         let mut file = File::open(path).map_err(AppError::Io)?;
         let file_len = file.metadata().map_err(AppError::Io)?.len();

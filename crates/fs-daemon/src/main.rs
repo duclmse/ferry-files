@@ -34,6 +34,21 @@ enum Command {
         wait: u64,
     },
 
+    /// Copy the index to FILE, to keep or to use on another computer. A
+    /// running fsd saves it first, so the copy has every change so far
+    ExportIndex {
+        /// Where to write the copy
+        file: std::path::PathBuf,
+    },
+
+    /// Replace the index with FILE, one export-index wrote. fsd must be
+    /// stopped; it catches up with what changed since at its next start. The
+    /// index it replaces is kept as index.fsid.before-import
+    ImportIndex {
+        /// The index file to use
+        file: std::path::PathBuf,
+    },
+
     /// Validate the configuration file
     ValidateConfig,
 
@@ -156,6 +171,45 @@ async fn main() {
                 }
                 Err(e) => {
                     eprintln!("stop: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ExportIndex { file } => {
+            let exported = match config::load(&cli.config) {
+                Ok(cfg) => fs_daemon::index_file::export(&cfg, &file).await,
+                Err(e) => Err(e),
+            };
+            match exported {
+                Ok(x) => {
+                    if let Some(why) = &x.not_saved {
+                        eprintln!(
+                            "fsd is running but did not save its index ({why}): the copy is as it last saved it"
+                        );
+                    }
+                    println!("Exported {} entries to {}", x.entries, file.display());
+                }
+                Err(e) => {
+                    eprintln!("export-index: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ImportIndex { file } => {
+            let imported = config::load(&cli.config)
+                .and_then(|cfg| fs_daemon::index_file::import(&cfg, &file));
+            match imported {
+                Ok(x) => {
+                    println!("Imported {} entries from {}", x.entries, file.display());
+                    if let Some(kept) = &x.previous {
+                        println!("The index it replaced is kept as {}", kept.display());
+                    }
+                    println!(
+                        "fsd catches up with what changed since at its next start, or crawls the watch paths again if the index came from another computer"
+                    );
+                }
+                Err(e) => {
+                    eprintln!("import-index: {e}");
                     std::process::exit(1);
                 }
             }

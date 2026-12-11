@@ -486,6 +486,40 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
             Ok(r) => IpcEnvelope::new(request_id, IpcMessage::Response(IpcResponse::Tidied(r))),
             Err(e) => error_response(request_id, "BUSY", e),
         },
+        IpcRequest::SaveIndex => save_index_handler(request_id, ctx).await,
+    }
+}
+
+/// Saves the memory store to its file in the data folder, which is all a
+/// client can name: a shared daemon writes nowhere a user picks.
+async fn save_index_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
+    let data_dir = ctx.cfg.read().await.data_dir.clone();
+    let store = Arc::clone(&ctx.sqlite);
+    let saved =
+        tokio::task::spawn_blocking(move || {
+            match store.as_ref() {
+        FileStore::Memory(m) => m
+            .flush_to_disk(&data_dir)
+            .map(|()| (data_dir.join(crate::store::memory_store::SNAPSHOT), m.total_files()))
+            .map_err(|e| ("SAVE_FAILED", e.to_string())),
+        FileStore::Sqlite(_) => Err((
+            "UNSUPPORTED",
+            "this daemon keeps its index in SQLite (store.mode), which has no index file to save"
+                .to_string(),
+        )),
+    }
+        })
+        .await;
+    match saved {
+        Ok(Ok((path, entries))) => IpcEnvelope::new(
+            request_id,
+            IpcMessage::Response(IpcResponse::IndexSaved {
+                path: path.to_string_lossy().into_owned(),
+                entries: entries.max(0) as u64,
+            }),
+        ),
+        Ok(Err((code, message))) => error_response(request_id, code, message),
+        Err(e) => error_response(request_id, "SAVE_FAILED", e.to_string()),
     }
 }
 
