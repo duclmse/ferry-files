@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 // Separate from vite.config.js on purpose: that file's default export is a config
@@ -8,6 +9,10 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   // Debug logging off, as in a build (vite.config.js defines it there).
   define: { __DEBUG__: "false" },
+  // The tests read the module from its file; the page fetches it.
+  resolve: {
+    alias: [{ find: /^\.\/module\.js$/, replacement: fileURLToPath(new URL("src/js/wasm/module.node.js", import.meta.url)) }],
+  },
   test: {
     environment: "node",
     include: ["src/**/*.test.js"],
