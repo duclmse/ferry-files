@@ -887,14 +887,21 @@ impl Render for SettingsView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .id("settings-body")
-                                    .flex_1()
-                                    .overflow_y_scroll()
-                                    .child(body)
-                                    .scrollbars(),
-                            )
+                            .map(|d| {
+                                if self.tab == Tab::Keys {
+                                    // Its own list scrolls, under a box that stays.
+                                    d.child(div().flex_1().min_h_0().child(body))
+                                } else {
+                                    d.child(
+                                        div()
+                                            .id("settings-body")
+                                            .flex_1()
+                                            .overflow_y_scroll()
+                                            .child(body)
+                                            .scrollbars(),
+                                    )
+                                }
+                            })
                             // Beside the page, not in it: in a page scrolled down GPUI moves
                             // what's drawn over everything up by as much.
                             .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten())

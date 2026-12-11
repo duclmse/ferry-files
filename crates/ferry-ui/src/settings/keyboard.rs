@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::keys::{self, COMMANDS};
+use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 
 /// What the Keyboard tab holds: the command whose new key is awaited, and what listens for it.
@@ -232,12 +233,16 @@ impl SettingsView {
         .filter(|(place, what, key)| shows(&format!("{place} {what}"), key))
         .collect();
         let none = commands.is_empty() && fixed.is_empty();
+        // The box stays on top; only the list under it scrolls.
         div()
-            .p_4()
+            .size_full()
+            .pt_4()
+            .px_4()
             .flex()
             .flex_col()
             .child(
                 div()
+                    .flex_none()
                     .pb_2()
                     .flex()
                     .flex_row()
@@ -253,9 +258,13 @@ impl SettingsView {
                         cx.listener(|this, _, _, cx| this.reset_all_keys(cx)),
                     )),
             )
-            .child(div().pb_2().text_color(t.muted).child(
-                "Change a key by pressing the pen, then the new key; right-click a command to give it another key or put its own back. A key another command has is taken from it. Escape leaves it as it was.",
-            ))
+            .child(
+                div()
+                    .id("keys-list")
+                    .flex_1()
+                    .min_h_0()
+                    .pb_4()
+                    .overflow_y_scroll()
             .when(none, |d| {
                 d.child(
                     div()
@@ -356,6 +365,8 @@ impl SettingsView {
                         .child(key_cap(key, t.text, t))
                 }))
             })
+                    .scrollbars(),
+            )
             .into_any_element()
     }
 

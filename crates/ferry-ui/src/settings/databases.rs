@@ -155,6 +155,8 @@ impl SettingsView {
             .p_4()
             .flex()
             .flex_col()
+            // The same choice as on Connections: it holds for databases' passwords too.
+            .child(self.secrets_choice(cx))
             .child(div().pb_2().text_color(t.muted).child(
                 "A driver lets the Databases view open another kind of database. It runs as a \
                  program with your rights, so turn on only drivers you trust. One whose file \

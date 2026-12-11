@@ -59,41 +59,35 @@ impl SettingsView {
     }
 
     /// Where passwords are kept: the keychain, or Ferry's own file.
-    fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn secrets_choice(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = prefs_ref(cx).secrets_in_ferry;
-        div()
-            .pb_3()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id("secrets-in-ferry")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .child(crate::widgets::check_box(on, t))
-                    .child("Keep passwords in Ferry, not in the system's keychain")
-                    .on_click(cx.listener(|this, _, _, cx| this.flip_secrets(cx))),
-            )
-            .child(
-                div()
-                    .pl(px(24.))
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(if on {
-                        "In a file in Ferry's data that only your account can read. It isn't \
-                         encrypted: anyone using your account, or a copy of its files, can read \
-                         them. Unticked, they move back to the keychain."
-                    } else {
-                        "Ticked, the passwords saved move to a file in Ferry's data that only \
-                         your account can read, and the keychain isn't asked for them again. \
-                         The file isn't encrypted."
-                    }),
-            )
+        // What it means, said on hovering: the file isn't encrypted.
+        let tip: SharedString = if on {
+            "Kept in a file in Ferry's data that only your account can read. It isn't \
+             encrypted: anyone using your account, or a copy of its files, can read them. \
+             Unticked, they move back to the keychain."
+        } else {
+            "Ticked, the passwords saved move to a file in Ferry's data that only your account \
+             can read, and the keychain isn't asked for them again. The file isn't encrypted."
+        }
+        .into();
+        div().pb_3().child(
+            div()
+                .id("secrets-in-ferry")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .cursor_pointer()
+                .child(crate::widgets::check_box(on, t))
+                .child(
+                    "Keep passwords in Ferry, not in the system's keychain (servers and databases)",
+                )
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(cx.listener(|this, _, _, cx| this.flip_secrets(cx))),
+        )
     }
 
     /// Passwords kept the other way: chosen, and those saved for the servers and databases

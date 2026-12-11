@@ -108,22 +108,29 @@ impl SettingsView {
                         },
                         cx,
                     )))
-                    .child(icon_button(
-                        SharedString::from(format!("side-up-{key}")),
-                        Icon::Up,
-                        format!("Move {title} up"),
-                        i > 0,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.set(up, cx)),
-                    ))
-                    .child(icon_button(
-                        SharedString::from(format!("side-down-{key}")),
-                        Icon::Down,
-                        format!("Move {title} down"),
-                        i + 1 < n,
-                        t,
-                        cx.listener(move |this, _, _, cx| this.set(down, cx)),
-                    )),
+                    // Up and down, one over the other.
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .child(nudge(
+                                SharedString::from(format!("side-up-{key}")),
+                                Icon::Up,
+                                format!("Move {title} up"),
+                                i > 0,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.set(up, cx)),
+                            ))
+                            .child(nudge(
+                                SharedString::from(format!("side-down-{key}")),
+                                Icon::Down,
+                                format!("Move {title} down"),
+                                i + 1 < n,
+                                t,
+                                cx.listener(move |this, _, _, cx| this.set(down, cx)),
+                            )),
+                    ),
             );
         }
         div()
@@ -183,6 +190,37 @@ impl SettingsView {
             ))
             .into_any_element()
     }
+}
+
+/// Half a move control: a small arrow, the other half over or under it.
+fn nudge(
+    id: SharedString,
+    i: Icon,
+    tip: String,
+    enabled: bool,
+    t: crate::theme::Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let tip: SharedString = tip.into();
+    div()
+        .id(id)
+        .w(px(22.))
+        .h(px(13.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(crate::theme::size::r4())
+        .child(crate::widgets::sized_icon(
+            i,
+            12.,
+            if enabled { t.muted } else { t.disabled },
+        ))
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.bg(t.hover_strong))
+                .on_click(on_click)
+        })
+        .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
 }
 
 #[cfg(test)]

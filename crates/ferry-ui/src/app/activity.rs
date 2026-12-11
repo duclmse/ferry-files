@@ -27,12 +27,9 @@ impl Ferry {
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = self.tool_on();
-        // The sidebar hidden: lit by the tab in front, Developer for a database's.
-        let lit = if on == "files"
-            && !self.sidebar_on
-            && self.active_pane().read(cx).kind() == crate::pane::TabKind::Database
-        {
-            "developer"
+        // The sidebar hidden: neither Files nor Developer is lit, as neither is shown.
+        let lit = if on == "files" && !self.sidebar_on {
+            ""
         } else {
             on
         };
