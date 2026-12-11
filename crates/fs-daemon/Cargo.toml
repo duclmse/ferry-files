@@ -94,7 +94,7 @@ postcard = { version = "1", features = ["alloc"] }
 dashmap   = "6"
 flate2    = "1"
 # index.fsid compression; the version tantivy builds for its sstables.
-zstd      = "0.14"
+zstd      = { version = "0.14", features = ["zstdmt"] }
 
 # Streaming ZIP decompression pipeline (Phase 10)
 async-trait  = "0.1"
