@@ -71,21 +71,14 @@ actions!(
 );
 
 pub const CONTEXT: &str = "Pane";
-/// Where the pane's keys that type a letter work: not in a text field inside it.
+/// Where the pane's keys that type a letter, go around or delete work: not in a text field
+/// inside it.
 pub const KEYS_CONTEXT: &str = "Pane && !TextField";
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("alt-left", Back, c),
-        KeyBinding::new("secondary-[", Back, c),
-        KeyBinding::new("alt-right", Forward, c),
-        KeyBinding::new("secondary-]", Forward, c),
-        KeyBinding::new("alt-up", Up, c),
-        KeyBinding::new("secondary-up", Up, c),
-        KeyBinding::new("backspace", Up, c),
         KeyBinding::new("enter", Open, c),
-        KeyBinding::new("secondary-down", Open, c),
         KeyBinding::new("down", SelectNext, c),
         KeyBinding::new("up", SelectPrev, c),
         KeyBinding::new("shift-down", ExtendNext, c),
@@ -93,8 +86,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-a", SelectAll, c),
         KeyBinding::new("f2", Rename, c),
         KeyBinding::new("secondary-shift-n", NewFolder, c),
-        KeyBinding::new("delete", Delete, c),
-        KeyBinding::new("secondary-backspace", Delete, c),
         KeyBinding::new("secondary-c", Copy, c),
         KeyBinding::new("secondary-x", Cut, c),
         KeyBinding::new("secondary-v", Paste, c),
@@ -102,8 +93,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", MoveToOther, c),
         KeyBinding::new("secondary-f", Find, c),
         KeyBinding::new("secondary-.", ToggleHidden, c),
-        KeyBinding::new("shift-delete", DeleteForever, c),
-        KeyBinding::new("shift-backspace", DeleteForever, c),
         KeyBinding::new("secondary-l", TypePath, c),
         KeyBinding::new("secondary-p", TogglePreview, c),
         KeyBinding::new("secondary-1", ViewList, c),
@@ -117,6 +106,24 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", ArrowLeft, c),
         KeyBinding::new("right", ArrowRight, c),
         KeyBinding::new("alt-secondary-f", ReplaceNames, c),
+    ]);
+    // Going around and deleting: not while a field has the keyboard, whose own keys (by words,
+    // to the line's ends, deleting) are these with a modifier, and a key it doesn't take would
+    // otherwise reach the pane.
+    let files = Some(KEYS_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("alt-left", Back, files),
+        KeyBinding::new("secondary-[", Back, files),
+        KeyBinding::new("alt-right", Forward, files),
+        KeyBinding::new("secondary-]", Forward, files),
+        KeyBinding::new("alt-up", Up, files),
+        KeyBinding::new("secondary-up", Up, files),
+        KeyBinding::new("backspace", Up, files),
+        KeyBinding::new("secondary-down", Open, files),
+        KeyBinding::new("delete", Delete, files),
+        KeyBinding::new("secondary-backspace", Delete, files),
+        KeyBinding::new("shift-delete", DeleteForever, files),
+        KeyBinding::new("shift-backspace", DeleteForever, files),
     ]);
     // In the path field, which has the keyboard while it's typed in.
     let f = Some("PathField");
