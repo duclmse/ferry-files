@@ -141,7 +141,19 @@ pub fn find_in(
     max: usize,
     time: std::time::Duration,
 ) -> Matches {
-    let fits = |name: &str| query.fits(name);
+    find_where(dev, dir, |e| query.fits(&e.name), hidden, max, time)
+}
+
+/// As `find_in`, for the items `keep` takes: a name and a kind, size or date together, say, so
+/// the first `max` found all fit every one of them.
+pub fn find_where(
+    dev: &Device,
+    dir: &str,
+    keep: impl Fn(&Entry) -> bool,
+    hidden: bool,
+    max: usize,
+    time: std::time::Duration,
+) -> Matches {
     let start = std::time::Instant::now();
     let mut out = vec![];
     let mut queue = std::collections::VecDeque::from([dir.to_string()]);
@@ -163,7 +175,7 @@ pub fn find_in(
             if e.dir {
                 queue.push_back(e.path.clone());
             }
-            if out.len() < max && fits(&e.name) {
+            if out.len() < max && keep(&e) {
                 out.push(e);
             }
         }

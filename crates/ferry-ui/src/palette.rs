@@ -82,6 +82,8 @@ pub struct PaletteView {
     all: Vec<Choice>,
     /// Indexes into `all` (or `found`, while finding files) of what's shown.
     shown: Vec<usize>,
+    /// While finding files, the commands and places that match too, listed above them.
+    cmds: Vec<usize>,
     /// The query fsd was last sent, while files are shown in place of the commands.
     files: Option<String>,
     /// What fsd found, and why there's nothing when it says.
@@ -203,6 +205,7 @@ impl PaletteView {
         let mut this = PaletteView {
             field,
             shown: (0..all.len()).collect(),
+            cmds: vec![],
             all,
             files: None,
             found: vec![],
@@ -274,7 +277,10 @@ impl PaletteView {
             return self.filter_quick(text, cx);
         }
         let q = match read_typed(text) {
-            Typed::Files(q) => q,
+            Typed::Files(q) => {
+                self.cmds.clear();
+                q
+            }
             Typed::Commands { only_acts, words } => {
                 let shown: Vec<usize> = self
                     .all
@@ -284,9 +290,17 @@ impl PaletteView {
                     .filter(|(_, c)| fits(&format!("{} {}", c.group, c.label), &words))
                     .map(|(i, _)| i)
                     .collect();
-                // Nothing to run: what's typed is looked for among the computer's files.
-                if shown.is_empty() && !words.is_empty() && !only_acts && cfg!(feature = "fsd") {
-                    text.trim()
+                // What's typed is looked for among the computer's files too, listed under the
+                // commands that match, so what's found can open in a tab of its own. A letter
+                // or two that a command has is only the commands.
+                let typed = text.trim();
+                let files = !words.is_empty()
+                    && !only_acts
+                    && cfg!(feature = "fsd")
+                    && (shown.is_empty() || typed.chars().count() >= 3);
+                if files {
+                    self.cmds = shown;
+                    typed
                 } else {
                     self.show_commands(shown, words.is_empty(), cx);
                     return;
@@ -306,6 +320,7 @@ impl PaletteView {
     fn show_commands(&mut self, shown: Vec<usize>, blank: bool, cx: &mut Context<Self>) {
         self.asked += 1;
         self.files = None;
+        self.cmds.clear();
         self.found.clear();
         self.next = None;
         self.more_busy = false;
@@ -318,6 +333,7 @@ impl PaletteView {
     /// Asks fsd for `q`, in the background; only the newest answer is shown.
     fn find(&mut self, q: String, cx: &mut Context<Self>) {
         if self.files.as_ref() == Some(&q) && self.finding.is_none() {
+            cx.notify();
             return;
         }
         self.asked += 1;
@@ -327,7 +343,7 @@ impl PaletteView {
         self.next = None;
         self.more_busy = false;
         self.files = Some(q.clone());
-        self.finding = (!q.is_empty()).then(|| "Finding…".into());
+        self.finding = (!q.is_empty() && self.cmds.is_empty()).then(|| "Finding…".into());
         cx.notify();
         if q.is_empty() {
             return;
@@ -343,7 +359,9 @@ impl PaletteView {
                 }
                 match got {
                     Ok((found, next)) => {
-                        this.finding = found.is_empty().then(|| "Nothing found.".to_string());
+                        // Commands listed, an empty find says nothing.
+                        this.finding = (found.is_empty() && this.cmds.is_empty())
+                            .then(|| "Nothing found.".to_string());
                         this.found = found;
                         this.next = next;
                         this.shown = (0..this.found.len()).collect();
@@ -417,7 +435,20 @@ impl PaletteView {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
-        let Some(&i) = self.shown.get(self.at) else {
+        // The commands listed above what's found come first.
+        let c = self.cmds.len();
+        if self.at < c && self.files.is_some() {
+            let i = self.cmds[self.at];
+            if i < self.all.len() {
+                let c = self.all.swap_remove(i);
+                cx.emit(PaletteEvent::Run(c.cmd));
+            }
+            return;
+        }
+        let Some(&i) = self
+            .shown
+            .get(self.at - if self.files.is_some() { c } else { 0 })
+        else {
             return;
         };
         if self.files.is_some() {
@@ -446,7 +477,7 @@ impl PaletteView {
     }
 
     fn down(&mut self, _: &PalDown, _: &mut Window, cx: &mut Context<Self>) {
-        if self.at + 1 < self.shown.len() {
+        if self.at + 1 < self.rows().len() {
             self.at += 1;
         }
         self.scroll
@@ -457,7 +488,13 @@ impl PaletteView {
     /// The rows shown: group, label and keys.
     fn rows(&self) -> Vec<(SharedString, SharedString, &'static str)> {
         if self.files.is_some() {
-            self.shown
+            let cmds = self
+                .cmds
+                .iter()
+                .filter_map(|&i| self.all.get(i))
+                .map(|c| (c.group.into(), c.label.clone().into(), c.keys));
+            let files = self
+                .shown
                 .iter()
                 .filter_map(|&i| self.found.get(i))
                 .map(|e| {
@@ -467,8 +504,8 @@ impl PaletteView {
                         ferry_core::platform::shown(&e.path).into(),
                         "",
                     )
-                })
-                .collect()
+                });
+            cmds.chain(files).collect()
         } else {
             self.shown
                 .iter()
@@ -495,8 +532,8 @@ fn find(_: &str, _: u32) -> Result<(Vec<Entry>, Option<u32>), String> {
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let n = self.shown.len();
         let rows = self.rows();
+        let n = rows.len();
         let at = self.at;
         let (o, inside) = (self.opts, self.inside);
         let opt = |id: &'static str,

@@ -543,9 +543,11 @@ impl Pane {
     /// of characters and any one): an Everything server's own index when it has one, else by
     /// walking the folders (ferry-core's `files::find`).
     pub(super) fn search(&mut self, text: String, cx: &mut Context<Self>) {
-        if text.is_empty() {
+        // With a kind, size or date chosen, no name is needed: everything of it is looked for.
+        if text.is_empty() && self.narrow == (0, 0, 0) {
             return;
         }
+        let narrow = self.narrow;
         let (dev, dir) = (self.dev.clone(), self.path.clone());
         self.searching = true;
         // This one is the current request: the listing it overtakes won't clear its flags.
@@ -572,10 +574,16 @@ impl Pane {
                                         .map_err(|e| format!("Not a pattern: {e}"))?,
                                 )
                             };
-                            let m = ferry_core::files::find::find_in(
+                            // The kind, size and date are taken while walking, so the first
+                            // ones found all fit them as well as the name.
+                            let now = chrono::Utc::now().timestamp();
+                            let m = ferry_core::files::find::find_where(
                                 &dev,
                                 &dir,
-                                &query,
+                                |e| {
+                                    query.fits(&e.name)
+                                        && ferry_core::files::find::narrowed_to(e, narrow, now)
+                                },
                                 false,
                                 SEARCH_MAX,
                                 SEARCH_TIME,
@@ -637,8 +645,13 @@ impl Pane {
             self.found.as_ref().map(|(q, complete)| {
                 // What was found, not the open folders' items under it in the tree.
                 let n = self.entries.len() - self.depth.iter().filter(|d| **d > 0).count();
+                let what = if q.is_empty() {
+                    String::new()
+                } else {
+                    format!(" for {q}")
+                };
                 format!(
-                    "{n} found for {q}{}",
+                    "{n} found{what}{}",
                     if *complete {
                         ""
                     } else {
@@ -804,7 +817,7 @@ impl Pane {
                     "search-sub",
                     Icon::Search,
                     "Search the subfolders too (Enter)",
-                    !self.filter_text.trim().is_empty(),
+                    !self.filter_text.trim().is_empty() || self.narrow != (0, 0, 0),
                     t,
                     cx.listener(|this, _, _, cx| {
                         let q = this.filter_text.trim().to_string();
@@ -940,9 +953,18 @@ impl Pane {
             _ => &mut self.narrow.2,
         };
         *at = to;
-        // A search shown is narrowed too, not dropped for the folder.
-        if self.found.is_some() {
+        // A search shown is narrowed at once, then searched again with the choice, so what it
+        // stopped short of isn't missed.
+        let q = self.found.as_ref().map(|f| f.0.clone());
+        if q.as_deref() == Some("") && self.narrow == (0, 0, 0) {
+            // A search for a kind, size or date alone, with all of them back to Any: the folder.
+            self.found = None;
+            self.refilter();
+        } else if let Some(q) = q {
             self.place_found();
+            if self.global.is_none() {
+                self.search(q, cx);
+            }
         } else {
             self.refilter();
         }
