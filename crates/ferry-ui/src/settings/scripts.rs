@@ -482,7 +482,7 @@ impl SettingsView {
                                 )),
                                 (false, None) => d.child(icon_button(
                                     ("script-key", i),
-                                    Icon::Plus,
+                                    Icon::Keyboard,
                                     "Add a shortcut: press this, then the key",
                                     true,
                                     t,
