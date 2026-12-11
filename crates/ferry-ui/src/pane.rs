@@ -373,6 +373,8 @@ pub struct Pane {
     /// The text file in the Editor's preview tab, as in VS Code: a file opened from the tree or
     /// the list takes its place, until it's changed or kept open (double-clicked).
     loose: Option<Entity<Editor>>,
+    /// The Editor's tabs closed, the last last, for ⌥⇧⌘T to open again.
+    closed_docs: Vec<code::ClosedDoc>,
     code_open: HashMap<String, Option<Vec<Entry>>>,
     /// The Editor view's Timeline: the saves kept of the file shown.
     timeline: timeline::Timeline,
@@ -614,6 +616,7 @@ impl Pane {
             peek: None,
             peek_on: false,
             loose: None,
+            closed_docs: vec![],
             code_open: HashMap::new(),
             timeline: Default::default(),
             code_rows: None,
@@ -1114,6 +1117,9 @@ impl Render for Pane {
                 .on_action(cx.listener(Self::new_text_file))
                 .on_action(
                     cx.listener(|this, _: &crate::app::CloseTab, _, cx| this.close_shown_doc(cx)),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::app::ReopenDoc, _, cx| this.reopen_doc(cx)),
                 )
                 .on_mouse_down(
                     MouseButton::Left,

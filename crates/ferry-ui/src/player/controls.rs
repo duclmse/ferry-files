@@ -188,7 +188,8 @@ impl PlayerView {
         div()
             .id("player-controls")
             .flex()
-            .overflow_hidden()
+            // Full screen, the seek bar's time and picture stand out of them (`seek_bar`).
+            .when(!self.full, |d| d.overflow_hidden())
             .items_center()
             .gap_2()
             .when(vertical, |d| d.flex_col().w(px(48.)).h_full().py_2())
@@ -596,8 +597,13 @@ impl PlayerView {
                     let _ = me.update(cx, |this, cx| this.bar_leave(cx));
                 }
             })
-            // Painted last, past the controls' clipping and over the picture beside them.
-            .children(tip.map(|tip| gpui::deferred(tip).with_priority(2)))
+            // Painted last, past the controls' clipping and over the picture beside them. Full
+            // screen, the whole player is drawn deferred already and GPUI panics on a
+            // `deferred` inside another: there the controls lie over the picture, unclipped.
+            .children(tip.map(|tip| match self.full {
+                true => tip.into_any_element(),
+                false => gpui::deferred(tip).with_priority(2).into_any_element(),
+            }))
     }
 
     /// The time (and the picture) over the bar at `pos`, on the picture's side of it.

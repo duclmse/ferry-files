@@ -34,6 +34,22 @@ impl Return {
     }
 }
 
+/// How many of the Editor's closed tabs ⇧⌘T can open again.
+const CLOSED_DOCS_KEPT: usize = 20;
+
+/// A tab of the Editor's, closed: the file it showed, on the device it was on.
+pub(super) struct ClosedDoc {
+    src: String,
+    /// A text file is edited again; any other file is shown again as it was, in the preview
+    /// tab (`kept` false) or a tab of its own.
+    file: ClosedFile,
+}
+
+enum ClosedFile {
+    Text(String),
+    Shown { e: Entry, kept: bool },
+}
+
 /// A tab's close button, shown only while the pointer is on the tab, laid over the end of its
 /// name (as the panes' tabs have it) on the tab's own colours. A tab with changes not saved
 /// keeps a dot at its end, which the button covers.
@@ -220,6 +236,15 @@ impl Pane {
     }
 
     fn drop_doc_at(&mut self, i: usize, cx: &mut Context<Self>) {
+        let file = match self.docs.get(i) {
+            Some(Doc::Text { ed, .. }) => ClosedFile::Text(ed.read(cx).path.clone()),
+            Some(Doc::File(e, _)) => ClosedFile::Shown {
+                e: e.clone(),
+                kept: true,
+            },
+            None => return,
+        };
+        self.closed_doc(file);
         if matches!(&self.docs.get(i), Some(Doc::Text { ed, .. }) if Some(ed) == self.loose.as_ref())
         {
             self.loose = None;
@@ -284,6 +309,32 @@ impl Pane {
             self.close_doc(self.doc_at, cx);
         } else {
             cx.propagate();
+        }
+    }
+
+    fn closed_doc(&mut self, file: ClosedFile) {
+        if self.closed_docs.len() >= CLOSED_DOCS_KEPT {
+            self.closed_docs.remove(0);
+        }
+        self.closed_docs.push(ClosedDoc {
+            src: self.src.clone(),
+            file,
+        });
+    }
+
+    /// ⌥⇧⌘T in the Editor: opens its last closed tab again, of those on the pane's device.
+    pub(super) fn reopen_doc(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.closed_docs.iter().rposition(|c| c.src == self.src) else {
+            return self.tell("No file tab was closed to open again.".into(), false, cx);
+        };
+        match self.closed_docs.remove(at).file {
+            ClosedFile::Text(path) => self.open_editor(path, cx),
+            ClosedFile::Shown { e, kept } => {
+                self.peek_doc(e, cx);
+                if kept && self.peek_on {
+                    self.keep_peek(cx);
+                }
+            }
         }
     }
 
@@ -417,7 +468,9 @@ impl Pane {
     }
 
     fn close_peek(&mut self, cx: &mut Context<Self>) {
-        self.peek = None;
+        if let Some((e, _)) = self.peek.take() {
+            self.closed_doc(ClosedFile::Shown { e, kept: false });
+        }
         self.peek_on = false;
         self.focus_next = true;
         self.leave_code(cx);

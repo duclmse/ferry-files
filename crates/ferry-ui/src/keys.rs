@@ -329,6 +329,13 @@ pub const COMMANDS: &[Command] = &[
         "Ferry",
         "secondary-shift-t",
     ),
+    c(
+        "reopen_doc",
+        "Reopen closed file tab in the Editor",
+        "ferry::ReopenDoc",
+        "Ferry",
+        "alt-secondary-shift-t",
+    ),
     ce(
         "next_tab",
         "Next tab",
