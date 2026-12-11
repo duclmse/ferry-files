@@ -186,12 +186,27 @@ impl TestDaemon {
 
     /// Sends the config file's text to the daemon as a config change.
     async fn apply_config_file(&self) -> fs_protocol::ipc_protocol::ConfigApplied {
-        use fs_protocol::ipc_protocol::{ConfigChange, IpcRequest, IpcResponse};
         let text = std::fs::read_to_string(&self.config_path).unwrap();
+        self.change_config(fs_protocol::ipc_protocol::ConfigChange::Replace { text })
+            .await
+    }
+
+    async fn set_config(&self, key: &str, value: &str) -> fs_protocol::ipc_protocol::ConfigApplied {
+        self.change_config(fs_protocol::ipc_protocol::ConfigChange::Set {
+            key: key.into(),
+            value: value.into(),
+        })
+        .await
+    }
+
+    async fn change_config(
+        &self,
+        change: fs_protocol::ipc_protocol::ConfigChange,
+    ) -> fs_protocol::ipc_protocol::ConfigApplied {
+        use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
         let mut client = fs_protocol::ipc_client::IpcClient::connect(Path::new(&self.ipc))
             .await
             .unwrap();
-        let change = ConfigChange::Replace { text };
         match client
             .request(IpcRequest::ConfigChange { change })
             .await
@@ -463,6 +478,63 @@ async fn test_watch_path_added_while_running() {
 
     std::fs::write(added.path().join("came_later.txt"), b"y").unwrap();
     wait_for_hits(&daemon, "came_later.txt", 15, |p| p.len() == 1).await;
+}
+
+/// The REST server follows its settings: turned off it lets go of its port
+/// and ends the event streams it sends, and turned on again it listens on the
+/// port it is given, with no restart.
+#[tokio::test]
+async fn rest_turns_off_and_on_without_a_restart() {
+    let watch = TempDir::new().unwrap();
+    let daemon = TestDaemon::start(watch.path(), TempDir::new().unwrap()).await;
+    let client = reqwest::Client::new();
+    let health = |base: &str| client.get(format!("{base}/health")).send();
+
+    let mut events = client.get(daemon.url("/events")).send().await.unwrap();
+    assert!(events.status().is_success());
+
+    let applied = daemon.set_config("api.rest_enabled", "false").await;
+    assert!(applied.restart.is_empty(), "{applied:?}");
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Ok(Some(_)) = events.chunk().await {}
+    })
+    .await;
+    assert!(ended.is_ok(), "the event stream did not end");
+    assert!(health(&daemon.rest_base).await.is_err(), "still listening");
+
+    let port = free_port();
+    daemon.set_config("api.rest_port", &port.to_string()).await;
+    let applied = daemon.set_config("api.rest_enabled", "true").await;
+    assert!(applied.restart.is_empty(), "{applied:?}");
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    let moved = format!("http://127.0.0.1:{port}");
+    assert!(health(&moved).await.unwrap().status().is_success());
+
+    // The same address again: the stopped server's port is taken back.
+    let applied = daemon
+        .set_config("api.rest_cors_origins", "[\"http://localhost:5173\"]")
+        .await;
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    let answer = client
+        .get(format!("{moved}/health"))
+        .header("Origin", "http://localhost:5173")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.headers()["access-control-allow-origin"],
+        "http://localhost:5173"
+    );
+
+    // A port in use is reported, and fsd runs on without REST.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let applied = daemon
+        .set_config("api.rest_port", &taken_port.to_string())
+        .await;
+    assert_eq!(applied.problems.len(), 1, "{applied:?}");
+    assert!(applied.problems[0].contains("REST"), "{applied:?}");
 }
 
 /// Watch paths change over IPC (the `fs watch` commands) and REST, and the
