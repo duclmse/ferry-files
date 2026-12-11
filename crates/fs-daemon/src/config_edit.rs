@@ -29,11 +29,6 @@ const AT_STARTUP: &[&str] = &[
     "store.mode",
     "store.indexes",
     "archive_service",
-    "api.grpc_enabled",
-    "api.grpc_bind",
-    "api.grpc_port",
-    "api.ipc_enabled",
-    "api.ipc_path",
     "watcher",
 ];
 

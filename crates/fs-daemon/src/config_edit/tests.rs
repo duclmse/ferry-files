@@ -113,15 +113,19 @@ async fn a_change_goes_to_the_file_and_the_running_daemon() {
 #[tokio::test]
 async fn settings_read_at_startup_are_reported_until_they_match_again() {
     let d = daemon("");
-    let applied = d.editor.change(set("api.grpc_port", "9999")).await.unwrap();
-    assert_eq!(applied.restart, ["api.grpc_port"]);
+    let applied = d
+        .editor
+        .change(set("watcher.debounce_ms", "900"))
+        .await
+        .unwrap();
+    assert_eq!(applied.restart, ["watcher"]);
     let applied = d
         .editor
         .change(set("search.default_limit", "1"))
         .await
         .unwrap();
-    assert_eq!(applied.restart, ["api.grpc_port"], "still pending");
-    let applied = d.editor.change(unset("api.grpc_port")).await.unwrap();
+    assert_eq!(applied.restart, ["watcher"], "still pending");
+    let applied = d.editor.change(unset("watcher.debounce_ms")).await.unwrap();
     assert!(applied.restart.is_empty(), "{applied:?}");
 }
 

@@ -1096,13 +1096,13 @@ mod tests {
     #[test]
     fn a_config_change_says_what_needs_a_restart() {
         let a = fs_protocol::ipc_protocol::ConfigApplied {
-            restart: vec!["data_dir".into(), "api.grpc_port".into()],
+            restart: vec!["data_dir".into(), "watcher".into()],
             reloaded: vec!["rar2zip".into()],
             problems: vec!["sftpd: does not reload".into()],
         };
         assert_eq!(
             applied_lines(&a),
-            "applied\nrestart fsd to apply: data_dir, api.grpc_port\nreloaded: rar2zip\n\
+            "applied\nrestart fsd to apply: data_dir, watcher\nreloaded: rar2zip\n\
              not reloaded: sftpd: does not reload\n"
         );
     }

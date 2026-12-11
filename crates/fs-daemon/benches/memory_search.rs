@@ -221,25 +221,31 @@ fn bench_ipc(
 
     let socket = rt.block_on(async { cfg.read().await.api.ipc_path.clone() });
     let client = rt.block_on(async {
+        let (ready, listening) = tokio::sync::oneshot::channel();
         tokio::spawn(fs_daemon::api::ipc_server::run_ipc_server(
-            Arc::clone(cfg),
-            Arc::clone(store),
-            Arc::clone(tantivy),
-            IndexMetrics::new(),
-            tokio::sync::watch::channel(false).0,
-            Arc::new(Default::default()),
-            fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
-            fs_daemon::indexer::tidy::Tidier::new(
-                Arc::clone(cfg),
-                Arc::clone(store),
-                Arc::clone(tantivy),
-                IndexMetrics::new(),
-                Default::default(),
-            ),
-            false,
-            Arc::new(Default::default()),
+            fs_daemon::api::ipc_server::IpcShared {
+                cfg: Arc::clone(cfg),
+                sqlite: Arc::clone(store),
+                tantivy: Arc::clone(tantivy),
+                metrics: IndexMetrics::new(),
+                reindex_tx: tokio::sync::watch::channel(false).0,
+                extensions: Arc::new(Default::default()),
+                watch_list: fs_daemon::watch_list::WatchList::new(Arc::clone(cfg)),
+                tidier: fs_daemon::indexer::tidy::Tidier::new(
+                    Arc::clone(cfg),
+                    Arc::clone(store),
+                    Arc::clone(tantivy),
+                    IndexMetrics::new(),
+                    Default::default(),
+                ),
+                shared: false,
+                about: Arc::new(Default::default()),
+            },
+            socket.clone(),
+            ready,
             tokio_util::sync::CancellationToken::new(),
         ));
+        listening.await.expect("IPC server").expect("IPC server");
         for _ in 0..200 {
             if let Ok(client) = IpcClient::connect(std::path::Path::new(&socket)).await {
                 return Arc::new(Mutex::new(client));

@@ -184,6 +184,12 @@ daemon's PID file or mutex ensures.
 - On Unix the IPC server won't start on a socket another fsd answers on (it logs
   and leaves it), and on shutdown removes the socket only if it is still the one
   it bound (same dev and inode). A second daemon needs its own `[api] ipc_path`.
+- The API servers follow their `api.*` settings (`daemon/servers.rs`): a change
+  stops the old server and starts one where the config says. The old one isn't
+  awaited (the change may be a request it is still answering), except IPC's
+  accept loop, which removes its socket as it ends. Long-lived streams
+  (`/events`, gRPC and IPC subscriptions, IPC connections) end on their
+  server's stop token, or a stopped server never finishes.
 - Live watcher backends (`watcher.backend`, `watcher/live/`) must report lost
   changes (`Msg::Lost`) rather than drop them; recovery runs the timestamp scan.
   notify's Windows backend drops overflows silently.

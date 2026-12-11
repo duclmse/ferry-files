@@ -33,6 +33,7 @@ use proto::{
 // Service struct
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub struct FileSearchService {
     pub sqlite: Arc<FileStore>,
     pub tantivy: Arc<TantivyStore>,
@@ -40,6 +41,8 @@ pub struct FileSearchService {
     pub metrics: Arc<IndexMetrics>,
     pub reindex_tx: watch::Sender<bool>,
     pub watch_list: Arc<crate::watch_list::WatchList>,
+    /// The server's: subscriptions end when it stops.
+    pub stop: tokio_util::sync::CancellationToken,
 }
 
 // ---------------------------------------------------------------------------
@@ -83,8 +86,14 @@ impl FileSearch for FileSearchService {
         }
         let mut rx = self.metrics.subscribe();
         let (tx, out) = tokio::sync::mpsc::channel(16);
+        let stop = self.stop.clone();
         tokio::spawn(async move {
-            while let Some(n) = crate::indexer::crawler::next_notice(&mut rx).await {
+            loop {
+                let n = tokio::select! {
+                    _ = stop.cancelled() => return,
+                    n = crate::indexer::crawler::next_notice(&mut rx) => n,
+                };
+                let Some(n) = n else { return };
                 let Some(n) = crate::api::privacy::notice_for(n, &hidden) else {
                     continue;
                 };

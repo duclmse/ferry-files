@@ -140,12 +140,14 @@ through fsd instead:
   crawled and then watched, a removed one is no longer watched. These apply when
   fsd restarts, and a change lists them under `restart` until they match what
   fsd started with again: `data_dir`, `log_dir`, `store.mode`, `store.indexes`,
-  `[archive_service]`, `[watcher]`, and the gRPC and IPC switches, ports,
-  binds and IPC path. The REST server follows its own: `api.rest_enabled` turns
-  it on or off, and a new `rest_port`, `rest_bind` or `rest_cors_origins` moves
-  it, at once. A port it can't listen on is listed under `problems`, and fsd
-  runs on without REST until the next change. A change made over REST that
-  turns it off or moves it is still answered on the old address.
+  `[archive_service]` and `[watcher]`. The API servers follow their own
+  settings at once: `api.rest_enabled`, `grpc_enabled` and `ipc_enabled` turn
+  one on or off, and a new port, bind, `ipc_path` or `rest_cors_origins` moves
+  it. A port or path it can't listen on is listed under `problems`, and fsd runs
+  on without that API until the next change. A change that turns off or moves
+  the API it came through is still answered there; that API's open connections,
+  `/events` and subscriptions then end. Turning every API off leaves fsd
+  reachable only by restarting it.
 - **Extensions.** An extension whose `[extensions.<name>]` changed is asked to
   reload (`reload` asks every one). sftpd takes new settings at restart.
 - **Not through the API:** `extensions_dir`, which names the programs fsd runs.
@@ -399,9 +401,8 @@ Three APIs serve the same index:
 | gRPC | `127.0.0.1:7701`                        | `api.grpc_enabled` |
 
 Each also needs fsd built with its cargo feature (`ipc`, `http`, `grpc`; all on
-by default). A build without one logs that at startup. REST can be turned on
-and off while fsd runs (`fs config set api.rest_enabled false`); the others
-change at a restart.
+by default). A build without one logs that at startup. Each can be turned on
+and off while fsd runs (`fs config set api.grpc_enabled false`).
 
 ### 9.1 Tokens
 

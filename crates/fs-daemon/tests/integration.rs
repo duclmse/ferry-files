@@ -112,6 +112,7 @@ txt  = 131072
 
 struct TestDaemon {
     rest_base: String,
+    grpc_port: u16,
     config_path: std::path::PathBuf,
     ipc: String,
     shutdown: CancellationToken,
@@ -167,6 +168,7 @@ impl TestDaemon {
 
         Self {
             rest_base,
+            grpc_port,
             config_path,
             ipc,
             shutdown,
@@ -203,18 +205,7 @@ impl TestDaemon {
         &self,
         change: fs_protocol::ipc_protocol::ConfigChange,
     ) -> fs_protocol::ipc_protocol::ConfigApplied {
-        use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
-        let mut client = fs_protocol::ipc_client::IpcClient::connect(Path::new(&self.ipc))
-            .await
-            .unwrap();
-        match client
-            .request(IpcRequest::ConfigChange { change })
-            .await
-            .unwrap()
-        {
-            IpcResponse::ConfigApplied(a) => a,
-            other => panic!("unexpected {other:?}"),
-        }
+        change_config_at(&self.ipc, change).await
     }
 
     fn url(&self, path: &str) -> String {
@@ -254,6 +245,26 @@ impl TestDaemon {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+}
+
+/// Sends a config change to the daemon listening on `ipc`.
+async fn change_config_at(
+    ipc: &str,
+    change: fs_protocol::ipc_protocol::ConfigChange,
+) -> fs_protocol::ipc_protocol::ConfigApplied {
+    use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
+    let mut client = fs_protocol::ipc_client::IpcClient::connect(Path::new(ipc))
+        .await
+        .unwrap();
+
+    match client
+        .request(IpcRequest::ConfigChange { change })
+        .await
+        .unwrap()
+    {
+        IpcResponse::ConfigApplied(a) => a,
+        other => panic!("unexpected {other:?}"),
     }
 }
 
@@ -535,6 +546,82 @@ async fn rest_turns_off_and_on_without_a_restart() {
         .await;
     assert_eq!(applied.problems.len(), 1, "{applied:?}");
     assert!(applied.problems[0].contains("REST"), "{applied:?}");
+}
+
+/// gRPC follows api.grpc_enabled and api.grpc_port while fsd runs.
+#[cfg(feature = "grpc")]
+#[tokio::test]
+async fn grpc_turns_off_and_on_without_a_restart() {
+    let watch = TempDir::new().unwrap();
+    let daemon = TestDaemon::start(watch.path(), TempDir::new().unwrap()).await;
+    let listening = |port: u16| async move {
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+    };
+    assert!(listening(daemon.grpc_port).await);
+
+    let applied = daemon.set_config("api.grpc_enabled", "false").await;
+    assert!(applied.restart.is_empty(), "{applied:?}");
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while listening(daemon.grpc_port).await {
+        assert!(std::time::Instant::now() < deadline, "still listening");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let port = free_port();
+    daemon.set_config("api.grpc_port", &port.to_string()).await;
+    let applied = daemon.set_config("api.grpc_enabled", "true").await;
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    assert!(listening(port).await);
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let applied = daemon
+        .set_config("api.grpc_port", &taken_port.to_string())
+        .await;
+    assert_eq!(applied.problems.len(), 1, "{applied:?}");
+    assert!(applied.problems[0].contains("gRPC"), "{applied:?}");
+}
+
+/// IPC follows api.ipc_path and api.ipc_enabled while fsd runs, and the
+/// request that moves or stops it is still answered.
+#[cfg(all(feature = "ipc", unix))]
+#[tokio::test]
+async fn ipc_moves_and_stops_without_a_restart() {
+    use fs_protocol::ipc_protocol::{ConfigChange, IpcRequest, IpcResponse};
+
+    let watch = TempDir::new().unwrap();
+    let daemon = TestDaemon::start(watch.path(), TempDir::new().unwrap()).await;
+    let mut held = fs_protocol::ipc_client::IpcClient::connect(Path::new(&daemon.ipc))
+        .await
+        .unwrap();
+    assert!(matches!(
+        held.request(IpcRequest::Stats).await.unwrap(),
+        IpcResponse::Stats(_)
+    ));
+
+    let moved = ipc_path_for(next_id());
+    let applied = daemon.set_config("api.ipc_path", &moved).await;
+    assert!(applied.restart.is_empty(), "{applied:?}");
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    assert!(!Path::new(&daemon.ipc).exists(), "the old socket is left");
+    // A connection to the stopped server is closed.
+    assert!(held.request(IpcRequest::Stats).await.is_err());
+
+    let applied = change_config_at(
+        &moved,
+        ConfigChange::Set {
+            key: "api.ipc_enabled".into(),
+            value: "false".into(),
+        },
+    )
+    .await;
+    assert!(applied.problems.is_empty(), "{applied:?}");
+    assert!(!Path::new(&moved).exists(), "still listening");
+    // REST still answers.
+    daemon.stats().await;
 }
 
 /// Watch paths change over IPC (the `fs watch` commands) and REST, and the
