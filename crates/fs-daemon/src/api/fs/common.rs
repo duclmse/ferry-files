@@ -208,6 +208,43 @@ pub(crate) fn parse_range(range: &str, file_size: u64) -> Option<(u64, u64)> {
     if s.contains(',') {
         return None; // multi-range: not supported
     }
+    one_range(s, file_size)
+}
+
+/// Most ranges one `Range` header may name in [`parse_ranges`].
+pub(crate) const MOST_RANGES: usize = 64;
+
+/// The ranges of `bytes=a-b, c-d, …` that fall in a file of `file_size` bytes, in the order asked
+/// (those past its end left out), or None when none does or the header is malformed. More than
+/// [`MOST_RANGES`] or two that overlap are refused too (RFC 9110 lets a server refuse them): with
+/// neither, one answer can't carry more than the file and the parts' headers.
+pub(crate) fn parse_ranges(range: &str, file_size: u64) -> Option<Vec<(u64, u64)>> {
+    let specs: Vec<&str> = range
+        .strip_prefix("bytes=")?
+        .split(',')
+        .map(str::trim)
+        .collect();
+    if specs.len() > MOST_RANGES {
+        return None;
+    }
+    let mut ranges = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let (a, b) = spec.split_once('-')?;
+        let number = |t: &str| t.is_empty() || t.bytes().all(|c| c.is_ascii_digit());
+        if !number(a) || !number(b) || (a.is_empty() && b.is_empty()) {
+            return None;
+        }
+        ranges.extend(one_range(spec, file_size));
+    }
+    let mut sorted = ranges.clone();
+    sorted.sort_unstable();
+    if ranges.is_empty() || sorted.windows(2).any(|w| w[1].0 <= w[0].1) {
+        return None;
+    }
+    Some(ranges)
+}
+
+fn one_range(s: &str, file_size: u64) -> Option<(u64, u64)> {
     let (start_str, end_str) = s.split_once('-')?;
 
     if start_str.is_empty() {

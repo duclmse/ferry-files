@@ -4,31 +4,43 @@ import { complete, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, z
 afterEach(() => vi.unstubAllGlobals());
 
 /**
- * Serves `files` ({ url: bytes }) as fsd does, with ranges; `asked` lists the ranges fetched,
- * and `asked.most` is the most fetched at once.
+ * Serves `files` ({ url: bytes }) as fsd does, with ranges, several in a multipart answer;
+ * `asked` lists the ranges fetched, and `asked.requests` how many requests asked for them.
  */
 function serve(files) {
   const asked = [];
-  asked.most = 0;
-  let now = 0;
+  asked.requests = 0;
   vi.stubGlobal("fetch", async (url, init = {}) => {
-    now++;
-    asked.most = Math.max(asked.most, now);
-    await new Promise((r) => setTimeout(r, 1));
-    now--;
     const all = files[url];
     if (!all) return new Response("", { status: 404 });
-    const m = /bytes=(\d*)-(\d*)/.exec(init.headers?.Range ?? "");
-    if (!m) return new Response(all);
-    // As fsd's parse_range: "a-b", "a-" and the last n bytes, "-n".
-    const start = m[1] === "" ? Math.max(0, all.length - Number(m[2])) : Number(m[1]);
-    const end = m[1] === "" || m[2] === "" ? all.length - 1 : Math.min(Number(m[2]), all.length - 1);
-    if (start > end) return new Response("", { status: 416, headers: { "Content-Range": `bytes */${all.length}` } });
-    asked.push([start, end]);
-    return new Response(all.slice(start, end + 1), {
-      status: 206,
-      headers: { "Content-Range": `bytes ${start}-${end}/${all.length}` },
-    });
+    const header = init.headers?.Range;
+    if (!header) return new Response(all);
+    asked.requests++;
+    // As fsd's parse_ranges: "a-b", "a-" and the last n bytes, "-n"; those past the end left out.
+    const ranges = header
+      .replace("bytes=", "")
+      .split(",")
+      .map((spec) => {
+        const [a, b] = spec.trim().split("-");
+        const start = a === "" ? Math.max(0, all.length - Number(b)) : Number(a);
+        const end = a === "" || b === "" ? all.length - 1 : Math.min(Number(b), all.length - 1);
+        return [start, end];
+      })
+      .filter(([s, e]) => s <= e);
+    if (!ranges.length) return new Response("", { status: 416, headers: { "Content-Range": `bytes */${all.length}` } });
+    asked.push(...ranges);
+    const span = ([s, e]) => `bytes ${s}-${e}/${all.length}`;
+    if (ranges.length === 1)
+      return new Response(all.slice(ranges[0][0], ranges[0][1] + 1), {
+        status: 206,
+        headers: { "Content-Range": span(ranges[0]) },
+      });
+    const b = "zz";
+    const body = new Blob([
+      ...ranges.flatMap((r, i) => [`${i ? "\r\n" : ""}--${b}\r\nContent-Range: ${span(r)}\r\n\r\n`, all.slice(r[0], r[1] + 1)]),
+      `\r\n--${b}--\r\n`,
+    ]);
+    return new Response(body, { status: 206, headers: { "Content-Type": `multipart/byteranges; boundary=${b}` } });
   });
   return asked;
 }
@@ -112,12 +124,12 @@ describe("ferry-logic in the page", () => {
     const asked = serve({ "/p.epub": zipWrite(files) });
     const book = await openEpub("/p.epub");
     asked.length = 0;
-    asked.most = 0;
+    asked.requests = 0;
     const html = await book.chapter("c.xhtml");
     book.close();
     for (const i of [1, 2, 3]) expect(html).toContain(`data:image/png;base64,${btoa(`PNG${i}`).slice(0, 4)}`);
-    expect(asked.most).toBe(3);
-    // The chapter was fetched with the open's read-ahead: one round, the three pictures.
+    // The chapter was fetched with the open's read-ahead: one request for the three pictures.
+    expect(asked.requests).toBe(1);
     expect(asked.length).toBe(3);
   });
 

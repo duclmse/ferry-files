@@ -12,7 +12,7 @@ use tokio_util::io::ReaderStream;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, extract_meta, file_etag, internal, mime_for_path, not_found, parse_range,
+    bad_request, extract_meta, file_etag, internal, mime_for_path, not_found, parse_ranges,
     validate_path, DirEntry, PathParam,
 };
 
@@ -110,7 +110,7 @@ pub(super) async fn read_handler(
             Err(_) => return bad_request("invalid Range header encoding").into_response(),
         };
 
-        match parse_range(range_str, file_size) {
+        match parse_ranges(range_str, file_size).as_deref() {
             None => {
                 // 416 Range Not Satisfiable
                 return axum::http::Response::builder()
@@ -119,7 +119,7 @@ pub(super) async fn read_handler(
                     .body(Body::empty())
                     .unwrap_or_else(|e| internal(e.to_string()).into_response());
             }
-            Some((start, end)) => {
+            Some(&[(start, end)]) => {
                 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
                 if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
                     return internal(e.to_string()).into_response();
@@ -139,6 +139,7 @@ pub(super) async fn read_handler(
                     .body(Body::from_stream(ReaderStream::new(limited)))
                     .unwrap_or_else(|e| internal(e.to_string()).into_response());
             }
+            Some(ranges) => return byteranges(file, ranges, file_size, mime, etag),
         }
     }
 
@@ -151,6 +152,107 @@ pub(super) async fn read_handler(
         .header(header::ETAG, etag)
         .body(Body::from_stream(ReaderStream::new(file)))
         .unwrap_or_else(|e| internal(e.to_string()).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Several ranges: one multipart/byteranges answer (RFC 9110 §14.6), so a client
+// that lacks several parts of a file (a zip's entries) asks for them together
+// ---------------------------------------------------------------------------
+
+enum Piece {
+    Text(bytes::Bytes),
+    Range { start: u64, len: u64 },
+}
+
+struct Parts {
+    file: tokio::fs::File,
+    pieces: std::collections::VecDeque<Piece>,
+    left: u64,
+}
+
+const CHUNK: u64 = 64 * 1024;
+
+fn byteranges(
+    file: tokio::fs::File,
+    ranges: &[(u64, u64)],
+    file_size: u64,
+    mime: &str,
+    etag: String,
+) -> Response {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    // Random per answer, so a file can't hold the boundary its parts are split by.
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    let boundary = format!("fsd-{random:016x}");
+    let mut pieces = std::collections::VecDeque::with_capacity(ranges.len() * 2 + 1);
+    let mut length = 0;
+    for (i, &(start, end)) in ranges.iter().enumerate() {
+        let head = format!(
+            "{}--{boundary}\r\nContent-Type: {mime}\r\nContent-Range: bytes {start}-{end}/{file_size}\r\n\r\n",
+            if i == 0 { "" } else { "\r\n" },
+        );
+        length += head.len() as u64 + end - start + 1;
+        pieces.push_back(Piece::Text(head.into()));
+        pieces.push_back(Piece::Range {
+            start,
+            len: end - start + 1,
+        });
+    }
+    let tail = format!("\r\n--{boundary}--\r\n");
+    length += tail.len() as u64;
+    pieces.push_back(Piece::Text(tail.into()));
+
+    let parts = Parts {
+        file,
+        pieces,
+        left: 0,
+    };
+    axum::http::Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/byteranges; boundary={boundary}"),
+        )
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, etag)
+        .body(Body::from_stream(futures::stream::unfold(parts, next_part)))
+        .unwrap_or_else(|e| internal(e.to_string()).into_response())
+}
+
+async fn next_part(mut p: Parts) -> Option<(std::io::Result<bytes::Bytes>, Parts)> {
+    use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+    loop {
+        if p.left > 0 {
+            let mut buf = vec![0; p.left.min(CHUNK) as usize];
+            let got = match p.file.read(&mut buf).await {
+                Ok(0) => Err(std::io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => {
+                    buf.truncate(n);
+                    p.left -= n as u64;
+                    Ok(buf.into())
+                }
+                Err(e) => Err(e),
+            };
+            if got.is_err() {
+                // The file shrank or failed: the answer ends short of its length.
+                p.pieces.clear();
+                p.left = 0;
+            }
+            return Some((got, p));
+        }
+        match p.pieces.pop_front()? {
+            Piece::Text(text) => return Some((Ok(text), p)),
+            Piece::Range { start, len } => {
+                if let Err(e) = p.file.seek(std::io::SeekFrom::Start(start)).await {
+                    p.pieces.clear();
+                    return Some((Err(e), p));
+                }
+                p.left = len;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

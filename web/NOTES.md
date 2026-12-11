@@ -62,7 +62,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | **Server layer** (`server/`) | |
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
 | `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
-| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`: parts of files from fsd for zips, tars and documents; anything but a 206 is an error |
+| `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, tars and documents; anything but a 206 is an error |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
 | **Files layer** (`files/`) | |
 | `files/selection.js` | `selection`, `toggleSelection()`, `isSelected()`, `clearSelection()`, the selection bar |
@@ -72,7 +72,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
 | `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
 | `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
-| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched together), `zipEntries`, `zipEntry`, `zipWrite`, `tarScan` |
+| `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched in one request), `zipEntries`, `zipEntry`, `zipWrite`, `tarScan` |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |

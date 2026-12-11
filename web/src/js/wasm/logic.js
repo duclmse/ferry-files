@@ -5,10 +5,10 @@
 // `{error}`, thrown here.
 //
 // A file on the server (a zip, a Word document, an EPUB book) is read in pieces: the module
-// says which ranges it needs (`{need: [{start, len}]}`), the page fetches them together and
-// asks again.
+// says which ranges it needs (`{need: [{start, len}]}`), the page fetches them in one request
+// and asks again.
 import { WASM } from "./logic.wasm.js";
-import { fetchRange, fetchTail } from "../server/range.js";
+import { fetchRanges, fetchTail } from "../server/range.js";
 
 let rust = null;
 
@@ -98,8 +98,9 @@ export async function openFile(url) {
         const v = call(fn, input, n, ...nums);
         if (!v?.need) return v;
         const ahead = v.need.length === 1 ? READ_AHEAD : 0;
-        const pieces = await Promise.all(
-          v.need.map(({ start, len }) => fetchRange(url, start, Math.min(totalSize, start + Math.max(len, ahead)) - 1)),
+        const pieces = await fetchRanges(
+          url,
+          v.need.map(({ start, len }) => [start, Math.min(totalSize, start + Math.max(len, ahead)) - 1]),
         );
         if (open) v.need.forEach(({ start }, i) => put(start, pieces[i]));
       }

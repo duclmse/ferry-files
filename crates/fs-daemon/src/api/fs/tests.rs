@@ -1,4 +1,4 @@
-use super::common::validate_path;
+use super::common::{parse_ranges, validate_path, MOST_RANGES};
 #[cfg(windows)]
 use super::drives::list_drives;
 use super::*;
@@ -200,6 +200,114 @@ fn parse_range_start_beyond_eof_is_none() {
 #[test]
 fn parse_range_multi_range_unsupported() {
     assert_eq!(parse_range("bytes=0-99,200-299", 400), None);
+}
+
+#[test]
+fn parse_ranges_reads_each_and_leaves_out_those_past_the_end() {
+    assert_eq!(
+        parse_ranges("bytes=0-9, 20-29,-5,500-600", 100),
+        Some(vec![(0, 9), (20, 29), (95, 99)])
+    );
+    assert_eq!(parse_ranges("bytes=200-300", 100), None);
+    assert_eq!(parse_ranges("bytes=0-9,x-2", 100), None);
+    assert_eq!(parse_ranges("bytes=0-9,-", 100), None);
+}
+
+#[test]
+fn parse_ranges_refuses_overlaps_and_too_many() {
+    assert_eq!(parse_ranges("bytes=0-9,5-20", 100), None);
+    assert_eq!(parse_ranges("bytes=50-,0-60", 100), None);
+    let many = |n: usize| {
+        let specs: Vec<String> = (0..n).map(|i| format!("{i}-{i}")).collect();
+        format!("bytes={}", specs.join(","))
+    };
+    assert_eq!(
+        parse_ranges(&many(MOST_RANGES), 1000).map(|r| r.len()),
+        Some(MOST_RANGES)
+    );
+    assert_eq!(parse_ranges(&many(MOST_RANGES + 1), 1000), None);
+}
+
+#[tokio::test]
+async fn ranges_come_back_as_the_parts_of_one_answer() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(tmp.path(), &content).unwrap();
+    let path = tmp.path().to_string_lossy().into_owned();
+
+    let req = axum::http::Request::builder()
+        .uri(format!("/fs/read?path={}", pct(&path)))
+        .header(header::RANGE, "bytes=150000-199990, 2-5,-3")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    let kind = resp.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let boundary = kind
+        .strip_prefix("multipart/byteranges; boundary=")
+        .unwrap()
+        .to_owned();
+    let length: usize = resp.headers()[header::CONTENT_LENGTH]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(body.len(), length);
+
+    // Each part: its boundary, its headers, a blank line and the bytes its Content-Range names.
+    let mut at = 0;
+    let mut parts = Vec::new();
+    for _ in 0..3 {
+        let start = if at == 0 { 0 } else { 2 };
+        let mark = format!("--{boundary}\r\n");
+        assert_eq!(&body[at + start..at + start + mark.len()], mark.as_bytes());
+        at += start + mark.len();
+        let head_end = at
+            + body[at..]
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .unwrap();
+        let head = std::str::from_utf8(&body[at..head_end]).unwrap();
+        let range = head
+            .lines()
+            .find_map(|l| l.strip_prefix("Content-Range: bytes "))
+            .unwrap();
+        let (span, total) = range.split_once('/').unwrap();
+        assert_eq!(total, "200000");
+        let (a, b) = span.split_once('-').unwrap();
+        let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+        at = head_end + 4;
+        assert_eq!(&body[at..at + b - a + 1], &content[a..=b]);
+        at += b - a + 1;
+        parts.push((a, b));
+    }
+    assert_eq!(parts, [(150_000, 199_990), (2, 5), (199_997, 199_999)]);
+    assert_eq!(&body[at..], format!("\r\n--{boundary}--\r\n").as_bytes());
+}
+
+#[tokio::test]
+async fn overlapping_ranges_are_refused() {
+    use tower::ServiceExt;
+    let app = make_test_app(make_test_state());
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), b"0123456789").unwrap();
+    let path = tmp.path().to_string_lossy().into_owned();
+    let req = axum::http::Request::builder()
+        .uri(format!("/fs/read?path={}", pct(&path)))
+        .header(header::RANGE, "bytes=0-5,3-8")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes */10");
 }
 
 // --- HEAD ---

@@ -1,7 +1,10 @@
 // Reading part of a file from fsd, which answers a Range with 206 and the file's size in
-// Content-Range: the end of a file (a zip's directory) with its size, or a range of it. A
-// server that sends something else is an error: falling back to the whole file could pull
-// gigabytes into the tab.
+// Content-Range: the end of a file (a zip's directory) with its size, or ranges of it, several
+// in one multipart/byteranges answer. A server that sends something else is an error: falling
+// back to the whole file could pull gigabytes into the tab.
+
+/** The most ranges fsd takes in one Range header (`MOST_RANGES` in its api/fs/common.rs). */
+const MOST_RANGES = 64;
 
 /** The file's size from a 206's or 416's Content-Range ("bytes 0-9/100", "bytes *\/0"). */
 function sizeOf(res) {
@@ -29,4 +32,65 @@ export async function fetchTail(url, size) {
 /** Bytes `start` to `end` (both included) of the file at `url`. */
 export async function fetchRange(url, start, end) {
   return new Uint8Array(await (await ranged(url, `${start}-${end}`)).arrayBuffer());
+}
+
+/**
+ * The bytes of each `[start, end]` (both included) of the file at `url`, in the order given:
+ * one request for up to MOST_RANGES of them. The ranges mustn't overlap (fsd refuses that).
+ */
+export async function fetchRanges(url, ranges) {
+  const batches = [];
+  for (let i = 0; i < ranges.length; i += MOST_RANGES) batches.push(ranges.slice(i, i + MOST_RANGES));
+  return (await Promise.all(batches.map((b) => _fetchBatch(url, b)))).flat();
+}
+
+async function _fetchBatch(url, ranges) {
+  if (ranges.length === 1) return [await fetchRange(url, ...ranges[0])];
+  const res = await ranged(url, ranges.map(([s, e]) => `${s}-${e}`).join(","));
+  const kind = res.headers.get("Content-Type") ?? "";
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const boundary = /^multipart\/byteranges;.*boundary="?([^";]+)"?/i.exec(kind)?.[1];
+  // A server may send ranges that touch as one part: then the answer is that part alone.
+  const start = Number(/bytes (\d+)-/.exec(res.headers.get("Content-Range") ?? "")?.[1]);
+  const parts = boundary ? byteranges(buf, boundary) : [{ start, bytes: buf }];
+  return ranges.map(([s, e]) => {
+    const p = parts.find((p) => p.start <= s && e < p.start + p.bytes.length);
+    if (!p) throw new Error("The server's answer left out a part asked for.");
+    return p.bytes.subarray(s - p.start, e - p.start + 1);
+  });
+}
+
+/**
+ * The parts of a multipart/byteranges body: `[{ start, bytes }]`. Each part's length comes from
+ * its Content-Range, so a file's bytes that look like the boundary aren't taken for one.
+ */
+export function byteranges(buf, boundary) {
+  const mark = new TextEncoder().encode(`--${boundary}`);
+  const blank = new TextEncoder().encode("\r\n\r\n");
+  const parts = [];
+  for (let at = find(buf, mark, 0); at >= 0; ) {
+    at += mark.length;
+    if (buf[at] === 45 && buf[at + 1] === 45) break; // "--": the last boundary
+    const headEnd = find(buf, blank, at);
+    if (headEnd < 0) break;
+    const head = new TextDecoder().decode(buf.subarray(at, headEnd));
+    const m = /content-range:\s*bytes (\d+)-(\d+)\//i.exec(head);
+    if (!m) throw new Error("A part of the server's answer doesn't say which bytes it holds.");
+    const start = Number(m[1]);
+    const from = headEnd + blank.length;
+    const to = from + Number(m[2]) - start + 1;
+    if (to > buf.length) throw new Error("The server's answer ended early.");
+    parts.push({ start, bytes: buf.subarray(from, to) });
+    at = find(buf, mark, to);
+  }
+  return parts;
+}
+
+function find(buf, what, from) {
+  for (let i = buf.indexOf(what[0], from); i >= 0 && i + what.length <= buf.length; i = buf.indexOf(what[0], i + 1)) {
+    let k = 1;
+    while (k < what.length && buf[i + k] === what[k]) k++;
+    if (k === what.length) return i;
+  }
+  return -1;
 }
