@@ -1378,3 +1378,42 @@ async fn what_isnt_a_zip_says_so() {
     let (status, _, _) = zip_get(&format!("/fs/zip?path={}", pct(&gone)), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn events_send_the_kinds_asked_for() {
+    use fs_protocol::ipc_protocol::{Notice, RootState};
+    use futures::StreamExt;
+    use tower::ServiceExt;
+    let state = make_test_state();
+    let metrics = std::sync::Arc::clone(&state.metrics);
+    let request = axum::http::Request::builder()
+        .uri("/events?kinds=watch_paths")
+        .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = crate::api::rest::router(state)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    metrics.notify(Notice::Root {
+        root: "/r".into(),
+        state: RootState::Ready,
+        entries: 1,
+    });
+    metrics.notify(Notice::WatchPaths {
+        roots: vec!["/w".into()],
+    });
+    let mut body = response.into_body().into_data_stream();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8_lossy(&frame);
+    assert!(text.starts_with("data: "), "{text}");
+    assert!(
+        text.contains(r#""kind":"watch_paths""#) && text.contains("/w"),
+        "{text}"
+    );
+}

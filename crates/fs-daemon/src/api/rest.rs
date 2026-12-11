@@ -610,19 +610,25 @@ async fn events_handler(
         }
     }
     let hidden = caller.map(|Extension(c)| c.hidden()).unwrap_or_default();
-    let mut rx = state.metrics.subscribe();
-    let stream = async_stream::stream! {
-        while let Some(n) = crate::indexer::crawler::next_notice(&mut rx).await {
-            let Some(n) = crate::api::privacy::notice_for(n, &hidden) else {
-                continue;
-            };
-            if n.wanted(&kinds) {
-                yield Ok::<Event, std::convert::Infallible>(
-                    Event::default().json_data(notice_json(&n)).unwrap_or_default(),
-                );
+    let rx = state.metrics.subscribe();
+    let stream =
+        futures::stream::unfold((rx, hidden, kinds), |(mut rx, hidden, kinds)| async move {
+            while let Some(n) = crate::indexer::crawler::next_notice(&mut rx).await {
+                let Some(n) = crate::api::privacy::notice_for(n, &hidden) else {
+                    continue;
+                };
+                if n.wanted(&kinds) {
+                    let event = Event::default()
+                        .json_data(notice_json(&n))
+                        .unwrap_or_default();
+                    return Some((
+                        Ok::<Event, std::convert::Infallible>(event),
+                        (rx, hidden, kinds),
+                    ));
+                }
             }
-        }
-    };
+            None
+        });
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response()
