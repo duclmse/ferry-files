@@ -1255,3 +1255,121 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
     assert_eq!(get("/").await.2, "other");
     std::fs::remove_file(outside).unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// /fs/zip
+// ---------------------------------------------------------------------------
+
+/// A zip with a folder, a stored file and a deflated file bigger than one chunk.
+fn sample_zip() -> (tempfile::NamedTempFile, Vec<u8>) {
+    use std::io::Write;
+    let big: Vec<u8> = (0..300_000u32).map(|i| (i % 97) as u8).collect();
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let mut w = zip::ZipWriter::new(std::fs::File::create(tmp.path()).unwrap());
+    let stored =
+        zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated = zip::write::FileOptions::<()>::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    w.add_directory("docs/", stored).unwrap();
+    w.start_file("docs/a.txt", stored).unwrap();
+    w.write_all(b"hello").unwrap();
+    w.start_file("big.bin", deflated).unwrap();
+    w.write_all(&big).unwrap();
+    w.finish().unwrap();
+    (tmp, big)
+}
+
+async fn zip_get(
+    uri: &str,
+    if_match: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    use tower::ServiceExt;
+    let app = make_unauthorized_app(make_test_state());
+    let mut req = axum::http::Request::builder().uri(uri);
+    if let Some(tag) = if_match {
+        req = req.header(header::IF_MATCH, tag);
+    }
+    let resp = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, headers, body.to_vec())
+}
+
+#[tokio::test]
+async fn a_zip_lists_its_files_without_a_token() {
+    let (tmp, big) = sample_zip();
+    let path = pct(&tmp.path().to_string_lossy());
+    let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.contains_key(header::ETAG));
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let entries = list["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|e| e["filename"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["docs/a.txt", "big.bin"]);
+    assert_eq!(entries[0]["index"], 1);
+    assert_eq!(entries[0]["uncompressedSize"], 5);
+    assert_eq!(entries[1]["uncompressedSize"], big.len());
+    assert!(entries[1]["compressedSize"].as_u64().unwrap() < big.len() as u64);
+}
+
+#[tokio::test]
+async fn a_zips_file_comes_back_unpacked() {
+    let (tmp, big) = sample_zip();
+    let path = pct(&tmp.path().to_string_lossy());
+
+    let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}&entry=1"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"hello");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+
+    let (status, headers, body) = zip_get(&format!("/fs/zip?path={path}&entry=2"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_LENGTH],
+        big.len().to_string().as_str()
+    );
+    assert_eq!(body, big);
+}
+
+#[tokio::test]
+async fn a_changed_zip_fails_if_match() {
+    let (tmp, _) = sample_zip();
+    let path = pct(&tmp.path().to_string_lossy());
+    let (_, headers, _) = zip_get(&format!("/fs/zip?path={path}"), None).await;
+    let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+
+    let (status, _, _) = zip_get(&format!("/fs/zip?path={path}&entry=1"), Some(&tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, headers, _) =
+        zip_get(&format!("/fs/zip?path={path}&entry=1"), Some("\"other\"")).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(headers[header::ETAG], tag.as_str());
+}
+
+#[tokio::test]
+async fn what_isnt_a_zip_file_or_entry_says_so() {
+    let (tmp, _) = sample_zip();
+    let path = pct(&tmp.path().to_string_lossy());
+    let (status, _, _) = zip_get(&format!("/fs/zip?path={path}&entry=9"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, body) = zip_get(&format!("/fs/zip?path={path}&entry=0"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("folder"));
+
+    let text = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(text.path(), "not a zip").unwrap();
+    let text_path = pct(&text.path().to_string_lossy());
+    let (status, _, body) = zip_get(&format!("/fs/zip?path={text_path}"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("can't be read as a zip file"));
+
+    let gone = format!("{}-gone", tmp.path().to_string_lossy());
+    let (status, _, _) = zip_get(&format!("/fs/zip?path={}", pct(&gone)), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -3,6 +3,8 @@
 //! Routes:
 //!   HEAD   /fs/read?path= - file metadata as response headers
 //!   GET    /fs/read?path= - stream file; `Range:` header → 206 Partial Content
+//!   GET    /fs/zip?path= - a zip file's entries, as JSON
+//!   GET    /fs/zip?path=&entry=N - entry N of a zip file, unpacked
 //!   PUT    /fs/write?path= - write/overwrite file content (request body → file)
 //!   POST   /fs/copy[?stream=true] - copy file or directory { "from", "to" }
 //!   POST   /fs/move[?stream=true] - move / rename          { "from", "to" }
@@ -35,11 +37,13 @@ mod read;
 mod tests;
 mod trash;
 mod write;
+mod zipfile;
 
 use drives::drives_handler;
 use read::{head_handler, read_handler};
 use trash::restore_handler;
 use write::{copy_handler, delete_handler, mkdir_handler, move_handler, write_handler};
+use zipfile::zip_handler;
 
 pub(crate) use common::parse_range;
 pub use common::ProgressEvent;
@@ -62,6 +66,7 @@ pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/fs/read", get(read_handler).head(head_handler))
         .route("/fs/drives", get(drives_handler))
+        .route("/fs/zip", get(zip_handler))
         .merge(mutating)
         .with_state(state)
 }

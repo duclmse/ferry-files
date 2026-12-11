@@ -12,8 +12,8 @@ use tokio_util::io::ReaderStream;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, extract_meta, file_etag, internal, mime_for_path, not_found, parse_ranges,
-    validate_path, DirEntry, PathParam,
+    bad_request, extract_meta, file_etag, if_match, internal, mime_for_path, not_found,
+    parse_ranges, validate_path, DirEntry, PathParam,
 };
 
 // ---------------------------------------------------------------------------
@@ -160,20 +160,6 @@ pub(super) async fn read_handler(
         .header(header::ETAG, etag)
         .body(Body::from_stream(ReaderStream::new(file)))
         .unwrap_or_else(|e| internal(e.to_string()).into_response())
-}
-
-/// Whether an `If-Match` header, if any, names `etag` or is `*` (RFC 9110 §13.1.1): a client
-/// reading a file in parts sends its first answer's tag, so a part of a changed file is refused
-/// rather than mixed with the old file's parts.
-fn if_match(headers: &axum::http::HeaderMap, etag: &str) -> bool {
-    let mut asked = headers
-        .get_all(header::IF_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .peekable();
-    asked.peek().is_none() || asked.any(|tag| tag == "*" || tag == etag)
 }
 
 // ---------------------------------------------------------------------------

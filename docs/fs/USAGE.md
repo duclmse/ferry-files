@@ -478,6 +478,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
 | `GET /health`                                             | `{"status": "ok", "trash": true, "restore": true}`, never needs a token. `trash`: `/fs/delete` has `trash=true`; `restore`: `/fs/restore` exists |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
+| `GET /fs/zip?path=[&entry=N]`                             | Any zip file's files as JSON (`entries`: `index`, `filename`, `compression`, `compressedSize`, `uncompressedSize`), or file `N` unpacked. Its `ETag` and `If-Match:` work as `/fs/read`'s. A locked file or one packed in a way fsd can't unpack gets 400 |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
 | `PUT /fs/write?path=`                                     | Writes the request body to a file (token)                                        |
 | `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token)                                         |
@@ -496,7 +497,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 
 **Browsers.** A browser may read responses only from origins listed in
 `api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:
-`/fs/read` needs no token in `"writes"` mode.
+`/fs/read` and `/fs/zip` need no token in `"writes"` mode.
 
 **fsd's page.** Open `http://localhost:7700/` in a browser for a file browser
 on fsd: search with the query language above, folders to open, previews of

@@ -200,6 +200,20 @@ pub(super) fn file_etag(mtime_secs: u64, size: u64) -> String {
     format!("\"{mtime_secs:016x}-{size:016x}\"")
 }
 
+/// Whether an `If-Match` header, if any, names `etag` or is `*` (RFC 9110 §13.1.1): a client
+/// reading a file in parts sends its first answer's tag, so a part of a changed file is refused
+/// rather than mixed with the old file's parts.
+pub(super) fn if_match(headers: &axum::http::HeaderMap, etag: &str) -> bool {
+    let mut asked = headers
+        .get_all(axum::http::header::IF_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .peekable();
+    asked.peek().is_none() || asked.any(|tag| tag == "*" || tag == etag)
+}
+
 /// Parse a single `bytes=start-end` range.  Returns `(start, end)` (both
 /// inclusive) or `None` when the range string is malformed or unsatisfiable
 /// given `file_size`.  Multi-range (comma-separated) is not supported.
