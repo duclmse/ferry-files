@@ -221,8 +221,9 @@ impl Pane {
         let twisty = twisty.or_else(|| {
             self.tree_on().then(|| {
                 let depth = self.depth.get(i).copied().unwrap_or(0);
-                let open = self.kids.contains_key(&e.path);
-                let path = e.path.clone();
+                // An archive opens as its folder, as a folder does.
+                let at = crate::folder::opens_as(e);
+                let open = at.as_ref().is_some_and(|a| self.kids.contains_key(a));
                 div()
                     .flex()
                     .flex_row()
@@ -236,7 +237,7 @@ impl Pane {
                             .items_center()
                             .justify_center()
                             .rounded(crate::theme::size::r4())
-                            .when(e_dir, |d| {
+                            .when_some(at, |d, path| {
                                 let label = if open { "Close" } else { "Open here" };
                                 d.child(crate::widgets::sized_icon(
                                     if open { Icon::ChevDown } else { Icon::Forward },
@@ -262,10 +263,19 @@ impl Pane {
             Some("differs") => Some(t.danger),
             _ => None,
         };
-        // Each row is inset from the list's sides, with round corners for its wash.
+        // Each row is inset from the list's sides, with round corners for its wash. Its wash
+        // reaches as far as its cells do when they need more room than the list has (the
+        // preview beside it, say), rather than stopping at the list's edge under them.
+        let room = if cols.is_empty() {
+            0.
+        } else {
+            let stripe = if self.cmp.is_some() { 7. } else { 0. };
+            list_widths(cx).name + cols.iter().map(|(_, w)| w).sum::<f32>() + stripe
+        };
         let inner = div()
             .id(i)
             .size_full()
+            .min_w(px(room))
             .flex()
             .flex_row()
             .items_center()
@@ -307,6 +317,12 @@ impl Pane {
                 // A search result's folder, clicked, is opened in a new tab with it picked.
                 if key == FOLDER_COL {
                     let text = self.shown_path(&within(&self.path, &dirname(&e.path)));
+                    // An archive's folder by the archive's name ("pack.zip", not "pack.zip!").
+                    let text = text
+                        .split('/')
+                        .map(ferry_core::inside::shown_name)
+                        .collect::<Vec<_>>()
+                        .join("/");
                     return super::columns::link_cell(i, text, e_path.clone(), w, t, cx)
                         .into_any_element();
                 }

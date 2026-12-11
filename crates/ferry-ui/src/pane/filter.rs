@@ -210,9 +210,9 @@ impl Pane {
         self.place(v);
     }
 
-    /// Whether the list shows as a tree now: in the list view, and not for what a search found.
+    /// Whether the list shows as a tree now: in the list view, what a search found too.
     pub(super) fn tree_on(&self) -> bool {
-        self.tree && self.view == View::List && self.found.is_none()
+        self.tree && self.view == View::List
     }
 
     /// Shows `v`: with open folders' items under them in the tree, else grouped.
@@ -282,9 +282,10 @@ impl Pane {
             .cursor
             .and_then(|i| self.entries.get(i))
             .map(|e| e.path.clone());
+        // From what the search found, not the rows shown: in the tree those have the open
+        // folders' items among them.
         if self.found.is_some() {
-            let v = std::mem::take(&mut self.entries);
-            self.place(v);
+            self.place_found();
         } else {
             self.refilter();
         }
@@ -334,7 +335,8 @@ impl Pane {
             folder::close_kids(&mut self.kids, &path);
             self.rearrange();
             if inside && self.selected.is_empty() {
-                if let Some(i) = self.entries.iter().position(|e| e.path == path) {
+                let at = Some(path.clone());
+                if let Some(i) = self.entries.iter().position(|e| folder::opens_as(e) == at) {
                     self.select_only(i, cx);
                 }
             }
@@ -391,24 +393,26 @@ impl Pane {
         else {
             return;
         };
-        let open = self.kids.contains_key(&e.path);
-        if right && e.dir {
+        // An archive opens as its folder.
+        let at = folder::opens_as(&e);
+        let open = at.as_ref().is_some_and(|a| self.kids.contains_key(a));
+        if let (true, Some(at)) = (right, at.clone()) {
             if !open {
-                self.toggle_kids(e.path, cx);
+                self.toggle_kids(at, cx);
             } else if self
                 .entries
                 .get(i + 1)
-                .is_some_and(|n| dirname(&n.path) == e.path)
+                .is_some_and(|n| dirname(&n.path) == at)
             {
                 self.select_only(i + 1, cx);
                 self.scroll_to(i + 1, ScrollStrategy::Bottom);
             }
         } else if !right {
-            if e.dir && open {
-                self.toggle_kids(e.path, cx);
+            if let (true, Some(at)) = (open, at) {
+                self.toggle_kids(at, cx);
             } else {
-                let up = dirname(&e.path);
-                if let Some(j) = self.entries.iter().position(|x| x.path == up) {
+                let up = Some(dirname(&e.path));
+                if let Some(j) = self.entries.iter().position(|x| folder::opens_as(x) == up) {
                     self.select_only(j, cx);
                     self.scroll_to(j, ScrollStrategy::Top);
                 }
@@ -631,7 +635,8 @@ impl Pane {
             Some("Searching…".to_string())
         } else {
             self.found.as_ref().map(|(q, complete)| {
-                let n = self.entries.len();
+                // What was found, not the open folders' items under it in the tree.
+                let n = self.entries.len() - self.depth.iter().filter(|d| **d > 0).count();
                 format!(
                     "{n} found for {q}{}",
                     if *complete {

@@ -424,6 +424,18 @@ pub fn fold(
 
 /// The list as a tree: each item, with an open folder's items (`kids`, by the folder's path)
 /// under it, and how deep each is.
+/// What an item opens as in the tree: a folder, itself; an archive, its folder ("b.zip!", as
+/// `inside` names it); anything else, nothing.
+pub fn opens_as(e: &Entry) -> Option<String> {
+    if e.dir {
+        Some(e.path.clone())
+    } else if ferry_core::inside::is_archive(&e.name) {
+        Some(ferry_core::inside::folder_of(&e.path))
+    } else {
+        None
+    }
+}
+
 pub fn tree(
     es: &[Entry],
     kids: &std::collections::HashMap<String, Option<Vec<Entry>>>,
@@ -437,7 +449,7 @@ pub fn tree(
         for e in es {
             out.0.push(e.clone());
             out.1.push(depth);
-            if let Some(Some(k)) = e.dir.then(|| kids.get(&e.path)).flatten() {
+            if let Some(Some(k)) = opens_as(e).and_then(|at| kids.get(&at)) {
                 add(out, k, kids, depth + 1);
             }
         }
