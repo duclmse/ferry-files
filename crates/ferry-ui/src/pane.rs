@@ -162,6 +162,8 @@ pub enum PaneEvent {
     OpenLocation(String),
     /// Open this database file (on the same device) in a new tab, at its folder.
     OpenDbTab(Entry),
+    /// Its database was closed (its ×): the tab goes, or shows its files when it's the last.
+    DbClosed,
     /// Show or hide the list of notifications (the status bar's device was clicked).
     ToggleNotifications,
     /// An action that can be undone was done: what it was, and how.
@@ -328,6 +330,8 @@ pub struct Pane {
     narrow: (usize, usize, usize),
     /// What a search of the subfolders found for, and whether it went through them all.
     found: Option<(String, bool)>,
+    /// Everything the search found, before the kind, size and time narrow it.
+    found_all: Vec<Entry>,
     searching: bool,
     sort: Sort,
     pub view: View,
@@ -607,6 +611,7 @@ impl Pane {
             bad_filter: None,
             narrow: (0, 0, 0),
             found: None,
+            found_all: vec![],
             searching: false,
             sort: Sort::default(),
             view: View::List,
@@ -971,6 +976,13 @@ impl Pane {
             TabKind::Files => format!("{}: {}", self.label, self.path).into(),
             _ => self.tab_name(cx),
         }
+    }
+
+    /// The database put away: the files shown again.
+    pub fn drop_db(&mut self, cx: &mut Context<Self>) {
+        self.dbv = None;
+        self.focus_next = true;
+        cx.notify();
     }
 
     /// The database shown in place of the files, if one is.

@@ -391,7 +391,77 @@ pub fn to_trash(path: &Path) -> Result<bool, String> {
     if !fixed_disk(path) {
         return Ok(false);
     }
-    Ok(trash_context().delete(path).is_ok())
+    #[cfg(target_os = "macos")]
+    let done = mac_trash(path).is_some();
+    #[cfg(not(target_os = "macos"))]
+    let done = trash_context().delete(path).is_ok();
+    Ok(done)
+}
+
+/// Where each item moved to the Trash this run went, on the Mac (which has no list of the
+/// Trash to look in), for `put_back`.
+#[cfg(target_os = "macos")]
+static TRASHED: std::sync::Mutex<Vec<(std::path::PathBuf, std::path::PathBuf)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Moves `path` to the Trash through NSFileManager, and keeps where it went.
+#[cfg(target_os = "macos")]
+fn mac_trash(path: &Path) -> Option<std::path::PathBuf> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let mut went = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut went))
+        .ok()?;
+    let at = std::path::PathBuf::from(went?.path()?.to_string());
+    if let Ok(mut t) = TRASHED.lock() {
+        t.push((path.to_path_buf(), at.clone()));
+    }
+    Some(at)
+}
+
+/// Puts `path`, moved to the Trash, back where it was: the last item that went from there.
+pub fn put_back(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if path.symlink_metadata().is_ok() {
+        return Err(format!("Something called {name} is there again."));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut t = TRASHED.lock().map_err(|e| e.to_string())?;
+        let i = t
+            .iter()
+            .rposition(|(from, _)| from == path)
+            .ok_or_else(|| format!("{name} wasn't moved to the Trash from here."))?;
+        let at = t[i].1.clone();
+        std::fs::rename(&at, path)
+            .map_err(|e| format!("Couldn't take {name} out of the Trash: {e}"))?;
+        t.remove(i);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+        let last = items
+            .into_iter()
+            .filter(|i| i.original_parent.join(&i.name) == path)
+            .max_by_key(|i| i.time_deleted)
+            .ok_or_else(|| format!("{name} isn't in the {} any more.", trash_label()))?;
+        trash::os_limited::restore_all([last])
+            .map_err(|e| format!("Couldn't take {name} out of the {}: {e}", trash_label()))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_label() -> &'static str {
+    if cfg!(windows) {
+        "Recycle Bin"
+    } else {
+        "Trash"
+    }
 }
 
 /// What tells a file on the computer apart whatever path reaches it: its volume and its number

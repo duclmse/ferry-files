@@ -135,7 +135,7 @@ impl Browse {
             .child(
                 div()
                     .flex_1()
-                    .pl(px(22.))
+                    .pl(px(24.))
                     .child(cell("browse-by-name", "Name", Sort::Name)),
             )
             .child(
@@ -184,6 +184,8 @@ impl Browse {
                         let quiet = if dim { t.disabled } else { t.subtle };
                         div()
                             .id(("browse-row", i))
+                            // A list's rows are as wide as what's in them unless told.
+                            .w_full()
                             .flex()
                             .flex_row()
                             .items_center()

@@ -131,6 +131,11 @@ tempfile = { version = "3", optional = true }
 # The editor's Timeline compares a save with the text now, line by line.
 similar = { version = "2", default-features = false, features = ["text"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Trash through NSFileManager, which says where the item went, so Undo can put it back.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
 [target.'cfg(unix)'.dependencies]
 # The user's id, for checking who owns a database driver before running it.
 libc = "0.2"

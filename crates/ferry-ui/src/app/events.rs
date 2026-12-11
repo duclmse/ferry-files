@@ -123,6 +123,29 @@ impl Ferry {
                     self.transfer_with(src, paths.clone(), other, None, false, true, false, cx);
                 }
             }
+            PaneEvent::DbClosed => {
+                let (handle, me, pane) = (self.window, cx.entity(), pane.clone());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        me.update(cx, |this, cx| {
+                            let at = this.tabs.iter().enumerate().find_map(|(side, tabs)| {
+                                let tab = tabs.iter().position(|p| *p == pane)?;
+                                Some((side, tab))
+                            });
+                            let closes = at.is_some_and(|(side, _)| {
+                                this.tabs[side].len() > 1 || this.panes.len() > 1
+                            });
+                            match at {
+                                // Closing the tab lets its database go too.
+                                Some((side, tab)) if closes => {
+                                    this.close_tab_at(side, tab, window, cx)
+                                }
+                                _ => this.let_db_go(&pane, cx),
+                            }
+                        })
+                    });
+                });
+            }
             PaneEvent::OpenDbTab(e) => {
                 let src = pane.read(cx).src.clone();
                 let to = Some((src, ferry_core::device::dirname(&e.path)));

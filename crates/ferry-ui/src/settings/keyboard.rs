@@ -16,9 +16,20 @@ pub(super) struct Keyboard {
     query: Option<(gpui::Entity<TextField>, gpui::Subscription)>,
     /// A command's menu, right-clicked: where, and the command.
     menu: Option<(gpui::Point<gpui::Pixels>, &'static str)>,
+    /// The box gets the keyboard when next drawn (opened as Keyboard Shortcuts).
+    pub(super) focus_query: bool,
 }
 
 impl SettingsView {
+    /// Gives the box that finds commands the keyboard, once it's drawn.
+    pub(super) fn focus_key_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.keyboard.focus_query) {
+            if let Some((f, _)) = &self.keyboard.query {
+                window.focus(&gpui::Focusable::focus_handle(f.read(cx), cx));
+            }
+        }
+    }
+
     /// Waits for the next key pressed, as command `id`'s: its key, or with `adding` another.
     fn listen(&mut self, id: &'static str, adding: bool, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
@@ -175,7 +186,52 @@ impl SettingsView {
                 shows(c.what, &shown.join(" "))
             })
             .collect();
-        let none = commands.is_empty();
+        let k = crate::pane::keys;
+        // Keys that are the same everywhere, not commands to change: found by the box too.
+        let fixed: Vec<(&str, &str, String)> = [
+            ("Browse dialog", "Back", k("⌘[", "Ctrl+[")),
+            ("Browse dialog", "Forward", k("⌘]", "Ctrl+]")),
+            (
+                "Browse dialog",
+                "The folder it's in",
+                k("⌘↑ or ⌫", "Ctrl+Up or Backspace"),
+            ),
+            (
+                "Browse dialog",
+                "Go into the folder picked",
+                k("⌘↓", "Ctrl+Down"),
+            ),
+            ("Browse dialog", "New folder", k("⇧⌘N", "Ctrl+Shift+N")),
+            (
+                "Browse dialog",
+                "Show or hide hidden files",
+                k("⇧⌘.", "Ctrl+Shift+."),
+            ),
+            (
+                "Browse dialog",
+                "Type a path",
+                k("⌘L, / or ~", "Ctrl+L, / or ~"),
+            ),
+            ("Browse dialog", "Rename", "F2"),
+            (
+                "Browse dialog",
+                "Move to the Trash",
+                k("⌘⌫", "Ctrl+Backspace"),
+            ),
+            (
+                "Browse dialog",
+                "Put back what went to the Trash",
+                k("⌘Z", "Ctrl+Z"),
+            ),
+            ("Browse dialog", "Go to a name", "Type its first letters"),
+            ("Menus and dialogs", "Close", "Esc"),
+            ("Forms", "The next field", "Tab"),
+        ]
+        .into_iter()
+        .map(|(place, what, key)| (place, what, key.to_string()))
+        .filter(|(place, what, key)| shows(&format!("{place} {what}"), key))
+        .collect();
+        let none = commands.is_empty() && fixed.is_empty();
         div()
             .p_4()
             .flex()
@@ -278,6 +334,28 @@ impl SettingsView {
                             )),
                     )
             }))
+            .when(!fixed.is_empty(), |d| {
+                d.child(
+                    div()
+                        .pt_4()
+                        .pb_1()
+                        .text_color(t.muted)
+                        .child("Keys that stay as they are"),
+                )
+                .children(fixed.into_iter().map(|(place, what, key)| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(t.line)
+                        .child(div().flex_1().min_w_0().child(what))
+                        .child(div().flex_none().text_xs().text_color(t.subtle).child(place))
+                        .child(key_cap(key, t.text, t))
+                }))
+            })
             .into_any_element()
     }
 

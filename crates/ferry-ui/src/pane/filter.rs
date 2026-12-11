@@ -134,7 +134,8 @@ impl Pane {
         let n = found.len();
         self.found = Some((query.clone(), complete));
         // Rows too, or the list would index past a shorter result.
-        self.place(found);
+        self.found_all = found;
+        self.place_found();
         self.selected.clear();
         self.cursor = None;
         self.notice = Some(Notice::Done(format!(
@@ -194,6 +195,17 @@ impl Pane {
         }
         if let (true, Some((_, m))) = (self.diff_only, &self.cmp) {
             v.retain(|e| m.get(&e.name).is_none_or(|x| *x != "same"));
+        }
+        self.place(v);
+    }
+
+    /// Shows what the search found, narrowed by the kind, size and time chosen.
+    pub(super) fn place_found(&mut self) {
+        let mut v = self.found_all.clone();
+        folder::sort(&mut v, self.sort);
+        if self.narrow != (0, 0, 0) {
+            let now = chrono::Utc::now().timestamp();
+            v.retain(|e| ferry_core::files::find::narrowed_to(e, self.narrow, now));
         }
         self.place(v);
     }
@@ -578,7 +590,8 @@ impl Pane {
                     Ok((mut entries, complete)) => {
                         folder::sort(&mut entries, this.sort);
                         this.found = Some((text, complete));
-                        this.place(entries);
+                        this.found_all = entries;
+                        this.place_found();
                         this.selected.clear();
                         this.cursor = None;
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -922,8 +935,12 @@ impl Pane {
             _ => &mut self.narrow.2,
         };
         *at = to;
-        self.found = None;
-        self.refilter();
+        // A search shown is narrowed too, not dropped for the folder.
+        if self.found.is_some() {
+            self.place_found();
+        } else {
+            self.refilter();
+        }
         self.selected.clear();
         self.cursor = None;
         cx.notify();

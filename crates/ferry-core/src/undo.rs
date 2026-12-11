@@ -25,6 +25,8 @@ pub enum Undo {
         src: String,
         items: Vec<(String, bool, Option<String>)>,
     },
+    /// What went to the computer's Trash, from these places (app paths).
+    Trash { items: Vec<String> },
     /// What a copy made (files, or folders with everything in them).
     Copy { to: String, made: Vec<String> },
     /// Moved items: (path now, folder they came from).
@@ -47,6 +49,10 @@ impl Undo {
             Undo::Delete { src, items } => items
                 .iter()
                 .map(|(p, _, _)| (src.clone(), dirname(p)))
+                .collect(),
+            Undo::Trash { items } => items
+                .iter()
+                .map(|p| ("pc".to_string(), dirname(p)))
                 .collect(),
             Undo::Copy { to, made } => made.iter().map(|p| (to.clone(), dirname(p))).collect(),
             Undo::Move { from, to, back } => back
@@ -119,6 +125,16 @@ pub fn run(st: &AppState, u: &Undo) -> Result<String, String> {
             }
             Ok(match items.as_slice() {
                 [(path, _, _)] => format!("Put {} back.", basename(path)),
+                _ => format!("Put {} items back.", items.len()),
+            })
+        }
+        Undo::Trash { items } => {
+            // Last in, first out: a folder trashed after what was in it comes back first.
+            for path in items.iter().rev() {
+                crate::platform::put_back(&crate::platform::native(path))?;
+            }
+            Ok(match items.as_slice() {
+                [path] => format!("Put {} back.", basename(path)),
                 _ => format!("Put {} items back.", items.len()),
             })
         }

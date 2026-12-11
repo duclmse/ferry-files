@@ -129,13 +129,11 @@ impl Pane {
             let (dev, mac) = (self.dev.clone(), self.on_disk());
             let v = cx
                 .new(|cx| crate::db::DbView::new(dev, self.st.pc.clone(), e.path.clone(), mac, cx));
-            let sub = cx.subscribe(&v, |this, _, ev: &crate::db::DbEvent, cx| {
-                if !matches!(ev, crate::db::DbEvent::Close) {
-                    return;
+            let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
+                if matches!(ev, crate::db::DbEvent::Close) {
+                    // The window closes the tab, or, the last one, has it show its files.
+                    cx.emit(PaneEvent::DbClosed);
                 }
-                this.dbv = None;
-                this.focus_next = true;
-                cx.notify();
             });
             self.dbv = Some((v.clone(), sub));
             cx.emit(PaneEvent::DbOpened(v, None));

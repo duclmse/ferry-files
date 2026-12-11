@@ -80,10 +80,16 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
             keys::bind_all(&saved.prefs.keys, &saved.prefs.more_keys, cx);
-            cx.set_menus(vec![Menu {
-                name: "Ferry".into(),
-                items: vec![MenuItem::action("Quit Ferry", Quit)],
-            }]);
+            cx.set_menus(vec![
+                Menu {
+                    name: "Ferry".into(),
+                    items: vec![MenuItem::action("Quit Ferry", Quit)],
+                },
+                Menu {
+                    name: "Help".into(),
+                    items: vec![MenuItem::action("Keyboard Shortcuts", app::ShowShortcuts)],
+                },
+            ]);
             // Phones' sessions are closed when the app quits (`AppState::close_all`): an MTP phone
             // stays busy otherwise.
             cx.on_app_quit(move |_| {

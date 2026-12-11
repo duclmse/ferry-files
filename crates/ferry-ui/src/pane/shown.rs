@@ -18,13 +18,11 @@ impl Pane {
         let v = cx.new(|cx| {
             crate::db::DbView::from_session(mac, session, allow, title, driver, sql_dir, cx)
         });
-        let sub = cx.subscribe(&v, |this, _, ev: &crate::db::DbEvent, cx| {
-            if !matches!(ev, crate::db::DbEvent::Close) {
-                return;
+        let sub = cx.subscribe(&v, |_, _, ev: &crate::db::DbEvent, cx| {
+            if matches!(ev, crate::db::DbEvent::Close) {
+                // The window closes the tab, or, the last one, has it show its files.
+                cx.emit(PaneEvent::DbClosed);
             }
-            this.dbv = None;
-            this.focus_next = true;
-            cx.notify();
         });
         self.dbv = Some((v, sub));
         cx.notify();

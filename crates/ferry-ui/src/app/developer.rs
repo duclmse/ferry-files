@@ -87,9 +87,14 @@ impl Ferry {
                         t,
                         cx,
                     )
-                    // A click only picks it: Connect is in its menu.
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    // A click picks it, and, connected, shows its tab; a double click connects.
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         this.db_pick = Some(pick.clone());
+                        match this.live_db(&pick) {
+                            Some((view, _)) => this.show_db(&view, window, cx),
+                            None if ev.click_count() >= 2 => this.connect_db(i, window, cx),
+                            None => {}
+                        }
                         cx.notify();
                     }))
                     .on_mouse_down(
@@ -520,6 +525,16 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Tab `pane` lets its database go: out of the Developer list too, which would otherwise
+    /// keep it (and its connection) alive by drawing it.
+    pub(super) fn let_db_go(&mut self, pane: &Entity<Pane>, cx: &mut Context<Self>) {
+        if let Some(id) = pane.read(cx).db_view().map(|v| v.entity_id()) {
+            self.dbs.retain(|d| d.view.entity_id() != id);
+        }
+        pane.update(cx, |p, cx| p.drop_db(cx));
+        cx.notify();
+    }
+
     /// Show in Ferry: the computer's file or folder `path` picked in a new tab, its folder's,
     /// as the database stays in its own.
     fn show_in_tab(&mut self, path: String, cx: &mut Context<Self>) {
@@ -786,6 +801,17 @@ fn db_row(
         ))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(note.map(|n| div().flex_none().text_xs().text_color(t.subtle).child(n)))
+        .when(fold.is_some(), |d| {
+            d.child(
+                div()
+                    .id("db-live")
+                    .flex_none()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(t.ok)
+                    .tooltip(|_, cx| crate::widgets::Tip::view("Connected".into(), cx)),
+            )
+        })
 }
 
 /// Database `view`'s tree, under its row.

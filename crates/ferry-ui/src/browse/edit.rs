@@ -148,15 +148,40 @@ impl Browse {
             return;
         }
         let mut failed = None;
+        let mut went = vec![];
         for (p, name) in &paths {
             match self.dev.trash(p) {
-                Ok(true) => {}
+                Ok(true) => went.push(p.clone()),
                 Ok(false) => failed = Some(format!("There's no Trash for “{name}”.")),
                 Err(e) => failed = Some(format!("Couldn't move “{name}” to the Trash: {e}")),
             }
         }
         self.menu = None;
+        if !went.is_empty() {
+            self.trashed = went;
+        }
         self.error_next = failed;
+        self.relist(cx);
+    }
+
+    /// ⌘Z: what the last Move to Trash took is put back, and picked.
+    pub(super) fn put_back(&mut self, cx: &mut Context<Self>) {
+        let items = std::mem::take(&mut self.trashed);
+        if items.is_empty() {
+            return;
+        }
+        let mut back = vec![];
+        let mut failed = None;
+        for p in items.iter().rev() {
+            match platform::put_back(&platform::native(p)) {
+                Ok(()) => back.push(p.clone()),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        self.error_next = failed;
+        self.pick_next = back;
         self.relist(cx);
     }
 

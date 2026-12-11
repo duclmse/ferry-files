@@ -399,7 +399,10 @@ impl SettingsView {
     pub fn show_at(&mut self, at: SettingsAt, cx: &mut Context<Self>) {
         self.note = None;
         match at {
-            SettingsAt::Keys => self.tab = Tab::Keys,
+            SettingsAt::Keys => {
+                self.tab = Tab::Keys;
+                self.keyboard.focus_query = true;
+            }
             SettingsAt::Scripts => {
                 self.tab = Tab::Scripts;
                 self.load_scripts(cx);
@@ -748,7 +751,7 @@ fn check(
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let shown = self.tab;
         let tab = move |id: Tab, words: &'static str, cx: &mut Context<Self>| {
@@ -794,7 +797,11 @@ impl Render for SettingsView {
             Tab::Files => self.files(cx),
             Tab::Search => self.search_tab(cx),
             Tab::Video => self.video_tab(cx),
-            Tab::Keys => self.keys(cx),
+            Tab::Keys => {
+                let body = self.keys(cx);
+                self.focus_key_query(window, cx);
+                body
+            }
             Tab::Connections => self.conns_tab(cx),
             Tab::Scripts => self.scripts_tab(cx),
             Tab::Databases => self.drivers_tab(cx),

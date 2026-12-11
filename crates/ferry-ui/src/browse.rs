@@ -87,6 +87,11 @@ pub const PICTURES: Kinds = Kinds {
     exts: &["jpg", "jpeg", "png", "gif", "webp", "svg"],
 };
 
+pub const SCRIPTS: Kinds = Kinds {
+    label: "Lua scripts",
+    exts: &["lua"],
+};
+
 pub const FILE_LISTS: Kinds = Kinds {
     label: "Everything file lists",
     exts: &["efu"],
@@ -229,6 +234,10 @@ pub struct Browse {
     pick_next: Vec<String>,
     /// The menu open, where, and whether for the items picked (or for the folder).
     menu: Option<(Point<Pixels>, bool)>,
+    /// What the last Move to Trash took (app paths), for ⌘Z to put back.
+    trashed: Vec<String>,
+    /// Files of any kind may be picked, though the ask was for some kinds.
+    any_kind: bool,
     /// The letters typed to go to a name, and when the last one was.
     jump: (String, Option<Instant>),
     scroll: UniformListScrollHandle,
@@ -298,6 +307,8 @@ impl Browse {
             edit: None,
             pick_next: vec![],
             menu: None,
+            trashed: vec![],
+            any_kind: false,
             jump: (String::new(), None),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -465,7 +476,8 @@ impl Browse {
 
     /// Whether the item can be picked: a folder, or a file of the kinds asked for.
     fn can_pick(&self, e: &Entry) -> bool {
-        e.dir || (self.ask.files && self.ask.kinds.is_none_or(|k| k.fit(&e.name)))
+        e.dir
+            || (self.ask.files && (self.any_kind || self.ask.kinds.is_none_or(|k| k.fit(&e.name))))
     }
 
     /// The path to be typed in place of the folders' names, starting with `with` (or the
@@ -682,6 +694,7 @@ impl Browse {
                 self.set_view(|v| v.hidden = !v.hidden, cx)
             }
             "l" if cmd => self.type_path(None, window, cx),
+            "z" if cmd => self.put_back(cx),
             "f2" => self.start_rename(window, cx),
             "up" | "down" if !self.entries.is_empty() => {
                 let last = self.entries.len() - 1;
@@ -907,7 +920,46 @@ impl Render for Browse {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.ask.title.clone()),
                     )
-                    .child(div().text_xs().text_color(t.muted).child(what)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(what),
+                    )
+                    .when(self.ask.kinds.is_some(), |d| {
+                        d.child(
+                            div()
+                                .id("browse-any-kind")
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(t.muted)
+                                .hover(|s| s.text_color(t.text))
+                                .child(crate::widgets::check_box(self.any_kind, t))
+                                .child("Show all files")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.any_kind = !this.any_kind;
+                                    // What's picked that can't be any more isn't.
+                                    let keep: BTreeSet<usize> = this
+                                        .picked
+                                        .iter()
+                                        .copied()
+                                        .filter(|&i| {
+                                            this.entries.get(i).is_some_and(|e| this.can_pick(e))
+                                        })
+                                        .collect();
+                                    this.picked = keep;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .child(self.toolbar(t, cx))
             .child(

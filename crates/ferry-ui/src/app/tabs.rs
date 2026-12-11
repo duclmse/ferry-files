@@ -258,6 +258,11 @@ impl Ferry {
             self.activate(0, window, cx);
             self.remember(cx);
         }
+        // A closed tab's database goes with it, so its connection ends: the tab itself may be
+        // held a while longer.
+        if gone {
+            self.let_db_go(&closing, cx);
+        }
     }
 
     /// Moves tab `i` of side `side` to place `to` of side `into`: along the strip, or across to

@@ -373,11 +373,19 @@ impl Pane {
         let (title, body) = match (items.as_slice(), mac) {
             ([e], true) => (
                 format!("Move “{}” to the {}?", e.name, trash_name()),
-                format!("You can put it back from the {}.", trash_name()),
+                format!(
+                    "You can put it back from the {}, or with {}.",
+                    trash_name(),
+                    keys("⌘Z", "Ctrl+Z")
+                ),
             ),
             (_, true) => (
                 format!("Move {} items to the {}?", items.len(), trash_name()),
-                format!("You can put them back from the {}.", trash_name()),
+                format!(
+                    "You can put them back from the {}, or with {}.",
+                    trash_name(),
+                    keys("⌘Z", "Ctrl+Z")
+                ),
             ),
             ([e], false) => (
                 format!("Delete “{}” from {}?", e.name, self.label),
@@ -417,6 +425,8 @@ impl Pane {
             format!("Deleting {n} {}", if n == 1 { "item" } else { "items" }),
             move || {
                 let mut trashed = 0;
+                // What went to the Trash, for Undo to take back out.
+                let mut binned: Vec<String> = vec![];
                 // What was deleted with a backup can be put back (what went to the Trash comes
                 // back from there).
                 let mut gone: Vec<(String, bool, Option<String>)> = vec![];
@@ -432,6 +442,7 @@ impl Pane {
                         match dev.trash(&e.path) {
                             Ok(true) => {
                                 trashed += 1;
+                                binned.push(e.path.clone());
                                 Ok(())
                             }
                             Ok(false) => Err(format!(
@@ -488,12 +499,23 @@ impl Pane {
                     [e] => e.name.clone(),
                     _ => format!("{} items", gone.len()),
                 };
-                let undo = (!gone.is_empty()).then(|| {
-                    (
-                        format!("Deleted {undone} from {place}"),
-                        Undo::Delete { src, items: gone },
-                    )
-                });
+                let undo = if !binned.is_empty() && src == "pc" {
+                    let what = match binned.as_slice() {
+                        [p] => basename(p).to_string(),
+                        _ => format!("{} items", binned.len()),
+                    };
+                    Some((
+                        format!("Moved {what} to the {}", trash_name()),
+                        Undo::Trash { items: binned },
+                    ))
+                } else {
+                    (!gone.is_empty()).then(|| {
+                        (
+                            format!("Deleted {undone} from {place}"),
+                            Undo::Delete { src, items: gone },
+                        )
+                    })
+                };
                 Ok((Some(note), undo))
             },
             None,

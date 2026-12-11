@@ -2200,6 +2200,8 @@ dependencies = [
  "md5",
  "mlua",
  "nusb",
+ "objc2",
+ "objc2-foundation",
  "open",
  "pdfium-render",
  "percent-encoding",
