@@ -1,9 +1,11 @@
 // Builds ferry-wasm (ferry-logic for this page) into fs-daemon's `web/logic.wasm`, beside the page:
 // fsd serves it at `/logic.wasm` (gzipped, kept by the browser until it changes) and the page
 // compiles it as it downloads. Needs Rust's wasm32 target: `rustup target add
-// wasm32-unknown-unknown`. Paths of this computer are taken out of the binary.
+// wasm32-unknown-unknown`. Paths of this computer are taken out of the binary, and binaryen's
+// wasm-opt (the `binaryen` package, pinned so every build gives the same file) shrinks it by about
+// a sixth: less for the browser to compile, though gzip had already taken most of it off the wire.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -20,6 +22,17 @@ execFileSync("cargo", ["build", "-p", "ferry-wasm", "--profile", "web", "--targe
   env: { ...process.env, CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: flags },
 });
 const built = resolve(root, "target", target, "web", "ferry_wasm.wasm");
-const wasm = readFileSync(built);
-writeFileSync(resolve(root, "crates", "fs-daemon", "web", "logic.wasm"), wasm);
-console.log(`ferry-wasm: ${wasm.length} bytes`);
+const out = resolve(root, "crates", "fs-daemon", "web", "logic.wasm");
+const before = readFileSync(built).length;
+// A Node script (binaryen built as WebAssembly), so it runs the same on every system.
+const wasmOpt = resolve(import.meta.dirname, "..", "node_modules", "binaryen", "bin", "wasm-opt");
+if (!existsSync(wasmOpt)) {
+  console.error("wasm-opt is missing: run `npm install` in web/.");
+  process.exit(1);
+}
+// The features rustc's wasm32 target uses; anything else fails validation, naming what's new.
+const features = ["bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"];
+execFileSync(process.execPath, [wasmOpt, "-Oz", ...features.map((f) => `--enable-${f}`), built, "-o", out], {
+  stdio: "inherit",
+});
+console.log(`ferry-wasm: ${readFileSync(out).length} bytes (${before} before wasm-opt)`);
