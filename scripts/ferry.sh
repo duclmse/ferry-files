@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Builds and runs Ferry and fs on macOS and Linux, and from Git Bash on Windows (where `libs`
-# hands over to ferry.ps1). scripts/ferry.ps1 is the same in PowerShell: change the two
-# together.
+# Builds and runs Ferry and fs (macOS, Linux, Git Bash). scripts/ferry.ps1 is the Windows twin:
+# change both together.
 #
-#   scripts/ferry.sh run [app]       Ferry, the desktop app, with an fsd and its web page
-#   scripts/ferry.sh run web         fsd's web page in the browser, with an fsd to serve it
-#   scripts/ferry.sh build [app]     Ferry's bundle, with fsd, PDFium, ffmpeg and libmtp
-#   scripts/ferry.sh build fs        fs on its own (fsd, fs and sftpd), in a folder to install
-#   scripts/ferry.sh build web       fsd's web page and its WebAssembly
-#   scripts/ferry.sh libs [NAME...]  the libraries the app loads: pdfium, ffmpeg, libmtp
+#   run [app]        the desktop app, with fsd (--web: and fsd's web page)
+#   run web          fsd's web page, with fsd
+#   build [app]      the app bundle
+#   build fs         fs alone, in a folder to install elsewhere
+#   build web        fsd's web page and its WebAssembly
+#   libs [NAME...]   pdfium, ffmpeg, libmtp into libs/
 #
-# scripts/ferry.sh COMMAND --help says more about each.
+# scripts/ferry.sh COMMAND --help for options.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 libs="$root/libs"
@@ -18,33 +17,19 @@ os="$(uname -s)"
 ext=""
 case "$os" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac
 
-usage() { sed -n '2,13p' "$root/scripts/ferry.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,12p' "$root/scripts/ferry.sh" | sed 's/^# \{0,1\}//'; }
 
 usage_build() {
   cat <<'EOF'
 usage: scripts/ferry.sh build [app] [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
-Builds Ferry (crates/ferry-ui) and bundles it with what it runs with:
-- fsd, the search daemon, as ferry-fsd beside the program (where fsd_service.rs looks first).
-  It's built from the workspace's fs-daemon into libs/fsd, so it speaks the app's protocol
-  version, and built again only when it's missing or its crates have changed since.
-  FERRY_FSD=/path/to/fsd bundles that one instead. The build has fs-daemon's ipc feature
-  (the local socket Ferry asks on) and http (fsd's HTTP server, which Ferry's settings for
-  its service turn on); --fsd-features LIST names the others instead of http (http,grpc adds
-  the gRPC server, none leaves ipc alone), and libs/fsd's is built again when it has other
-  features. Ferry's settings turn gRPC off: set grpc_enabled = true under [api] in its
-  config.toml (Settings > Search's folder) to use it.
-- PDFium (ferry.sh libs pdfium), fetched when missing.
-- On macOS, libmtp and libusb from Homebrew (ferry.sh libs libmtp), when installed.
-- An LGPL ffmpeg (ferry.sh libs ffmpeg), when missing: fetched on Linux and Windows, its
-  libraries built from source on macOS (a few minutes, the first time), where they go in
-  Contents/Frameworks.
-
-The bundle goes in crates/ferry-ui/target/<profile>/bundle: Ferry.app on macOS, a Ferry
-folder elsewhere. On macOS, APPLE_SIGNING_IDENTITY signs it ("-" or unset: ad hoc).
-
-With --zip, the bundle is also packed beside it, as ferry.ps1 build -Zip does:
-Ferry-<version>-<os>-<arch>.zip (a .tar.gz on Linux, which keeps the execute bits).
+Builds the app into crates/ferry-ui/target/<profile>/bundle, with fsd (as ferry-fsd), PDFium,
+ffmpeg and, on macOS, libmtp; what's missing from libs/ is built or fetched first.
+  --debug             debug build
+  --rebuild-fsd       rebuild libs/fsd even if it's up to date
+  --fsd-features L    fsd's features besides ipc (default http; http,grpc; none)
+  --zip               also pack the bundle (.tar.gz on Linux)
+FERRY_FSD=path bundles that fsd instead. On macOS, APPLE_SIGNING_IDENTITY signs (default ad hoc).
 EOF
 }
 
@@ -52,20 +37,10 @@ usage_build_fs() {
   cat <<'EOF'
 usage: scripts/ferry.sh build fs [--no-restart] [--zip]
 
-Builds fs for macOS or Linux (fsd, fs and the sftpd extension, release mode) and bundles it in
-a folder to copy to another computer and install there: ferry.ps1 build fs does the same on
-Windows.
-
-The build is scripts/fs/setup.sh build's, which stops an fsd running from target/release first
-and starts it again after (--no-restart leaves it stopped). The bundle is
-target/release/bundle/fs:
-  fsd, fs
-  extensions/sftpd     the extension with its extension.toml
-  setup.sh             scripts/fs/setup.sh, whose install installs from the folder it's in
-                       (setup.sh install, for this user; --system for every user, with sudo)
-  config.example.toml  every setting at its default (scripts/fs/config.default.toml)
-  USAGE.md             docs/fs/USAGE.md
-With --zip, the folder is also packed as fs-<version>-<os>-<arch>.tar.gz beside it.
+Builds fsd, fs and sftpd (release, via scripts/fs/setup.sh build) and bundles them with
+setup.sh, a sample config and USAGE.md in target/release/bundle/fs.
+  --no-restart   leave a running target/release fsd stopped after the build
+  --zip          also pack the folder as a .tar.gz
 EOF
 }
 
@@ -73,14 +48,9 @@ usage_build_web() {
   cat <<'EOF'
 usage: scripts/ferry.sh build web [--no-test]
 
-Builds fsd's web page into crates/fs-daemon/web: ferry-logic as WebAssembly (logic.wasm, shrunk
-with wasm-opt), then the page (index.html), then runs the page's tests. fsd builds both files in
-and cargo doesn't run npm, so run this after a change to web/src, crates/ferry-logic or
-crates/ferry-wasm, and commit the two files. `ferry.sh run` builds them when they're stale.
-
-Needs Node.js with npm, and Rust's wasm32-unknown-unknown target
-(rustup target add wasm32-unknown-unknown). npm install runs first when web/node_modules is
-missing or older than web/package.json.
+Builds crates/fs-daemon/web/logic.wasm and index.html (commit both), then runs the page's tests.
+Needs npm and the wasm32-unknown-unknown target.
+  --no-test   skip the tests
 EOF
 }
 
@@ -88,58 +58,29 @@ usage_libs() {
   cat <<'EOF'
 usage: scripts/ferry.sh libs [pdfium] [ffmpeg] [libmtp]
 
-Puts the libraries the app loads at runtime in libs/ (pdfium and ffmpeg when none is named).
-What's there already at the version wanted is left as it is. `ferry.sh build` runs this for
-what's missing and puts it in the app's bundle; a debug build run from the source tree finds
-it in libs too. On Windows, ferry.ps1 libs (which this runs from Git Bash).
-
-PDFium (libs/pdfium): bblanchon/pdfium-binaries' build, for the PDF preview to render pages
-with. Its version matches pdfium-render's `pdfium_8125` bindings. PDFium is BSD-3-Clause (with
-Apache and other third-party licenses): they go in the bundle too.
-
-ffmpeg (libs/ffmpeg): an LGPL build of ffmpeg 9.1, for the preview to play videos and sounds
-(crates/ferry-core/src/preview/ffmpeg.rs and ffmpeg/libav.rs).
-- Linux: BtbN/FFmpeg-Builds' release, shared libraries with the ffmpeg and ffprobe programs.
-  Without it, the app uses an ffmpeg on the PATH, if there is one.
-- macOS: there's no such build, so ffmpeg's libraries are built here from ffmpeg's source (a
-  few minutes; needs Xcode's command line tools), into libs/ffmpeg/lib, without the programs:
-  the app decodes with the libraries alone. With meson and ninja (brew install meson ninja),
-  dav1d is built into them too, for AV1 video; without, AV1 doesn't play.
-LGPL, not GPL: the builds have no x264 or x265. Their licences go in the bundle too.
-
-libmtp (macOS): Homebrew's libmtp and libusb (brew install libmtp), copied into libs/ for the
-bundle to carry, so phones work without Homebrew.
-
-Versions and checksums are also in scripts/ferry.ps1: change both.
+Puts the libraries the app loads into libs/ (default: pdfium ffmpeg); up-to-date ones are kept.
+  pdfium   PDFium 8125, for PDF previews
+  ffmpeg   LGPL ffmpeg 9.1: fetched on Linux, built from source on macOS (minutes; meson and
+           ninja add AV1)
+  libmtp   macOS: Homebrew's libmtp and libusb, for phones
+Versions are also in ferry.ps1. On Git Bash this runs ferry.ps1 libs.
 EOF
 }
 
 usage_run() {
   cat <<'EOF'
-usage: scripts/ferry.sh run [app] [--release] [--web] [--config FILE] [--watch DIR] [-- FOLDER...]
+usage: scripts/ferry.sh run [app] [--release] [--web] [--config FILE] [--watch DIR] [FOLDER...]
        scripts/ferry.sh run web [--config FILE] [--watch DIR] [--no-open]
 
-run (or run app) runs Ferry, the desktop app, from crates/ferry-ui (cargo run; --release for a
-release build), on FOLDER if given; --web also opens fsd's web page in the browser, so the app
-and the page share the one fsd. run web opens the page alone. Both first:
-  - build fsd's web page and its WebAssembly (ferry.sh build web --no-test) when a source is
-    newer than what fsd embeds: web/, crates/ferry-logic, crates/ferry-wasm;
-  - look for an fsd answering on the config's socket. The app asks fsd only on the usual one
-    (/tmp/fs.sock; \\.\pipe\fs on Windows). One running is used, with a warning when the page
-    it serves isn't the one built, as fsd embeds the page when it's compiled. For the page,
-    its REST server is turned on if it's off (fs config set api.rest_enabled true, which writes the
-    config file);
-  - otherwise start one. run starts the fsd the app bundles (libs/fsd/bin/fsd, built when it's
-    older than its crates, as ferry.sh build does) and leaves it running when the app quits, for
-    the next run; it says how to stop it. run web starts a debug fsd (target/debug/fsd), which
-    runs until Ctrl+C.
-run also fetches PDFium and ffmpeg into libs/ when they're missing (ffmpeg's libraries are
-built from source on macOS, a few minutes the first time).
-
-The config: --config FILE, else FS_CONFIG, else the one Ferry's Settings > Search writes for its
-fsd service (in Ferry's data folder, ferry-files/fsd/config.toml), else target/ferry-run/
-config.toml, written the first time: the usual socket, its own data, REST on port 7780, no
-gRPC, watching --watch DIR (the repo by default, without its target/, .git/ and node_modules/).
+run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both rebuild the page
+when stale and use the fsd answering on the config's socket, or start one: run leaves its fsd
+running after the app quits (it prints how to stop it); run web's stops on Ctrl+C. run also
+rebuilds libs/fsd and fetches PDFium and ffmpeg when needed. The app only uses the default socket.
+  --release       release build of the app
+  --web           also open the web page
+  --config FILE   default: FS_CONFIG, Ferry's own fsd config, else target/ferry-run/config.toml
+  --watch DIR     what a new target/ferry-run config watches (default: the repo)
+  --no-open       print the page's address only
 EOF
 }
 
@@ -246,12 +187,8 @@ unrar_license="$(cd "$app_dir" && cargo metadata --format-version 1 --locked 2>/
   grep -o '"manifest_path":"[^"]*unrar_sys-[^"]*Cargo.toml"' | head -1 |
   sed 's|^"manifest_path":"||; s|Cargo.toml"$|vendor/unrar/license.txt|')"
 
-# The bundle is kept between builds: `put` copies a file only when the bundle's copy differs
-# from it, and `prune` then removes what the bundle no longer gets, so a build that changed
-# nothing copies nothing (and a Ferry running from the bundle is in the way only when its own
-# program changed). A copy keeps its source's time (cp -p), so "differs" is another size or
-# time. On macOS the copies are signed, which changes them, so there it's a source newer than
-# its copy.
+# The bundle is kept between builds: `put` copies only what changed (size or time, cp -p; on
+# macOS, where copies are signed, a newer source) and `prune` drops what it no longer gets.
 kept="$(mktemp)"
 trap 'rm -f "$kept"' EXIT
 copied=0
@@ -583,10 +520,8 @@ fetch_pdfium() (
 fetch_ffmpeg() (
   series="${FFMPEG_SERIES:-9.1}"
   out="$libs/ffmpeg"
-  # ffmpeg's libraries for macOS, built from source: shared, LGPL, without the programs, avdevice
-  # or avfilter (the app uses neither), and with nothing found on the computer but its own
-  # frameworks, so the libraries need nothing Homebrew has. Each names the others by
-  # @loader_path, so they're found beside it wherever they're put.
+  # Shared LGPL libraries only (no programs, avdevice or avfilter), linked to nothing from
+  # Homebrew, finding each other by @loader_path.
   build_macos() {
     local version="${FFMPEG_VERSION:-9.1}"
     local sha=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
@@ -706,10 +641,8 @@ fetch_ffmpeg() (
   echo "ffmpeg $series ready in $out."
 )
 
-# Homebrew's libmtp and libusb, for the macOS bundle to carry in Contents/Frameworks, so the app
-# works without Homebrew. libmtp is pointed at the libusb next to it, and both are signed again
-# (ad hoc) after the change. Both are LGPL-2.1: their licenses go in the bundle too, and they stay
-# replaceable files.
+# Homebrew's libmtp and libusb (LGPL-2.1, licenses included) for the macOS bundle, libmtp
+# pointed at the libusb beside it, both re-signed ad hoc.
 fetch_libmtp() (
   [ "$(uname)" = Darwin ] || return 0
   out="$libs"
