@@ -13,12 +13,12 @@
 
 mod docx;
 mod epub;
+mod json;
 mod sheet;
 
 use ferry_logic::find::FindOpts;
 use ferry_logic::zip::{Pieces, Shared, Zip};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use json::{obj, Json};
 use std::cell::RefCell;
 
 /// Room for `len` bytes, for the page to write into.
@@ -60,12 +60,12 @@ unsafe fn take_text(p: *mut u8, len: usize) -> String {
 
 /// An answer: JSON, or bytes as they are.
 pub enum Answer {
-    Json(Value),
+    Json(Json),
     Bytes(Vec<u8>),
 }
 
-impl From<Value> for Answer {
-    fn from(v: Value) -> Answer {
+impl From<Json> for Answer {
+    fn from(v: Json) -> Answer {
         Answer::Json(v)
     }
 }
@@ -73,11 +73,7 @@ impl From<Value> for Answer {
 /// `a` in memory the page reads, its place and length packed in one number.
 fn give(a: Answer) -> u64 {
     let mut b = match a {
-        Answer::Json(v) => {
-            let mut b = vec![b'J'];
-            serde_json::to_writer(&mut b, &v).unwrap_or_default();
-            b
-        }
+        Answer::Json(v) => format!("J{v}").into_bytes(),
         Answer::Bytes(mut bytes) => {
             bytes.insert(0, b'B');
             bytes
@@ -92,7 +88,7 @@ fn give(a: Answer) -> u64 {
 
 /// An answer, or `{"error"}`.
 fn answer(r: Result<Answer, String>) -> u64 {
-    give(r.unwrap_or_else(|e| json!({ "error": e }).into()))
+    give(r.unwrap_or_else(|e| obj! { "error" => e }.into()))
 }
 
 /// HTML's escapes for text and attribute values.
@@ -134,13 +130,13 @@ pub(crate) fn data_url(media: &str, bytes: &[u8]) -> String {
 // ---- Search ----
 
 /// The answer to `complete`: what the last word can become, or null.
-pub fn complete_json(text: &str) -> Value {
+pub fn complete_json(text: &str) -> Json {
     match ferry_logic::fsd_query::complete(text) {
-        None => Value::Null,
-        Some(c) => json!({
-            "start": text[..c.start].encode_utf16().count(),
-            "hints": c.hints.iter().map(|h| json!({"word": h.word, "about": h.about})).collect::<Vec<_>>(),
-        }),
+        None => Json::Null,
+        Some(c) => obj! {
+            "start" => text[..c.start].encode_utf16().count(),
+            "hints" => c.hints.iter().map(|h| obj! { "word" => &h.word, "about" => h.about }).collect::<Json>(),
+        },
     }
 }
 
@@ -156,49 +152,43 @@ pub unsafe extern "C" fn complete(p: *mut u8, len: usize) -> u64 {
     give(complete_json(&unsafe { take_text(p, len) }).into())
 }
 
-/// A search's words and the find options, as the page sends them.
-#[derive(Deserialize)]
-struct Words {
-    text: String,
-    #[serde(default)]
-    case: bool,
-    #[serde(default)]
-    word: bool,
-    #[serde(default)]
-    regex: bool,
-}
+/// The find options of `fsd_query`'s `flags`.
+const CASE: u32 = 1;
+const WORD: u32 = 2;
+const REGEX: u32 = 4;
 
 /// The answer to `fsd_query`: the words in fsd's syntax, the options as its modifiers.
-pub fn fsd_query_json(input: &str) -> Result<Value, String> {
-    let w: Words = serde_json::from_str(input).map_err(|e| e.to_string())?;
+pub fn fsd_query_json(text: &str, flags: u32) -> Json {
     let o = FindOpts {
-        case: w.case,
-        word: w.word,
-        regex: w.regex,
+        case: flags & CASE != 0,
+        word: flags & WORD != 0,
+        regex: flags & REGEX != 0,
     };
-    Ok(Value::String(ferry_logic::fsd_query::fsd_query(&w.text, o)))
+    ferry_logic::fsd_query::fsd_query(text, o).into()
 }
 
-/// What fsd is asked for the words of a search (`ferry_logic::fsd_query::fsd_query`), from
-/// `{"text", "case", "word", "regex"}`: the query as a JSON string.
+/// What fsd is asked for the words of a search (`ferry_logic::fsd_query::fsd_query`), the find
+/// options in `flags` (1 match case, 2 whole words, 4 regular expressions): the query as a
+/// JSON string.
 ///
 /// # Safety
 /// As `take_text`.
 #[no_mangle]
-pub unsafe extern "C" fn fsd_query(p: *mut u8, len: usize) -> u64 {
+pub unsafe extern "C" fn fsd_query(flags: u32, p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
-    answer(fsd_query_json(&unsafe { take_text(p, len) }).map(Answer::from))
+    give(fsd_query_json(&unsafe { take_text(p, len) }, flags).into())
 }
 
-/// The answer to `name_order`: the places of `names` in the order Ferry lists them.
-pub fn name_order_json(input: &str) -> Result<Value, String> {
-    let names: Vec<String> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+/// The answer to `name_order`: the places of `names` (separated by NUL, which no name has) in
+/// the order Ferry lists them.
+pub fn name_order_json(names: &str) -> Json {
+    let names: Vec<&str> = names.split('\0').collect();
     let mut order: Vec<usize> = (0..names.len()).collect();
-    order.sort_by(|&a, &b| ferry_logic::entry::name_order(&names[a], &names[b]));
-    Ok(json!(order))
+    order.sort_by(|&a, &b| ferry_logic::entry::name_order(names[a], names[b]));
+    order.into()
 }
 
-/// Names (a JSON list) in Ferry's order (`ferry_logic::entry::name_order`: ignoring case,
+/// Names, separated by NUL, in Ferry's order (`ferry_logic::entry::name_order`: ignoring case,
 /// numbers by value), as the places in the list.
 ///
 /// # Safety
@@ -206,7 +196,7 @@ pub fn name_order_json(input: &str) -> Result<Value, String> {
 #[no_mangle]
 pub unsafe extern "C" fn name_order(p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
-    answer(name_order_json(&unsafe { take_text(p, len) }).map(Answer::from))
+    give(name_order_json(&unsafe { take_text(p, len) }).into())
 }
 
 // ---- Files read in pieces ----
@@ -263,11 +253,11 @@ pub fn with_file(
         if needs.is_empty() {
             return r;
         }
-        let needs: Vec<Value> = needs
+        let needs: Json = needs
             .iter()
-            .map(|n| json!({ "start": n.start, "len": n.len }))
+            .map(|n| obj! { "start" => n.start, "len" => n.len })
             .collect();
-        Ok(json!({ "need": needs }).into())
+        Ok(obj! { "need" => needs }.into())
     })
 }
 
@@ -349,22 +339,22 @@ pub extern "C" fn file_close(n: usize) {
 pub extern "C" fn zip_list(n: usize) -> u64 {
     answer(with_file(n, |f| {
         let zip = f.zip()?;
-        let entries: Vec<Value> = zip
+        let entries: Json = zip
             .entries
             .iter()
             .enumerate()
             .filter(|(_, e)| !e.is_dir())
             .map(|(i, e)| {
-                json!({
-                    "index": i,
-                    "filename": e.name,
-                    "compression": e.method,
-                    "compressedSize": e.packed,
-                    "uncompressedSize": e.size,
-                })
+                obj! {
+                    "index" => i,
+                    "filename" => &e.name,
+                    "compression" => e.method,
+                    "compressedSize" => e.packed,
+                    "uncompressedSize" => e.size,
+                }
             })
             .collect();
-        Ok(json!({ "entries": entries }).into())
+        Ok(obj! { "entries" => entries }.into())
     }))
 }
 
@@ -441,7 +431,7 @@ pub extern "C" fn docx(n: usize) -> u64 {
         })?;
         let len = f.pieces.0.borrow().len();
         let doc = ferry_logic::office::read_doc_from(f.pieces.clone(), len)?;
-        Ok(json!({ "html": docx::html(&doc) }).into())
+        Ok(obj! { "html" => docx::html(&doc) }.into())
     }))
 }
 
@@ -508,10 +498,10 @@ pub unsafe extern "C" fn tar_step(n: usize, p: *mut u8, len: usize) -> u64 {
             .ok_or("The archive isn't open.")?;
         let (entry, want) = scan.step(&b).map_err(|e| e.to_string())?;
         let entry = entry.map(|e| {
-            json!({ "name": e.name, "size": e.size, "mtime": e.mtime, "isDir": e.dir, "offset": e.offset })
+            obj! { "name" => e.name, "size" => e.size, "mtime" => e.mtime, "isDir" => e.dir, "offset" => e.offset }
         });
-        let next = want.map(|w| json!({ "skip": w.skip, "want": w.want }));
-        Ok(json!({ "entry": entry, "next": next }).into())
+        let next = want.map(|w| obj! { "skip" => w.skip, "want" => w.want });
+        Ok(obj! { "entry" => entry, "next" => next }.into())
     }))
 }
 
@@ -527,6 +517,8 @@ pub extern "C" fn tar_close(n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::parsed;
+    use serde_json::{json, Value};
 
     #[test]
     fn data_urls_pad_as_base64_does() {
@@ -538,20 +530,19 @@ mod tests {
 
     #[test]
     fn completions_count_in_javascripts_units() {
-        let v = complete_json("été si");
+        let v = parsed(&complete_json("été si"));
         assert_eq!(v["start"], 4);
         assert_eq!(v["hints"][0]["word"], "size:");
-        assert_eq!(complete_json("x"), Value::Null);
+        assert_eq!(parsed(&complete_json("x")), Value::Null);
     }
 
     #[test]
     fn queries_and_orders_names_as_ferry_does() {
-        let q = fsd_query_json(r#"{"text": "a \"b c\"", "case": true}"#).unwrap();
+        let q = parsed(&fsd_query_json("a \"b c\"", CASE));
         assert_eq!(q, json!("case: a case: \"b c\""));
-        let r = fsd_query_json(r#"{"text": "say \"hi\"", "regex": true}"#).unwrap();
+        let r = parsed(&fsd_query_json("say \"hi\"", REGEX));
         assert_eq!(r, json!(r#"regex: "say \x22hi\x22""#));
-        let o = name_order_json(r#"["file 10", "File 9", "a"]"#).unwrap();
+        let o = parsed(&name_order_json("file 10\0File 9\0a"));
         assert_eq!(o, json!([2, 1, 0]));
-        assert!(fsd_query_json("nope").is_err());
     }
 }

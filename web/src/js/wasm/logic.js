@@ -59,12 +59,14 @@ export function complete(text) {
  * its modifiers on each word or "phrase" (`case: ww: word`), as Ferry's palette sends them.
  */
 export function fsdWords(text, { caseSensitive = false, wholeWord = false, regex = false } = {}) {
-  return call("fsd_query", JSON.stringify({ text, case: caseSensitive, word: wholeWord, regex }));
+  const flags = (caseSensitive ? 1 : 0) | (wholeWord ? 2 : 0) | (regex ? 4 : 0);
+  return call("fsd_query", text, flags);
 }
 
 /** The places of `names` in the order Ferry lists them: ignoring case, numbers by value. */
 export function nameOrder(names) {
-  return call("name_order", JSON.stringify(names));
+  // NUL separates them, as no name has one; no names would read as one empty one.
+  return names.length ? call("name_order", names.join("\0")) : [];
 }
 
 // ── Files read in pieces ────────────────────────────────────────────────────
