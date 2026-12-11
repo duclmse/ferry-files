@@ -28,7 +28,8 @@ pub(super) struct Search {
 }
 
 impl SettingsView {
-    /// Reads fsd's state and settings, in the background.
+    /// Reads fsd's state and settings, in the background: what's on this computer first, so the
+    /// tab shows at once, then what fsd says, which can take a while.
     pub(super) fn load_search(&mut self, cx: &mut Context<Self>) {
         if self.search.field.is_none() {
             let f = cx.new(|cx| {
@@ -70,12 +71,15 @@ impl SettingsView {
             self.load_memory(cx);
         }
         cx.spawn(async move |this, cx| {
-            let (status, settings) = cx
+            let (here, settings) = cx
                 .background_executor()
-                .spawn(async { (svc::status(), svc::settings()) })
+                .spawn(async { (svc::status_here(), svc::settings()) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                this.search.status = Some(status);
+            let asked = this.update(cx, |this, cx| {
+                // An earlier answer from fsd stays until this one's comes.
+                if this.search.status.is_none() {
+                    this.search.status = Some(here);
+                }
                 match settings {
                     Ok(s) => {
                         this.search.settings = Some(s.settings);
@@ -84,6 +88,17 @@ impl SettingsView {
                     }
                     Err(e) => this.note = Some((e, true)),
                 }
+                cx.notify();
+            });
+            if asked.is_err() {
+                return;
+            }
+            let status = cx
+                .background_executor()
+                .spawn(async { svc::status() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.status = Some(status);
                 cx.notify();
             });
         })
@@ -117,6 +132,7 @@ impl SettingsView {
             "ready" => "Running, index complete",
             "indexing" => "Running, indexing",
             "off" => "Not running",
+            "asking" => "Asking…",
             _ => "Unknown: this build can't ask it",
         };
         line("Status", state.to_string());
@@ -125,7 +141,7 @@ impl SettingsView {
             _ => None,
         };
         let entries = mem.map_or(st.entries, |m| m.entries);
-        if st.state != "off" {
+        if st.state != "off" && st.state != "asking" {
             let mut files = format!("{entries} files and folders");
             if let Some(m) = mem.filter(|m| m.dead_entries > 0) {
                 files.push_str(&format!(
@@ -551,6 +567,7 @@ impl SettingsView {
             ),
             "indexing" => format!("Ferry Service is indexing: {} so far.", st.entries),
             "off" => "Ferry Service isn't running.".to_string(),
+            "asking" => "Asking Ferry Service…".to_string(),
             _ => "This build can't ask Ferry Service.".to_string(),
         };
         let service = match (&st.service, st.ours) {
@@ -1154,7 +1171,8 @@ fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
              about them, and again after each build. Install Ferry Service again to update it.",
         );
     }
-    (st.sees_protected != Some(true)).then_some(
+    // Whether fsd sees them is its answer: no hint before it comes.
+    (st.state != "asking" && st.sees_protected != Some(true)).then_some(
         "Ferry Service stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
          Music libraries until it has Full Disk Access, so macOS doesn't ask about them. To \
          search them: open Full Disk Access, turn on ferry-fsd or drag it in from Finder, then \
@@ -1196,6 +1214,11 @@ mod tests {
         s.outdated = false;
         s.sees_protected = Some(true);
         assert!(mac_hint(&s).is_none());
+        // Nothing while fsd hasn't answered.
+        s.sees_protected = Some(false);
+        s.state = "asking";
+        assert!(mac_hint(&s).is_none());
+        s.state = "ready";
         // Another fsd service is left as it is.
         s.sees_protected = None;
         s.ours = false;
