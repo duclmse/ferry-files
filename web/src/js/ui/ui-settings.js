@@ -3,6 +3,7 @@ import { persist, debug, id, elementEvt, idEvt, showToast, idAddClass, idRemoveC
 import { state } from "../state.js";
 import { doSearch } from "../search.js";
 import { serverChanged } from "../server/fetch.js";
+import { renderPlaces } from "../sidebar.js";
 import { detectServer, fsdJson, isFsd, serverKind } from "../server/server.js";
 import { html } from "../utils/html.js";
 import { escHtml } from "../utils/xml.js";
@@ -100,6 +101,7 @@ function showServerType() {
 async function serverMoved() {
   await serverChanged();
   showServerType();
+  renderPlaces();
   if (state.search.query || state.search.folderPath) doSearch(0);
 }
 

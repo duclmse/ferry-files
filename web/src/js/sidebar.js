@@ -2,13 +2,14 @@ import { persist, load, debug, initSwipe, escHtml, escAttr, id, idEvt, q, qa, el
 import { html } from "./utils/html.js";
 import { del, clock, folder, magnifier } from "./icon.js";
 import { baseName } from "./utils/path.js";
+import { ensureDrivesProbed } from "./server/fetch.js";
 
 const MAX_RECENTS = 20;
 
 // ── Persisted data (module-level so addRecentSearch works before initSidebar)
 const _recents = load("recentSearches", []); // string[]
 const _bookmarks = load("bookmarks", []); // { id, label, query, path }[]
-let _sectionsCollapsed = load("sbSections", { recents: false, bookmarks: false });
+let _sectionsCollapsed = load("sbSections", { places: false, recents: false, bookmarks: false });
 let _persistOpenState = load("sidebarPersist", false);
 
 // ── One-time migration: pinned folders used to live in a separate "pins" list —
@@ -27,6 +28,7 @@ if (_legacyPins?.length) {
 // ── DOM refs (assigned in initSidebar)
 let _recentsBody = null;
 let _bookmarksBody = null;
+let _placesBody = null;
 
 // ── Open / close ─────────────────────────────────────────────────────────────
 
@@ -122,6 +124,21 @@ function _renderBookmarks() {
   );
 }
 
+// ── Places: the drives, or fsd's watch paths and the root, as the welcome view offers them ──
+
+/** Lists the server's places again, as after the server changed. */
+export function renderPlaces() {
+  if (!_placesBody) return;
+  ensureDrivesProbed().then((drives) =>
+    _renderSbList(_placesBody, drives || [], "No places found.", (d) =>
+      html`<div class="sb-item" data-path="${escAttr(d.name)}">
+        ${folder}
+        <span class="sb-item-label" title="${escAttr(d.name)}">${escHtml(baseName(d.name) || d.name)}</span>
+      </div>`
+    )
+  );
+}
+
 // ── Accordion ─────────────────────────────────────────────────────────────────
 
 function _toggleSection(key) {
@@ -143,6 +160,9 @@ export function updateSidebarActive(query, folderPath) {
   qa(".sb-item", _recentsBody).forEach((el) => {
     toggleClass(el, "active", !folderPath && !!query && el.dataset.query === query);
   });
+  qa(".sb-item", _placesBody).forEach((el) => {
+    toggleClass(el, "active", folderPath === el.dataset.path);
+  });
   qa(".sb-item", _bookmarksBody).forEach((el) => {
     const matches = el.dataset.path
       ? folderPath === el.dataset.path
@@ -156,15 +176,19 @@ export function updateSidebarActive(query, folderPath) {
 export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClear, state }) {
   _recentsBody = id("sb-recents-body");
   _bookmarksBody = id("sb-bookmarks-body");
+  _placesBody = id("sb-places-body");
 
   _renderRecents();
   _renderBookmarks();
-  ["recents", "bookmarks"].forEach((k) => _applySectionState(k));
+  renderPlaces();
+  ["places", "recents", "bookmarks"].forEach((k) => _applySectionState(k));
 
   // ── Keep-open persistence
   const persistToggle = id("sidebar-persist-toggle");
   if (persistToggle) persistToggle.checked = _persistOpenState;
-  if (_persistOpenState && load("sidebarOpen", false)) openSidebar();
+  // Open, as Ferry's is, where there's room beside the files; over them on a phone, only asked.
+  const wide = globalThis.matchMedia?.("(min-width: 769px)").matches ?? true;
+  if (_persistOpenState ? load("sidebarOpen", wide) : wide) openSidebar();
   idEvt("sidebar-persist-toggle", "change", (e) => {
     _persistOpenState = e.target.checked;
     persist("sidebarPersist", _persistOpenState);
@@ -204,6 +228,11 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
       addClass(searchClear, "visible");
       doSearch();
     }
+  });
+
+  elementEvt(_placesBody, "click", (e) => {
+    const item = e.target.closest(".sb-item[data-path]");
+    if (item) openFolderInApp(item.dataset.path);
   });
 
   // ── Bookmark item clicks

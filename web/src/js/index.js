@@ -3,7 +3,8 @@ import { debug, elementEvt, id, idEvt, toggleClass, removeClass } from "./utils/
 import "./files/download.js";
 import "./files/actions.js";
 import { createEmptyCol, initColResizing, navigateColToPath } from "./view/finder.js";
-import { renderAddress } from "./view/address.js";
+import { addressPath, renderAddress } from "./view/address.js";
+import { parentOf } from "./utils/path.js";
 import { updateSortMenu, setViewButtons, initFilterUI, readUrlParams, openFolderInApp, goHome } from "./ui/ui.js";
 import { initPreviewResizing } from "./preview/preview.js";
 import { doSearch } from "./search.js";
@@ -47,6 +48,24 @@ function initAddressBar() {
   const editBtn   = id('addr-edit');
   const pathInput = id('path-input');
   const bc        = id('address-bc');
+
+  // Back and forward are the browser's: each folder and search is in its history (updateUrl).
+  idEvt('addr-back', 'click', () => history.back());
+  idEvt('addr-forward', 'click', () => history.forward());
+  idEvt('addr-up', 'click', () => {
+    const from = addressPath();
+    if (!from) return;
+    const up = parentOf(from);
+    debug('[column] up', { from, up });
+    if (!up) goHome();
+    else if (state.view === 'col') navigateColToPath(up);
+    else openFolderInApp(up);
+  });
+  idEvt('activity-search', 'click', () => {
+    const input = id('search-input');
+    input.focus();
+    input.select();
+  });
 
   // Delegated breadcrumb clicks — open path in current view (folder navigation, not search)
   idEvt('address-bc', 'click', (e) => {

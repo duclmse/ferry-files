@@ -119,6 +119,7 @@ export async function doSearch(offset = 0) {
   if (!query && !folderPath && !narrow) {
     debug("[search] empty query — showing welcome state");
     updateSidebarActive(null, null);
+    renderAddress("");
     mainContent.innerHTML = html`<div class="state-box" id="welcome-state">
       ${magnifier}
       <strong>Search your files</strong>

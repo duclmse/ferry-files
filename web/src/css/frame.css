@@ -1,0 +1,302 @@
+/* ─── FERRY'S LAYOUT ───
+   As Ferry's window is (crates/ferry-ui: theme.rs's ACTIVITY, SIDEBAR and inset): an activity bar
+   down the left edge and the sidebar beside it, both on the darker frame, then the files on a
+   rounded pane inset from the frame's edge. The strip above the pane, where Ferry has its tabs,
+   holds the search; the pane has its toolbar (back, forward, up, the path) at the top and its
+   status bar (count, views) at the foot. Imported last: it places what the other files style. */
+
+:root {
+  --activity: 36px;
+  --sidebar-w: 232px;
+  --inset: 8px;
+  --strip: 44px;
+}
+
+/* ── Activity bar ── */
+
+.activity {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--activity);
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--frame);
+}
+
+.activity-gap {
+  flex: 1;
+}
+
+.activity-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text2);
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+
+.activity-btn:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+body.sidebar-open #sidebar-toggle {
+  color: var(--accent);
+  background: var(--accent-glow);
+}
+
+/* ── Sidebar, beside the activity bar ── */
+
+.sidebar {
+  left: var(--activity);
+  width: var(--sidebar-w);
+  padding-top: 4px;
+  background: var(--frame);
+  border-right: none;
+  overflow-y: auto;
+  transform: translateX(calc(-100% - var(--activity)));
+}
+
+.sidebar.open {
+  transform: translateX(0);
+}
+
+.sidebar-section {
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-section-hdr {
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-section-hdr:hover {
+  background: none;
+}
+
+.sidebar-section-hdr .sb-chevron {
+  color: var(--text3);
+}
+
+.sb-item {
+  min-height: 30px;
+  padding: 0 10px 0 22px;
+  margin: 0 4px;
+  border-radius: var(--radius);
+}
+
+.sb-item:hover {
+  background: var(--border);
+}
+
+.sb-item-label {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sb-empty {
+  padding: 4px 14px 10px 26px;
+}
+
+/* ── The strip above the pane, and the pane ── */
+
+header,
+.content-split-container {
+  margin-left: var(--activity);
+}
+
+body.sidebar-open header,
+body.sidebar-open .content-split-container {
+  margin-left: calc(var(--activity) + var(--sidebar-w));
+}
+
+header {
+  height: var(--strip);
+  grid-template-columns: 1fr auto;
+  padding: 0 var(--inset);
+  background: var(--frame);
+  border-bottom: none;
+}
+
+.header-center {
+  justify-content: flex-start;
+}
+
+.search-wrap {
+  height: 32px;
+  max-width: 640px;
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.search-wrap:focus-within {
+  box-shadow: none;
+}
+
+.header-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  background: none;
+}
+
+.content-split-container {
+  height: calc(100dvh - var(--strip) - var(--inset));
+  margin-right: var(--inset);
+  margin-bottom: var(--inset);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+body.sidebar-open .content-split-container {
+  margin-left: calc(var(--activity) + var(--sidebar-w));
+}
+
+.preview-pane {
+  background: var(--bg);
+}
+
+/* ── The pane's toolbar: back, forward, up, then the path ── */
+
+.address-bar {
+  height: 40px;
+  padding: 0 8px;
+  gap: 4px;
+  background: var(--bg);
+}
+
+.addr-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.addr-nav-btn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text2);
+  cursor: pointer;
+}
+
+.addr-nav-btn:hover:not(:disabled) {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.addr-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.crumb {
+  font-size: 13px;
+}
+
+/* ── The list, as Ferry's: plain headings, rows without rules ── */
+
+.list-table thead tr {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.list-table th {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text3);
+}
+
+.list-table th.sorted {
+  color: var(--text2);
+}
+
+.list-table tbody tr {
+  border-bottom: none;
+}
+
+.list-table td {
+  padding: 5px 10px;
+}
+
+/* ── The pane's status bar: the count, then the views ── */
+
+.toolbar {
+  min-height: 30px;
+  padding: 2px 10px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+
+.result-count {
+  font-size: 12px;
+}
+
+.toolbar .filter-btn {
+  height: 24px;
+  padding: 0 8px;
+  background: none;
+  border-color: transparent;
+}
+
+.toolbar .filter-btn:hover {
+  background: var(--bg3);
+}
+
+.view-toggle {
+  gap: 2px;
+  background: none;
+  border: none;
+}
+
+.view-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+}
+
+.view-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ── A phone: the sidebar goes over the pane rather than beside it ── */
+
+@media (max-width: 768px) {
+  body.sidebar-open header,
+  body.sidebar-open .content-split-container {
+    margin-left: var(--activity);
+  }
+
+  .content-split-container {
+    margin-right: 4px;
+    margin-bottom: 4px;
+  }
+}

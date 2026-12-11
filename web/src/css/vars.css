@@ -1,66 +1,76 @@
 /* ─── CSS VARIABLES + BASE RESET ─── */
 
 :root {
-  --bg: #0e0e10;
-  --bg2: #17171a;
-  --bg3: #1f1f24;
-  --bg4: #2a2a30;
-  --border: rgba(255, 255, 255, 0.08);
-  --border2: rgba(255, 255, 255, 0.14);
-  --text: #f0f0f3;
-  --text2: #9a9aaa;
-  --text3: #5e5e70;
+  /* Ferry's palette (crates/ferry-ui/src/theme.rs): the frame around the paper the files are on,
+     text and lines as the ink at a strength. The accent stays the page's own. */
+  --frame: #0f0f11;
+  --bg: #18191b;
+  --bg2: #1d1e20;
+  --bg3: #222325;
+  --bg4: #2a2b2d;
+  --overlay: #222325;
+  --border: rgba(230, 230, 232, 0.09);
+  --border2: rgba(230, 230, 232, 0.18);
+  --text: #e6e6e8;
+  --text2: rgba(230, 230, 232, 0.72);
+  --text3: rgba(230, 230, 232, 0.52);
+  --accent-glow: rgba(108, 99, 255, 0.18);
   --accent: #6c63ff;
   --accent2: #4e47cc;
-  --accent-glow: rgba(108, 99, 255, 0.18);
   --folder: #f5a623;
   --success: #2ecc71;
   --danger: #e74c3c;
   --info: #3498db;
-  --font: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
-  --font-ui: 'Inter', 'Segoe UI', system-ui, sans-serif;
-  --radius: 8px;
-  --radius-lg: 12px;
+  --font: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Code', monospace;
+  --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --radius: 6px;
+  --radius-lg: 10px;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --bg: #f5f5f7;
-    --bg2: #ffffff;
-    --bg3: #ececef;
-    --bg4: #e0e0e5;
-    --border: rgba(0, 0, 0, 0.08);
-    --border2: rgba(0, 0, 0, 0.14);
-    --text: #111118;
-    --text2: #555568;
-    --text3: #999aaa;
+    --frame: #f3f3f3;
+    --bg: #ffffff;
+    --bg2: #fafafa;
+    --bg3: #f5f5f5;
+    --bg4: #ececed;
+    --overlay: #ffffff;
+    --border: rgba(27, 27, 31, 0.09);
+    --border2: rgba(27, 27, 31, 0.18);
+    --text: #1b1b1f;
+    --text2: rgba(27, 27, 31, 0.72);
+    --text3: rgba(27, 27, 31, 0.54);
     --accent-glow: rgba(108, 99, 255, 0.10);
   }
 }
 
 [data-theme="light"] {
-  --bg: #f5f5f7;
-  --bg2: #ffffff;
-  --bg3: #ececef;
-  --bg4: #e0e0e5;
-  --border: rgba(0, 0, 0, 0.08);
-  --border2: rgba(0, 0, 0, 0.14);
-  --text: #111118;
-  --text2: #555568;
-  --text3: #999aaa;
+  --frame: #f3f3f3;
+  --bg: #ffffff;
+  --bg2: #fafafa;
+  --bg3: #f5f5f5;
+  --bg4: #ececed;
+  --overlay: #ffffff;
+  --border: rgba(27, 27, 31, 0.09);
+  --border2: rgba(27, 27, 31, 0.18);
+  --text: #1b1b1f;
+  --text2: rgba(27, 27, 31, 0.72);
+  --text3: rgba(27, 27, 31, 0.54);
   --accent-glow: rgba(108, 99, 255, 0.10);
 }
 
 [data-theme="dark"] {
-  --bg: #0e0e10;
-  --bg2: #17171a;
-  --bg3: #1f1f24;
-  --bg4: #2a2a30;
-  --border: rgba(255, 255, 255, 0.08);
-  --border2: rgba(255, 255, 255, 0.14);
-  --text: #f0f0f3;
-  --text2: #9a9aaa;
-  --text3: #5e5e70;
+  --frame: #0f0f11;
+  --bg: #18191b;
+  --bg2: #1d1e20;
+  --bg3: #222325;
+  --bg4: #2a2b2d;
+  --overlay: #222325;
+  --border: rgba(230, 230, 232, 0.09);
+  --border2: rgba(230, 230, 232, 0.18);
+  --text: #e6e6e8;
+  --text2: rgba(230, 230, 232, 0.72);
+  --text3: rgba(230, 230, 232, 0.52);
   --accent-glow: rgba(108, 99, 255, 0.18);
 }
 
@@ -72,7 +82,7 @@
 
 html,
 body {
-  background: var(--bg);
+  background: var(--frame);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 14px;

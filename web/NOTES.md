@@ -167,7 +167,8 @@ and `/watch_paths`, and Update index posts `/reindex`.
 
 | File           | What to edit when you need to change…                    |
 | -------------- | -------------------------------------------------------- |
-| `vars.css`     | Color tokens, fonts, border-radius                       |
+| `vars.css`     | Color tokens (Ferry's palette: `--frame` around the paper `--bg`), fonts, border-radius |
+| `frame.css`    | Ferry's layout, imported last: activity bar, sidebar beside it, the inset pane with its toolbar and status bar |
 | `header.css`   | Header layout, search bar, type-filter pill              |
 | `settings.css` | Settings dialog, theme toggle                            |
 | `toolbar.css`  | Bottom toolbar, sort menu, view buttons, column chooser  |

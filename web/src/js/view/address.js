@@ -8,6 +8,20 @@ const _editBtn = id("addr-edit");
 const _pathInput = id("path-input");
 const _bc = id("address-bc");
 
+// The folder the address shows, which Up leaves: "" for a search or home.
+let _shown = "";
+
+/** The folder the address bar shows ("" for a search or home). */
+export function addressPath() {
+  return _shown;
+}
+
+function _showing(path) {
+  _shown = path || "";
+  const up = id("addr-up");
+  if (up) up.disabled = !_shown;
+}
+
 // ─── HTML builder ─────────────────────────────────────────────────────────────
 
 function _buildFolderBreadcrumb(currentPath) {
@@ -34,6 +48,7 @@ export function renderAddress(query) {
   if (!_bc) return;
   _bc.style.display = "";
   _bc.innerHTML = query ? html`<span class="crumb active">🔍 ${escHtml(query)}</span>` : "";
+  _showing("");
   id("address-bar")?.classList.remove("in-folder");
   idRemoveClass("path-input", "visible");
   if (_editBtn) _editBtn.style.display = "none";
@@ -43,6 +58,7 @@ export function renderFolderAddress(folderPath) {
   if (!_bc) return;
   _bc.style.display = "";
   _bc.innerHTML = _buildFolderBreadcrumb(folderPath);
+  _showing(folderPath);
   id("address-bar")?.classList.toggle("in-folder", !!folderPath);
   if (_pathInput) {
     _pathInput.value = folderPath;
@@ -57,6 +73,7 @@ export function updateColViewAddress(currentPath) {
     _bc.style.display = "";
     _bc.innerHTML = _buildFolderBreadcrumb(currentPath);
   }
+  _showing(currentPath);
   id("address-bar")?.classList.toggle("in-folder", !!currentPath);
   if (_pathInput) _pathInput.value = currentPath || "";
   if (_editBtn) _editBtn.style.display = "";
