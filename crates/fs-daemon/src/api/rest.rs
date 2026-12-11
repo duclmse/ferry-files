@@ -158,6 +158,15 @@ pub fn router(state: AppState) -> Router {
 /// one file (`npm run build` there writes it here; cargo doesn't run npm).
 const PAGE: &str = include_str!("../../web/index.html");
 
+/// The page's version, for browsers to keep it and ask whether it's still the one (the gzipped
+/// copy's tag ends in `-gz`, as it's other bytes).
+static PAGE_TAG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    PAGE.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+});
+
 /// The page gzipped, made the first time it's asked for: a third of its size.
 static PAGE_GZIP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     use std::io::Write;
@@ -165,6 +174,39 @@ static PAGE_GZIP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     gz.write_all(PAGE.as_bytes()).expect("writing to memory");
     gz.finish().expect("writing to memory")
 });
+
+/// fsd's own page: gzipped when the browser takes it, and 304 when the browser already has it.
+fn fsd_page(headers: &axum::http::HeaderMap) -> axum::response::Response {
+    use axum::http::header;
+    let gzip = headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+    let tag = format!("\"{}{}\"", *PAGE_TAG, if gzip { "-gz" } else { "" });
+    let kept = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|t| t.trim().trim_start_matches("W/"))
+        .any(|t| t == "*" || t == tag);
+    // A browser checks each time (no-cache) and gets 304 while it has this fsd's page.
+    let fixed = [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
+        (header::VARY, "Accept-Encoding".to_owned()),
+        (header::CACHE_CONTROL, "no-cache".to_owned()),
+        (header::ETAG, tag),
+    ];
+    if kept {
+        return (StatusCode::NOT_MODIFIED, fixed).into_response();
+    }
+    if gzip {
+        let encoding = [(header::CONTENT_ENCODING, "gzip")];
+        return (fixed, encoding, PAGE_GZIP.as_slice()).into_response();
+    }
+    (fixed, PAGE).into_response()
+}
 
 /// The paths no API route takes: a file of `api.web_dir`, `index.html` for a
 /// folder; with no folder set, fsd's own page at `/`. Read from the config
@@ -184,19 +226,7 @@ async fn web_page(
                 axum::http::Method::GET | axum::http::Method::HEAD
             );
         if page {
-            let html = (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8");
-            let vary = (axum::http::header::VARY, "Accept-Encoding");
-            let gzip = request
-                .headers()
-                .get_all(axum::http::header::ACCEPT_ENCODING)
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .any(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
-            if gzip {
-                let encoding = (axum::http::header::CONTENT_ENCODING, "gzip");
-                return ([html, encoding, vary], PAGE_GZIP.as_slice()).into_response();
-            }
-            return ([html, vary], PAGE).into_response();
+            return fsd_page(request.headers());
         }
         return api_error(StatusCode::NOT_FOUND, "Not found").into_response();
     };
@@ -759,6 +789,44 @@ mod tests {
         assert_eq!(allowed(&[ui], site).await, None);
         assert_eq!(allowed(&[ui], ui).await.as_deref(), Some(ui));
         assert_eq!(allowed(&["*"], site).await.as_deref(), Some("*"));
+    }
+
+    #[tokio::test]
+    async fn the_page_is_kept_by_browsers_and_checked_each_time() {
+        use axum::http::{header, HeaderMap, HeaderValue};
+        let ask = |pairs: &[(header::HeaderName, &str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.append(k, HeaderValue::from_str(v).unwrap());
+            }
+            super::fsd_page(&h)
+        };
+        let plain = ask(&[]);
+        assert_eq!(plain.status(), StatusCode::OK);
+        assert_eq!(plain.headers()[header::CACHE_CONTROL], "no-cache");
+        let tag = plain.headers()[header::ETAG].to_str().unwrap().to_owned();
+        let gz = ask(&[(header::ACCEPT_ENCODING, "br, gzip")]);
+        let gz_tag = gz.headers()[header::ETAG].to_str().unwrap().to_owned();
+        assert_eq!(gz.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_ne!(tag, gz_tag);
+
+        let again = ask(&[(header::IF_NONE_MATCH, &tag)]);
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        let body = axum::body::to_bytes(again.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.is_empty());
+        let gz_again = ask(&[
+            (header::ACCEPT_ENCODING, "gzip"),
+            (header::IF_NONE_MATCH, &format!("\"old\", W/{gz_tag}")),
+        ]);
+        assert_eq!(gz_again.status(), StatusCode::NOT_MODIFIED);
+        // The plain page's tag doesn't stand for the gzipped bytes.
+        let other = ask(&[
+            (header::ACCEPT_ENCODING, "gzip"),
+            (header::IF_NONE_MATCH, &tag),
+        ]);
+        assert_eq!(other.status(), StatusCode::OK);
     }
 
     #[tokio::test]
