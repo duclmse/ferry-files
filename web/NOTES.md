@@ -10,16 +10,17 @@ keyboard navigation.
 ## Build
 
 `npm install`, then `npm run build`: Vite with `vite-plugin-singlefile` writes one
-`../crates/fs-daemon/web/index.html`, which `rest.rs` takes in with `include_str!` (cargo doesn't run
+`../crates/fs-daemon/web/index.html`, which `rest.rs` takes in with `include_bytes!` (cargo doesn't run
 npm, so rebuild the page and commit it with a change to `src/`). `npm test` runs vitest; `npm run dev`
 serves the page from Vite, where it talks to the address in Settings.
 
 Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and the page share), built
 for WebAssembly through `crates/ferry-wasm`. `npm run wasm` (Rust's `wasm32-unknown-unknown` target)
-writes it into `src/js/wasm/logic.wasm.js` gzipped, as base64, so the one HTML file carries it; run it,
-then `npm run build`, after a change to either crate, and commit the file. `wasm/logic.js` unpacks it
-as the page starts (the browser's `DecompressionStream`, a top-level `await`, so its calls stay
-synchronous), starts it on first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
+writes it to `../crates/fs-daemon/web/logic.wasm`, beside the page; run it after a change to either
+crate and commit the file. fsd builds it in too and serves it at `/logic.wasm` (gzipped, with an
+ETag), so a browser keeps it while only the page changes; `npm run dev` serves it the same way.
+`wasm/module.js` fetches and compiles it as the page starts (a top-level `await`, so the calls stay
+synchronous; the tests read the file instead, `module.node.js`). `wasm/logic.js` starts it on first use and calls it with text or a file's bytes in and JSON out, without wasm-bindgen. It gives the
 search's words for fsd (`fsdWords`, in `server/query.js`'s `fsdQuery`), names in Ferry's order
 (`nameOrder`, in `sortedItems`), the search box's suggestions (`complete`), a Word document as HTML
 (`docxHtml`, `preview/preview-docx.js`), a spreadsheet's sheets (`xlsxSheets`, `preview/preview-xlsx.js`), CSV and TSV files as tables (`delimitedSheet`, shown the same way) and EPUB books (`openEpub`, `preview/preview-epub.js`: a

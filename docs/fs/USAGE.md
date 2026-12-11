@@ -509,7 +509,8 @@ progress), moves to the Trash (with undo) or deletes for good, and uploads (drop
 folder's list). Settings shows the index's counts and can update it. It finds
 by itself whether it talks to fsd or to voidtools Everything's HTTP server,
 whose pages it came from. Its source is `web/` in the repo; `npm run build`
-there writes `crates/fs-daemon/web/index.html`, which fsd builds in. Reading
+there writes `crates/fs-daemon/web/index.html`, and `npm run wasm` the
+`logic.wasm` it fetches (fsd's `/logic.wasm`), which fsd builds in. Reading
 and searching need no token unless `auth_mode` is `"all"`.
 
 **Your own pages.** `api.web_dir` names a folder (an absolute path) that REST
@@ -524,7 +525,8 @@ setting.
 - `..` can't leave the folder, but links inside it are followed.
 - A change of folder (`fs config set api.web_dir …`, or the file and a
   reload) applies at once. While the folder is missing, its paths answer 404.
-- Set, it takes `/` from fsd's own page.
+- Set, it takes `/` from fsd's own page. To serve fsd's page from the folder,
+  copy both `index.html` and `logic.wasm` there.
 - Ferry sets it in Settings > Search > Web pages.
 
 ```toml

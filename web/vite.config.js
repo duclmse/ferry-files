@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "path";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
@@ -157,8 +158,21 @@ function rebuild(quasis, exprs) {
     .join("");
 }
 
+// `npm run dev` serves the module as fsd does, from where `npm run wasm` writes it.
+function serveWasm() {
+  return {
+    name: "serve-logic-wasm",
+    configureServer(server) {
+      server.middlewares.use("/logic.wasm", (_req, res) => {
+        res.setHeader("Content-Type", "application/wasm");
+        res.end(readFileSync(dir(["..", "crates", "fs-daemon", "web", "logic.wasm"])));
+      });
+    },
+  };
+}
+
 // One page, built to a single HTML file in fs-daemon's `web/`, which fsd embeds and serves at
-// `/` (when `api.web_dir` isn't set). Cargo doesn't run npm: build here, then rebuild fsd.
+// `/` (when `api.web_dir` isn't set), beside the module it fetches (`npm run wasm`). Cargo doesn't run npm: build here, then rebuild fsd.
 export default defineConfig(({ mode }) => {
   const htmlRoot = dir(["src", "html"]);
   return {
@@ -173,6 +187,7 @@ export default defineConfig(({ mode }) => {
         useRecommendedBuildConfig: false,
       }),
       minifyHtmlLiterals(),
+      serveWasm(),
       createHtmlPlugin({
         minify: {
           removeComments: true,

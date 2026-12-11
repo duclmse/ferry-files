@@ -76,8 +76,9 @@ under its old name (`ferry_core::fsd_query`, `ferry_core::books::epub`) and
 keeps what touches devices (`rename::rename_all`, `diff::apply`). ferry-logic
 must build for `wasm32-unknown-unknown`, as fsd's web page runs it through
 `crates/ferry-wasm` (`web/NOTES.md`): the page's search words, name order and
-completion, and its Word and EPUB previews. The page carries the module inline,
-so ferry-logic takes no crate that decodes pictures or needs JavaScript glue
+completion, and its Word, EPUB, spreadsheet and CSV previews. The page starts
+the module itself, with no imports (fsd serves it as `/logic.wasm`, beside the
+page), so ferry-logic takes no crate that decodes pictures or needs JavaScript glue
 (wasm-bindgen): a picture's size comes from its header (`office/picture_size.rs`),
 and zip files are read and written by its own `zip` module (inflating through
 miniz_oxide), with no zip crate. It reads a part at a time: `zip::Pieces` is a

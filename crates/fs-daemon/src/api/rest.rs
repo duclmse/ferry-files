@@ -154,62 +154,85 @@ pub fn router(state: AppState) -> Router {
     .with_state(state)
 }
 
-/// fsd's own web page, a file browser built from the repo's `web/` folder into
-/// one file (`npm run build` there writes it here; cargo doesn't run npm).
-const PAGE: &str = include_str!("../../web/index.html");
+/// A file of fsd's own web page, built from the repo's `web/` folder (`npm run build` and
+/// `npm run wasm` there write them here; cargo doesn't run npm). A browser keeps it and asks each
+/// time whether it's still the one (no-cache, 304 while it is), and gets it gzipped when it takes
+/// that, made the first time it's asked for.
+struct Embedded {
+    body: &'static [u8],
+    kind: &'static str,
+    tag: std::sync::OnceLock<String>,
+    gzip: std::sync::OnceLock<Vec<u8>>,
+}
 
-/// The page's version, for browsers to keep it and ask whether it's still the one (the gzipped
-/// copy's tag ends in `-gz`, as it's other bytes).
-static PAGE_TAG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    PAGE.hash(&mut hash);
-    format!("{:016x}", hash.finish())
-});
+/// The page, one HTML file.
+static PAGE: Embedded = Embedded::new(
+    include_bytes!("../../web/index.html"),
+    "text/html; charset=utf-8",
+);
+/// ferry-logic in WebAssembly, which the page compiles as it downloads: apart from the page, a
+/// change to the page alone doesn't send it again.
+static WASM: Embedded = Embedded::new(include_bytes!("../../web/logic.wasm"), "application/wasm");
 
-/// The page gzipped, made the first time it's asked for: a third of its size.
-static PAGE_GZIP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
-    use std::io::Write;
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-    gz.write_all(PAGE.as_bytes()).expect("writing to memory");
-    gz.finish().expect("writing to memory")
-});
-
-/// fsd's own page: gzipped when the browser takes it, and 304 when the browser already has it.
-fn fsd_page(headers: &axum::http::HeaderMap) -> axum::response::Response {
-    use axum::http::header;
-    let gzip = headers
-        .get_all(header::ACCEPT_ENCODING)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .any(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
-    let tag = format!("\"{}{}\"", *PAGE_TAG, if gzip { "-gz" } else { "" });
-    let kept = headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(|t| t.trim().trim_start_matches("W/"))
-        .any(|t| t == "*" || t == tag);
-    // A browser checks each time (no-cache) and gets 304 while it has this fsd's page.
-    let fixed = [
-        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
-        (header::VARY, "Accept-Encoding".to_owned()),
-        (header::CACHE_CONTROL, "no-cache".to_owned()),
-        (header::ETAG, tag),
-    ];
-    if kept {
-        return (StatusCode::NOT_MODIFIED, fixed).into_response();
+impl Embedded {
+    const fn new(body: &'static [u8], kind: &'static str) -> Self {
+        Self {
+            body,
+            kind,
+            tag: std::sync::OnceLock::new(),
+            gzip: std::sync::OnceLock::new(),
+        }
     }
-    if gzip {
-        let encoding = [(header::CONTENT_ENCODING, "gzip")];
-        return (fixed, encoding, PAGE_GZIP.as_slice()).into_response();
+
+    fn tag(&self) -> &str {
+        self.tag
+            .get_or_init(|| blake3::hash(self.body).to_hex()[..16].to_owned())
     }
-    (fixed, PAGE).into_response()
+
+    fn gzip(&self) -> &[u8] {
+        self.gzip.get_or_init(|| {
+            use std::io::Write;
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            gz.write_all(self.body).expect("writing to memory");
+            gz.finish().expect("writing to memory")
+        })
+    }
+
+    fn respond(&'static self, headers: &axum::http::HeaderMap) -> axum::response::Response {
+        use axum::http::header;
+        let gzip = headers
+            .get_all(header::ACCEPT_ENCODING)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+        // The gzipped copy's tag ends in `-gz`, as it's other bytes.
+        let tag = format!("\"{}{}\"", self.tag(), if gzip { "-gz" } else { "" });
+        let kept = headers
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(|t| t.trim().trim_start_matches("W/"))
+            .any(|t| t == "*" || t == tag);
+        let fixed = [
+            (header::CONTENT_TYPE, self.kind.to_owned()),
+            (header::VARY, "Accept-Encoding".to_owned()),
+            (header::CACHE_CONTROL, "no-cache".to_owned()),
+            (header::ETAG, tag),
+        ];
+        if kept {
+            return (StatusCode::NOT_MODIFIED, fixed).into_response();
+        }
+        if gzip {
+            let encoding = [(header::CONTENT_ENCODING, "gzip")];
+            return (fixed, encoding, self.gzip()).into_response();
+        }
+        (fixed, self.body).into_response()
+    }
 }
 
 /// The paths no API route takes: a file of `api.web_dir`, `index.html` for a
-/// folder; with no folder set, fsd's own page at `/`. Read from the config
+/// folder; with no folder set, fsd's own page at `/` and its `/logic.wasm`. Read from the config
 /// each time, so a change of folder applies at once. Outside the token layer,
 /// as a page loads before it can send one. `..` can't leave the folder
 /// (`ServeDir` refuses it), but a link inside it is followed: what's in the
@@ -220,15 +243,19 @@ async fn web_page(
 ) -> axum::response::Response {
     let dir = state.config.read().await.api.web_dir.clone();
     let Some(dir) = dir else {
-        let page = matches!(request.uri().path(), "/" | "/index.html")
-            && matches!(
-                *request.method(),
-                axum::http::Method::GET | axum::http::Method::HEAD
-            );
-        if page {
-            return fsd_page(request.headers());
-        }
-        return api_error(StatusCode::NOT_FOUND, "Not found").into_response();
+        let file = match request.uri().path() {
+            "/" | "/index.html" => Some(&PAGE),
+            "/logic.wasm" => Some(&WASM),
+            _ => None,
+        };
+        let read = matches!(
+            *request.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        );
+        return match file {
+            Some(file) if read => file.respond(request.headers()),
+            _ => api_error(StatusCode::NOT_FOUND, "Not found").into_response(),
+        };
     };
     match tower::ServiceExt::oneshot(tower_http::services::ServeDir::new(dir), request).await {
         Ok(r) => r.into_response(),
@@ -805,7 +832,7 @@ mod tests {
             for (k, v) in pairs {
                 h.append(k, HeaderValue::from_str(v).unwrap());
             }
-            super::fsd_page(&h)
+            super::PAGE.respond(&h)
         };
         let plain = ask(&[]);
         assert_eq!(plain.status(), StatusCode::OK);
@@ -833,6 +860,29 @@ mod tests {
             (header::IF_NONE_MATCH, &tag),
         ]);
         assert_eq!(other.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_pages_module_is_its_own_file() {
+        use axum::http::{header, HeaderMap, HeaderValue};
+        use std::io::Read as _;
+        let mut h = HeaderMap::new();
+        h.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let wasm = super::WASM.respond(&h);
+        assert_eq!(wasm.status(), StatusCode::OK);
+        assert_eq!(wasm.headers()[header::CONTENT_TYPE], "application/wasm");
+        assert_ne!(
+            wasm.headers()[header::ETAG],
+            super::PAGE.respond(&h).headers()[header::ETAG]
+        );
+        let gz = axum::body::to_bytes(wasm.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let mut body = Vec::new();
+        flate2::read::GzDecoder::new(&gz[..])
+            .read_to_end(&mut body)
+            .unwrap();
+        assert!(body.starts_with(b"\0asm"));
     }
 
     #[tokio::test]

@@ -1,27 +1,20 @@
-// ferry-logic, Ferry's Rust, in the page (crates/ferry-wasm; `npm run wasm` builds it). Started
-// on first use; it imports nothing. Text or bytes go in through memory the module gives
-// (`alloc`); the answer comes back as a byte saying what it is (J: JSON, B: bytes) and then it,
+// ferry-logic, Ferry's Rust, in the page (crates/ferry-wasm; `npm run wasm` builds it, module.js
+// fetches it). Started on first use; it imports nothing. Text or bytes go in through memory the
+// module gives (`alloc`); the answer comes back as a byte saying what it is (J: JSON, B: bytes) and then it,
 // its place and length packed in one number, and is handed back (`dealloc`). A failure is
 // `{error}`, thrown here.
 //
 // A file on the server (a zip, a Word document, an EPUB book) is read in pieces: the module
 // says which ranges it needs (`{need: [{start, len}]}`), the page fetches them in one request
 // and asks again.
-import { WASM_GZ } from "./logic.wasm.js";
+import { wasmModule } from "./module.js";
 import { fetchRanges, fetchTail } from "../server/range.js";
-
-// The page carries the module gzipped; unpacking it here, as the page starts, takes a few
-// milliseconds and keeps the calls below synchronous (search words are built as one types).
-const WASM = new Uint8Array(
-  await new Response(
-    new Blob([Uint8Array.from(atob(WASM_GZ), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip")),
-  ).arrayBuffer(),
-);
 
 let rust = null;
 
 function exports() {
-  rust ??= new WebAssembly.Instance(new WebAssembly.Module(WASM), {}).exports;
+  if (!wasmModule) throw new Error("Ferry's logic didn't load: reload the page.");
+  rust ??= new WebAssembly.Instance(wasmModule, {}).exports;
   return rust;
 }
 
