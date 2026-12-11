@@ -884,6 +884,9 @@ impl Render for SettingsView {
                                     .child(body)
                                     .scrollbars(),
                             )
+                            // Beside the page, not in it: in a page scrolled down GPUI moves
+                            // what's drawn over everything up by as much.
+                            .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten())
                             // Notices are at the bottom.
                             .when_some(self.note.clone(), |d, (w, bad)| {
                                 d.child(

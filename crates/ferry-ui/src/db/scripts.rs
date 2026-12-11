@@ -427,10 +427,13 @@ impl DbView {
             let mut n = 0;
             self.script_dir_rows(&root, base + 1, &mut n, &mut rows, cx);
         }
-        if let Some(menu) = self.script_menu_view(cx) {
-            rows.push(menu.into_any_element());
-        }
         rows
+    }
+
+    /// The scripts tree's menu, when it's open, for the Developer view to draw beside its list
+    /// (not in it, which scrolls).
+    pub fn side_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.script_menu_view(cx).map(IntoElement::into_any_element)
     }
 
     /// The scripts tree's menu (a right-click): on their folder, what its buttons do and

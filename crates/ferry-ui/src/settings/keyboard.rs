@@ -278,12 +278,11 @@ impl SettingsView {
                             )),
                     )
             }))
-            .children(self.key_menu(cx))
             .into_any_element()
     }
 
     /// A command's menu: change its key, add another, or put its own back.
-    fn key_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn key_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (at, id) = self.keyboard.menu?;
         let t = theme(cx);
         let p = prefs(cx);

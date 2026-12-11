@@ -470,7 +470,7 @@ impl Render for ServerForm {
             shown.push(self.password.clone());
             form = form.child(row(secret_label, self.password.clone(), t));
         }
-        crate::text_field::tab_between(form, shown)
+        let form = crate::text_field::tab_between(form, shown)
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_color(t.danger).child(e))
             })
@@ -497,7 +497,9 @@ impl Render for ServerForm {
                         cx.listener(|this, _, _, cx| this.save(cx)),
                     )),
             )
-            .children(kind_menu)
-            .scrollbars()
+            .scrollbars();
+        // The Kind menu beside the form, not in it: in a form scrolled down GPUI moves what's
+        // drawn over everything up by as much.
+        div().child(form).children(kind_menu)
     }
 }

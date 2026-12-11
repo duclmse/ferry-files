@@ -206,10 +206,13 @@ impl Ferry {
                 side = side.child(body);
             }
         }
-        crate::scrollbar::div(
-            side.children(self.side_menu(cx))
-                .children(self.place_menu(cx)),
-        )
+        // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
+        // drawn over everything up by as much, so they opened at the window's top.
+        div()
+            .size_full()
+            .child(crate::scrollbar::div(side))
+            .children(self.side_menu(cx).map(IntoElement::into_any_element))
+            .children(self.place_menu(cx).map(IntoElement::into_any_element))
     }
 
     /// A section's heading: its name, which folds the section away, and its buttons, under a

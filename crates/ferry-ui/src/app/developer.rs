@@ -34,6 +34,8 @@ impl Ferry {
             })
             .collect();
         let folded = crate::settings::prefs_ref(cx).side_folded.clone();
+        // The databases whose trees are shown, for their menus.
+        let mut trees: Vec<Entity<crate::db::DbView>> = vec![];
 
         let mut v = div()
             .id("developer")
@@ -100,6 +102,7 @@ impl Ferry {
                 );
                 if let Some((view, true)) = live {
                     v = v.child(db_tree(("dev-db-tree", i), &view, cx));
+                    trees.push(view);
                 }
             }
             // Databases open that aren't a kept connection's: files, and connections changed
@@ -132,6 +135,7 @@ impl Ferry {
                 );
                 if d.unfolded {
                     v = v.child(db_tree(("dev-db-open-tree", n), &view, cx));
+                    trees.push(view);
                 }
             }
         }
@@ -184,7 +188,18 @@ impl Ferry {
                 v = v.child(r);
             }
         }
-        crate::scrollbar::div(v.children(self.db_menu(cx)).children(self.script_menu(cx)))
+        // The menus go beside the list, not in it: in a list scrolled down GPUI moves what's
+        // drawn over everything up by as much, so they opened at the window's top.
+        let db_menus: Vec<gpui::AnyElement> = trees
+            .iter()
+            .filter_map(|view| view.update(cx, |v, cx| v.side_menu(cx)))
+            .collect();
+        div()
+            .size_full()
+            .child(crate::scrollbar::div(v))
+            .children(db_menus)
+            .children(self.db_menu(cx).map(IntoElement::into_any_element))
+            .children(self.script_menu(cx).map(IntoElement::into_any_element))
             .into_any_element()
     }
 
