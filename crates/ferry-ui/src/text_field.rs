@@ -25,6 +25,16 @@ actions!(
         SelectAll,
         Home,
         End,
+        SelectHome,
+        SelectEnd,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToStart,
+        DeleteToEnd,
         Paste,
         Cut,
         Copy,
@@ -59,6 +69,43 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("tab", NextField, Some(FORM)),
         KeyBinding::new("shift-tab", PrevField, Some(FORM)),
+        // Shift held while deleting still deletes a character, where the pane around a field
+        // would otherwise take Shift-Delete to delete files.
+        KeyBinding::new("shift-backspace", Backspace, Some(CONTEXT)),
+        KeyBinding::new("shift-delete", Delete, Some(CONTEXT)),
+        KeyBinding::new("shift-home", SelectHome, Some(CONTEXT)),
+        KeyBinding::new("shift-end", SelectEnd, Some(CONTEXT)),
+        // By words with Ctrl, as on Windows and Linux (and in the editor on a Mac).
+        KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
+        KeyBinding::new("shift-ctrl-left", SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new("shift-ctrl-right", SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, Some(CONTEXT)),
+    ]);
+    // A Mac's: ⌥ by words, ⌘ to the ends (one line, so ⌘↑ and ⌘↓ too), and Ctrl-A, Ctrl-E and
+    // Ctrl-K as in every Mac text field.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
+        KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
+        KeyBinding::new("shift-alt-left", SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new("shift-alt-right", SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
+        KeyBinding::new("alt-delete", DeleteWordRight, Some(CONTEXT)),
+        KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
+        KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+        KeyBinding::new("cmd-up", Home, Some(CONTEXT)),
+        KeyBinding::new("cmd-down", End, Some(CONTEXT)),
+        KeyBinding::new("shift-cmd-left", SelectHome, Some(CONTEXT)),
+        KeyBinding::new("shift-cmd-right", SelectEnd, Some(CONTEXT)),
+        KeyBinding::new("shift-cmd-up", SelectHome, Some(CONTEXT)),
+        KeyBinding::new("shift-cmd-down", SelectEnd, Some(CONTEXT)),
+        KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
+        KeyBinding::new("cmd-delete", DeleteToEnd, Some(CONTEXT)),
+        KeyBinding::new("ctrl-a", Home, Some(CONTEXT)),
+        KeyBinding::new("ctrl-e", End, Some(CONTEXT)),
+        KeyBinding::new("ctrl-k", DeleteToEnd, Some(CONTEXT)),
     ]);
 }
 
@@ -301,6 +348,75 @@ impl TextField {
         self.move_to(self.content.len(), cx);
     }
 
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
+    }
+
+    /// Where a move by words from `at` stops: past any spaces and signs, then past the word's
+    /// letters and digits. A password's words aren't shown, so it goes to the end.
+    fn word_edge(&self, at: usize, forward: bool) -> usize {
+        if self.masked {
+            return if forward { self.content.len() } else { 0 };
+        }
+        word_edge(&self.content, at, forward)
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let at = self.word_edge(self.cursor(), false);
+        self.move_to(at, cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        let at = self.word_edge(self.cursor(), true);
+        self.move_to(at, cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_edge(self.cursor(), false), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_edge(self.cursor(), true), cx);
+    }
+
+    /// Deletes the selection, or else from the caret to `to`.
+    fn delete_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            self.select_to(to, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_to(self.word_edge(self.cursor(), false), window, cx);
+    }
+
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_to(self.word_edge(self.cursor(), true), window, cx);
+    }
+
+    fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(0, window, cx);
+    }
+
+    fn delete_to_end(&mut self, _: &DeleteToEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(self.content.len(), window, cx);
+    }
+
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
             self.select_to(self.prev(self.cursor()), cx);
@@ -518,6 +634,16 @@ impl Render for TextField {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_start))
+            .on_action(cx.listener(Self::delete_to_end))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
@@ -551,6 +677,33 @@ struct Line {
 /// (2 at 1×, 3 at 2×), never left of `left`, the edge of the box it's in. Drawn where it falls,
 /// a thin bar is blended across the pixels it covers part of, so it looked thicker in one
 /// place than another, and at the box's edge could fade almost away.
+/// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
+/// signs next to it, then past the letters, digits and underscores of the word after them.
+fn word_edge(text: &str, at: usize, forward: bool) -> usize {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut at = at.min(text.len());
+    for word in [false, true] {
+        loop {
+            let c = if forward {
+                text[at..].chars().next()
+            } else {
+                text[..at].chars().next_back()
+            };
+            match c {
+                Some(c) if is_word(c) == word => {
+                    if forward {
+                        at += c.len_utf8();
+                    } else {
+                        at -= c.len_utf8();
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+    at
+}
+
 pub fn caret_bounds(
     x: Pixels,
     left: Pixels,
@@ -860,6 +1013,21 @@ mod tests {
         assert_eq!(scroll_for_caret(px(52.), px(60.), w, px(60.)), px(0.));
         // A caret already in view keeps the scroll.
         assert_eq!(scroll_for_caret(px(30.), px(80.), w, px(150.)), px(30.));
+    }
+
+    #[test]
+    fn words_are_crossed_with_the_signs_before_them() {
+        let t = "my-file_2.txt  été";
+        assert_eq!(word_edge(t, 0, true), 2);
+        assert_eq!(word_edge(t, 2, true), 9);
+        assert_eq!(word_edge(t, 9, true), 13);
+        assert_eq!(word_edge(t, 13, true), t.len());
+        assert_eq!(word_edge(t, t.len(), true), t.len());
+        assert_eq!(word_edge(t, t.len(), false), 15);
+        assert_eq!(word_edge(t, 15, false), 10);
+        assert_eq!(word_edge(t, 10, false), 3);
+        assert_eq!(word_edge(t, 3, false), 0);
+        assert_eq!(word_edge(t, 0, false), 0);
     }
 
     #[test]
