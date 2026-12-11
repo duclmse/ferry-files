@@ -46,22 +46,59 @@ pub struct About {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// Run the IPC listener until `shutdown` is cancelled.
-#[allow(clippy::too_many_arguments)]
+/// What every connection shares: the daemon's state.
+#[derive(Clone)]
+pub struct IpcShared {
+    pub cfg: Arc<RwLock<Config>>,
+    pub sqlite: Arc<FileStore>,
+    pub tantivy: Arc<TantivyStore>,
+    pub metrics: Arc<IndexMetrics>,
+    pub reindex_tx: watch::Sender<bool>,
+    pub extensions: Arc<Extensions>,
+    pub watch_list: Arc<crate::watch_list::WatchList>,
+    pub tidier: Arc<crate::indexer::tidy::Tidier>,
+    /// A system service's socket or pipe, open to every local user.
+    pub shared: bool,
+    pub about: Arc<About>,
+}
+
+impl IpcShared {
+    fn conn(&self, peer: Peer, stop: &CancellationToken) -> ConnCtx {
+        ConnCtx {
+            cfg: Arc::clone(&self.cfg),
+            sqlite: Arc::clone(&self.sqlite),
+            tantivy: Arc::clone(&self.tantivy),
+            metrics: Arc::clone(&self.metrics),
+            reindex_tx: self.reindex_tx.clone(),
+            extensions: Arc::clone(&self.extensions),
+            watch_list: Arc::clone(&self.watch_list),
+            tidier: Arc::clone(&self.tidier),
+            shared: self.shared,
+            about: Arc::clone(&self.about),
+            peer,
+            hidden: Default::default(),
+            stop: stop.clone(),
+        }
+    }
+}
+
+/// Runs the IPC listener on `ipc_path` until `stop` is cancelled; `ready`
+/// says whether it could listen. Its connections end with it, each after
+/// answering the request it is on.
 pub async fn run_ipc_server(
-    cfg: Arc<RwLock<Config>>,
-    sqlite: Arc<FileStore>,
-    tantivy: Arc<TantivyStore>,
-    metrics: Arc<IndexMetrics>,
-    reindex_tx: watch::Sender<bool>,
-    extensions: Arc<Extensions>,
-    watch_list: Arc<crate::watch_list::WatchList>,
-    tidier: Arc<crate::indexer::tidy::Tidier>,
-    shared: bool,
-    about: Arc<About>,
-    shutdown: CancellationToken,
+    daemon: IpcShared,
+    ipc_path: std::path::PathBuf,
+    ready: tokio::sync::oneshot::Sender<Result<(), String>>,
+    stop: CancellationToken,
 ) {
-    let ipc_path = cfg.read().await.api.ipc_path.clone();
+    let shared = daemon.shared;
+    let shutdown = stop;
+    let mut ready = Some(ready);
+    let mut say = move |r: Result<(), String>| {
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(r);
+        }
+    };
 
     #[cfg(unix)]
     {
@@ -72,10 +109,12 @@ pub async fn run_ipc_server(
         // A socket file left by a run that ended is removed; one another daemon still answers
         // on is left alone, so that daemon keeps its clients.
         if std::os::unix::net::UnixStream::connect(&ipc_path).is_ok() {
-            tracing::error!(
-                "ipc: another fsd is listening on {}; give this config its own api.ipc_path",
+            let e = format!(
+                "another fsd is listening on {}; give this config its own api.ipc_path",
                 ipc_path.display()
             );
+            tracing::error!("ipc: {e}");
+            say(Err(e));
             return;
         }
         let _ = std::fs::remove_file(&ipc_path);
@@ -83,7 +122,9 @@ pub async fn run_ipc_server(
         let listener = match UnixListener::bind(&ipc_path) {
             Ok(l) => l,
             Err(e) => {
-                tracing::error!("ipc: failed to bind {}: {e}", ipc_path.display());
+                let e = format!("cannot listen on {}: {e}", ipc_path.display());
+                tracing::error!("ipc: {e}");
+                say(Err(e));
                 return;
             }
         };
@@ -102,6 +143,7 @@ pub async fn run_ipc_server(
             }
         }
         tracing::info!("ipc: listening on {}", ipc_path.display());
+        say(Ok(()));
 
         loop {
             tokio::select! {
@@ -122,20 +164,7 @@ pub async fn run_ipc_server(
                                 Ok(c) if shared => Peer::Unix { uid: c.uid(), gid: c.gid() },
                                 _ => Peer::Unknown,
                             };
-                            let ctx = ConnCtx {
-                                cfg:        Arc::clone(&cfg),
-                                sqlite:     Arc::clone(&sqlite),
-                                tantivy:    Arc::clone(&tantivy),
-                                metrics:    Arc::clone(&metrics),
-                                reindex_tx: reindex_tx.clone(),
-                                extensions: Arc::clone(&extensions),
-                                watch_list: Arc::clone(&watch_list),
-                                tidier:     Arc::clone(&tidier),
-                                shared,
-                                about:      Arc::clone(&about),
-                                peer,
-                                hidden: Default::default(),
-                            };
+                            let ctx = daemon.conn(peer, &shutdown);
                             tokio::spawn(handle_connection(stream, ctx));
                         }
                         Err(e) => tracing::warn!("ipc: accept error: {e}"),
@@ -154,7 +183,9 @@ pub async fn run_ipc_server(
             match pipe_security::AllUsers::new() {
                 Ok(s) => Some(s),
                 Err(e) => {
-                    tracing::error!("ipc: cannot build the pipe's access list: {e}");
+                    let e = format!("cannot build the pipe's access list: {e}");
+                    tracing::error!("ipc: {e}");
+                    say(Err(e));
                     return;
                 }
             }
@@ -177,10 +208,13 @@ pub async fn run_ipc_server(
             let server = match created {
                 Ok(s) => s,
                 Err(e) => {
-                    tracing::error!("ipc: failed to create named pipe: {e}");
+                    let e = format!("cannot create the pipe {pipe_name}: {e}");
+                    tracing::error!("ipc: {e}");
+                    say(Err(e));
                     return;
                 }
             };
+            say(Ok(()));
 
             tokio::select! {
                 _ = shutdown.cancelled() => {
@@ -195,20 +229,7 @@ pub async fn run_ipc_server(
                             } else {
                                 Peer::Windows { elevated: false, sid: None }
                             };
-                            let ctx = ConnCtx {
-                                cfg:        Arc::clone(&cfg),
-                                sqlite:     Arc::clone(&sqlite),
-                                tantivy:    Arc::clone(&tantivy),
-                                metrics:    Arc::clone(&metrics),
-                                reindex_tx: reindex_tx.clone(),
-                                extensions: Arc::clone(&extensions),
-                                watch_list: Arc::clone(&watch_list),
-                                tidier:     Arc::clone(&tidier),
-                                shared,
-                                about:      Arc::clone(&about),
-                                peer,
-                                hidden: Default::default(),
-                            };
+                            let ctx = daemon.conn(peer, &shutdown);
                             tokio::spawn(handle_connection(server, ctx));
                         }
                         Err(e) => tracing::warn!("ipc: pipe connect error: {e}"),
@@ -219,7 +240,10 @@ pub async fn run_ipc_server(
     }
 
     #[cfg(not(any(unix, windows)))]
-    tracing::warn!("ipc: not supported on this platform");
+    {
+        let _ = (daemon, ipc_path, shutdown, shared);
+        say(Err("IPC isn't supported on this platform".into()));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +265,8 @@ struct ConnCtx {
     peer: Peer,
     /// What the client isn't shown; worked out at its first search.
     hidden: tokio::sync::OnceCell<Arc<super::privacy::Hidden>>,
+    /// The server's: the connection ends when it stops.
+    stop: CancellationToken,
 }
 
 /// Who is on the other end of a connection, as far as the administrator
@@ -269,7 +295,11 @@ where
     loop {
         // Read 4-byte LE length prefix.
         let mut len_buf = [0u8; 4];
-        match stream.read_exact(&mut len_buf).await {
+        let read = tokio::select! {
+            _ = ctx.stop.cancelled() => break,
+            read = stream.read_exact(&mut len_buf) => read,
+        };
+        match read {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => {
@@ -362,6 +392,7 @@ where
     let mut probe = [0u8; 64];
     loop {
         tokio::select! {
+            _ = ctx.stop.cancelled() => return,
             read = rd.read(&mut probe) => match read {
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}

@@ -14,14 +14,10 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 
 use crate::api::archive::ArchiveRegistry;
 #[cfg(feature = "grpc")]
-use crate::api::grpc::{self, FileSearchService};
-#[cfg(feature = "ipc")]
-use crate::api::ipc_server::run_ipc_server;
+use crate::api::grpc::FileSearchService;
 #[cfg(feature = "http")]
 use crate::api::rest::AppState;
 use crate::config;
-#[cfg(feature = "grpc")]
-use crate::config::AuthMode;
 use crate::error::AppError;
 use crate::indexer::crawler::{crawl_roots, process_events, IndexEvent, IndexMetrics, Scope};
 use crate::indexer::exclusions::ExclusionEngine;
@@ -30,13 +26,11 @@ use crate::scheduler::{ArchiveSemaphores, ClientRateLimiter, SchedulerMetrics};
 use crate::store::{tantivy_store::TantivyStore, FileStore};
 use crate::watcher;
 use crate::zidx::zidx_path_for;
-#[cfg(feature = "grpc")]
-use tonic::codegen::InterceptedService;
 
 mod crawler;
 mod polls;
-#[cfg(feature = "http")]
-mod rest_server;
+#[cfg(any(feature = "http", feature = "grpc", feature = "ipc"))]
+mod servers;
 mod skip_list;
 mod upkeep;
 mod watch_paths;
@@ -400,46 +394,35 @@ pub async fn run_with_options(
     ));
 
     // ── 14. IPC server ─────────────────────────────────────────────────────
+    // Each API server starts as the config says and follows its changes. A
+    // server that can't listen is logged, and fsd runs on without it until a
+    // change.
     #[cfg(not(feature = "ipc"))]
     not_built("IPC", "ipc", shared_cfg.read().await.api.ipc_enabled, opts);
     #[cfg(feature = "ipc")]
     {
-        let api_cfg = shared_cfg.read().await.api.clone();
-        if api_cfg.ipc_enabled {
-            let shutdown_c = shutdown.clone();
-            let cfg_c = Arc::clone(&shared_cfg);
-            let sqlite_c = Arc::clone(&sqlite);
-            let tantivy_c = Arc::clone(&tantivy);
-            let metrics_c = Arc::clone(&metrics);
-            let reindex_ipc = reindex_tx.clone();
-            let extensions_c = Arc::clone(&extensions);
-            let watch_list_c = Arc::clone(&watch_list);
-            let tidier_c = Arc::clone(&tidier);
-            let about = Arc::new(crate::api::ipc_server::About {
-                config_path: std::path::absolute(&config_path)
-                    .unwrap_or_else(|_| config_path.clone()),
-                started_secs,
-                extension_problems: extension_problems.clone(),
-            });
-            tokio::spawn(async move {
-                run_ipc_server(
-                    cfg_c,
-                    sqlite_c,
-                    tantivy_c,
-                    metrics_c,
-                    reindex_ipc,
-                    extensions_c,
-                    watch_list_c,
-                    tidier_c,
-                    opts.system_service,
-                    about,
-                    shutdown_c,
-                )
-                .await;
-            });
-        } else {
-            tracing::info!("IPC server disabled");
-        }
+        let about = Arc::new(crate::api::ipc_server::About {
+            config_path: std::path::absolute(&config_path).unwrap_or_else(|_| config_path.clone()),
+            started_secs,
+            extension_problems: extension_problems.clone(),
+        });
+        let ipc = servers::Switch::new(
+            servers::Ipc(crate::api::ipc_server::IpcShared {
+                cfg: Arc::clone(&shared_cfg),
+                sqlite: Arc::clone(&sqlite),
+                tantivy: Arc::clone(&tantivy),
+                metrics: Arc::clone(&metrics),
+                reindex_tx: reindex_tx.clone(),
+                extensions: Arc::clone(&extensions),
+                watch_list: Arc::clone(&watch_list),
+                tidier: Arc::clone(&tidier),
+                shared: opts.system_service,
+                about,
+            }),
+            shutdown.clone(),
+        );
+        let _ = ipc.apply(&shared_cfg.read().await.api).await;
+        watch_list.config().follow(ipc.follower());
     }
 
     // ── 15. REST server ────────────────────────────────────────────────────
@@ -469,9 +452,8 @@ pub async fn run_with_options(
             rate_limiter: Arc::new(ClientRateLimiter::new(rate_per_client, burst_per_client)),
             watch_list: Arc::clone(&watch_list),
         };
-        let rest = rest_server::RestServer::new(app_state, shutdown.clone());
-        // A bind error is logged; fsd runs on without REST until a change.
-        let _ = rest.start(&*shared_cfg.read().await).await;
+        let rest = servers::Switch::new(servers::Rest(app_state), shutdown.clone());
+        let _ = rest.apply(&shared_cfg.read().await.api).await;
         watch_list.config().follow(rest.follower());
     }
 
@@ -485,46 +467,20 @@ pub async fn run_with_options(
     );
     #[cfg(feature = "grpc")]
     {
-        let api_cfg = shared_cfg.read().await.api.clone();
-        if api_cfg.grpc_enabled {
-            let svc = FileSearchService {
+        let grpc = servers::Switch::new(
+            servers::Grpc(FileSearchService {
                 sqlite: Arc::clone(&sqlite),
                 tantivy: Arc::clone(&tantivy),
                 config: Arc::clone(&shared_cfg),
                 metrics: Arc::clone(&metrics),
                 reindex_tx: reindex_tx.clone(),
                 watch_list: Arc::clone(&watch_list),
-            };
-            let reflection = tonic_reflection::server::Builder::configure()
-                .register_encoded_file_descriptor_set(grpc::proto::FILE_DESCRIPTOR_SET)
-                .build_v1()
-                .expect("gRPC reflection service build");
-            let shutdown_c = shutdown.clone();
-            let grpc_port = api_cfg.grpc_port;
-            let grpc_bind = api_cfg.grpc_bind;
-            let auth_mode = api_cfg.auth_mode;
-            let interceptor = crate::api::auth::grpc_interceptor(Arc::clone(&shared_cfg));
-            tokio::spawn(async move {
-                let addr = std::net::SocketAddr::new(grpc_bind, grpc_port);
-                tracing::info!("gRPC listening on {addr}");
-                if !grpc_bind.is_loopback() && auth_mode != AuthMode::All {
-                    tracing::warn!(
-                        "gRPC is reachable from the network without a token; \
-                         set api.auth_mode = \"all\""
-                    );
-                }
-                if let Err(e) = tonic::transport::Server::builder()
-                    .add_service(grpc::service(svc, interceptor.clone()))
-                    .add_service(InterceptedService::new(reflection, interceptor))
-                    .serve_with_shutdown(addr, shutdown_c.cancelled())
-                    .await
-                {
-                    tracing::error!("gRPC server error: {e}");
-                }
-            });
-        } else {
-            tracing::info!("gRPC server disabled");
-        }
+                stop: CancellationToken::new(),
+            }),
+            shutdown.clone(),
+        );
+        let _ = grpc.apply(&shared_cfg.read().await.api).await;
+        watch_list.config().follow(grpc.follower());
     }
 
     // ── 17a. Notify systemd the daemon is ready ────────────────────────────
