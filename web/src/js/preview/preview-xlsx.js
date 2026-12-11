@@ -55,13 +55,14 @@ function mergeMap(sheet) {
   return m;
 }
 
-export function showWorkbook(body, wb) {
+/** Shows `wb` in `body`, after the HTML `before` (as a bar of buttons). */
+export function showWorkbook(body, wb, before = "") {
   const sheets = wb.sheets;
   if (!sheets.length) {
-    body.innerHTML = `<div class="fcp-msg"><span>No sheets</span></div>`;
+    body.innerHTML = `${before}<div class="fcp-msg"><span>No sheets</span></div>`;
     return;
   }
-  body.innerHTML = `
+  body.innerHTML = `${before}
     <div class="fcp-xlsx-cell-bar">
       <span class="fcp-xlsx-cell-ref"></span>
       <button class="fcp-xlsx-fx-btn fcp-xlsx-fx-hidden" title="Show the formula">fx</button>

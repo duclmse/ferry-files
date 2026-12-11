@@ -19,7 +19,8 @@ import { loadHex } from "./preview-hex.js";
 import { loadFont } from "./preview-font.js";
 import { loadEpub } from "./preview-epub.js";
 import { loadDocx } from "./preview-docx.js";
-import { loadXlsx } from "./preview-xlsx.js";
+import { loadXlsx, showWorkbook } from "./preview-xlsx.js";
+import { delimitedSheet } from "../wasm/logic.js";
 import { loadTar } from "./preview-tar.js";
 import { joinPath } from "../utils/path.js";
 
@@ -324,67 +325,6 @@ async function _fetchText(url) {
   return text;
 }
 
-function _parseCsv(text) {
-  const rows = [];
-  let row = [],
-    field = "",
-    inQuote = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i],
-      nx = text[i + 1];
-    if (inQuote) {
-      if (ch === '"' && nx === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') inQuote = false;
-      else field += ch;
-    } else {
-      if (ch === '"') inQuote = true;
-      else if (ch === ",") {
-        row.push(field);
-        field = "";
-      } else if (ch === "\n" || (ch === "\r" && nx === "\n")) {
-        if (ch === "\r") i++;
-        row.push(field);
-        field = "";
-        if (row.some(Boolean) || rows.length) rows.push(row);
-        row = [];
-      } else field += ch;
-    }
-  }
-  if (row.length || field) {
-    row.push(field);
-    if (row.some(Boolean)) rows.push(row);
-  }
-  return rows;
-}
-
-function _renderCsvTable(rows) {
-  if (!rows.length) return `<div class="fcp-msg"><span>Empty file</span></div>`;
-  const MAX = 500;
-  const display = rows.slice(0, MAX);
-  const cols = Math.min(Math.max(...display.map((r) => r.length)), 100);
-  const [head, ...body] = display;
-  const th = head
-    .slice(0, cols)
-    .map((c) => `<th>${escHtml(c)}</th>`)
-    .join("");
-  const td = body
-    .map(
-      (r) =>
-        `<tr>${r
-          .slice(0, cols)
-          .map((c) => `<td>${escHtml(c)}</td>`)
-          .join("")}</tr>`
-    )
-    .join("");
-  const note =
-    rows.length > MAX
-      ? `<div class="fcp-hex-notice">Showing first ${MAX} of ${rows.length.toLocaleString()} rows</div>`
-      : "";
-  return `<table class="fcp-table"><thead><tr>${th}</tr></thead><tbody>${td}</tbody></table>${note}`;
-}
-
 function _sourceBar(btnId, label) {
   return `<div class="fcp-source-bar"><button class="fcp-action" id="${btnId}">${label}</button></div>`;
 }
@@ -445,11 +385,10 @@ async function _loadContent(name, url, meta = {}) {
       case "csv": {
         const text = await _fetchText(url);
         if (!body.isConnected) return;
-        const rows = _parseCsv(text);
-        _setMeta(`${rows.length.toLocaleString()} rows`, meta.size);
-        body.innerHTML =
-          _sourceBar("fcp-view-raw", "View source") +
-          `<div class="fcp-table-wrap">${_renderCsvTable(rows)}</div>`;
+        const wb = delimitedSheet(new TextEncoder().encode(text), getFileExt(name));
+        showWorkbook(body, wb, _sourceBar("fcp-view-raw", "View source"));
+        const [sheet] = wb.sheets;
+        _setMeta(`${(sheet.rows.length + sheet.moreRows).toLocaleString()} rows`, meta.size);
         idEvt("fcp-view-raw", "click", () => {
           _forceView = "text";
           _loadContent(name, url, meta);

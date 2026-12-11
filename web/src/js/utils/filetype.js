@@ -30,7 +30,7 @@ export const PREVIEW_EXTS = {
   xlsx:     ["xlsx", "xlsm"],
   tar:      ["tar", "tgz", "gz"],
   markdown: ["md", "markdown", "mdx"],
-  csv:      ["csv"],
+  csv:      ["csv", "tsv", "tab", "psv"],
   text: [
     "bat", "c", "cc", "cjs", "cpp", "cs", "css", "csv", "env", "go", "h", "hpp",
     "htm", "html", "ini", "java", "js", "json", "jsonc", "jsx", "kt", "less",

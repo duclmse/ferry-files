@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { complete, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, xlsxSheets, zipEntries, zipEntry } from "./logic.js";
+import { complete, delimitedSheet, docxHtml, fsdWords, nameOrder, openEpub, openFile, tarScan, xlsxSheets, zipEntries, zipEntry } from "./logic.js";
 import { zipWrite } from "../test/zip-write.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -157,6 +157,16 @@ describe("ferry-logic in the page", () => {
     expect(one.rows[1][1]).toMatchObject({ t: "6", r: true, k: "Number", f: "B1*3" });
     expect(wb.sheets[1].rows).toEqual([]);
     expect(asked.reduce((n, [s, e]) => n + e - s + 1, 0)).toBeLessThan(100 * 1024);
+  });
+
+  it("reads delimited text, guessing a .csv's separator", () => {
+    const semi = delimitedSheet(enc('name;qty;price\napple;3;1,25\n"pear; green";12;0,5\n'), "csv");
+    expect(semi.sheets[0].rows.map((r) => r.map((c) => (typeof c === "string" ? c : c.t)))).toEqual([
+      ["name", "qty", "price"],
+      ["apple", "3", "1,25"],
+      ["pear; green", "12", "0,5"],
+    ]);
+    expect(delimitedSheet(enc("a,b\tc"), "tsv").sheets[0].rows).toEqual([["a,b", "c"]]);
   });
 
   it("lists a zip and reads an entry, fetching only the end and that entry", async () => {

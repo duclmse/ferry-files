@@ -407,6 +407,24 @@ pub unsafe extern "C" fn zip_unpack(
     )
 }
 
+/// Delimited text the page wrote at `p` as a workbook of one sheet, as `xlsx` gives one: `tsv`
+/// 1 for tab-separated, 2 for "|", otherwise a .csv, its separator guessed.
+///
+/// # Safety
+/// As `take_bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn delimited(tsv: u32, p: *mut u8, len: usize) -> u64 {
+    // SAFETY: passed on as the caller promises.
+    let bytes = unsafe { take_bytes(p, len) };
+    let ext = match tsv {
+        1 => "tsv",
+        2 => "psv",
+        _ => "csv",
+    };
+    let wb = ferry_logic::office::read_delimited(&bytes, ext, "");
+    give(sheet::json(&wb).into())
+}
+
 /// A Word document (file `n`) as HTML: `{"html"}`.
 #[no_mangle]
 pub extern "C" fn docx(n: usize) -> u64 {

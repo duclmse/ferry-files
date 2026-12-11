@@ -150,6 +150,14 @@ export async function xlsxSheets(url) {
   }
 }
 
+/**
+ * Delimited text (`ext` csv, tsv, tab or psv) as `xlsxSheets` gives a workbook, of one sheet:
+ * fields split as RFC 4180 says, a .csv's separator guessed (comma, semicolon or tab).
+ */
+export function delimitedSheet(bytes, ext) {
+  return call("delimited", bytes, { tsv: 1, tab: 1, psv: 2 }[ext] ?? 0);
+}
+
 /** A Word document at `url` as HTML, every part of it escaped; only the parts it uses are fetched. */
 export async function docxHtml(url) {
   const file = await openFile(url);
