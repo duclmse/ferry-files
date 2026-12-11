@@ -238,16 +238,31 @@ impl Pane {
     pub(super) fn group_columns(&mut self) {
         let now = chrono::Local::now();
         let g = self.group;
-        let rows = |dir: &str, es: &[Entry]| {
+        // `on` is the folder of `dir` the next column lists, kept in sight when its group is
+        // closed, so the way down stays shown.
+        let rows = |dir: &str, es: &[Entry], on: Option<&str>| {
             let rows = folder::group_order(es, g, now);
+            let keep = on.and_then(|p| es.iter().position(|e| e.path == p));
             Rc::new(match self.col_folded.get(dir) {
-                Some(shut) if !shut.is_empty() => folded_rows(rows, shut),
+                Some(shut) if !shut.is_empty() => folded_rows(rows, shut, keep),
                 _ => rows,
             })
         };
-        self.col_rows = self.columns.iter().map(|(d, es)| rows(d, es)).collect();
+        let path = self.path.as_str();
+        self.col_rows = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(c, (d, es))| {
+                let on = self
+                    .columns
+                    .get(c + 1)
+                    .map_or(path, |(next, _)| next.as_str());
+                rows(d, es, Some(on))
+            })
+            .collect();
         self.next_rows = match &self.next_col {
-            Some((d, Some(Ok(es)))) => rows(d, es),
+            Some((d, Some(Ok(es)))) => rows(d, es, None),
             _ => Rc::default(),
         };
     }
@@ -298,9 +313,14 @@ impl Pane {
     }
 }
 
-/// `rows` (from `folder::group_order`) without the items of the groups in `shut`; their
-/// headings stay, to open them again with.
-fn folded_rows(rows: Vec<Row>, shut: &std::collections::HashSet<String>) -> Vec<Row> {
+/// `rows` (from `folder::group_order`) without the items of the groups in `shut`, but item
+/// `keep` (the folder on the way down) stays under its closed heading; the headings stay, to
+/// open them again with.
+fn folded_rows(
+    rows: Vec<Row>,
+    shut: &std::collections::HashSet<String>,
+    keep: Option<usize>,
+) -> Vec<Row> {
     let mut out = Vec::with_capacity(rows.len());
     let mut closed = false;
     for r in rows {
@@ -309,7 +329,7 @@ fn folded_rows(rows: Vec<Row>, shut: &std::collections::HashSet<String>) -> Vec<
                 closed = shut.contains(h);
                 out.push(r);
             }
-            Row::Item(_) if closed => {}
+            Row::Item(i) if closed && Some(*i) != keep => {}
             Row::Item(_) => out.push(r),
         }
     }
@@ -362,9 +382,19 @@ mod folding_tests {
         ];
         let shut = std::collections::HashSet::from(["A".to_string()]);
         assert_eq!(
-            folded_rows(rows, &shut),
+            folded_rows(rows.clone(), &shut, None),
             [
                 Row::Head("A".into(), 2),
+                Row::Head("B".into(), 1),
+                Row::Item(1)
+            ]
+        );
+        // The folder on the way down stays under its closed heading.
+        assert_eq!(
+            folded_rows(rows, &shut, Some(0)),
+            [
+                Row::Head("A".into(), 2),
+                Row::Item(0),
                 Row::Head("B".into(), 1),
                 Row::Item(1)
             ]

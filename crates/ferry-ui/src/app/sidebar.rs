@@ -192,7 +192,7 @@ impl Ferry {
             // Hidden from the headings' menu; Favourites and Sync pairs show once there are some.
             let empty = match key {
                 // Something being dragged may be a folder to add: the heading is there for it.
-                "favs" => self.favs.is_empty() && !cx.has_active_drag(),
+                "favs" => self.favs.is_empty() && !crate::pane::folder_dragging(cx),
                 "pairs" => self.pairs.is_empty(),
                 _ => false,
             };

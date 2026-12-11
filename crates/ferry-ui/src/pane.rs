@@ -48,7 +48,7 @@ mod view;
 mod words;
 
 use self::columns::*;
-pub use self::drag::Dragged;
+pub use self::drag::{folder_dragging, Dragged, FolderDrag};
 #[cfg(test)]
 pub use self::helpers::typed_match;
 use self::helpers::*;
@@ -385,6 +385,8 @@ pub struct Pane {
     /// An Editor tab's menu: where it was opened, and the tab (None for the preview tab).
     doc_menu: Option<(gpui::Point<Pixels>, Option<usize>)>,
     tree_scroll: gpui::ScrollHandle,
+    /// The Editor's tree folded away under its heading, as the Timeline folds.
+    tree_folded: bool,
     /// A file to scroll the tree to once its folders there are read (Show in tree).
     tree_reveal: Option<String>,
     /// A database file open, shown in place of the files.
@@ -628,6 +630,7 @@ impl Pane {
             tree_menu: None,
             doc_menu: None,
             tree_scroll: gpui::ScrollHandle::new(),
+            tree_folded: false,
             tree_reveal: None,
             term: None,
             script_run: None,

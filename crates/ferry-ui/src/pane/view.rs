@@ -202,7 +202,7 @@ impl Pane {
             .child(name)
             .when(hug, |d| {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                    cx.new(|_| d.clone())
+                    super::drag::start_drag(d, cx)
                 })
             });
         let mark = self.mark_of(e);
@@ -342,7 +342,7 @@ impl Pane {
             })
             .when(!hug, |d| {
                 d.on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                    cx.new(|_| d.clone())
+                    super::drag::start_drag(d, cx)
                 })
             })
             .when(e_dir, |d| {

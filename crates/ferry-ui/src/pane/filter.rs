@@ -220,8 +220,13 @@ impl Pane {
             }
             // The list, thumbnails and columns have headings to open a group again with.
             let n = v.len();
+            // In the columns, the folder picked (listed in the next column) stays in sight.
+            let keep = match &self.next_col {
+                Some((d, _)) if self.view == View::Columns => Some(d.clone()),
+                _ => None,
+            };
             (self.rows, self.entries) = if self.view != View::Code && !self.folded.0.is_empty() {
-                folder::fold(rows, v, &self.folded.0)
+                folder::fold(rows, v, &self.folded.0, keep.as_deref())
             } else {
                 (rows, v)
             };

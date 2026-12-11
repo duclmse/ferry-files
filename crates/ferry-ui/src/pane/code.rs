@@ -385,6 +385,12 @@ impl Pane {
         self.tab_file((!self.peek_on).then_some(self.doc_at), cx)
     }
 
+    /// The tree's Search: the address box opened with the folder's path picked, so words
+    /// typed over it search this folder (Enter, or the line offering it).
+    fn search_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.type_path(&TypePath, window, cx);
+    }
+
     /// Opens the tree's folders down to `path` and scrolls it there. A file outside the tree's
     /// folder makes its own folder the tree's.
     pub(super) fn reveal_in_tree(&mut self, path: String, cx: &mut Context<Self>) {
@@ -409,6 +415,7 @@ impl Pane {
             self.code_rows = None;
         }
         self.tree_reveal = Some(path);
+        self.tree_folded = false;
         cx.notify();
     }
 
@@ -1297,7 +1304,9 @@ impl Pane {
                 })
                 .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                 // Dragged as a pane's items are, and a folder takes what's dropped on it.
-                .on_drag(dragged, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+                .on_drag(dragged, |d: &Dragged, _, _, cx| {
+                    super::drag::start_drag(d, cx)
+                })
                 .when(e.dir, |d| {
                     let target = e.path.clone();
                     d.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
@@ -1345,68 +1354,103 @@ impl Pane {
             .border_color(t.line)
             .bg(t.side)
             .child(
+                // A section headed by the folder, folded as the Timeline is; its buttons show
+                // while the pointer is on it.
                 div()
+                    .id("tree-head")
+                    .group("tree-head")
+                    .relative()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .pl_3()
-                    .pr_1()
-                    .h(px(32.))
-                    .child(
+                    .gap_1()
+                    .px_2()
+                    .h(px(28.))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(t.muted)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.hover))
+                    .child(icon(
+                        if self.tree_folded {
+                            Icon::Forward
+                        } else {
+                            Icon::ChevDown
+                        },
+                        t.muted,
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(root))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tree_folded = !this.tree_folded;
+                        cx.notify();
+                    }))
+                    .child(crate::widgets::hover_over(
+                        "tree-head",
+                        t.side,
+                        Some(t.hover),
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(t.muted)
-                            .truncate()
-                            .child(root),
-                    )
-                    .when(has_shown, |d| {
-                        d.child(icon_button(
-                            "tree-reveal",
-                            Icon::Path,
-                            "Show the open file in the tree",
-                            true,
-                            t,
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(p) = this.shown_file(cx) {
-                                    this.reveal_in_tree(p, cx)
-                                }
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(icon_button(
+                                "tree-search",
+                                Icon::Search,
+                                "Search in this folder",
+                                true,
+                                t,
+                                cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.search_here(window, cx)
+                                }),
+                            ))
+                            .child(icon_button(
+                                "tree-reveal",
+                                Icon::Path,
+                                "Show the open file in the tree",
+                                has_shown,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(p) = this.shown_file(cx) {
+                                        this.reveal_in_tree(p, cx)
+                                    }
+                                }),
+                            )),
+                    )),
+            )
+            .when(self.tree_folded, |d| d.child(div().flex_1()))
+            .when(!self.tree_folded, |d| {
+                d.child(
+                    div()
+                        .id("code-tree")
+                        .track_scroll(&self.tree_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_1()
+                        .pb_2()
+                        // A new file's or folder's name, typed in the top folder.
+                        .children(adding.map(|f| div().pl(px(22.)).pr_2().py_0p5().child(f)))
+                        .children(rows)
+                        // Dropped elsewhere in the tree: into its top folder.
+                        .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
+                        .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
+                            let here = this.path.clone();
+                            this.dropped(d, here, window, cx)
+                        }))
+                        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                            this.dropped_outside(paths, cx)
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                this.tree_menu = Some((ev.position, None));
+                                cx.notify();
                             }),
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .id("code-tree")
-                    .track_scroll(&self.tree_scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_1()
-                    .pb_2()
-                    // A new file's or folder's name, typed in the top folder.
-                    .children(adding.map(|f| div().pl(px(22.)).pr_2().py_0p5().child(f)))
-                    .children(rows)
-                    // Dropped elsewhere in the tree: into its top folder.
-                    .drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).hover))
-                    .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
-                        let here = this.path.clone();
-                        this.dropped(d, here, window, cx)
-                    }))
-                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                        this.dropped_outside(paths, cx)
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            this.tree_menu = Some((ev.position, None));
-                            cx.notify();
-                        }),
-                    )
-                    .scrollbars(),
-            )
+                        )
+                        .scrollbars(),
+                )
+            })
             .children(self.timeline_view(cx))
             .child(
                 crate::split::with_tip(div().id("tree-edge"))

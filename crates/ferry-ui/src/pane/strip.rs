@@ -917,7 +917,7 @@ fn col_drag(
             cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::OpenTab(tab.clone()))),
         )
     })
-    .on_drag(d, |d: &Dragged, _, _, cx| cx.new(|_| d.clone()))
+    .on_drag(d, |d: &Dragged, _, _, cx| super::drag::start_drag(d, cx))
     .when(dir, |r| {
         r.drag_over::<Dragged>(|s, _, _, cx| s.bg(theme(cx).selected))
             .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {

@@ -514,7 +514,7 @@ impl Pane {
                 )
             })
             .on_drag(self.dragged(i), |d: &Dragged, _, _, cx| {
-                cx.new(|_| d.clone())
+                crate::pane::drag::start_drag(d, cx)
             })
             .when(e_dir, |d| {
                 let target = e_path.clone();

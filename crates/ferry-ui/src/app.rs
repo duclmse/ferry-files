@@ -1020,6 +1020,7 @@ impl Render for Ferry {
             .on_drop(cx.listener(|this, _: &SidebarEdge, _, cx| this.remember(cx)))
             // A drag let go anywhere, over its edge or not, keeps the sizes it left.
             .capture_any_mouse_up(|_, window, cx| {
+                cx.set_global(crate::pane::FolderDrag(false));
                 if cx.has_active_drag() {
                     window.dispatch_action(Box::new(crate::split::Remember), cx);
                 }

@@ -392,11 +392,13 @@ pub fn group_order(es: &[Entry], g: Group, now: chrono::DateTime<chrono::Local>)
 }
 
 /// Leaves out the items of the groups whose headings are in `folded`; the headings stay, with
-/// the whole group's count. Gives the rows and the items left, numbered again.
+/// the whole group's count; item `keep` (a path) stays under its closed heading. Gives the rows
+/// and the items left, numbered again.
 pub fn fold(
     rows: Vec<Row>,
     es: Vec<Entry>,
     folded: &std::collections::HashSet<String>,
+    keep: Option<&str>,
 ) -> (Vec<Row>, Vec<Entry>) {
     let mut kept = (Vec::with_capacity(rows.len()), Vec::with_capacity(es.len()));
     // `group_rows` lists the items in order, so they're taken as they come.
@@ -410,7 +412,7 @@ pub fn fold(
             }
             Row::Item(_) => {
                 let Some(e) = items.next() else { break };
-                if !shut {
+                if !shut || Some(e.path.as_str()) == keep {
                     kept.0.push(Row::Item(kept.1.len()));
                     kept.1.push(e);
                 }
@@ -618,7 +620,7 @@ mod tests {
         ];
         let rows = group_rows(&mut es, Group::Size, now);
         let folded = ["Tiny (under 16 KB)".to_string()].into();
-        let (rows, es) = fold(rows, es, &folded);
+        let (rows, es) = fold(rows, es, &folded, None);
         assert_eq!(names(&es), ["b.txt", "a.jpg"]);
         assert_eq!(
             rows,

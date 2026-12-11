@@ -77,9 +77,9 @@ impl Ferry {
             favs = favs.children(self.side_kids(&format!("fav-{i}"), "pc", path, 0, cx));
         }
         // The room under the list, where folders dragged from a list are added: a line of
-        // room always, and while something is dragged a box saying so (a favourite itself
+        // room always, and while a folder is dragged a box saying so (a favourite itself
         // takes what's dropped on it into its folder).
-        let dragging = cx.has_active_drag();
+        let dragging = crate::pane::folder_dragging(cx);
         favs.child(
             div()
                 .id("fav-add")
