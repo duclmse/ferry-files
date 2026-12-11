@@ -158,6 +158,14 @@ pub fn router(state: AppState) -> Router {
 /// one file (`npm run build` there writes it here; cargo doesn't run npm).
 const PAGE: &str = include_str!("../../web/index.html");
 
+/// The page gzipped, made the first time it's asked for: a third of its size.
+static PAGE_GZIP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    use std::io::Write;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(PAGE.as_bytes()).expect("writing to memory");
+    gz.finish().expect("writing to memory")
+});
+
 /// The paths no API route takes: a file of `api.web_dir`, `index.html` for a
 /// folder; with no folder set, fsd's own page at `/`. Read from the config
 /// each time, so a change of folder applies at once. Outside the token layer,
@@ -176,11 +184,19 @@ async fn web_page(
                 axum::http::Method::GET | axum::http::Method::HEAD
             );
         if page {
-            return (
-                [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                PAGE,
-            )
-                .into_response();
+            let html = (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8");
+            let vary = (axum::http::header::VARY, "Accept-Encoding");
+            let gzip = request
+                .headers()
+                .get_all(axum::http::header::ACCEPT_ENCODING)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .any(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+            if gzip {
+                let encoding = (axum::http::header::CONTENT_ENCODING, "gzip");
+                return ([html, encoding, vary], PAGE_GZIP.as_slice()).into_response();
+            }
+            return ([html, vary], PAGE).into_response();
         }
         return api_error(StatusCode::NOT_FOUND, "Not found").into_response();
     };
