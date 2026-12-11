@@ -231,20 +231,34 @@ impl<R: Read + Seek> Zip<R> {
     }
 }
 
-/// Deflated `data` unpacked into the `size` bytes the directory says it unpacks to, in one go.
+/// Deflate unpacks to at most this many times its packed size.
+const MOST_INFLATED: usize = 1032;
+
+/// Deflated `data` unpacked to the `size` bytes the directory says it unpacks to. The room
+/// for them is made at once, as far as `data` could fill it: a directory that claims more
+/// (a damaged or hostile zip) doesn't get it until the data really unpacks to it.
 fn inflate(data: &[u8], size: usize) -> Result<Vec<u8>, Error> {
     use miniz_oxide::inflate::core::{decompress, inflate_flags, DecompressorOxide};
     use miniz_oxide::inflate::TINFLStatus;
-    let mut out = vec![0; size];
+    let wrong_size = || damaged("an entry unpacks to another size than its directory says");
+    let mut out = vec![0; size.min(data.len().saturating_mul(MOST_INFLATED).max(64))];
     // Its state is 10 KB or so: on the heap, not WebAssembly's small stack.
     let mut d = Box::<DecompressorOxide>::default();
     let flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    match decompress(&mut d, data, &mut out, 0, flags) {
-        (TINFLStatus::Done, _, n) if n == size => Ok(out),
-        (TINFLStatus::Done | TINFLStatus::HasMoreOutput, ..) => Err(damaged(
-            "an entry unpacks to another size than its directory says",
-        )),
-        _ => Err(damaged("an entry's data can't be unpacked")),
+    let (mut input, mut at) = (data, 0);
+    loop {
+        let (status, used, wrote) = decompress(&mut d, input, &mut out, at, flags);
+        at += wrote;
+        match status {
+            TINFLStatus::Done if at == size => return Ok(out),
+            TINFLStatus::Done => return Err(wrong_size()),
+            TINFLStatus::HasMoreOutput if out.len() < size => {
+                input = input.get(used..).ok_or_else(wrong_size)?;
+                out.resize(out.len().saturating_mul(2).min(size), 0);
+            }
+            TINFLStatus::HasMoreOutput => return Err(wrong_size()),
+            _ => return Err(damaged("an entry's data can't be unpacked")),
+        }
     }
 }
 
@@ -651,6 +665,31 @@ mod tests {
         assert_eq!(z.entries.len(), 2);
         assert!(z.entries[1].is_dir());
         assert_eq!(z.read(0, 1000).unwrap(), b"hello ".repeat(50));
+    }
+
+    #[test]
+    fn a_size_the_data_cant_reach_isnt_made_room_for() {
+        let text = b"abc".repeat(1000);
+        let mut zip = write([("a", &text[..], true)]).unwrap();
+        let packed = zip.len();
+        // The directory's unpacked size (after its signature, versions, flags, method, time,
+        // date, crc and packed size) says 4 GB.
+        let dir = (0..packed)
+            .find(|&i| u32_at(&zip, i) == Some(CENTRAL))
+            .unwrap();
+        zip[dir + 24..dir + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut z = Zip::open(Cursor::new(zip)).unwrap();
+        assert!(matches!(z.read(0, u64::MAX), Err(Error::Damaged(_))));
+        // A big one the data does reach, a thousand times its packed size, unpacks.
+        let big = vec![7u8; 1 << 20];
+        let zip = write([("b", &big[..], true)]).unwrap();
+        assert_eq!(
+            Zip::open(Cursor::new(zip))
+                .unwrap()
+                .read(0, 1 << 20)
+                .unwrap(),
+            big
+        );
     }
 
     #[test]
