@@ -2284,6 +2284,7 @@ dependencies = [
  "winresource",
  "wuff",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

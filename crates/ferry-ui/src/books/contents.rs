@@ -543,6 +543,8 @@ impl BookView {
                 |_, _, _, _| {},
             )
             .absolute()
+            .top_0()
+            .left_0()
             .size_full(),
         )
         .when(self.toc_sub, |d| d.bg(t.hover_strong))
@@ -618,6 +620,8 @@ impl BookView {
             .child(
                 gpui::canvas(move |b, _, _| sub_at.set(Some(b)), |_, _, _, _| {})
                     .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full(),
             );
         let left = self

@@ -31,6 +31,8 @@ use draw::*;
 mod find;
 mod panels;
 mod select;
+#[cfg(test)]
+mod select_tests;
 use find::*;
 
 gpui::actions!(
