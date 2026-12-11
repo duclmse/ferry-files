@@ -45,7 +45,7 @@ pub(super) fn scan_pool() -> Option<&'static rayon::ThreadPool> {
 /// in position order. Blocks are joined in order, which is what makes
 /// `offset` paging stable, and the number of blocks per round grows so early
 /// matches stay cheap.
-fn scan_in_blocks(
+pub(super) fn scan_in_blocks(
     total: usize,
     limit: usize,
     scan: impl Fn(std::ops::Range<usize>) -> Vec<u32> + Sync,
@@ -224,6 +224,49 @@ impl MemoryStore {
             })
             .map(|e| e.path_string())
             .collect())
+    }
+
+    /// `children_of` for each of `dirs`, in one pass over the index instead of
+    /// one each: a pass reads every entry, and with the index paged out
+    /// under memory pressure each took seconds.
+    pub fn children_of_many(
+        &self,
+        dirs: &[String],
+    ) -> std::collections::HashMap<String, Vec<String>> {
+        if dirs.is_empty() {
+            return std::collections::HashMap::new();
+        }
+        let state = self.read_state();
+        let by_slot: std::collections::HashMap<u32, usize> = dirs
+            .iter()
+            .enumerate()
+            .filter_map(|(k, d)| Some((state.find_any(d)?, k)))
+            .collect();
+        // An entry added before its folder extends nothing: checked by path.
+        let dir_of = |e: &EntryRef<'_>| -> Option<usize> {
+            match e.parent_index() {
+                NO_PARENT => dirs.iter().position(|d| e.under(d) == Some(true)),
+                p => by_slot.get(&p).copied(),
+            }
+        };
+        let hits = scan_in_blocks(state.slots(), usize::MAX, |range| {
+            state
+                .iter_range(range)
+                .filter(|e| !e.is_archive() && dir_of(e).is_some())
+                .map(|e| e.index())
+                .collect()
+        });
+        let mut out: std::collections::HashMap<String, Vec<String>> =
+            dirs.iter().map(|d| (d.clone(), Vec::new())).collect();
+        for i in hits {
+            let e = state.view(i);
+            if let Some(k) = dir_of(&e) {
+                if let Some(kids) = out.get_mut(&dirs[k]) {
+                    kids.push(e.path_string());
+                }
+            }
+        }
+        out
     }
 
     pub fn list_archive_paths(&self) -> Result<Vec<String>> {

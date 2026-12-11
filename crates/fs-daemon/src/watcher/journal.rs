@@ -139,6 +139,13 @@ pub trait IndexLookup {
     fn contains(&self, path: &str) -> bool;
     /// Direct children (real files, not archive entries).
     fn children_of(&self, dir: &str) -> Vec<String>;
+    /// `children_of` for each of `dirs`, which an index may answer in one
+    /// pass.
+    fn children_of_many(&self, dirs: &[String]) -> HashMap<String, Vec<String>> {
+        dirs.iter()
+            .map(|d| (d.clone(), self.children_of(d)))
+            .collect()
+    }
     /// Everything below `dir`, at any depth.
     fn paths_under(&self, dir: &str) -> Vec<String>;
 }
@@ -152,6 +159,9 @@ impl IndexLookup for FileStore {
     }
     fn children_of(&self, dir: &str) -> Vec<String> {
         FileStore::children_of(self, dir).unwrap_or_default()
+    }
+    fn children_of_many(&self, dirs: &[String]) -> HashMap<String, Vec<String>> {
+        FileStore::children_of_many(self, dirs).unwrap_or_default()
     }
     fn paths_under(&self, dir: &str) -> Vec<String> {
         FileStore::paths_under(self, dir).unwrap_or_default()
@@ -232,6 +242,29 @@ pub fn changes_since(
     index: &dyn IndexLookup,
 ) -> CatchUp {
     scan::reconcile(roots, since, formats, skip, index)
+}
+
+/// The changes under `roots` since FSEvents event `since`, from its history:
+/// how a live watcher on a Mac recovers after it has lost events. A gap in
+/// the history, or a rescan of a whole root in it, says `FullCrawl`, which a
+/// caller can answer with the timestamp scan instead. Blocking.
+#[cfg(target_os = "macos")]
+pub fn replay_since(
+    roots: &[PathBuf],
+    since: u64,
+    formats: &[String],
+    index: &dyn IndexLookup,
+) -> CatchUp {
+    match fsevents::replay(roots, since) {
+        Ok(changed) => plan(changed, roots, formats, |d| index.paths_under(d)),
+        Err(reason) => CatchUp::FullCrawl(reason),
+    }
+}
+
+/// FSEvents' latest event id, the point `replay_since` replays from.
+#[cfg(target_os = "macos")]
+pub fn current_event_id() -> u64 {
+    fsevents::current_event_id()
 }
 
 /// Turns replayed `path -> OR of event flags` into index events. The flags
@@ -351,6 +384,11 @@ mod fsevents {
     /// Upper bound on one history replay; FSEvents normally delivers weeks of
     /// history in seconds.
     const REPLAY_TIMEOUT: Duration = Duration::from_secs(120);
+
+    pub(super) fn current_event_id() -> u64 {
+        // SAFETY: no arguments; returns a plain integer.
+        unsafe { fse::FSEventsGetCurrentEventId() }
+    }
 
     pub(super) fn current_position(roots: &[PathBuf]) -> Option<Position> {
         // Read the event id first: an event racing with the UUID lookups is
@@ -720,6 +758,34 @@ mod tests {
             ..b
         };
         assert_eq!(Position::from_json(&win.to_json()), Some(win));
+    }
+
+    /// A live watcher's recovery replays the history from the event it had
+    /// reached, rather than scanning: what changed since comes back.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn recovery_replays_the_history_since_an_event() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir(root.join("gone")).unwrap();
+        std::fs::write(root.join("gone/inside.txt"), b"x").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let since = current_event_id();
+        std::fs::write(root.join("new.txt"), b"x").unwrap();
+        std::fs::remove_dir_all(root.join("gone")).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let out = replay_since(std::slice::from_ref(&root), since, &[], &NoIndex);
+        let k = kinds(&out);
+        assert!(
+            k.iter()
+                .any(|e| e.starts_with("Modified") && e.contains("new.txt")),
+            "{k:?}"
+        );
+        assert!(
+            k.iter()
+                .any(|e| e.starts_with("Deleted") && e.contains("gone")),
+            "{k:?}"
+        );
     }
 
     /// End to end against the real FSEvents history: changes made after a

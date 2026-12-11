@@ -215,11 +215,25 @@ pub(super) fn reconcile(
     let mut walked: Vec<PathBuf> = Vec::new();
     let mut added: Vec<PathBuf> = Vec::new();
     let mut compared: Vec<String> = Vec::new();
+    // Each changed folder's indexed children, asked for together: one pass
+    // over the index rather than one per folder.
+    let changed_dirs: Vec<String> = found
+        .iter()
+        .filter(|(_, is_dir)| *is_dir)
+        .filter_map(|(p, _)| p.to_str())
+        .filter(|s| index.contains(s))
+        .map(str::to_owned)
+        .collect();
+    let mut children = index.children_of_many(&changed_dirs);
     for (path, is_dir) in found {
         if is_dir && !walked.iter().any(|w| path.starts_with(w)) {
             let Some(s) = path.to_str() else { continue };
             if index.contains(s) {
-                let indexed: HashSet<String> = index.children_of(s).into_iter().collect();
+                let indexed: HashSet<String> = children
+                    .remove(s)
+                    .unwrap_or_else(|| index.children_of(s))
+                    .into_iter()
+                    .collect();
                 let listing: Vec<(PathBuf, bool)> = std::fs::read_dir(&path)
                     .into_iter()
                     .flatten()

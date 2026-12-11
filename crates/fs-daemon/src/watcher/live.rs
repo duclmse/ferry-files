@@ -104,7 +104,6 @@ const POLL: Duration = Duration::from_millis(50);
 #[cfg_attr(not(windows), allow(dead_code))]
 const RETRY: Duration = Duration::from_secs(5);
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -132,13 +131,36 @@ pub(super) fn pause(d: Duration, stop: &std::sync::atomic::AtomicBool) -> bool {
     !stop.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Runs the timestamp scan for each "changes lost since" it is sent.
-/// Requests that arrive while a scan runs are merged into one more scan
-/// from the earliest of them: the scan reads the tree as it is when it
-/// runs, so one pass covers every loss before it started.
+/// Finds the changes lost since each time it is sent. On a Mac that is
+/// FSEvents' history replayed from the event the watcher had reached then
+/// (`mark`), which takes a second or two; elsewhere, or when the history
+/// has a gap, it is the timestamp scan, which reads every folder under the
+/// watch paths and took minutes on a whole disk. Requests that arrive while
+/// one runs are merged into one more from the earliest of them: both read
+/// the tree as it is when they run, so one pass covers every loss before.
 #[derive(Clone)]
 pub(super) struct Recovery {
     tx: mpsc::UnboundedSender<(u64, String)>,
+    marks: Marks,
+}
+
+/// `(Unix seconds, FSEvents event id)` as batches arrived, oldest first: the
+/// event to replay from for a loss since some time. Empty where there is no
+/// history to replay.
+type Marks = Arc<std::sync::Mutex<std::collections::VecDeque<(u64, u64)>>>;
+
+/// Marks older than this are dropped: a loss is from the batch before it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MARKS_KEPT_SECS: u64 = 3600;
+
+/// The event id of the last mark taken at or before `since`, if any.
+fn mark_before(marks: &Marks, since: u64) -> Option<u64> {
+    let marks = marks.lock().ok()?;
+    marks
+        .iter()
+        .rev()
+        .find(|(secs, _)| *secs <= since)
+        .map(|(_, id)| *id)
 }
 
 impl Recovery {
@@ -151,6 +173,12 @@ impl Recovery {
         shutdown: CancellationToken,
     ) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<(u64, String)>();
+        let marks = Marks::default();
+        let this = Self {
+            tx,
+            marks: Arc::clone(&marks),
+        };
+        this.mark();
         tokio::spawn(async move {
             loop {
                 let (mut since, reason) = tokio::select! {
@@ -183,7 +211,22 @@ impl Recovery {
                 };
                 let index = Arc::clone(&index);
                 let start = Instant::now();
+                let from_event = mark_before(&marks, since);
                 let plan = tokio::task::spawn_blocking(move || {
+                    if let Some(id) = from_event {
+                        match journal::replay_since(&roots, id, &formats, &*index) {
+                            CatchUp::FullCrawl(why) => tracing::info!(
+                                "recovery: FSEvents history since event {id} won't do ({why}); scanning instead"
+                            ),
+                            found => {
+                                tracing::info!(
+                                    "recovery: replayed FSEvents history since event {id} in {:.1}s",
+                                    start.elapsed().as_secs_f64()
+                                );
+                                return found;
+                            }
+                        }
+                    }
                     let excl = match exclusions {
                         Ok(e) => e,
                         Err(e) => return CatchUp::FullCrawl(format!("exclusions: {e}")),
@@ -217,11 +260,28 @@ impl Recovery {
                 }
             }
         });
-        Self { tx }
+        this
     }
 
     pub(super) fn request(&self, since: u64, reason: String) {
         let _ = self.tx.send((since, reason));
+    }
+
+    /// Notes where FSEvents' history is now, for a loss reported later from
+    /// this time on. Called as each batch arrives.
+    pub(super) fn mark(&self) {
+        #[cfg(target_os = "macos")]
+        if let Ok(mut marks) = self.marks.lock() {
+            let now = unix_now();
+            marks.push_back((now, journal::current_event_id()));
+            // Kept: the newest mark old enough for any loss still to come.
+            while marks.len() > 1
+                && marks[0].0 + MARKS_KEPT_SECS < now
+                && marks[1].0 + MARKS_KEPT_SECS < now
+            {
+                marks.pop_front();
+            }
+        }
     }
 }
 
@@ -328,6 +388,19 @@ fn start(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_loss_replays_from_the_mark_before_it() {
+        let marks = super::Marks::default();
+        marks
+            .lock()
+            .unwrap()
+            .extend([(100, 7), (110, 9), (120, 12)]);
+        assert_eq!(super::mark_before(&marks, 99), None);
+        assert_eq!(super::mark_before(&marks, 110), Some(9));
+        assert_eq!(super::mark_before(&marks, 119), Some(9));
+        assert_eq!(super::mark_before(&marks, 500), Some(12));
+    }
+
     use super::*;
 
     fn p(s: &str) -> PathBuf {

@@ -290,6 +290,34 @@ impl MemoryStore {
         hits.len()
     }
 
+    /// Removes `path` and, if it is a folder, everything under it, in one
+    /// pass over the index under the write lock; returns the paths removed.
+    /// A file costs no pass at all.
+    pub fn remove_tree(&self, path: &str) -> Vec<String> {
+        let mut state = self.write_state();
+        let Some(top) = state.find(path) else {
+            return Vec::new();
+        };
+        let mut hits = if state.view(top).is_dir() {
+            super::search::scan_in_blocks(state.slots(), usize::MAX, |range| {
+                state
+                    .iter_range(range)
+                    .filter(|e| e.under(path).is_some())
+                    .map(|e| e.index())
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+        hits.push(top);
+        let paths = hits.iter().map(|&i| state.view(i).path_string()).collect();
+        for &i in &hits {
+            state.remove_at(i);
+        }
+        state.maybe_compact();
+        paths
+    }
+
     pub fn remove_directory(&self, path: &str) -> usize {
         self.remove_where(|e| e.under(path).is_some())
     }
