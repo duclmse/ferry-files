@@ -701,61 +701,32 @@ impl Pane {
                 }),
             );
         let chosen = [self.narrow.0, self.narrow.1, self.narrow.2];
-        // Narrow, the kind, size and date choices are one button, whose menu has all three.
-        let room = self.filter_room.get();
-        let together = room > 0. && room < NARROW_ROOM;
-        let chip = |id: gpui::ElementId, label: SharedString, on: bool, tip: &'static str| {
-            div()
-                .id(id)
-                .px_2()
-                .h(px(22.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .rounded(crate::theme::size::r6())
-                .border_1()
-                .border_color(if on { t.accent } else { t.line_strong })
-                .when(on, |d| d.bg(t.selected))
-                .text_xs()
-                .child(label)
-                .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
-                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-        };
-        let chips: Vec<gpui::AnyElement> = if together {
-            let n = chosen.iter().filter(|&&at| at > 0).count();
-            let label = if n == 0 {
-                "Filters".to_string()
-            } else {
-                format!("Filters ({n})")
-            };
-            vec![chip(
-                "narrow-all".into(),
-                label.into(),
-                n > 0,
-                "Kind of item, size and date modified",
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.flip_narrow_menu(3, window, cx)))
-            .into_any_element()]
+        // The kind, size and date choices are one button, whose menu has all three.
+        let n = chosen.iter().filter(|&&at| at > 0).count();
+        let label = if n == 0 {
+            "Filters".to_string()
         } else {
-            (0..3usize)
-                .map(|which| {
-                    let at = chosen[which];
-                    chip(
-                        ("narrow", which).into(),
-                        Self::narrow_names(which)[at].into(),
-                        at > 0,
-                        NARROW_TITLES[which],
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.flip_narrow_menu(which, window, cx)
-                    }))
-                    .into_any_element()
-                })
-                .collect()
+            format!("Filters ({n})")
         };
-        let measured = self.filter_room.clone();
-        let me = cx.entity().downgrade();
+        let narrow = div()
+            .id("narrow-all")
+            .px_2()
+            .h(px(22.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .rounded(crate::theme::size::r6())
+            .border_1()
+            .border_color(if n > 0 { t.accent } else { t.line_strong })
+            .when(n > 0, |d| d.bg(t.selected))
+            .text_xs()
+            .child(label)
+            .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+            .tooltip(|_, cx| {
+                crate::widgets::Tip::view("Kind of item, size and date modified".into(), cx)
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.flip_narrow_menu(window, cx)));
         Some(
             div()
                 .relative()
@@ -767,28 +738,6 @@ impl Pane {
                 .py_1()
                 .border_b_1()
                 .border_color(t.line)
-                // Drawn again when its width crosses `NARROW_ROOM`, with the choices apart or
-                // together.
-                .child(
-                    gpui::canvas(
-                        move |bounds, _, cx| {
-                            let w = f32::from(bounds.size.width);
-                            let old = measured.get();
-                            if (w - old).abs() > 1. {
-                                measured.set(w);
-                                if old == 0. || (w < NARROW_ROOM) != (old < NARROW_ROOM) {
-                                    let me = me.clone();
-                                    cx.defer(move |cx| {
-                                        let _ = me.update(cx, |_, cx| cx.notify());
-                                    });
-                                }
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
                 .child(field_box)
                 .when_some(self.bad_filter.clone(), |d, e| {
                     d.child(
@@ -802,7 +751,7 @@ impl Pane {
                 .when_some(words, |d, w| {
                     d.child(div().text_xs().text_color(t.muted).child(w))
                 })
-                .children(chips)
+                .child(narrow)
                 .child(icon_button(
                     "replace-shown",
                     Icon::ReplaceAll,
@@ -838,12 +787,11 @@ impl Pane {
         )
     }
 
-    /// Opens the menu of the kind (0), size (1) or time (2) choices, or of all three (3), at the
-    /// pointer; closes it if it's open.
-    fn flip_narrow_menu(&mut self, which: usize, window: &Window, cx: &mut Context<Self>) {
+    /// Opens the menu of the kind, size and time choices at the pointer; closes it if it's open.
+    fn flip_narrow_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.narrow_menu = match self.narrow_menu {
-            Some((w, _)) if w == which => None,
-            _ => Some((which, window.mouse_position())),
+            Some(_) => None,
+            None => Some(window.mouse_position()),
         };
         cx.notify();
     }
@@ -858,10 +806,10 @@ impl Pane {
         }
     }
 
-    /// The menu of the kind, size or time choices, once its chip is clicked; or of all three side
-    /// by side, from the one button a narrow filter line has, which stays open for more picks.
+    /// The menu of the kind, size and time choices side by side, from the filter line's Filters
+    /// button, which stays open for more picks.
     pub(super) fn narrow_dropdown(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (which, at) = self.narrow_menu?;
+        let at = self.narrow_menu?;
         let t = theme(cx);
         let chosen = [self.narrow.0, self.narrow.1, self.narrow.2];
         let me = cx.entity();
@@ -874,24 +822,6 @@ impl Pane {
                 })
             }
         };
-        if which < 3 {
-            return Some(
-                crate::widgets::dropdown(
-                    "narrow-menu",
-                    at,
-                    Self::narrow_names(which)
-                        .into_iter()
-                        .map(Into::into)
-                        .collect(),
-                    chosen[which],
-                    t,
-                    1,
-                    move |i, _, cx| me.update(cx, |this, cx| this.set_narrow(which, i, cx)),
-                    close,
-                )
-                .into_any_element(),
-            );
-        }
         let column = |w: usize| {
             div()
                 .flex()
@@ -973,9 +903,6 @@ impl Pane {
         cx.notify();
     }
 }
-
-/// Under this width the filter line's kind, size and date choices are one button.
-const NARROW_ROOM: f32 = 600.;
 
 /// What the kind (0), size (1) and time (2) choices are.
 const NARROW_TITLES: [&str; 3] = ["Kind of item", "Size", "Date modified"];
