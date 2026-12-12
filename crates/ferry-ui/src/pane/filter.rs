@@ -519,6 +519,8 @@ impl Pane {
     pub(super) fn close_filter(&mut self, cx: &mut Context<Self>) {
         self.filter = None;
         self.narrow_menu = None;
+        // The kind, size and date chosen go too: shown again, the filter starts afresh.
+        self.narrow = (0, 0, 0);
         self.filter_text.clear();
         self.bad_filter = None;
         self.found = None;
@@ -708,25 +710,62 @@ impl Pane {
         } else {
             format!("Filters ({n})")
         };
-        let narrow = div()
+        // With some chosen, a split button: the menu, without its chevron, and a part that
+        // clears them.
+        let main = div()
             .id("narrow-all")
             .px_2()
-            .h(px(22.))
+            .h_full()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
+            .when(n > 0, |d| d.rounded_l(crate::theme::size::r6()))
+            .when(n == 0, |d| d.rounded(crate::theme::size::r6()))
+            .hover(|d| d.bg(t.hover))
+            .child(label)
+            .when(n == 0, |d| {
+                d.child(crate::widgets::sized_icon(Icon::Down, 12., t.muted))
+            })
+            .tooltip(|_, cx| {
+                crate::widgets::Tip::view("Kind of item, size and date modified".into(), cx)
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.flip_narrow_menu(window, cx)));
+        let clear = (n > 0).then(|| {
+            div()
+                .id("narrow-clear")
+                .px_1()
+                .h_full()
+                .flex()
+                .flex_none()
+                .items_center()
+                .rounded_r(crate::theme::size::r6())
+                .border_l_1()
+                .border_color(t.accent)
+                .hover(|d| d.bg(t.hover))
+                .child(crate::widgets::sized_icon(Icon::Close, 12., t.muted))
+                .tooltip(|_, cx| crate::widgets::Tip::view("Clear the filters".into(), cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.narrow_menu = None;
+                    this.narrow = (0, 0, 0);
+                    // As choosing Any for the last of them does: the search again, or the
+                    // folder.
+                    this.set_narrow(0, 0, cx);
+                }))
+        });
+        let narrow = div()
+            .h(px(22.))
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
             .rounded(crate::theme::size::r6())
             .border_1()
             .border_color(if n > 0 { t.accent } else { t.line_strong })
             .when(n > 0, |d| d.bg(t.selected))
             .text_xs()
-            .child(label)
-            .child(crate::widgets::sized_icon(Icon::Down, 12., t.muted))
-            .tooltip(|_, cx| {
-                crate::widgets::Tip::view("Kind of item, size and date modified".into(), cx)
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.flip_narrow_menu(window, cx)));
+            .child(main)
+            .children(clear);
         Some(
             div()
                 .relative()
