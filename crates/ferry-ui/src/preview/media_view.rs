@@ -83,7 +83,7 @@ impl Preview {
     /// The card shown when ffmpeg isn't there to play `e`.
     pub(super) fn no_ffmpeg(&self, e: &Entry, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let entry = e.clone();
-        about(e, None, t)
+        about(e, None, (None, None), t)
             .child(
                 div()
                     .pt_3()

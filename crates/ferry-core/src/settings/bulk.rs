@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Not in `libc`: an entry that couldn't be read says why in this attribute.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
@@ -19,11 +20,15 @@ thread_local! {
 }
 
 /// How many files `dir` holds, at any depth, and their bytes; its subfolders on every core.
-pub(super) fn folder_size(dir: &Path) -> (u64, u64) {
+/// No more folders are read once `stop` is set.
+pub(super) fn folder_size(dir: &Path, stop: &AtomicBool) -> (u64, u64) {
+    if stop.load(Ordering::Relaxed) {
+        return (0, 0);
+    }
     let (dirs, files, bytes) = read(dir);
     let (f, b) = dirs
         .par_iter()
-        .map(|d| folder_size(d))
+        .map(|d| folder_size(d, stop))
         .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     (files + f, bytes + b)
 }
@@ -175,9 +180,10 @@ mod tests {
             .unwrap();
         }
         std::os::unix::fs::symlink(dir.path().join("a"), dir.path().join("link")).unwrap();
-        let bulk = super::folder_size(dir.path());
-        assert_eq!(bulk, super::super::walk_size(dir.path()));
+        let go = std::sync::atomic::AtomicBool::new(false);
+        let bulk = super::folder_size(dir.path(), &go);
+        assert_eq!(bulk, super::super::walk_size(dir.path(), &go));
         assert_eq!(bulk.0, 3 + 3000);
-        assert_eq!(super::folder_size(&dir.path().join("missing")), (0, 0));
+        assert_eq!(super::folder_size(&dir.path().join("missing"), &go), (0, 0));
     }
 }

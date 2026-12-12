@@ -173,7 +173,7 @@ impl Preview {
                     self.last
                         .as_ref()
                         .filter(|_| self.context.is_none())
-                        .map(|(_, _, e)| about(e, None, t).w_full().pt_4()),
+                        .map(|(_, _, e)| about(e, None, (None, None), t).w_full().pt_4()),
                 )
                 .into_any_element(),
             Shown::ToPlayer(_) => note(String::new(), t.muted),
@@ -347,7 +347,17 @@ impl Preview {
             .filter(|(p, _)| *p == e.path)
             .map(|(_, r)| r.clone());
         let e2 = e.clone();
-        about(e, thumb, t)
+        let dir_size = self
+            .dir_size
+            .as_ref()
+            .filter(|(p, _)| e.dir && *p == e.path)
+            .map(|(_, size)| folder_size_words(*size));
+        let dir_kids = self
+            .dir_kids
+            .as_ref()
+            .filter(|(p, _)| e.dir && *p == e.path)
+            .map(|(_, kids)| children_words(*kids));
+        about(e, thumb, (dir_kids, dir_size), t)
             .when(!e.dir && crate::db::opens(&e.name), |d| {
                 d.child(
                     div()
@@ -504,4 +514,51 @@ fn font_view(family: &SharedString, t: Theme) -> AnyElement {
         .children([12., 16., 24., 36., 56.].map(sample))
         .scrollbars()
         .into_any_element()
+}
+
+/// What a folder holds itself, for its card: "3 folders, 12 files", "1 file", "Nothing".
+fn children_words((folders, files): (u64, u64)) -> String {
+    let count = |n: u64, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{} {many}", crate::pane::grouped(n)),
+    };
+    match (folders, files) {
+        (0, 0) => "Nothing".into(),
+        (0, f) => count(f, "file", "files"),
+        (d, 0) => count(d, "folder", "folders"),
+        (d, f) => format!(
+            "{}, {}",
+            count(d, "folder", "folders"),
+            count(f, "file", "files")
+        ),
+    }
+}
+
+/// A folder's size for its card: "1.2 GB in 3,456 files", or that it's still being counted.
+fn folder_size_words(size: Option<(u64, u64)>) -> String {
+    match size {
+        None => "Counting…".into(),
+        Some((1, bytes)) => format!("{} in 1 file", folder::human_size(bytes)),
+        Some((files, bytes)) => format!(
+            "{} in {} files",
+            folder::human_size(bytes),
+            crate::pane::grouped(files)
+        ),
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn a_folder_size_is_said_in_words() {
+        assert_eq!(super::folder_size_words(None), "Counting…");
+        let one = super::folder_size_words(Some((1, 10)));
+        assert!(one.ends_with(" in 1 file"), "{one}");
+        let many = super::folder_size_words(Some((12_345, 5_000_000)));
+        assert!(many.ends_with(" in 12,345 files"), "{many}");
+        assert_eq!(super::children_words((0, 0)), "Nothing");
+        assert_eq!(super::children_words((1, 0)), "1 folder");
+        assert_eq!(super::children_words((0, 1)), "1 file");
+        assert_eq!(super::children_words((3, 1_200)), "3 folders, 1,200 files");
+    }
 }
