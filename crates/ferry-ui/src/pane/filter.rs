@@ -722,7 +722,7 @@ impl Pane {
             .when(n > 0, |d| d.bg(t.selected))
             .text_xs()
             .child(label)
-            .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+            .child(crate::widgets::sized_icon(Icon::Down, 12., t.muted))
             .tooltip(|_, cx| {
                 crate::widgets::Tip::view("Kind of item, size and date modified".into(), cx)
             })

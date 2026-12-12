@@ -913,7 +913,7 @@ impl Pane {
                         ))
                         .child(self.tree_item(
                             "t-toggle",
-                            if open { Icon::ChevDown } else { Icon::Forward },
+                            if open { Icon::Down } else { Icon::Right },
                             if open { "Collapse" } else { "Expand" },
                             true,
                             {
@@ -1083,7 +1083,7 @@ impl Pane {
                 m = m
                     .child(self.tree_item(
                         "t-up",
-                        Icon::Up,
+                        Icon::ArrowUp,
                         "Set root to the folder above",
                         p != "/",
                         |this, _, cx| {
@@ -1094,7 +1094,7 @@ impl Pane {
                     ))
                     .child(self.tree_item(
                         "t-collapse",
-                        Icon::ChevDown,
+                        Icon::Down,
                         "Collapse all folders",
                         !self.code_open.is_empty(),
                         |this, _, _| {
@@ -1300,10 +1300,7 @@ impl Pane {
                 .when(!text, |d| d.text_color(t.muted))
                 .hover(|s| s.bg(t.hover))
                 .child(div().size(px(16.)).flex_none().when(e.dir, |d| {
-                    d.child(icon(
-                        if open { Icon::ChevDown } else { Icon::Forward },
-                        t.muted,
-                    ))
+                    d.child(icon(if open { Icon::Down } else { Icon::Right }, t.muted))
                 }))
                 .map(|d| match renaming.as_ref().filter(|(p, _)| *p == e.path) {
                     Some((_, f)) => d.child(div().flex_1().min_w_0().child(f.clone())),
@@ -1380,9 +1377,9 @@ impl Pane {
                     .hover(|s| s.bg(t.hover))
                     .child(icon(
                         if self.tree_folded {
-                            Icon::Forward
+                            Icon::Right
                         } else {
-                            Icon::ChevDown
+                            Icon::Down
                         },
                         t.muted,
                     ))

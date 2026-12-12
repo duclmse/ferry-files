@@ -291,7 +291,7 @@ impl Render for ServerForm {
                     .border_color(t.line_strong)
                     .hover(|s| s.bg(t.hover))
                     .child(div().flex_1().child(c.kind.label()))
-                    .child(crate::widgets::sized_icon(Icon::ChevDown, 12., t.muted))
+                    .child(crate::widgets::sized_icon(Icon::Down, 12., t.muted))
                     .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
                         this.kind_menu = Some(ev.position());
                         cx.notify();

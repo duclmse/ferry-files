@@ -240,7 +240,7 @@ impl Pane {
                             .when_some(at, |d, path| {
                                 let label = if open { "Close" } else { "Open here" };
                                 d.child(crate::widgets::sized_icon(
-                                    if open { Icon::ChevDown } else { Icon::Forward },
+                                    if open { Icon::Down } else { Icon::Right },
                                     12.,
                                     t.muted,
                                 ))

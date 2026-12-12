@@ -215,7 +215,7 @@ impl Preview {
                         .pb_1()
                         .child(crate::widgets::icon_button(
                             "zip-back",
-                            Icon::Back,
+                            Icon::Left,
                             "Back to the archive",
                             true,
                             t,
@@ -284,11 +284,8 @@ impl Preview {
                                         )
                                     })
                                     .child(if r.dir {
-                                        let c = crate::widgets::sized_icon(
-                                            Icon::Chevron,
-                                            12.,
-                                            t.subtle,
-                                        );
+                                        let c =
+                                            crate::widgets::sized_icon(Icon::Right, 12., t.subtle);
                                         if open {
                                             c.with_transformation(gpui::Transformation::rotate(
                                                 gpui::percentage(0.25),

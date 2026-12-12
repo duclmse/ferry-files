@@ -61,7 +61,7 @@ impl PlayerView {
             items.push(
                 crate::widgets::prev_next(
                     "player-steps",
-                    (Icon::Back, Icon::Forward),
+                    (Icon::Left, Icon::Right),
                     (
                         "Previous video or sound in the folder",
                         "Next video or sound in the folder",
@@ -226,7 +226,7 @@ impl PlayerView {
             ))
             .child(menu_item(
                 "player-ctx-back",
-                Icon::Back,
+                Icon::Left,
                 format!("Back {BACK_S:.0} seconds"),
                 "J",
                 true,
@@ -238,7 +238,7 @@ impl PlayerView {
             ))
             .child(menu_item(
                 "player-ctx-forward",
-                Icon::Forward,
+                Icon::Right,
                 format!("Forward {FORWARD_S:.0} seconds"),
                 "L",
                 true,
@@ -253,7 +253,7 @@ impl PlayerView {
                 .child(separator(t))
                 .child(menu_item(
                     "player-ctx-prev",
-                    Icon::Prev,
+                    Icon::Left,
                     "Previous video or sound in the folder",
                     "",
                     true,
@@ -265,7 +265,7 @@ impl PlayerView {
                 ))
                 .child(menu_item(
                     "player-ctx-next",
-                    Icon::Next,
+                    Icon::Right,
                     "Next video or sound in the folder",
                     "",
                     true,

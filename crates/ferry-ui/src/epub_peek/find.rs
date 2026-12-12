@@ -301,7 +301,7 @@ impl EpubPeek {
                     )
                     .child(crate::widgets::prev_next_stacked(
                         "epub-find-steps",
-                        (Icon::PrevMatch, Icon::NextMatch),
+                        (Icon::Up, Icon::Down),
                         ("Previous match", "Next match"),
                         (has, has),
                         t,

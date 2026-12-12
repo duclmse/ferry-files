@@ -30,9 +30,7 @@ macro_rules! icons {
 }
 
 icons! {
-    Back => "back", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#;
-    Forward => "forward", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
-    Up => "up", r#"<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>"#;
+    ArrowUp => "arrow-up", r#"<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>"#;
     Refresh => "refresh", r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v3h-3"/>"#;
     Folder => "folder", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>"#;
     FolderPlus => "folder-plus", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 7v4.5M5.75 9.25h4.5"/>"#;
@@ -71,8 +69,11 @@ icons! {
     FitWidth => "fit-width", r#"<rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4 8h8M5.5 6.5 4 8l1.5 1.5M10.5 6.5 12 8l-1.5 1.5"/>"#;
     FitPage => "fit-page", r#"<rect x="4" y="1.5" width="8" height="13" rx="1"/><path d="M8 4.5v7M6.5 6 8 4.5 9.5 6M6.5 10 8 11.5 9.5 10"/>"#;
     ActualSize => "actual-size", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M5 6v4M9.5 6v4M7.25 7h.01M7.25 9h.01"/>"#;
-    ChevDown => "chev-down", r#"<path d="M3.5 6 8 10.5 12.5 6"/>"#;
-    Down => "down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
+    Down => "down", r#"<path d="M3.5 6 8 10.5 12.5 6"/>"#;
+    Up => "up", r#"<path d="M3.5 10 8 5.5 12.5 10"/>"#;
+    Left => "left", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#;
+    Right => "right", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
+    ArrowDown => "arrow-down", r#"<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>"#;
     Save => "save", r#"<path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 10.5v3h11v-3"/>"#;
     Upload => "upload", r#"<path d="M8 10.5V3M5 6l3-3 3 3M2.5 10.5v3h11v-3"/>"#;
     Restore => "restore", r#"<path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8h-3"/>"#;
@@ -88,8 +89,6 @@ icons! {
     TurnLeft => "turn-left", r#"<path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2"/><path d="M4.5 2v3h3"/>"#;
     TurnRight => "turn-right", r#"<path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M11.5 2v3h-3"/>"#;
     Night => "night", r#"<path d="M13.5 9.5A5.75 5.75 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z"/>"#;
-    Prev => "prev", r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#;
-    Next => "next", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
     Check => "check", r#"<path d="M3 8.5l3 3 7-7"/>"#;
     Play => "play", r#"<path d="M5 3.5v9l7.5-4.5z"/>"#;
     Pause => "pause", r#"<path d="M5.5 3.5v9M10.5 3.5v9"/>"#;
@@ -104,8 +103,6 @@ icons! {
     Filter => "filter", r#"<path d="M2.5 3h11L9.2 8.3v4.4l-2.4 1.2V8.3z"/>"#;
     FolderSwap => "folder-swap", r#"<path d="M1.5 12.5v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M10.5 8.5a2.5 2.5 0 1 1-.9-1.9"/><path d="M10 5.5v1.5h-1.5"/>"#;
     Book => "book", r#"<path d="M8 4.5C6.5 3.5 4.5 3 2 3v9.5c2.5 0 4.5.5 6 1.5 1.5-1 3.5-1.5 6-1.5V3c-2.5 0-4.5.5-6 1.5zM8 4.5V14"/>"#;
-    PrevMatch => "prev-match", r#"<path d="M3.5 10 8 5.5l4.5 4.5"/>"#;
-    NextMatch => "next-match", r#"<path d="M3.5 6 8 10.5 12.5 6"/>"#;
     ToPrevPart => "to-prev-part", r#"<path d="M2.5 2.5h11M8 12.5v-7M5.5 8 8 5.5 10.5 8M3 10.5h2M11 10.5h2M3 13.5h3M10 13.5h3"/>"#;
     Menu => "menu", r#"<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>"#;
     ToNextPart => "to-next-part", r#"<path d="M2.5 13.5h11M8 3.5v7M5.5 8 8 10.5 10.5 8M3 5.5h2M11 5.5h2M3 2.5h3M10 2.5h3"/>"#;
@@ -114,7 +111,6 @@ icons! {
     Wifi => "wifi", r#"<path d="M1.5 6a9.5 9.5 0 0 1 13 0M3.8 8.6a6.2 6.2 0 0 1 8.4 0M6.1 11.1a2.9 2.9 0 0 1 3.8 0M8 13.5h.01"/>"#;
     Replace => "replace", r#"<rect x="1.5" y="1.5" width="5" height="4" rx="1"/><path d="M6.5 3.5H9a1.5 1.5 0 0 1 1.5 1.5v3M8.5 6.5l2 2 2-2"/><rect x="7.5" y="10" width="6" height="4.5" rx="1"/>"#;
     ReplaceAll => "replace-all", r#"<rect x="1.5" y="1.5" width="5" height="4" rx="1"/><path d="M6.5 3.5H9a1.5 1.5 0 0 1 1.5 1.5v2.5M8.5 5.5l2 2 2-2"/><rect x="6.5" y="10.5" width="6" height="4" rx="1"/><path d="M8.5 10.5V9.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-1"/>"#;
-    Chevron => "chevron", r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#;
     SoundOn => "sound-on", r#"<path d="M2.5 6v4h2.5l3.5 3V3L5 6z"/><path d="M10.5 6a2.5 2.5 0 0 1 0 4M12 4.5a5 5 0 0 1 0 7"/>"#;
     SoundOff => "sound-off", r#"<path d="M2.5 6v4h2.5l3.5 3V3L5 6z"/><path d="M10.5 6.5l3 3M13.5 6.5l-3 3"/>"#;
     Highlight => "highlight", r#"<path d="M5.5 10.5l-1 3h3l1-1M5.5 10.5l6-6 2 2-6 6zM2.5 14.5h4"/>"#;

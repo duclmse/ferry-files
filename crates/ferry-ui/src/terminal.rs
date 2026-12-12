@@ -912,7 +912,7 @@ impl Render for TermView {
                     .when(scrolled, |d| {
                         d.child(icon_button(
                             "term-bottom",
-                            Icon::Down,
+                            Icon::ArrowDown,
                             "Back to the bottom",
                             true,
                             t,

@@ -859,8 +859,7 @@ impl Render for EpubPeek {
                         .child(crate::widgets::track(&self.chapter_spot))
                         .when(n > 0, |d| {
                             d.child(
-                                crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted)
-                                    .flex_none(),
+                                crate::widgets::sized_icon(Icon::Down, 10., t.muted).flex_none(),
                             )
                         })
                         .child(div().min_w_0().truncate().child(place)),
@@ -868,7 +867,7 @@ impl Render for EpubPeek {
             )
             .child(crate::widgets::prev_next_stacked(
                 "epub-chapters",
-                (Icon::PrevMatch, Icon::NextMatch),
+                (Icon::Up, Icon::Down),
                 ("Previous chapter", "Next chapter"),
                 (self.at.is_some(), self.at.map_or(n > 0, |i| i + 1 < n)),
                 t,

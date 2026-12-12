@@ -257,7 +257,7 @@ pub fn split_button(
             segment((id, 1usize).into(), false, true, t)
                 .w(px(16.))
                 .when(urgent, |d| d.border_color(t.accent))
-                .child(sized_icon(Icon::ChevDown, 10., t.muted))
+                .child(sized_icon(Icon::Down, 10., t.muted))
                 .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
                 .hover(|s| s.bg(t.hover_strong))
                 .active(|s| s.bg(t.line_strong))

@@ -295,14 +295,7 @@ impl Pane {
             .text_color(t.muted)
             .cursor_pointer()
             .hover(|s| s.bg(t.hover))
-            .child(icon(
-                if folded {
-                    Icon::Forward
-                } else {
-                    Icon::ChevDown
-                },
-                t.muted,
-            ))
+            .child(icon(if folded { Icon::Right } else { Icon::Down }, t.muted))
             .child("TIMELINE")
             .when(n > 0, |d| {
                 d.child(div().text_color(t.subtle).child(format!("{n}")))

@@ -1007,7 +1007,7 @@ impl Pane {
                 ))
                 .child(item(
                     "m-import",
-                    Icon::Down,
+                    Icon::ArrowDown,
                     "Import photos from here…",
                     "",
                     true,

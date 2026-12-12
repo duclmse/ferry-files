@@ -378,7 +378,7 @@ impl Editor {
             .child(count)
             .child(crate::widgets::prev_next_stacked(
                 "find-steps",
-                (Icon::PrevMatch, Icon::NextMatch),
+                (Icon::Up, Icon::Down),
                 ("Previous match (⇧Enter)", "Next match (Enter)"),
                 (!self.hits.is_empty(), !self.hits.is_empty()),
                 t,
@@ -445,7 +445,7 @@ impl Editor {
             .w(px(18.))
             .rounded(crate::theme::size::r4())
             .child(sized_icon(
-                if open { Icon::ChevDown } else { Icon::Forward },
+                if open { Icon::Down } else { Icon::Right },
                 12.,
                 t.muted,
             ))

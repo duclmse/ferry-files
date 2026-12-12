@@ -783,7 +783,7 @@ fn db_row(
                         "Show its tables"
                     };
                     d.child(crate::widgets::sized_icon(
-                        if open { Icon::ChevDown } else { Icon::Forward },
+                        if open { Icon::Down } else { Icon::Right },
                         12.,
                         t.muted,
                     ))

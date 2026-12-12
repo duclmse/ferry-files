@@ -422,11 +422,7 @@ pub(in crate::app) fn fold_title(
                 .items_center()
                 .justify_center()
                 .child(crate::widgets::sized_icon(
-                    if folded {
-                        Icon::Forward
-                    } else {
-                        Icon::ChevDown
-                    },
+                    if folded { Icon::Right } else { Icon::Down },
                     12.,
                     t.subtle,
                 )),

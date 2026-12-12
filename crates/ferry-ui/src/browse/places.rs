@@ -142,12 +142,12 @@ impl Browse {
             .on_click(cx.listener(|this, _, window, cx| this.type_path(None, window, cx)));
         for (k, (n, (label, path))) in shown.into_iter().enumerate() {
             if k > 0 {
-                bar = bar.child(crate::widgets::sized_icon(Icon::Chevron, 10., t.subtle));
+                bar = bar.child(crate::widgets::sized_icon(Icon::Right, 10., t.subtle));
             }
             if cut && k == 1 {
                 bar = bar
                     .child(div().text_color(t.subtle).child("…"))
-                    .child(crate::widgets::sized_icon(Icon::Chevron, 10., t.subtle));
+                    .child(crate::widgets::sized_icon(Icon::Right, 10., t.subtle));
             }
             bar = bar.child(
                 div()

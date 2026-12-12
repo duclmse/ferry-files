@@ -84,7 +84,7 @@ impl Preview {
                         .opacity(0.)
                         .group_hover(id, move |s| s.opacity(if enabled { 1. } else { 0.3 }))
                         .child(crate::widgets::icon(
-                            if left { Icon::Back } else { Icon::Forward },
+                            if left { Icon::Left } else { Icon::Right },
                             if full { gpui::white().into() } else { t.muted },
                         )),
                 )

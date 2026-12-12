@@ -654,7 +654,7 @@ impl Render for BookView {
                     })
                     .child(crate::widgets::prev_next_stacked(
                         "book-chapters",
-                        (Icon::PrevMatch, Icon::NextMatch),
+                        (Icon::Up, Icon::Down),
                         ("Previous chapter", "Next chapter"),
                         (self.at > 0, self.at + 1 < self.chapters.len()),
                         t,
@@ -666,7 +666,7 @@ impl Render for BookView {
                         |d| {
                             d.child(crate::widgets::prev_next_stacked(
                                 "book-matches",
-                                (Icon::PrevMatch, Icon::NextMatch),
+                                (Icon::Up, Icon::Down),
                                 ("Previous match (⇧⌘G)", "Next match (⌘G)"),
                                 (true, true),
                                 t,

@@ -786,7 +786,7 @@ impl Browse {
             .gap_1()
             .child(icon_button(
                 "browse-back",
-                Icon::Back,
+                Icon::Left,
                 "Back (⌘[)",
                 !self.back.is_empty(),
                 t,
@@ -794,7 +794,7 @@ impl Browse {
             ))
             .child(icon_button(
                 "browse-forward",
-                Icon::Forward,
+                Icon::Right,
                 "Forward (⌘])",
                 !self.fwd.is_empty(),
                 t,
@@ -802,7 +802,7 @@ impl Browse {
             ))
             .child(icon_button(
                 "browse-up",
-                Icon::Up,
+                Icon::ArrowUp,
                 "The folder it's in (Backspace)",
                 self.dir != "/",
                 t,

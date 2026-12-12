@@ -1007,7 +1007,7 @@ fn col_head(
                         .items_center()
                         .justify_center()
                         .child(crate::widgets::sized_icon(
-                            if open { Icon::ChevDown } else { Icon::Forward },
+                            if open { Icon::Down } else { Icon::Right },
                             12.,
                             t.muted,
                         )),
@@ -1081,7 +1081,7 @@ pub(super) fn name_parts(name: &str, dir: bool) -> (&str, Option<&str>) {
 
 /// The end of a column's row: › for a folder.
 pub(super) fn col_end(dir: bool, t: Theme) -> Option<gpui::AnyElement> {
-    dir.then(|| crate::widgets::sized_icon(Icon::Chevron, 12., t.subtle).into_any_element())
+    dir.then(|| crate::widgets::sized_icon(Icon::Right, 12., t.subtle).into_any_element())
 }
 
 /// A file's extension: after the last dot, when something comes before it.

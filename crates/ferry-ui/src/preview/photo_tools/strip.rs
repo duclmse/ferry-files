@@ -242,7 +242,7 @@ impl Preview {
                 // Shown at the ends too, dimmed, so the strip doesn't shift under the pointer.
                 .child(crate::widgets::icon_button(
                     "pic-strip-back",
-                    Icon::Back,
+                    Icon::Left,
                     "Earlier pictures",
                     can_back,
                     t,
@@ -255,7 +255,7 @@ impl Preview {
                 .children(cells)
                 .child(crate::widgets::icon_button(
                     "pic-strip-on",
-                    Icon::Forward,
+                    Icon::Right,
                     "Later pictures",
                     can_on,
                     t,

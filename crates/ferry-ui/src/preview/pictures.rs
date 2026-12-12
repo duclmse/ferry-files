@@ -664,7 +664,7 @@ impl Preview {
         let mut steps = vec![];
         if steps_fit && (back || !self.full) {
             steps.push(group_button(
-                Icon::Back,
+                Icon::Left,
                 "Previous picture (←)",
                 back,
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(-1))),
@@ -672,7 +672,7 @@ impl Preview {
         }
         if steps_fit && (on || !self.full) {
             steps.push(group_button(
-                Icon::Forward,
+                Icon::Right,
                 "Next picture (→)",
                 on,
                 cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Step(1))),
@@ -689,7 +689,7 @@ impl Preview {
                     "pic-frames",
                     vec![
                         group_button(
-                            Icon::Prev,
+                            Icon::Left,
                             "Previous frame (,)",
                             paused.is_some(),
                             cx.listener(|this, _, _, cx| this.step_frame(-1, cx)),
@@ -709,7 +709,7 @@ impl Preview {
                             cx.listener(|this, _, _, cx| this.toggle_gif(cx)),
                         ),
                         group_button(
-                            Icon::Next,
+                            Icon::Right,
                             "Next frame (.)",
                             paused.is_some(),
                             cx.listener(|this, _, _, cx| this.step_frame(1, cx)),

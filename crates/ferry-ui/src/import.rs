@@ -91,7 +91,7 @@ impl Render for ImportView {
                     .h(px(40.))
                     .border_b_1()
                     .border_color(t.line)
-                    .child(icon(Icon::Down, t.muted))
+                    .child(icon(Icon::ArrowDown, t.muted))
                     .child(div().text_base().child("Import photos"))
                     .child(div().flex_1())
                     .child(icon_button(
@@ -177,7 +177,7 @@ impl Render for ImportView {
                             ))
                             .child(word_button(
                                 "import-start",
-                                Some(Icon::Down),
+                                Some(Icon::ArrowDown),
                                 if self.moving {
                                     "Import and remove"
                                 } else {

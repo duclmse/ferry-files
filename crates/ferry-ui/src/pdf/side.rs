@@ -495,7 +495,7 @@ impl PdfView {
                     cx.notify();
                 }))
                 .child(crate::widgets::track(&self.chapter_spot))
-                .child(crate::widgets::sized_icon(Icon::ChevDown, 10., t.muted).flex_none())
+                .child(crate::widgets::sized_icon(Icon::Down, 10., t.muted).flex_none())
                 .child(div().min_w_0().truncate().child(place)),
         )
     }

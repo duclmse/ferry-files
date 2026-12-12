@@ -426,7 +426,7 @@ impl BookView {
             .when(chapter.is_some(), |d| {
                 d.child(item(
                     "toc-up",
-                    Icon::Up,
+                    Icon::ArrowUp,
                     "Move the chapter up",
                     chapter.is_some_and(|a| a > 0),
                     |this, _, cx| {
@@ -438,7 +438,7 @@ impl BookView {
                 ))
                 .child(item(
                     "toc-down",
-                    Icon::Down,
+                    Icon::ArrowDown,
                     "Move the chapter down",
                     chapter.is_some_and(|a| a + 1 < n),
                     |this, _, cx| {
@@ -452,7 +452,7 @@ impl BookView {
             .when(entry.is_some(), |d| {
                 d.child(item(
                     "toc-out",
-                    Icon::Back,
+                    Icon::Left,
                     "Move a level out",
                     entry.is_some_and(|(_, d)| d > 1),
                     |this, _, cx| {
@@ -464,7 +464,7 @@ impl BookView {
                 ))
                 .child(item(
                     "toc-in",
-                    Icon::Forward,
+                    Icon::Right,
                     "Move a level in",
                     entry.is_some_and(|(k, _)| k > 0),
                     |this, _, cx| {

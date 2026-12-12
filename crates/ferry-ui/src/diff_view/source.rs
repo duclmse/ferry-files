@@ -375,7 +375,7 @@ impl DiffView {
                                 this.file_menu = Some(ev.position());
                                 cx.notify();
                             }))
-                            .child(icon(Icon::ChevDown, t.muted))
+                            .child(icon(Icon::Down, t.muted))
                             .child(div().min_w_0().truncate().child(now_name)),
                     )
                 })

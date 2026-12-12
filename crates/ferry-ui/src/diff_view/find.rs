@@ -233,7 +233,7 @@ impl DiffView {
                 .child(div().text_xs().text_color(t.muted).child(count))
                 .child(icon_button(
                     "diff-find-prev",
-                    Icon::PrevMatch,
+                    Icon::Up,
                     "Previous match (⇧↩)",
                     some,
                     t,
@@ -241,7 +241,7 @@ impl DiffView {
                 ))
                 .child(icon_button(
                     "diff-find-next",
-                    Icon::NextMatch,
+                    Icon::Down,
                     "Next match (↩)",
                     some,
                     t,
