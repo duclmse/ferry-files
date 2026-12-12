@@ -7,7 +7,7 @@ use super::matching::{
 };
 use super::name_filter::{Need, FILTER_BLOCK};
 use super::sort::sort_numbers;
-use super::state::{EntryRef, IndexState, NO_PARENT};
+use super::state::{EntryRef, IndexState};
 use super::{
     DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MemoryStore, MetaFilters, RecordView, Sort,
     SqlCondition,
@@ -200,8 +200,9 @@ impl MemoryStore {
         let state = self.read_state();
         let like = Like::new(name_pattern);
         let found = state
-            .iter()
-            .any(|e| like.matches(e.name_str()) && e.under(parent_path) == Some(true));
+            .children(parent_path)
+            .into_iter()
+            .any(|i| like.matches(state.view(i).name_str()));
         Ok(found)
     }
 
@@ -209,64 +210,35 @@ impl MemoryStore {
     /// children of `parent_path`.
     pub fn children_of(&self, parent_path: &str) -> Result<Vec<String>> {
         let state = self.read_state();
-        // A path has one slot, so every entry that extends `parent_path` points
-        // at it, and comparing that number replaces rebuilding each path. An
-        // entry added before its parent extends nothing and is checked by path.
-        let parent = state.find_any(parent_path);
         Ok(state
-            .iter()
-            .filter(|e| {
-                !e.is_archive()
-                    && match e.parent_index() {
-                        NO_PARENT => e.under(parent_path) == Some(true),
-                        p => Some(p) == parent,
-                    }
-            })
+            .children(parent_path)
+            .into_iter()
+            .map(|i| state.view(i))
+            .filter(|e| !e.is_archive())
             .map(|e| e.path_string())
             .collect())
     }
 
-    /// `children_of` for each of `dirs`, in one pass over the index instead of
-    /// one each: a pass reads every entry, and with the index paged out
-    /// under memory pressure each took seconds.
+    /// `children_of` for each of `dirs`. Each is found from its folder's
+    /// links, not by a pass over every entry, which with the index paged
+    /// out under memory pressure took seconds.
     pub fn children_of_many(
         &self,
         dirs: &[String],
     ) -> std::collections::HashMap<String, Vec<String>> {
-        if dirs.is_empty() {
-            return std::collections::HashMap::new();
-        }
         let state = self.read_state();
-        let by_slot: std::collections::HashMap<u32, usize> = dirs
-            .iter()
-            .enumerate()
-            .filter_map(|(k, d)| Some((state.find_any(d)?, k)))
-            .collect();
-        // An entry added before its folder extends nothing: checked by path.
-        let dir_of = |e: &EntryRef<'_>| -> Option<usize> {
-            match e.parent_index() {
-                NO_PARENT => dirs.iter().position(|d| e.under(d) == Some(true)),
-                p => by_slot.get(&p).copied(),
-            }
-        };
-        let hits = scan_in_blocks(state.slots(), usize::MAX, |range| {
-            state
-                .iter_range(range)
-                .filter(|e| !e.is_archive() && dir_of(e).is_some())
-                .map(|e| e.index())
-                .collect()
-        });
-        let mut out: std::collections::HashMap<String, Vec<String>> =
-            dirs.iter().map(|d| (d.clone(), Vec::new())).collect();
-        for i in hits {
-            let e = state.view(i);
-            if let Some(k) = dir_of(&e) {
-                if let Some(kids) = out.get_mut(&dirs[k]) {
-                    kids.push(e.path_string());
-                }
-            }
-        }
-        out
+        dirs.iter()
+            .map(|d| {
+                let kids = state
+                    .children(d)
+                    .into_iter()
+                    .map(|i| state.view(i))
+                    .filter(|e| !e.is_archive())
+                    .map(|e| e.path_string())
+                    .collect();
+                (d.clone(), kids)
+            })
+            .collect()
     }
 
     pub fn list_archive_paths(&self) -> Result<Vec<String>> {
@@ -312,9 +284,9 @@ impl MemoryStore {
     pub fn paths_under(&self, dir: &str) -> Result<Vec<String>> {
         let state = self.read_state();
         Ok(state
-            .iter()
-            .filter(|e| e.under(dir).is_some())
-            .map(|e| e.path_string())
+            .descendants(dir)
+            .into_iter()
+            .map(|i| state.view(i).path_string())
             .collect())
     }
 
@@ -333,6 +305,34 @@ impl MemoryStore {
         hits.into_iter()
             .map(|i| state.view(i).path_string())
             .collect()
+    }
+
+    /// The topmost real files and folders `take` takes, given each path,
+    /// whether it's hidden and whether it's a folder: nothing under one taken
+    /// is looked at, or listed. Walked down the folders' links from the top,
+    /// so a pattern that leaves out three quarters of the index costs a look
+    /// at the rest, not a string for every path it leaves out (which peaked
+    /// at a gigabyte for 2.9 million).
+    pub fn topmost_where(&self, take: &(dyn Fn(&str, bool, bool) -> bool + Sync)) -> Vec<String> {
+        let mut found: Vec<String> = {
+            let state = self.read_state();
+            state
+                .topmost(|e| !e.is_archive() && e.with_path(|p| take(p, e.is_hidden(), e.is_dir())))
+                .into_iter()
+                .map(|i| state.view(i).path_string())
+                .collect()
+        };
+        // An entry added before its folder is a top of its own: dropped when
+        // its folder was taken.
+        found.sort_unstable();
+        let mut top: Vec<String> = Vec::new();
+        for p in found {
+            if top.last().is_some_and(|d| crate::store::is_under(&p, d)) {
+                continue;
+            }
+            top.push(p);
+        }
+        top
     }
 
     /// The archives that inner entries name, whether the archive itself is

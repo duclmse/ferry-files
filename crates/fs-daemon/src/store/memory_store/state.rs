@@ -390,6 +390,19 @@ pub(super) struct IndexState {
     names: NameFilters,
     /// Bumped whenever an entry changes.
     revision: u64,
+    /// Each entry's first child: an entry whose `parent` it is, or
+    /// `NO_PARENT`. With `next_sibling`, a folder's entries are found by
+    /// following links instead of reading every entry, which took seconds a
+    /// pass with the index paged out under memory pressure.
+    first_child: Vec<u32>,
+    /// The next entry with the same parent, or `NO_PARENT`.
+    next_sibling: Vec<u32>,
+    /// Entries with no parent, by the path of the folder they are in: the
+    /// top of each tree, and entries added before their folder, which keep
+    /// their whole path (72,000 of 3.7 million after crawls of a whole disk,
+    /// whose walkers write in parallel). Ordered, so those anywhere under a
+    /// folder are one range.
+    orphans: std::collections::BTreeMap<String, Vec<u32>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +605,162 @@ impl IndexState {
             sorted: SortIndexes::default(),
             names: NameFilters::default(),
             revision: 0,
+            first_child: Vec::new(),
+            next_sibling: Vec::new(),
+            orphans: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Notes entry `i`, which has no parent, under its folder's path.
+    fn add_orphan(&mut self, i: u32) {
+        let mut path = String::new();
+        write_path(&self.entries, &self.tails, i, &mut path);
+        let folder = match path.rfind(['/', '\\']) {
+            Some(cut) => path[..cut].to_owned(),
+            None => String::new(),
+        };
+        self.orphans.entry(folder).or_default().push(i);
+    }
+
+    /// The entries with no parent directly in `dir`.
+    fn orphans_in(&self, dir: &str) -> impl Iterator<Item = u32> + '_ {
+        self.orphans.get(dir).into_iter().flatten().copied()
+    }
+
+    /// The entries with no parent anywhere under `dir`.
+    fn orphans_under(&self, dir: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = self.orphans_in(dir).collect();
+        for sep in ['/', '\\'] {
+            let from = format!("{dir}{sep}");
+            out.extend(
+                self.orphans
+                    .range::<str, _>((
+                        std::ops::Bound::Included(from.as_str()),
+                        std::ops::Bound::Unbounded,
+                    ))
+                    .take_while(|(k, _)| k.starts_with(&from))
+                    .flat_map(|(_, v)| v.iter().copied()),
+            );
+        }
+        out
+    }
+
+    /// Links entry `i`, just added, into its parent's children.
+    fn link(&mut self, i: u32) {
+        debug_assert_eq!(self.first_child.len(), i as usize);
+        self.first_child.push(NO_PARENT);
+        match self.entries[i as usize].parent {
+            NO_PARENT => {
+                self.next_sibling.push(NO_PARENT);
+                self.add_orphan(i);
+            }
+            p => {
+                self.next_sibling.push(self.first_child[p as usize]);
+                self.first_child[p as usize] = i;
+            }
+        }
+    }
+
+    /// Links every entry anew, after entries were loaded or renumbered.
+    fn link_all(&mut self) {
+        let n = self.entries.len();
+        self.first_child = vec![NO_PARENT; n];
+        self.next_sibling = vec![NO_PARENT; n];
+        self.orphans.clear();
+        // Backwards, so each folder's children are listed in order.
+        for i in (0..n).rev() {
+            match self.entries[i].parent {
+                NO_PARENT => {}
+                p => {
+                    self.next_sibling[i] = self.first_child[p as usize];
+                    self.first_child[p as usize] = i as u32;
+                }
+            }
+        }
+        for i in 0..n {
+            if self.entries[i].parent == NO_PARENT {
+                self.add_orphan(i as u32);
+            }
+        }
+    }
+
+    /// The entries whose `parent` is `i`, removed ones included.
+    fn linked(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
+        let mut next = self.first_child[i as usize];
+        std::iter::from_fn(move || {
+            (next != NO_PARENT).then(|| {
+                let at = next;
+                next = self.next_sibling[at as usize];
+                at
+            })
+        })
+    }
+
+    /// The live entries directly in folder `dir`: what `e.under(dir) ==
+    /// Some(true)` picks, found from `dir`'s links and the few entries with
+    /// no parent rather than by reading every entry.
+    pub(super) fn children(&self, dir: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = match self.find_any(dir) {
+            // An archive's members extend it past a '!': not in the folder.
+            Some(d) => self
+                .linked(d)
+                .filter(|&c| self.tail_starts_folder(c))
+                .collect(),
+            None => Vec::new(),
+        };
+        out.extend(self.orphans_in(dir));
+        out.retain(|&c| self.is_live(c));
+        out
+    }
+
+    /// The live entries anywhere under folder `dir`: what `e.under(dir)
+    /// .is_some()` picks, by following links down from `dir` and from the
+    /// entries with no parent that are under it.
+    pub(super) fn descendants(&self, dir: &str) -> Vec<u32> {
+        let mut stack: Vec<u32> = match self.find_any(dir) {
+            Some(d) => self
+                .linked(d)
+                .filter(|&c| self.tail_starts_folder(c))
+                .collect(),
+            None => Vec::new(),
+        };
+        stack.extend(self.orphans_under(dir));
+        let mut out = Vec::new();
+        while let Some(i) = stack.pop() {
+            stack.extend(self.linked(i));
+            if self.is_live(i) {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// The live entries `take` takes, walking down from the top of every
+    /// tree and not below one taken. Archive members are not offered.
+    pub(super) fn topmost(&self, take: impl Fn(&EntryRef<'_>) -> bool) -> Vec<u32> {
+        let mut stack: Vec<u32> = self.orphans.values().flatten().copied().collect();
+        let mut out = Vec::new();
+        while let Some(i) = stack.pop() {
+            let live = self.is_live(i);
+            if live {
+                let e = self.view(i);
+                if e.is_archive() {
+                    continue;
+                }
+                if take(&e) {
+                    out.push(i);
+                    continue;
+                }
+            }
+            stack.extend(self.linked(i));
+        }
+        out
+    }
+
+    /// Whether entry `c`'s own part of its path begins a name in a folder
+    /// (`/name`), rather than an archive's member (`!/name`).
+    fn tail_starts_folder(&self, c: u32) -> bool {
+        tail_in(&self.tails, &self.entries[c as usize]).starts_with(['/', '\\'])
     }
 
     pub(super) fn from_records(records: Vec<FileRecord>) -> Self {
@@ -655,6 +823,19 @@ impl IndexState {
                 self.entries.capacity() * entry,
             ),
             part("names", self.tails.len(), self.tails.capacity()),
+            {
+                // A B-tree node per eleven keys, roughly.
+                let orphans: usize = self
+                    .orphans
+                    .iter()
+                    .map(|(k, v)| k.capacity() + v.capacity() * 4 + 48)
+                    .sum();
+                part(
+                    "child links",
+                    (self.first_child.len() + self.next_sibling.len()) * 4 + orphans,
+                    (self.first_child.capacity() + self.next_sibling.capacity()) * 4 + orphans,
+                )
+            },
             part("path index", self.index.len() * slot, buckets * slot),
             part("sort orders", sorted, sorted),
             part(
@@ -690,6 +871,8 @@ impl IndexState {
         let spare = |cap: usize, len: usize| cap.saturating_sub(len);
         let unused = spare(self.entries.capacity(), self.entries.len());
         self.entries.reserve_exact(unused + entries);
+        self.first_child.reserve_exact(unused + entries);
+        self.next_sibling.reserve_exact(unused + entries);
         let more_tails = spare(self.tails.capacity(), self.tails.len()) + tail_bytes;
         self.tails.reserve_exact(more_tails);
         let more_index = unused + entries;
@@ -706,6 +889,8 @@ impl IndexState {
         let keep = |len: usize| len + trim_spare(len);
         if self.entries.capacity() > keep(self.entries.len()) {
             self.entries.shrink_to(keep(self.entries.len()));
+            self.first_child.shrink_to(keep(self.entries.len()));
+            self.next_sibling.shrink_to(keep(self.entries.len()));
         }
         if self.tails.capacity() > keep(self.tails.len()) {
             self.tails.shrink_to(keep(self.tails.len()));
@@ -980,8 +1165,11 @@ impl IndexState {
         let i = self.entries.len() as u32;
         if let Some(n) = growth(self.entries.len(), self.entries.capacity(), 1) {
             self.entries.reserve_exact(n);
+            self.first_child.reserve_exact(n);
+            self.next_sibling.reserve_exact(n);
         }
         self.entries.push(entry);
+        self.link(i);
         self.set_extra(i, extra);
         self.names.changed(i);
         self.touched(i);
@@ -1096,6 +1284,7 @@ impl IndexState {
             .collect();
         self.tails = tails;
         self.entries = entries;
+        self.link_all();
         self.dead = self.entries.iter().filter(|e| e.dead()).count();
         self.pinned = self.dead;
         self.sorted.clear();
@@ -1174,6 +1363,7 @@ impl IndexState {
         st.usn_checkpoint = usn_checkpoint;
         st.index = Self::build_index(&st.entries, &st.tails, &st.hasher)?;
         st.names = NameFilters::new(st.entries.len());
+        st.link_all();
         Ok(st)
     }
 

@@ -691,17 +691,22 @@ pub fn mark_swept<'a>(parents: impl IntoIterator<Item = &'a str>) {
 /// Removes `path` and, for a folder, everything indexed under it: a folder
 /// moved out of the tree is reported alone, and its contents went with it.
 pub(crate) fn remove_path(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
-    let removed = match sqlite.remove_tree(path) {
-        Ok(removed) => removed,
+    let dir = match sqlite.remove_tree(path) {
+        Ok(Some((_, dir))) => dir,
+        Ok(None) => false,
         Err(e) => {
             tracing::warn!("remove {path}: {e}");
             return;
         }
     };
-    for p in &removed {
-        if let Err(e) = tantivy.remove(p) {
-            tracing::warn!("tantivy remove: {e}");
-        }
+    // A folder's documents go in one query, not one delete per path.
+    let forgotten = if dir {
+        tantivy.remove_under(path)
+    } else {
+        tantivy.remove(path)
+    };
+    if let Err(e) = forgotten {
+        tracing::warn!("tantivy remove: {e}");
     }
 }
 
@@ -733,15 +738,7 @@ pub fn sweep_skipped(
     sqlite: &FileStore,
     tantivy: &TantivyStore,
 ) -> Result<usize> {
-    let mut hits = sqlite.paths_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
-    hits.sort_unstable();
-    let mut top: Vec<String> = Vec::new();
-    for p in hits {
-        if top.last().is_some_and(|d| crate::store::is_under(&p, d)) {
-            continue;
-        }
-        top.push(p);
-    }
+    let top = sqlite.topmost_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
     if top.is_empty() {
         return Ok(0);
     }

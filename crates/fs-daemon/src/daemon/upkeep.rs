@@ -182,7 +182,19 @@ pub(super) async fn keep_snapshot_fresh(
             continue;
         }
         let store = Arc::clone(&store);
-        match tokio::task::spawn_blocking(move || store.flush_if_changed(&data_dir)).await {
+        // Removed entries go first, so the save has none to write either.
+        let saved = tokio::task::spawn_blocking(move || {
+            let start = std::time::Instant::now();
+            let dropped = store.compact_if_worth();
+            if dropped > 0 {
+                tracing::info!(
+                    "memory store: dropped {dropped} removed entries in {:.2}s",
+                    start.elapsed().as_secs_f64()
+                );
+            }
+            store.flush_if_changed(&data_dir)
+        });
+        match saved.await {
             Ok(Err(e)) => tracing::warn!("periodic store save: {e}"),
             Err(e) => tracing::warn!("periodic store save: {e}"),
             Ok(Ok(_)) => {}
