@@ -492,7 +492,7 @@ impl DiffView {
             )
             .child(icon_button(
                 "diff-prev",
-                Icon::PrevMatch,
+                Icon::Up,
                 "Previous change (⇧F7)",
                 changes > 0,
                 t,
@@ -500,7 +500,7 @@ impl DiffView {
             ))
             .child(icon_button(
                 "diff-next",
-                Icon::NextMatch,
+                Icon::Down,
                 "Next change (F7)",
                 changes > 0,
                 t,
@@ -525,7 +525,7 @@ impl DiffView {
                 ))
                 .child(icon_button(
                     "diff-fold",
-                    Icon::ChevDown,
+                    Icon::Down,
                     if self.folded.len() == files {
                         "Unfold every file"
                     } else {
@@ -1096,7 +1096,7 @@ fn file_head(
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(f, cx)))
         // The arrow points down while the file is open, as a folder's does in a tree.
         .child({
-            let arrow = crate::widgets::sized_icon(Icon::Chevron, 14., t.muted);
+            let arrow = crate::widgets::sized_icon(Icon::Right, 14., t.muted);
             if open {
                 arrow
                     .with_transformation(gpui::Transformation::rotate(gpui::percentage(0.25)))

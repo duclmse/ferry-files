@@ -101,9 +101,11 @@ pub(super) fn tree_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .children(open.map(|o| {
-                    sized_icon(if o { Icon::ChevDown } else { Icon::Forward }, 11., t.muted)
-                })),
+                .children(
+                    open.map(|o| {
+                        sized_icon(if o { Icon::Down } else { Icon::Right }, 11., t.muted)
+                    }),
+                ),
         )
         .child(sized_icon(i, 14., icon_c).flex_none())
         .child(div().flex_1().min_w_0().truncate().child(label))

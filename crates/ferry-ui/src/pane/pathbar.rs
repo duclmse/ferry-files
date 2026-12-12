@@ -533,7 +533,7 @@ impl Pane {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .when(i > 0, |d| d.child(icon(Icon::Forward, t.disabled)))
+                    .when(i > 0, |d| d.child(icon(Icon::Right, t.disabled)))
                     .child(
                         div()
                             .id(("crumb", i))

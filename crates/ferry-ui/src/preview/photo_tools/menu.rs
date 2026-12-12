@@ -18,7 +18,7 @@ impl Preview {
         vec![
             menu_item(
                 "pic-ctx-back",
-                Icon::Back,
+                Icon::Left,
                 "Previous picture",
                 "←",
                 back,
@@ -31,7 +31,7 @@ impl Preview {
             .into_any_element(),
             menu_item(
                 "pic-ctx-next",
-                Icon::Forward,
+                Icon::Right,
                 "Next picture",
                 "→",
                 on,

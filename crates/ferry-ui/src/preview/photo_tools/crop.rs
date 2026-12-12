@@ -381,7 +381,7 @@ impl Preview {
                             Some(s) => format!("{:.0}%", s * 100.),
                             None => "Custom".into(),
                         })
-                        .child(crate::widgets::icon(Icon::ChevDown, t.muted))
+                        .child(crate::widgets::icon(Icon::Down, t.muted))
                         .tooltip(|_, cx| {
                             crate::widgets::Tip::view("A share of the crop's size".into(), cx)
                         })

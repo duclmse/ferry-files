@@ -21,7 +21,7 @@ impl Pane {
             .border_color(t.line)
             .child(crate::widgets::prev_next(
                 "history",
-                (Icon::Back, Icon::Forward),
+                (Icon::Left, Icon::Right),
                 ("Back", "Forward"),
                 (!self.back.is_empty(), !self.forward.is_empty()),
                 t,
@@ -30,7 +30,7 @@ impl Pane {
             ))
             .child(icon_button(
                 "up",
-                Icon::Up,
+                Icon::ArrowUp,
                 "Up to the folder holding this one",
                 self.path != "/",
                 t,

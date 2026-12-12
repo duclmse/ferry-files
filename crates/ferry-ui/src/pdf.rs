@@ -646,7 +646,7 @@ impl Render for PdfView {
                 )
                 .child(crate::widgets::prev_next_stacked(
                     "pdf-pages",
-                    (Icon::PrevMatch, Icon::NextMatch),
+                    (Icon::Up, Icon::Down),
                     ("Previous page", "Next page"),
                     (now > 1, now < n),
                     t,
@@ -785,7 +785,7 @@ impl Render for PdfView {
                         )
                         .child(crate::widgets::prev_next_stacked(
                             "pdf-hits",
-                            (Icon::PrevMatch, Icon::NextMatch),
+                            (Icon::Up, Icon::Down),
                             (
                                 mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
                                 "Next match (Enter)",

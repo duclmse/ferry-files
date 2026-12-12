@@ -269,7 +269,7 @@ impl Preview {
             .gap_2()
             .child(crate::widgets::word_button(
                 "cmp-back",
-                Some(Icon::Back),
+                Some(Icon::Left),
                 "Back",
                 false,
                 t,

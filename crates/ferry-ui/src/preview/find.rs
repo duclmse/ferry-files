@@ -414,7 +414,7 @@ impl Preview {
                 )
                 .child(crate::widgets::prev_next_stacked(
                     "text-hits",
-                    (Icon::PrevMatch, Icon::NextMatch),
+                    (Icon::Up, Icon::Down),
                     (
                         mac("Previous match (⇧Enter)", "Previous match (Shift+Enter)"),
                         "Next match (Enter)",
