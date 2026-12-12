@@ -230,6 +230,31 @@ pub(super) async fn keep_tidy(
     }
 }
 
+/// Logs the process's memory peak each time it has risen by `STEP`, with what
+/// it holds now: the lines around it say what ran then. A peak of 1.4 GB,
+/// over three times what the index needed, was seen only after the fact.
+pub(super) async fn log_peak_memory(shutdown: CancellationToken) {
+    const EVERY: Duration = Duration::from_secs(10);
+    const STEP: u64 = 64 << 20;
+    let mut logged = crate::process_memory::process_memory().1;
+    loop {
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tokio::time::sleep(EVERY) => {}
+        }
+        let (now, peak) = crate::process_memory::process_memory();
+        if peak >= logged + STEP {
+            tracing::info!(
+                "memory: peak rose to {} MB (from {} MB), {} MB now",
+                peak >> 20,
+                logged >> 20,
+                now >> 20
+            );
+            logged = peak;
+        }
+    }
+}
+
 /// Loads `[file_lists]` and keeps them current, following config changes. It
 /// waits for the first crawl: with the store still empty, SQLite crawls
 /// with its indexes dropped, and rows from a list would make it keep them.
