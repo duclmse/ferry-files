@@ -16,6 +16,10 @@ impl Preview {
         self.asked += 1;
         if let Some(stop) = self.dir_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            // Stopped part way, it's counted again when asked.
+            if matches!(self.dir_size, Some((_, None))) {
+                self.dir_size = None;
+            }
         }
         self.colour_jobs.clear();
         self.turning = None;
@@ -33,7 +37,7 @@ impl Preview {
         }
         if e.dir {
             self.shown = Shown::About(e.clone());
-            self.count_folder(&key, &e, cx);
+            self.list_folder(&key, &e, cx);
             self.load_thumb(e, cx);
             cx.notify();
             return;
@@ -278,18 +282,43 @@ impl Preview {
 
     /// The thumbnail for the card of a folder or a file not shown, when there's one (made as the
     /// pane's tiles are).
-    /// Counts what folder `e` holds itself, then its files at any depth and their bytes, for
-    /// its card: on this computer, not in an archive. Stopped when something else is shown.
-    fn count_folder(&mut self, key: &str, e: &Entry, cx: &mut Context<Self>) {
+    /// Lists what folder `e` holds itself, for its card: on this computer, not in an archive.
+    fn list_folder(&mut self, key: &str, e: &Entry, cx: &mut Context<Self>) {
         if key != "pc" || ferry_core::inside::is_inside(&e.path) {
-            self.dir_size = None;
             self.dir_kids = None;
             return;
         }
-        if self
-            .dir_size
-            .as_ref()
-            .is_some_and(|(p, size)| *p == e.path && size.is_some())
+        let (asked, path, dir) = (
+            self.asked,
+            e.path.clone(),
+            ferry_core::platform::native(&e.path),
+        );
+        cx.spawn(async move |this, cx| {
+            let kids = cx
+                .background_executor()
+                .spawn(async move { ferry_core::settings::folder_children(&dir) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked == asked {
+                    this.dir_kids = kids.map(|k| (path, k));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Counts the files in the folder shown, at any depth, and their bytes, when its card's
+    /// button asks: a large folder takes every core for a while. Stopped when something else
+    /// is shown; one counted stays counted while it's the last.
+    pub(super) fn count_size(&mut self, cx: &mut Context<Self>) {
+        let Some((key, _, e)) = self.last.clone() else {
+            return;
+        };
+        if !e.dir
+            || key != "pc"
+            || ferry_core::inside::is_inside(&e.path)
+            || self.dir_size.as_ref().is_some_and(|(p, _)| *p == e.path)
         {
             return;
         }
@@ -298,19 +327,6 @@ impl Preview {
         self.dir_stop = Some(stop.clone());
         let (path, dir) = (e.path.clone(), ferry_core::platform::native(&e.path));
         cx.spawn(async move |this, cx| {
-            // Its own items first: one listing, shown while the rest is counted.
-            let listed = dir.clone();
-            let kids = cx
-                .background_executor()
-                .spawn(async move { ferry_core::settings::folder_children(&listed) })
-                .await;
-            let p = path.clone();
-            let _ = this.update(cx, |this, cx| {
-                if this.dir_size.as_ref().is_some_and(|(at, _)| *at == p) {
-                    this.dir_kids = kids.map(|k| (p, k));
-                    cx.notify();
-                }
-            });
             let size = cx
                 .background_executor()
                 .spawn(async move { ferry_core::settings::folder_size_or_stop(&dir, &stop) })
@@ -325,6 +341,7 @@ impl Preview {
             });
         })
         .detach();
+        cx.notify();
     }
 
     pub(super) fn load_thumb(&mut self, e: Entry, cx: &mut Context<Self>) {
@@ -639,11 +656,12 @@ pub(super) fn zip(dev: &Device, e: Entry) -> Shown {
 }
 
 /// What's known about a file the preview doesn't show, or a folder.
-/// `dir` is a folder's own items and its size, said; either may not be known yet.
+/// `dir` is a folder's own items, said, and its size or the button that counts it; either may
+/// not be known yet.
 pub(super) fn about(
     e: &Entry,
     thumb: Option<Arc<gpui::RenderImage>>,
-    dir: (Option<String>, Option<String>),
+    dir: (Option<String>, Option<gpui::AnyElement>),
     t: Theme,
 ) -> gpui::Div {
     let (dir_kids, dir_size) = dir;
@@ -692,7 +710,26 @@ pub(super) fn about(
             ))
         })
         .when_some(dir_kids, |d, kids| d.child(row("Contains", kids)))
-        .when_some(dir_size, |d, size| d.child(row("Size", size)))
+        .when_some(dir_size, |d, size| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(t.line)
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_none()
+                            .text_color(t.muted)
+                            .child("Size"),
+                    )
+                    .child(div().flex_1().min_w_0().child(size)),
+            )
+        })
         .child(row("Modified", folder::date(e.mtime)))
 }
 
