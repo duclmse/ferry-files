@@ -15,8 +15,8 @@ use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use super::{
-    CmpOp, DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MetaFilters, RecordView, Sort, SortKey,
-    SqlCondition,
+    CmpOp, DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MetaFilters, RecordView, RowKeep, Sort,
+    SortKey, SqlCondition,
 };
 
 mod crud;

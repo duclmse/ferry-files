@@ -717,8 +717,9 @@ Windows; elsewhere every root is crawled in turn.
   the cost of more disk writes.
 - `search.max_fuzzy_candidates` caps how many entries `fuzzy:` scores; lower it if fuzzy
   searches are slow.
-- `regex:`, `child:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are checked
-  after entries are fetched, in growing batches until a page is full, up to
+- `regex:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are checked on every
+  entry as the memory store reads it. With the SQLite store, and for `child:` with either, they
+  are checked after entries are fetched, in growing batches until a page is full, up to
   `search.max_filter_candidates`. Lower it if such searches are slow; results may then be short
   when matches are rare.
 

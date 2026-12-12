@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::error::{AppError, Result};
 use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore, Sort, SqlCondition};
 
-use super::postfilter::{apply_post_filters, fuzzy_rank, FuzzyPrefilter};
+use super::postfilter::{apply_post_filters, asks_store, filter_match, fuzzy_rank, FuzzyPrefilter};
 use super::types::{EvalStrategy, PostFilter, QueryPlan, QueryResult};
 
 // ---------------------------------------------------------------------------
@@ -144,6 +144,15 @@ pub(super) fn fetch_filtered(
     };
     if filters.is_empty() {
         return fetch_rows(want);
+    }
+    // A store that checks the filters as it reads looks at every row, so a
+    // rare match past `cap` rows is still found. `child:` asks the store, so
+    // it can't run inside its read.
+    if !filters.iter().any(asks_store) {
+        let keep = |r: &FileRecord| filter_match(filters, r, store);
+        if let Some(rows) = store.search_where(conds, sort, want, &keep) {
+            return rows;
+        }
     }
     let cap = if cap == 0 { usize::MAX } else { cap.max(want) };
     let mut fetch = want.max(FIRST_FILTERED_FETCH).min(cap);

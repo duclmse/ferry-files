@@ -9,8 +9,8 @@ use super::name_filter::{Need, FILTER_BLOCK};
 use super::sort::sort_numbers;
 use super::state::{EntryRef, IndexState};
 use super::{
-    DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MemoryStore, MetaFilters, RecordView, Sort,
-    SqlCondition,
+    DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MemoryStore, MetaFilters, RecordView, RowKeep,
+    Sort, SqlCondition,
 };
 use crate::error::Result;
 
@@ -400,6 +400,35 @@ impl MemoryStore {
             .map(|i| state.view(i).to_record())
             .collect(),
         )
+    }
+
+    /// `search_conditions` or `search_sorted` with `keep` checked on each
+    /// entry that meets `conds`, as it is read: every entry is looked at, not
+    /// only a first batch.
+    pub fn search_where(
+        &self,
+        conds: &[SqlCondition],
+        sort: Option<Sort>,
+        limit: usize,
+        keep: &RowKeep<'_>,
+    ) -> Result<Vec<FileRecord>> {
+        let state = self.read_state();
+        let compiled = compile(conds, &state);
+        if never(&compiled) {
+            return Ok(Vec::new());
+        }
+        let need = Need::of(&compiled);
+        let pred = |e: &EntryRef<'_>, memo: &mut PathMemo| {
+            all_match(&compiled, e, memo) && keep(&e.to_record())
+        };
+        let hits = match sort {
+            Some(sort) => sorted_entries(&state, sort, limit, need.as_ref(), pred),
+            None => matching_entries(&state, limit, need.as_ref(), pred),
+        };
+        Ok(hits
+            .into_iter()
+            .map(|i| state.view(i).to_record())
+            .collect())
     }
 
     /// Ranks borrowed names under the read lock; only the winners are copied

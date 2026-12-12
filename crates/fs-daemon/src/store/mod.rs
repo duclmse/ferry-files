@@ -53,6 +53,10 @@ pub type FuzzyRank<'a> = dyn Fn(&[&str]) -> Vec<usize> + Sync + 'a;
 /// would reject, and cheap enough to run on every name in the index.
 pub type FuzzyKeep<'a> = dyn Fn(&str) -> bool + Sync + 'a;
 
+/// A check of a whole row that the conditions can't express (`regex:` and the
+/// like), for a store that can run it while it reads its rows.
+pub type RowKeep<'a> = dyn Fn(&FileRecord) -> bool + Sync + 'a;
+
 /// The fields predicates read, so they can run on borrowed storage (the
 /// memory store's packed entries) without building a `FileRecord` per row.
 /// The memory store keeps no whole paths, so path access goes through a
@@ -846,6 +850,23 @@ impl FileStore {
         match self {
             FileStore::Sqlite(s) => s.search_sorted(conds, sort, limit),
             FileStore::Memory(m) => m.search_sorted(conds, sort, limit),
+        }
+    }
+
+    /// The first `limit` rows matching `conds` that `keep` passes, in `sort`
+    /// order if given, `keep` checked as the rows are read, so no row is
+    /// skipped for being past a fetch; `None` from a store that can't, which
+    /// fetches and filters instead. `keep` must not call the store.
+    pub fn search_where(
+        &self,
+        conds: &[SqlCondition],
+        sort: Option<Sort>,
+        limit: usize,
+        keep: &RowKeep<'_>,
+    ) -> Option<Result<Vec<FileRecord>>> {
+        match self {
+            FileStore::Sqlite(_) => None,
+            FileStore::Memory(m) => Some(m.search_where(conds, sort, limit, keep)),
         }
     }
 
