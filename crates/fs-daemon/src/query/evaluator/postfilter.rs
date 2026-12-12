@@ -32,6 +32,21 @@ pub fn apply_post_filters(
         .collect()
 }
 
+/// Whether `r` passes every one of `filters`.
+pub fn filter_match(filters: &[PostFilter], r: &FileRecord, store: &FileStore) -> bool {
+    filters.iter().all(|f| post_filter_match(f, r, store))
+}
+
+/// Whether `f`, or a filter inside it, asks the store (`child:`).
+pub fn asks_store(f: &PostFilter) -> bool {
+    match f {
+        PostFilter::Child(_) => true,
+        PostFilter::Any(branches) => branches.iter().any(|b| b.post.iter().any(asks_store)),
+        PostFilter::Not(b) => b.post.iter().any(asks_store),
+        _ => false,
+    }
+}
+
 fn post_filter_match(f: &PostFilter, r: &FileRecord, store: &FileStore) -> bool {
     match f {
         PostFilter::Regex { re, on_path } => re.is_match(if *on_path { &r.path } else { &r.name }),

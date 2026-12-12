@@ -329,7 +329,23 @@ mod boolean {
 
         assert!(got(5, 0).len() >= 5, "grows until enough rows survive");
         assert_eq!(got(100, 0).len(), 10, "stops when the store runs out");
-        assert!(got(5, 500).is_empty(), "cap bounds the rows read");
+        match store {
+            FileStore::Sqlite(_) => assert!(got(5, 500).is_empty(), "cap bounds the rows read"),
+            // The memory store checks the filter as it reads, past any cap.
+            FileStore::Memory(_) => assert_eq!(got(5, 500).len(), 5),
+        }
+        // `child:` asks the store, so it is checked after the fetch.
+        let p = parse_plan("!regex:skip_ child:x");
+        assert!(super::super::execute::fetch_filtered(
+            store,
+            &p.sql_conditions,
+            None,
+            &p.post_filters,
+            5,
+            500
+        )
+        .unwrap()
+        .is_empty());
     }
 
     #[test]
