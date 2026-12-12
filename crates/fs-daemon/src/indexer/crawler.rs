@@ -905,7 +905,8 @@ struct Spent {
     /// Content and archive work for changed files.
     side: std::time::Duration,
     /// Checking each touched folder's indexed children on disk: folders,
-    /// children checked, and gone ones removed.
+    /// children missing from its listing and so checked one by one, and
+    /// gone ones removed.
     sweep: std::time::Duration,
     swept: usize,
     checked: usize,
@@ -945,7 +946,7 @@ impl Spent {
 
 impl std::fmt::Display for Spent {
     /// The parts that took any time: `stat 0.2s (25), sweep 3.1s (4 folders,
-    /// 2210 checked, 0 gone), …`.
+    /// 3 not listed, 0 gone), …`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let parts = [
             ("stat", self.stat, format!("{}", self.stats)),
@@ -962,7 +963,7 @@ impl std::fmt::Display for Spent {
                 "sweep",
                 self.sweep,
                 format!(
-                    "{} folders, {} checked, {} gone",
+                    "{} folders, {} not listed, {} gone",
                     self.swept, self.checked, self.gone
                 ),
             ),
@@ -1074,10 +1075,24 @@ impl FileBatch {
         let Ok(all) = stores.sqlite.children_of_many(&due) else {
             return;
         };
-        for children in all.into_values() {
+        for (parent, children) in all {
             self.spent.swept += 1;
-            self.spent.checked += children.len();
+            // One listing of the folder answers for most children: a stat
+            // each took seconds for a folder of 10,000 under load. Only one
+            // missing from it is checked, in case it is spelled another way
+            // or the listing failed.
+            let listed: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(&parent)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
             for child in children {
+                let named = Path::new(&child).file_name();
+                if named.is_some_and(|n| listed.contains(n)) {
+                    continue;
+                }
+                self.spent.checked += 1;
                 // A vanished child may be a folder; dropping only its row
                 // would orphan its contents, which catch-up never finds again.
                 if std::fs::symlink_metadata(&child).is_err() {

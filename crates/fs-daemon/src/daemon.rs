@@ -355,6 +355,9 @@ pub async fn run_with_options(
         shutdown.clone(),
     ));
 
+    // ── 11d'. A rising memory peak, logged with when it happened ───────────
+    tokio::spawn(log_peak_memory(shutdown.clone()));
+
     // ── 11e. Tidying the index, when asked and on a timer ─────────────────
     let tidier = crate::indexer::tidy::Tidier::new(
         Arc::clone(&shared_cfg),
