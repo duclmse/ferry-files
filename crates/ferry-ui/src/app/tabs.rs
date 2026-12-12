@@ -394,6 +394,17 @@ impl Ferry {
                     crate::pane::TabKind::Search => Icon::Search,
                 };
                 let shown = i == on;
+                // The shown tab of the side that has the keyboard is on a light wash of the
+                // accent; the other side's shown tab is only lighter.
+                let accent = shown && lit;
+                let ground = if accent {
+                    gpui::Rgba {
+                        a: 0.18,
+                        ..t.accent
+                    }
+                } else {
+                    t.hover_strong
+                };
                 let playing = p.playing(cx);
                 div()
                     .id(("tab", side * 1000 + i))
@@ -410,27 +421,17 @@ impl Ferry {
                     .max_w(px(TAB_MAX))
                     .flex_none()
                     .rounded(crate::theme::size::r8())
-                    .when(shown, |d| {
-                        d.bg(t.hover_strong).text_color(t.text).child(
-                            // The shown tab's mark: a line along its foot, in the accent
-                            // on the side that has the keyboard. A child, not a bottom
-                            // border, as GPUI gives all four sides one border colour.
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_2()
-                                .right_2()
-                                .h(px(2.))
-                                .rounded_full()
-                                .bg(if lit { t.accent } else { t.line_strong }),
-                        )
-                    })
+                    .when(shown, |d| d.bg(ground).text_color(t.text))
                     .when(!shown, |d| d.text_color(t.muted).hover(|s| s.bg(t.hover)))
                     .group(SharedString::from(format!("tab-{side}-{i}")))
                     .child(crate::widgets::sized_icon(
                         kind,
                         12.,
-                        if shown { t.muted } else { t.subtle },
+                        match (accent, shown) {
+                            (true, _) => t.accent,
+                            (false, true) => t.muted,
+                            (false, false) => t.subtle,
+                        },
                     ))
                     // Cut with an ellipsis when long; the whole path shows on hovering. One clamped
                     // line, not `truncate`: GPUI keeps a nowrap text's first size, taken before
@@ -451,27 +452,23 @@ impl Ferry {
                     // The close button shows only on the tab under the pointer, over the
                     // name's end, so the name has the whole tab the rest of the time.
                     .when(!only, |d| {
-                        d.child(
-                            crate::widgets::hover_over(
-                                SharedString::from(format!("tab-{side}-{i}")),
-                                t.side,
-                                Some(if shown { t.hover_strong } else { t.hover }),
-                                icon_button(
-                                    SharedString::from(format!("close-tab-{side}-{i}")),
-                                    Icon::Close,
-                                    "Close tab",
-                                    true,
-                                    t,
-                                    cx.listener(move |this, _, window, cx| {
-                                        // Not the tab's own click, which would show it.
-                                        cx.stop_propagation();
-                                        this.close_tab_at(side, i, window, cx)
-                                    }),
-                                ),
-                            )
-                            // Above the shown tab's line along its foot.
-                            .when(shown, |d| d.bottom(px(2.))),
-                        )
+                        d.child(crate::widgets::hover_over(
+                            SharedString::from(format!("tab-{side}-{i}")),
+                            t.side,
+                            Some(if shown { ground } else { t.hover }),
+                            icon_button(
+                                SharedString::from(format!("close-tab-{side}-{i}")),
+                                Icon::Close,
+                                "Close tab",
+                                true,
+                                t,
+                                cx.listener(move |this, _, window, cx| {
+                                    // Not the tab's own click, which would show it.
+                                    cx.stop_propagation();
+                                    this.close_tab_at(side, i, window, cx)
+                                }),
+                            ),
+                        ))
                     })
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.show_tab(side, i, window, cx)),
