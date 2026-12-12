@@ -197,13 +197,14 @@ pub(super) fn measure_list(window: &mut Window, cx: &mut App) {
                 .width,
         )
     };
-    // A header has its sort arrow beside it.
+    // A header, and the room for the sort chevron beside it (`SORT_MARK`); the Folder
+    // column isn't sorted by.
     let header = |key: &str| match key {
-        "name" => vec!["Name ▼"],
-        "kind" => vec!["Kind ▼"],
-        "folder" => vec!["Folder"],
-        "date" => vec!["Modified ▼"],
-        _ => vec!["Size ▼"],
+        "name" => ("Name", SORT_MARK),
+        "kind" => ("Kind", SORT_MARK),
+        "folder" => ("Folder", 0.),
+        "date" => ("Modified", SORT_MARK),
+        _ => ("Size", SORT_MARK),
     };
     // A cell's padding (`px_2` each side) and a little to spare.
     const PAD: f32 = 16. + 8.;
@@ -213,10 +214,8 @@ pub(super) fn measure_list(window: &mut Window, cx: &mut App) {
     };
     for (key, values) in samples() {
         let cells = values.iter().map(|v| width(v, font)).fold(0f32, f32::max);
-        let heads = header(key)
-            .into_iter()
-            .map(|h| width(h, head))
-            .fold(0f32, f32::max);
+        let (label, mark) = header(key);
+        let heads = width(label, head) + mark;
         let fit = (cells.max(heads) + PAD).ceil();
         match key {
             // Its icon and the gap after it (the header's `pl(32)`) come before the name.
@@ -336,3 +335,6 @@ pub(super) fn cell(text: String, w: f32, t: Theme) -> impl IntoElement {
         // Cut with an ellipsis at the width it's drawn at (`truncate` clips a letter instead).
         .child(crate::fitted::fitted(text, 0))
 }
+
+/// The sort chevron beside a header's name, and the gap before it (`header` in `view/bars.rs`).
+pub(in crate::pane) const SORT_MARK: f32 = 4. + 10.;
