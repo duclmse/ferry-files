@@ -41,6 +41,8 @@ open = { version = "5", features = ["shellexecute-on-windows"] }
 zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 # Photos shrunk for previews and thumbnails: SIMD on every core, 10–25× `image`'s resize.
 fast_image_resize = { version = "5.5", features = ["image", "rayon"] }
+# A folder's size, its entries looked at on every core.
+rayon = "1"
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",
