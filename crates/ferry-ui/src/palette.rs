@@ -1,10 +1,13 @@
-//! The command palette (⇧⌘P): every action for the active pane and the window, and the places to go
-//! (favourites, the computer's folders and disks, devices and servers, recent folders, sync pairs),
-//! found by typing a few letters. Typing `>` first keeps to the actions. When nothing matches
-//! what's typed (or it starts with `:`), it finds files and folders on the computer in fsd's index
-//! instead, in fsd's search syntax, a page at a time, with Match case, Whole word and Regular
-//! expression (`ferry_core::fsd_query`), or the words inside files; the button at the box's right
-//! end shows them in a new tab.
+//! The command palette (⇧⌘P). With nothing typed it lists its modes, each chosen by a prefix
+//! (`MODES`): `>` every action for the active pane and the window, `@` the places to go
+//! (favourites, the computer's folders and disks, devices and servers, recent folders), `#`
+//! what's saved (workspaces, database connections, sync pairs), `:` files and folders on the
+//! computer in fsd's index, `/` and `~` a folder by its path, `!` a script to run on what's
+//! selected, and `?` fsd's words for finding files. Without a prefix it finds places, what's
+//! saved and files, but not commands. Files are found in fsd's search syntax, a page at a time,
+//! with Match case, Whole word and Regular expression (`ferry_core::fsd_query`), or the words
+//! inside files; the button at the box's right end shows them in a new tab. Tab and ⇧Tab go
+//! from one choice to the next.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
@@ -33,7 +36,7 @@ static OPTS: Mutex<(FindOpts, bool)> = Mutex::new((
     false,
 ));
 
-actions!(palette, [PalUp, PalDown, PalOpenTab, PalComplete]);
+actions!(palette, [PalUp, PalDown, PalNext, PalPrev, PalOpenTab]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
@@ -41,7 +44,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", PalUp, c),
         KeyBinding::new("down", PalDown, c),
         KeyBinding::new("secondary-enter", PalOpenTab, c),
-        KeyBinding::new("tab", PalComplete, c),
+        KeyBinding::new("tab", PalNext, c),
+        KeyBinding::new("shift-tab", PalPrev, c),
     ]);
 }
 
@@ -56,6 +60,8 @@ pub enum Cmd {
     Show(String),
     /// Open this file on this device in the active pane (quick open).
     Open(String, Entry),
+    /// Run the script at this path on what's selected in the active pane.
+    Script(String),
 }
 
 pub struct Choice {
@@ -101,8 +107,10 @@ pub struct PaletteView {
     /// Quick open: the files of a folder, by name, in place of the commands; whether they're
     /// still being read.
     quick: Option<bool>,
-    /// What the word being typed can become in fsd's syntax (`size:`, `dm:lastweek`): Tab puts
-    /// the first in, a click any.
+    /// What's listed in place of the choices: the modes, folders by path, or fsd's words.
+    special: Option<Special>,
+    /// What the word being typed can become in fsd's syntax (`size:`, `dm:lastweek`): a click
+    /// puts one in.
     hints: Option<ferry_core::fsd_query::Completion>,
     _sub: Subscription,
 }
@@ -170,32 +178,122 @@ fn fits(label: &str, words: &[String]) -> bool {
     words.iter().all(|w| l.contains(w.as_str()))
 }
 
-/// What's typed, read: the commands' words (and whether only actions), or the files to find.
+/// The palette's modes, each chosen by the prefix typed first; with nothing typed, they're
+/// listed. Without one, places, what's saved (`#`) and files are found, not commands.
+const MODES: &[(&str, &str)] = &[
+    (">", "Commands"),
+    (
+        "@",
+        "Places to go: favourites, disks, devices and recent folders",
+    ),
+    ("#", "Workspaces, database connections and sync pairs"),
+    (":", "Files and folders only"),
+    ("/", "A folder by its path"),
+    ("~", "A folder in your home folder, by its path"),
+    ("!", "Run a script on what's selected"),
+    (
+        "?",
+        "What the words for finding files do: ext:, size:, dm: and more",
+    ),
+];
+
+/// The groups of what's saved, listed after `#` rather than among the commands.
+const SAVED: &[&str] = &["Database", "Workspace", "Sync pair"];
+
+/// Which mode's prefix a choice is found after: `>` a command, `@` a place, `#` something
+/// saved, `!` a script.
+fn mode_of(c: &Choice) -> char {
+    match c.cmd {
+        Cmd::Go(..) | Cmd::Show(_) | Cmd::Open(..) => '@',
+        Cmd::Script(_) => '!',
+        Cmd::Act(_) if SAVED.contains(&c.group) => '#',
+        Cmd::Act(_) => '>',
+    }
+}
+
+/// What's listed instead of choices.
+enum Special {
+    /// Nothing typed: `MODES`.
+    Modes,
+    /// `/` or `~`: the folders the path typed can become.
+    Folders(Vec<String>),
+    /// `?`: fsd's words for finding files, and what each does.
+    Words(Vec<(&'static str, &'static str)>),
+}
+
+/// What's typed, read: nothing yet, the words of what a prefix finds (its mode, and the
+/// words), files (`:`), a path (`/`, `~`), or, with no prefix, places and files.
 #[derive(Debug, PartialEq)]
 enum Typed<'a> {
-    Commands { only_acts: bool, words: Vec<String> },
+    Modes,
+    Choices(char, Vec<String>),
     Files(&'a str),
+    Path(&'a str),
+    Words(Vec<String>),
+    PlacesAndFiles(Vec<String>, &'a str),
 }
 
 fn read_typed(text: &str) -> Typed<'_> {
-    if let Some(q) = text.strip_prefix(':') {
-        return Typed::Files(q.trim());
-    }
-    let (only_acts, rest) = match text.strip_prefix('>') {
-        Some(r) => (true, r),
-        None => (false, text),
+    let words = |t: &str| t.split_whitespace().map(str::to_lowercase).collect();
+    let Some(first) = text.chars().next() else {
+        return Typed::Modes;
     };
-    Typed::Commands {
-        only_acts,
-        words: rest.split_whitespace().map(str::to_lowercase).collect(),
+    let rest = &text[first.len_utf8()..];
+    match first {
+        ':' => Typed::Files(rest.trim()),
+        '>' | '@' | '#' | '!' => Typed::Choices(first, words(rest)),
+        '/' | '~' => Typed::Path(text.trim()),
+        '?' => Typed::Words(words(rest)),
+        _ if text.trim().is_empty() => Typed::Modes,
+        _ => Typed::PlacesAndFiles(words(text), text.trim()),
     }
+}
+
+/// The folder a typed path (`/a/b`, `~/a`) is in, and the start of the name being typed:
+/// `~/Doc` is the home folder and "Doc"; `/a/b/` is `/a/b` and "".
+fn split_path(typed: &str, home: &str) -> (String, String) {
+    let full = match typed.strip_prefix('~') {
+        Some(rest) => format!("{}{rest}", home.trim_end_matches('/')),
+        None => typed.to_string(),
+    };
+    let full = if full.is_empty() { "/".into() } else { full };
+    match full.rfind('/') {
+        Some(0) => ("/".into(), full[1..].to_string()),
+        Some(i) => (full[..i].to_string(), full[i + 1..].to_string()),
+        None => (full, String::new()),
+    }
+}
+
+/// The folders in `dir` whose names start with `stem`, any case, by name; hidden ones only
+/// when `stem` starts with a dot. `dir` first when it's what's typed and is a folder.
+fn folders_in(dir: &str, stem: &str) -> Vec<String> {
+    const MOST: usize = 200;
+    let stem = stem.to_lowercase();
+    let mut names: Vec<String> = std::fs::read_dir(ferry_core::platform::native(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.to_lowercase().starts_with(&stem))
+        .filter(|n| stem.starts_with('.') || !n.starts_with('.'))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(MOST);
+    names
+        .into_iter()
+        .map(|n| match dir {
+            "/" => format!("/{n}"),
+            d => format!("{d}/{n}"),
+        })
+        .collect()
 }
 
 impl PaletteView {
     pub fn new(all: Vec<Choice>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
-            f.set_hint("A command, a place or files to find; > for commands only, : for files");
+            f.set_hint("A place or files to find (> for commands, @ for places, : for files)");
             f.set_bare();
             f
         });
@@ -222,6 +320,7 @@ impl PaletteView {
             at: 0,
             scroll: UniformListScrollHandle::new(),
             quick: None,
+            special: None,
             hints: None,
             _sub: sub,
         };
@@ -235,6 +334,7 @@ impl PaletteView {
         let mut this = Self::new(vec![], window, cx);
         this.field.update(cx, |f, _| f.set_hint(&hint));
         this.quick = Some(true);
+        this.special = None;
         this.finding = Some("Reading the folder…".into());
         this
     }
@@ -278,43 +378,73 @@ impl PaletteView {
 
     fn filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.at = 0;
-        // Only where fsd is asked: not quick open, actions only (>), or words inside files.
+        self.special = None;
+        // Only where fsd is asked: not quick open, a mode of choices, folders or words (a
+        // prefix but `:`), or words inside files.
         self.hints = (cfg!(feature = "fsd")
             && self.quick.is_none()
             && !self.inside
-            && !text.starts_with('>'))
+            && !text.starts_with(['>', '@', '#', '!', '/', '~', '?']))
         .then(|| ferry_core::fsd_query::complete(text))
         .flatten();
         if self.quick.is_some() {
             return self.filter_quick(text, cx);
         }
+        // The choices of the modes `modes` whose words have all of `words`.
+        let matching = |all: &[Choice], modes: &[char], words: &[String]| -> Vec<usize> {
+            all.iter()
+                .enumerate()
+                .filter(|(_, c)| modes.contains(&mode_of(c)))
+                .filter(|(_, c)| fits(&format!("{} {}", c.group, c.label), words))
+                .map(|(i, _)| i)
+                .collect()
+        };
         let q = match read_typed(text) {
+            Typed::Modes => {
+                self.show_commands(vec![], true, cx);
+                self.special = Some(Special::Modes);
+                return;
+            }
+            Typed::Choices(mode, words) => {
+                let shown = matching(&self.all, &[mode], &words);
+                self.show_commands(shown, words.is_empty(), cx);
+                if mode == '!' && self.all.iter().all(|c| mode_of(c) != '!') {
+                    self.finding = Some("No scripts yet.".into());
+                }
+                return;
+            }
+            Typed::Path(typed) => {
+                self.show_commands(vec![], true, cx);
+                self.list_folders(typed.to_string(), cx);
+                return;
+            }
+            Typed::Words(words) => {
+                self.show_commands(vec![], true, cx);
+                let listed: Vec<_> = ferry_core::fsd_query::params()
+                    .filter(|(name, about)| fits(&format!("{name} {about}"), &words))
+                    .collect();
+                if listed.is_empty() {
+                    self.finding = Some("Nothing matches.".into());
+                }
+                self.special = Some(Special::Words(listed));
+                return;
+            }
             Typed::Files(q) => {
                 self.cmds.clear();
                 q
             }
-            Typed::Commands { only_acts, words } => {
-                let shown: Vec<usize> = self
-                    .all
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| !only_acts || matches!(c.cmd, Cmd::Act(_)))
-                    .filter(|(_, c)| fits(&format!("{} {}", c.group, c.label), &words))
-                    .map(|(i, _)| i)
-                    .collect();
+            Typed::PlacesAndFiles(words, typed) => {
+                let shown = matching(&self.all, &['@', '#'], &words);
                 // What's typed is looked for among the computer's files too, listed under the
-                // commands that match, so what's found can open in a tab of its own. A letter
-                // or two that a command has is only the commands.
-                let typed = text.trim();
-                let files = !words.is_empty()
-                    && !only_acts
-                    && cfg!(feature = "fsd")
-                    && (shown.is_empty() || typed.chars().count() >= 3);
+                // places that match, so what's found can open in a tab of its own. A letter or
+                // two that a place has is only the places.
+                let files =
+                    cfg!(feature = "fsd") && (shown.is_empty() || typed.chars().count() >= 3);
                 if files {
                     self.cmds = shown;
                     typed
                 } else {
-                    self.show_commands(shown, words.is_empty(), cx);
+                    self.show_commands(shown, false, cx);
                     return;
                 }
             }
@@ -340,6 +470,43 @@ impl PaletteView {
         self.shown = shown;
         self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         cx.notify();
+    }
+
+    /// Lists the folders the path `typed` can become, read in the background (a slow disk
+    /// doesn't hold up typing); only the newest list is shown.
+    fn list_folders(&mut self, typed: String, cx: &mut Context<Self>) {
+        let asked = self.asked;
+        self.special = Some(Special::Folders(vec![]));
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    let (dir, stem) = split_path(&typed, &crate::places::home());
+                    let mut found = folders_in(&dir, &stem);
+                    // What's typed, when it's a folder itself, comes first.
+                    let whole = match stem.as_str() {
+                        "" => dir.clone(),
+                        _ => match dir.as_str() {
+                            "/" => format!("/{stem}"),
+                            d => format!("{d}/{stem}"),
+                        },
+                    };
+                    if ferry_core::platform::native(&whole).is_dir() && !found.contains(&whole) {
+                        found.insert(0, whole);
+                    }
+                    found
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.finding = found.is_empty().then(|| "No folder there.".into());
+                this.special = Some(Special::Folders(found));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Asks fsd for `q`, in the background; only the newest answer is shown.
@@ -447,6 +614,32 @@ impl PaletteView {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
+        match &self.special {
+            // A mode picked: its prefix goes in, and what it finds is listed.
+            Some(Special::Modes) => {
+                if let Some((prefix, _)) = MODES.get(self.at) {
+                    self.field.update(cx, |f, cx| f.set_text(prefix, cx));
+                    self.filter(prefix, cx);
+                }
+                return;
+            }
+            Some(Special::Folders(found)) => {
+                if let Some(path) = found.get(self.at) {
+                    cx.emit(PaletteEvent::Run(Cmd::Go("pc".into(), path.clone())));
+                }
+                return;
+            }
+            // A word picked: put in to find files with, the rest to type.
+            Some(Special::Words(listed)) => {
+                if let Some((name, _)) = listed.get(self.at) {
+                    let text = format!(":{name}");
+                    self.field.update(cx, |f, cx| f.set_text(&text, cx));
+                    self.filter(&text, cx);
+                }
+                return;
+            }
+            None => {}
+        }
         // The commands listed above what's found come first.
         let c = self.cmds.len();
         if self.at < c && self.files.is_some() {
@@ -496,11 +689,25 @@ impl PaletteView {
         self.filter(&done, cx);
     }
 
-    fn complete(&mut self, _: &PalComplete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hints.is_some() {
-            self.take_hint(0, window, cx);
-        } else {
-            cx.propagate();
+    /// Tab: the next choice, round to the first after the last.
+    fn next(&mut self, _: &PalNext, _: &mut Window, cx: &mut Context<Self>) {
+        let n = self.rows().len();
+        if n > 0 {
+            self.at = (self.at + 1) % n;
+            self.scroll
+                .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+            cx.notify();
+        }
+    }
+
+    /// ⇧Tab: the choice before, round to the last from the first.
+    fn prev(&mut self, _: &PalPrev, _: &mut Window, cx: &mut Context<Self>) {
+        let n = self.rows().len();
+        if n > 0 {
+            self.at = (self.at + n - 1) % n;
+            self.scroll
+                .scroll_to_item(self.at, gpui::ScrollStrategy::Top);
+            cx.notify();
         }
     }
 
@@ -522,6 +729,27 @@ impl PaletteView {
 
     /// The rows shown: group, label and keys.
     fn rows(&self) -> Vec<(SharedString, SharedString, &'static str)> {
+        match &self.special {
+            Some(Special::Modes) => {
+                return MODES
+                    .iter()
+                    .map(|(prefix, what)| ((*prefix).into(), (*what).into(), ""))
+                    .collect();
+            }
+            Some(Special::Folders(found)) => {
+                return found
+                    .iter()
+                    .map(|p| ("Folder".into(), ferry_core::platform::shown(p).into(), ""))
+                    .collect();
+            }
+            Some(Special::Words(listed)) => {
+                return listed
+                    .iter()
+                    .map(|(name, about)| ((*name).into(), (*about).into(), ""))
+                    .collect();
+            }
+            None => {}
+        }
         if self.files.is_some() {
             let cmds = self
                 .cmds
@@ -660,7 +888,6 @@ impl Render for PaletteView {
         });
         // Under the field: what the word being typed can become, the first taken with Tab.
         let hints_row = self.hints.as_ref().map(|c| {
-            let first = c.hints[0].about;
             div()
                 .px_1()
                 .flex()
@@ -692,12 +919,13 @@ impl Render for PaletteView {
                     div()
                         .text_xs()
                         .text_color(t.subtle)
-                        .child(format!("Tab: {first}")),
+                        .child("Click to put in"),
                 )
         });
         div()
             .key_context(CONTEXT)
-            .on_action(cx.listener(Self::complete))
+            .on_action(cx.listener(Self::next))
+            .on_action(cx.listener(Self::prev))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(|this, _: &PalOpenTab, _, cx| this.open_tab(cx)))
@@ -793,21 +1021,70 @@ mod tests {
     }
 
     #[test]
-    fn a_colon_finds_files_and_a_chevron_keeps_to_actions() {
+    fn a_prefix_picks_the_mode_and_none_finds_places_and_files() {
         assert_eq!(read_typed(": ext:pdf "), Typed::Files("ext:pdf"));
         assert_eq!(
             read_typed(">new  Fol"),
-            Typed::Commands {
-                only_acts: true,
-                words: vec!["new".into(), "fol".into()]
-            }
+            Typed::Choices('>', vec!["new".into(), "fol".into()])
+        );
+        assert_eq!(read_typed("@ Pho"), Typed::Choices('@', vec!["pho".into()]));
+        assert_eq!(read_typed(">"), Typed::Choices('>', vec![]));
+        assert_eq!(
+            read_typed("#work"),
+            Typed::Choices('#', vec!["work".into()])
         );
         assert_eq!(
-            read_typed(""),
-            Typed::Commands {
-                only_acts: false,
-                words: vec![]
-            }
+            read_typed("!tidy"),
+            Typed::Choices('!', vec!["tidy".into()])
         );
+        assert_eq!(read_typed("/usr/lo"), Typed::Path("/usr/lo"));
+        assert_eq!(read_typed("~/Doc"), Typed::Path("~/Doc"));
+        assert_eq!(read_typed("?si"), Typed::Words(vec!["si".into()]));
+        // Every mode listed is one read.
+        for (prefix, _) in MODES {
+            assert_ne!(read_typed(prefix), Typed::Modes, "{prefix}");
+        }
+        assert_eq!(read_typed(""), Typed::Modes);
+        assert_eq!(read_typed("  "), Typed::Modes);
+        assert_eq!(
+            read_typed(" new fol "),
+            Typed::PlacesAndFiles(vec!["new".into(), "fol".into()], "new fol")
+        );
+    }
+
+    #[test]
+    fn a_path_typed_is_its_folder_and_the_start_of_a_name() {
+        let home = "/Users/me";
+        assert_eq!(
+            split_path("~/Doc", home),
+            ("/Users/me".into(), "Doc".into())
+        );
+        assert_eq!(split_path("~", home), ("/Users".into(), "me".into()));
+        assert_eq!(split_path("/usr/lo", home), ("/usr".into(), "lo".into()));
+        assert_eq!(split_path("/usr/", home), ("/usr".into(), "".into()));
+        assert_eq!(split_path("/", home), ("/".into(), "".into()));
+        assert_eq!(split_path("/Us", home), ("/".into(), "Us".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_starting_with_what_is_typed_are_listed() {
+        let dir = std::env::temp_dir().join(format!("ferry-pal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["Docs", "downloads", "Music", ".hidden"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("dog.txt"), b"").unwrap();
+        let at = dir.to_string_lossy().into_owned();
+        let names = |stem: &str| -> Vec<String> {
+            folders_in(&at, stem)
+                .into_iter()
+                .map(|p| p.rsplit('/').next().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names("do"), ["Docs", "downloads"]);
+        assert_eq!(names(""), ["Docs", "downloads", "Music"]);
+        assert_eq!(names("."), [".hidden"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

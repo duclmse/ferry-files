@@ -306,12 +306,27 @@ impl Ferry {
                 cmd: Cmd::Act(Box::new(RunPair(i))),
             });
         }
+        // After `!`: run on what's selected.
+        for s in crate::scripts::found(cx) {
+            out.push(Choice {
+                group: "Script",
+                label: if s.about.is_empty() {
+                    s.name.clone()
+                } else {
+                    format!("{}: {}", s.name, s.about)
+                },
+                keys: "",
+                cmd: Cmd::Script(s.path.clone()),
+            });
+        }
         out
     }
 
     /// ⇧⌘P: the command palette, over the window.
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.choices(cx);
+        // For the next time: scripts added since are offered after `!`.
+        crate::scripts::find_again(cx);
         let v = cx.new(|cx| PaletteView::new(all, window, cx));
         self.show_palette(v, window, cx);
     }
@@ -368,6 +383,9 @@ impl Ferry {
                 }
                 PaletteEvent::Run(Cmd::Open(src, e)) => {
                     pane.update(cx, |p, cx| p.open_found(src, e.clone(), cx))
+                }
+                PaletteEvent::Run(Cmd::Script(path)) => {
+                    this.open_scripts_in(Some((path.clone(), false)), None, cx)
                 }
                 PaletteEvent::OpenTab {
                     query,

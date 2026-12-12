@@ -62,7 +62,7 @@ large files 1.16 s (`cp -R`: 1.75 s).
   (.efu) are searched too, and results can be saved as one.
 - **Search servers**: on an Everything or fsd server, the filter box searches
   the server's index under the folder or across all its drives.
-- **Command palette** (⇧⌘P): `>` for actions, `:` to find files with fsd.
+- **Command palette** (⇧⌘P): places, what's saved and files to find; `>` for commands, `@` for places, `#` for workspaces, database connections and sync pairs, `:` for files only with fsd, `/` or `~` for a folder by its path, `!` to run a script on what's selected, and `?` for the words that find files (`ext:`, `size:`…). With nothing typed it lists these; Tab and ⇧Tab move through the choices.
 
 ## More
 

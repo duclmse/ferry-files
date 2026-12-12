@@ -107,6 +107,11 @@ const PARAMS: &[(&str, &str, Values)] = &[
     ("font:", "fonts", NONE),
 ];
 
+/// Every parameter offered, in order, with what it does: for a list of them.
+pub fn params() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PARAMS.iter().map(|(name, about, _)| (*name, *about))
+}
+
 /// What the last word of `text` can become, when it's part of a parameter's name (two letters
 /// at least, so names being searched for aren't interrupted at once) or a parameter with part of
 /// a value. None when nothing fits, or the word is already one.

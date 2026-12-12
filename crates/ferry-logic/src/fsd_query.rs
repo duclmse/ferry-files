@@ -6,7 +6,7 @@
 use crate::find::FindOpts;
 
 mod complete;
-pub use complete::{apply as apply_hint, complete, Completion, Hint};
+pub use complete::{apply as apply_hint, complete, params, Completion, Hint};
 
 /// The query for fsd. With Regular expression on, the whole text is one regular expression
 /// (as in the Filter box), and Whole word puts `\b` around it, as fsd's `ww:` doesn't apply to

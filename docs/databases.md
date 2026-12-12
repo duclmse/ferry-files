@@ -104,6 +104,6 @@ checked and backed up.
   in the list.
 - **Diagram:** a schema's tables as boxes, with a line for each foreign key (`db::diagram`, at
   most 150 tables).
-- **Command palette:** "Connect to …", "New query on …", "Show the tab …".
+- **Command palette,** after `#`: "Connect to …" for each saved connection.
 - **Scripts:** `ferry.db(path)` opens an SQLite file read-only (`scripts/db.rs`,
   [scripting.md](scripting.md)).
