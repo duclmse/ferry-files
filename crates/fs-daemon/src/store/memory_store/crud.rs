@@ -49,6 +49,9 @@ const ZSTD_LEVEL: i32 = 1;
 /// Threads compressing a save beside the one encoding the entries: a save
 /// of 3.7 million entries held the index for 0.85 s on one, 0.5 s on two.
 const ZSTD_WORKERS: u32 = 2;
+/// `compact_if_worth`: removed entries are dropped past one in this many.
+const COMPACT_SHARE: usize = 50;
+const COMPACT_AT_LEAST: usize = 4096;
 
 fn le_u64(b: &[u8]) -> u64 {
     let mut a = [0u8; 8];
@@ -95,6 +98,23 @@ pub fn snapshot_path(data_dir: &Path) -> std::path::PathBuf {
 }
 
 impl MemoryStore {
+    /// Drops removed entries once they are more than `1 / COMPACT_SHARE` of
+    /// the index (and at least `COMPACT_AT_LEAST`), as each save does; returns
+    /// how many went. Left to the usual threshold, a quarter of the index, a
+    /// whole disk's temporary files kept half a million dead entries that
+    /// every pass over the index read and memory held: dropping them took
+    /// 0.13 s and gave back a fifth of the store.
+    pub fn compact_if_worth(&self) -> usize {
+        let (dead, len) = {
+            let st = self.read_state();
+            (st.dead_and_wide().0, st.slots())
+        };
+        if dead < COMPACT_AT_LEAST || dead * COMPACT_SHARE < len {
+            return 0;
+        }
+        self.compact_now()
+    }
+
     /// See `IndexState::reserve`.
     pub fn reserve(&self, entries: usize, tail_bytes: usize) {
         self.write_state().reserve(entries, tail_bytes);
@@ -314,36 +334,36 @@ impl MemoryStore {
         hits.len()
     }
 
-    /// Removes `path` and, if it is a folder, everything under it, in one
-    /// pass over the index under the write lock; returns the paths removed.
-    /// A file costs no pass at all.
-    pub fn remove_tree(&self, path: &str) -> Vec<String> {
+    /// Removes `path` and, if it is a folder, everything under it, found by
+    /// following the folder's links rather than reading every entry; returns
+    /// how many entries went and whether `path` was a folder, or `None` if it
+    /// was not indexed. No path is spelled out: a folder of half a million
+    /// entries made as many strings.
+    pub fn remove_tree(&self, path: &str) -> Option<(usize, bool)> {
         let mut state = self.write_state();
-        let Some(top) = state.find(path) else {
-            return Vec::new();
-        };
-        let mut hits = if state.view(top).is_dir() {
-            super::search::scan_in_blocks(state.slots(), usize::MAX, |range| {
-                state
-                    .iter_range(range)
-                    .filter(|e| e.under(path).is_some())
-                    .map(|e| e.index())
-                    .collect()
-            })
+        let top = state.find(path)?;
+        let dir = state.view(top).is_dir();
+        let mut hits = if dir {
+            state.descendants(path)
         } else {
             Vec::new()
         };
         hits.push(top);
-        let paths = hits.iter().map(|&i| state.view(i).path_string()).collect();
         for &i in &hits {
             state.remove_at(i);
         }
         state.maybe_compact();
-        paths
+        Some((hits.len(), dir))
     }
 
     pub fn remove_directory(&self, path: &str) -> usize {
-        self.remove_where(|e| e.under(path).is_some())
+        let mut state = self.write_state();
+        let hits = state.descendants(path);
+        for &i in &hits {
+            state.remove_at(i);
+        }
+        state.maybe_compact();
+        hits.len()
     }
 
     /// `tag`, when set, stamps every row with the current crawl's generation -

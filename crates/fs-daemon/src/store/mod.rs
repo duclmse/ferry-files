@@ -590,24 +590,47 @@ impl FileStore {
         }
     }
 
-    /// Removes `path` and, for a folder, everything under it; returns the
-    /// paths removed, for the full-text index to forget.
-    pub fn remove_tree(&self, path: &str) -> Result<Vec<String>> {
+    /// Removes `path` and, for a folder, everything under it; returns how
+    /// many entries went and whether `path` was a folder, or `None` if it was
+    /// not indexed.
+    pub fn remove_tree(&self, path: &str) -> Result<Option<(usize, bool)>> {
         match self {
             FileStore::Sqlite(s) => {
-                let mut removed = match s.get_by_path(path)? {
-                    Some(r) if r.is_dir => s.paths_under(path)?,
-                    Some(_) => Vec::new(),
-                    None => return Ok(Vec::new()),
+                let Some(r) = s.get_by_path(path)? else {
+                    return Ok(None);
                 };
-                if !removed.is_empty() {
-                    s.remove_directory(path)?;
-                }
+                let under = if r.is_dir {
+                    s.remove_directory(path)?
+                } else {
+                    0
+                };
                 s.remove_file(path)?;
-                removed.push(path.to_owned());
-                Ok(removed)
+                Ok(Some((under + 1, r.is_dir)))
             }
             FileStore::Memory(m) => Ok(m.remove_tree(path)),
+        }
+    }
+
+    /// The topmost real files and folders `take` takes (given each path,
+    /// whether it's hidden and whether it's a folder), none under another.
+    pub fn topmost_where(
+        &self,
+        take: &(dyn Fn(&str, bool, bool) -> bool + Sync),
+    ) -> Result<Vec<String>> {
+        match self {
+            FileStore::Sqlite(s) => {
+                let mut hits = s.paths_where(take)?;
+                hits.sort_unstable();
+                let mut top: Vec<String> = Vec::new();
+                for p in hits {
+                    if top.last().is_some_and(|d| is_under(&p, d)) {
+                        continue;
+                    }
+                    top.push(p);
+                }
+                Ok(top)
+            }
+            FileStore::Memory(m) => Ok(m.topmost_where(take)),
         }
     }
 
@@ -882,6 +905,15 @@ impl FileStore {
         match self {
             FileStore::Sqlite(_) => 0,
             FileStore::Memory(m) => m.compact_now(),
+        }
+    }
+
+    /// Drops the memory store's removed entries once they are worth it
+    /// (`MemoryStore::compact_if_worth`); returns how many went.
+    pub fn compact_if_worth(&self) -> usize {
+        match self {
+            FileStore::Sqlite(_) => 0,
+            FileStore::Memory(m) => m.compact_if_worth(),
         }
     }
 

@@ -611,11 +611,9 @@ fn remove_tree_takes_a_folder_with_what_is_under_it_and_a_file_alone() {
     ] {
         store.upsert_file(&r);
     }
-    let mut gone = store.remove_tree("/w/d");
-    gone.sort();
-    assert_eq!(gone, ["/w/d", "/w/d/deep.rs"]);
-    assert_eq!(store.remove_tree("/w/keep.rs"), ["/w/keep.rs"]);
-    assert!(store.remove_tree("/nowhere").is_empty());
+    assert_eq!(store.remove_tree("/w/d"), Some((2, true)));
+    assert_eq!(store.remove_tree("/w/keep.rs"), Some((1, false)));
+    assert_eq!(store.remove_tree("/nowhere"), None);
     assert!(store.get_by_path("/w").unwrap().is_some());
     assert!(store.get_by_path("/wx/other.rs").unwrap().is_some());
     assert!(store.get_by_path("/w/d/deep.rs").unwrap().is_none());
@@ -1563,4 +1561,117 @@ fn crawl_upsert_speed() {
         took.as_secs_f64(),
         took.as_nanos() as f64 / rows.len() as f64
     );
+}
+
+#[test]
+fn removed_entries_go_once_they_are_worth_dropping() {
+    let store = make_store();
+    for i in 0..100_000 {
+        store.upsert_file(&sample(&format!("/w/f{i}.rs")));
+    }
+    for i in 0..1_000 {
+        store.remove_file(&format!("/w/f{i}.rs"));
+    }
+    assert_eq!(store.compact_if_worth(), 0, "too few to bother with");
+    assert_eq!(store.memory_report().2, 1_000, "kept until then");
+    for i in 1_000..5_000 {
+        store.remove_file(&format!("/w/f{i}.rs"));
+    }
+    assert_eq!(store.compact_if_worth(), 5_000);
+    assert_eq!(store.memory_report().2, 0);
+    assert!(store.get_by_path("/w/f99999.rs").unwrap().is_some());
+}
+
+/// The folders' links answer as reading every entry did, whatever order the
+/// entries came in, after removals, a compaction and a save and reload.
+#[test]
+fn links_find_what_a_pass_over_every_entry_finds() {
+    let check = |store: &MemoryStore, when: &str| {
+        let st = store.read_state();
+        for dir in ["/r", "/r/a", "/r/a/b", "/r/z.zip", "/r/late", "/nowhere"] {
+            let mut by_links: Vec<String> = st
+                .children(dir)
+                .into_iter()
+                .map(|i| st.view(i).path_string())
+                .collect();
+            let mut by_pass: Vec<String> = st
+                .iter()
+                .filter(|e| e.under(dir) == Some(true))
+                .map(|e| e.path_string())
+                .collect();
+            by_links.sort();
+            by_pass.sort();
+            assert_eq!(by_links, by_pass, "children of {dir} {when}");
+            let mut by_links: Vec<String> = st
+                .descendants(dir)
+                .into_iter()
+                .map(|i| st.view(i).path_string())
+                .collect();
+            let mut by_pass: Vec<String> = st
+                .iter()
+                .filter(|e| e.under(dir).is_some())
+                .map(|e| e.path_string())
+                .collect();
+            by_links.sort();
+            by_pass.sort();
+            assert_eq!(by_links, by_pass, "under {dir} {when}");
+        }
+    };
+    let store = make_store();
+    let member = |p: &str| {
+        let mut r = sample(p);
+        r.archive_path = Some("/r/z.zip".into());
+        r
+    };
+    // Some entries arrive before their folder, as watcher events can.
+    store.upsert_file(&sample("/r/late/early.rs"));
+    store.upsert_file(&dir("/r"));
+    store.upsert_file(&dir("/r/a"));
+    for i in 0..50 {
+        store.upsert_file(&sample(&format!("/r/a/f{i}.rs")));
+    }
+    store.upsert_file(&dir("/r/late"));
+    store.upsert_file(&sample("/r/late/after.rs"));
+    store.upsert_file(&dir("/r/a/b"));
+    store.upsert_file(&sample("/r/a/b/deep.rs"));
+    store.upsert_file(&sample("/r/z.zip"));
+    store.upsert_file(&member("/r/z.zip!/in.rs"));
+    store.upsert_file(&sample("/rx/other.rs"));
+    check(&store, "as added");
+
+    for i in 0..40 {
+        store.remove_file(&format!("/r/a/f{i}.rs"));
+    }
+    store.remove_file("/r/a/b");
+    check(&store, "after removals");
+
+    store.compact_now();
+    check(&store, "after compaction");
+
+    let tmp = TempDir::new().unwrap();
+    store.flush_to_disk(tmp.path()).unwrap();
+    let loaded = MemoryStore::new(tmp.path()).unwrap();
+    check(&loaded, "after a reload");
+}
+
+#[test]
+fn topmost_where_stops_at_what_it_takes() {
+    let store = make_store();
+    store.upsert_file(&sample("/r/skip/early.log"));
+    for r in [
+        dir("/r"),
+        dir("/r/skip"),
+        sample("/r/skip/in.rs"),
+        dir("/r/skip/deeper"),
+        sample("/r/skip/deeper/x.rs"),
+        dir("/r/keep"),
+        sample("/r/keep/a.log"),
+        sample("/r/keep/b.rs"),
+        sample("/other/c.log"),
+    ] {
+        store.upsert_file(&r);
+    }
+    // The early file has no parent; under a folder taken, it is not offered.
+    let top = store.topmost_where(&|p, _, _| p.ends_with("/skip") || p.ends_with(".log"));
+    assert_eq!(top, ["/other/c.log", "/r/keep/a.log", "/r/skip"]);
 }
