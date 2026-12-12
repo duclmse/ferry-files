@@ -1,6 +1,7 @@
 fn main() {
     // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
     build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
+    logic_wasm();
 
     #[cfg(feature = "grpc")]
     {
@@ -20,6 +21,64 @@ fn main() {
             .compile_protos(&["proto/fs.proto"], &["proto"])
             .unwrap_or_else(|e| panic!("tonic_prost_build failed: {e}"));
     }
+}
+
+/// The web page's WebAssembly (ferry-logic through ferry-wasm), which `rest.rs` builds in from
+/// `FSD_WASM`. It isn't kept in git: `npm run wasm` in web/ writes `web/logic.wasm` (shrunk by
+/// wasm-opt), and when it's missing, as in a fresh clone, it's built here (without wasm-opt, in
+/// target/fsd-wasm, so as not to wait on this build's own lock) and written there for next time.
+/// Without Rust's wasm32 target that fails: fsd is built with none, says so, and its page
+/// answers `/logic.wasm` with Not found.
+fn logic_wasm() {
+    use std::path::PathBuf;
+    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let file = here.join("web").join("logic.wasm");
+    println!("cargo:rerun-if-changed={}", file.display());
+    if !file.exists() {
+        if let Err(e) = build_wasm(&here, &file) {
+            println!("cargo:warning=fsd is built without its web page's logic.wasm ({e}): run `npm run wasm` in web/, or `rustup target add wasm32-unknown-unknown`");
+            let empty = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("logic.wasm");
+            std::fs::write(&empty, b"").unwrap();
+            println!("cargo:rustc-env=FSD_WASM={}", empty.display());
+            return;
+        }
+    }
+    println!("cargo:rustc-env=FSD_WASM={}", file.display());
+}
+
+fn build_wasm(here: &std::path::Path, file: &std::path::Path) -> Result<(), String> {
+    let root = here.join("..").join("..");
+    let target = "wasm32-unknown-unknown";
+    let dir = root.join("target").join("fsd-wasm");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut cmd = std::process::Command::new(cargo);
+    cmd.args([
+        "build",
+        "-p",
+        "ferry-wasm",
+        "--profile",
+        "web",
+        "--target",
+        target,
+    ])
+    .current_dir(&root)
+    .env("CARGO_TARGET_DIR", &dir);
+    // What this build was given is for fsd, not the module.
+    for v in [
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTFLAGS",
+        "CARGO_BUILD_TARGET",
+        "CARGO_MAKEFLAGS",
+    ] {
+        cmd.env_remove(v);
+    }
+    let ok = cmd.status().map_err(|e| e.to_string())?.success();
+    if !ok {
+        return Err("building ferry-wasm failed".into());
+    }
+    let built = dir.join(target).join("web").join("ferry_wasm.wasm");
+    std::fs::copy(&built, file).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 include!("../../build/version.rs");

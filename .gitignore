@@ -8,3 +8,6 @@ dist/
 **/.claude/settings.local.json
 /data/
 /logs/
+
+# Built: npm run wasm in web/, or fsd's build.rs when missing.
+/crates/fs-daemon/web/logic.wasm

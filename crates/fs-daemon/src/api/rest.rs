@@ -176,8 +176,9 @@ static PAGE: Embedded = Embedded::new(
     "text/html; charset=utf-8",
 );
 /// ferry-logic in WebAssembly, which the page compiles as it downloads: apart from the page, a
-/// change to the page alone doesn't send it again.
-static WASM: Embedded = Embedded::new(include_bytes!("../../web/logic.wasm"), "application/wasm");
+/// change to the page alone doesn't send it again. Built by build.rs when it's missing; empty
+/// when it couldn't be.
+static WASM: Embedded = Embedded::new(include_bytes!(env!("FSD_WASM")), "application/wasm");
 
 impl Embedded {
     const fn new(body: &'static [u8], kind: &'static str) -> Self {
@@ -250,7 +251,7 @@ async fn web_page(
     let Some(dir) = dir else {
         let file = match request.uri().path() {
             "/" | "/index.html" => Some(&PAGE),
-            "/logic.wasm" => Some(&WASM),
+            "/logic.wasm" if !WASM.body.is_empty() => Some(&WASM),
             _ => None,
         };
         let read = matches!(
