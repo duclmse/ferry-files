@@ -2151,6 +2151,7 @@ dependencies = [
  "percent-encoding",
  "plist",
  "portable-pty",
+ "rayon",
  "regex",
  "rusqlite",
  "rustls",
