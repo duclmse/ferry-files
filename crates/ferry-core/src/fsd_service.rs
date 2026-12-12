@@ -304,6 +304,120 @@ const USUAL_SKIP: &[&str] = &[
     "**/.terraform/**",
 ];
 
+/// Toolchains and package stores: thousands of files each, kept by tools, changed by updates.
+/// Added to `USUAL_SKIP` later, so a settings file from before has them added
+/// (`upgrade_config`).
+const TOOL_SKIP: &[&str] = &[
+    "**/.rustup/toolchains/**",
+    "**/.cargo/registry/**",
+    "**/.pub-cache/**",
+    "**/.dartServer/**",
+    "**/.bun/install/**",
+    "**/.pnpm-store/**",
+    "**/.vscode/extensions/**",
+    "**/Library/pnpm/**",
+    "**/AppData/Local/pnpm/**",
+    "**/Library/Android/sdk/**",
+    "**/AppData/Local/Android/Sdk/**",
+];
+
+/// On a Mac, also the system's own files and developer tools, which a watch path of `/` reaches:
+/// half of a whole disk's 3.7 million entries, kept in memory by fsd, and the temporary files
+/// whose churn kept it busy.
+#[cfg(target_os = "macos")]
+const MAC_SKIP: &[&str] = &[
+    "/System/Library/**",
+    "/System/iOSSupport/**",
+    "/System/Volumes/Preboot/**",
+    "/Library/Developer/**",
+    "/Applications/Xcode*.app/**",
+    "/opt/homebrew/**",
+    "/usr/local/**",
+    "/private/var/folders/**",
+];
+
+/// What fsd leaves out unless told otherwise, on this system (`USUAL_SKIP` and `TOOL_SKIP`, and
+/// `MAC_SKIP` on a Mac).
+fn usual_skip() -> Vec<&'static str> {
+    let mut skip = [USUAL_SKIP, TOOL_SKIP].concat();
+    #[cfg(target_os = "macos")]
+    skip.extend_from_slice(MAC_SKIP);
+    skip
+}
+
+/// Beside Ferry's settings file for fsd: the patterns Ferry has put in it, one a line, so one
+/// the user took out isn't put back. A file written before there was one had `USUAL_SKIP`.
+const OFFERED: &str = "skip-offered.txt";
+
+/// The usual patterns Ferry hasn't offered yet (`offered`), added to the exclusions in `text`
+/// where they aren't already; `None` when there are none to add. The rest of the file stays.
+fn with_new_skips(text: &str, offered: &[String]) -> Result<Option<(String, Vec<String>)>, String> {
+    let have = settings_in(text)?.skip;
+    let added: Vec<String> = usual_skip()
+        .into_iter()
+        .filter(|p| !offered.iter().any(|o| o == p) && !have.iter().any(|h| h == p))
+        .map(str::to_owned)
+        .collect();
+    if added.is_empty() {
+        return Ok(None);
+    }
+    let mut doc = parse(text)?;
+    let ex = &mut doc["exclusions"];
+    if ex.is_none() {
+        *ex = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if !ex.is_table_like() {
+        return Err("Ferry Service's settings file has exclusions as something other than a table. Fix it in the file.".into());
+    }
+    let skip: Vec<String> = have.into_iter().chain(added.iter().cloned()).collect();
+    ex["path_patterns"] = toml_edit::value(listed(&skip));
+    Ok(Some((doc.to_string(), added)))
+}
+
+/// Brings Ferry's settings file for fsd up to the usual patterns of this version: ones added
+/// since it was written go in (`with_new_skips`), and a running Ferry Service follows them.
+/// Nothing happens without a file, which Install writes whole, or with an fsd service of
+/// someone else's. Returns the patterns added.
+fn upgrade_config() -> Result<Vec<String>, String> {
+    let config = config_path();
+    let Ok(text) = std::fs::read_to_string(&config) else {
+        return Ok(Vec::new());
+    };
+    if registered().is_some_and(|r| !ours(&r)) {
+        return Ok(Vec::new());
+    }
+    let record = fsd_dir().join(OFFERED);
+    let offered: Vec<String> = match std::fs::read_to_string(&record) {
+        Ok(t) => t.lines().map(str::to_owned).collect(),
+        Err(_) => USUAL_SKIP.iter().map(|p| p.to_string()).collect(),
+    };
+    let added = match with_new_skips(&text, &offered)? {
+        Some((text, added)) => {
+            store(&text)?;
+            let note = apply();
+            eprintln!(
+                "fsd settings: added {} usual exclusions. {note}",
+                added.len()
+            );
+            added
+        }
+        None => Vec::new(),
+    };
+    note_offered();
+    Ok(added)
+}
+
+/// Records every usual pattern as offered (`OFFERED`).
+fn note_offered() {
+    let text: String = usual_skip().iter().map(|p| format!("{p}\n")).collect();
+    let record = fsd_dir().join(OFFERED);
+    if std::fs::read_to_string(&record).ok().as_deref() != Some(text.as_str()) {
+        if let Err(e) = std::fs::write(&record, text) {
+            eprintln!("Can't write {}: {e}", record.display());
+        }
+    }
+}
+
 /// Ferry's settings for fsd: `roots` (`usual_roots`), by name only (no file contents until Settings >
 /// Search turns on reading text, nothing inside zips), over the local socket or pipe and fsd's HTTP API
 /// (on this computer only, `127.0.0.1:7700`), without gRPC.
@@ -330,7 +444,7 @@ fn config_text(roots: &[PathBuf], dir: &Path) -> String {
          rest_enabled = true\n\
          grpc_enabled = false\n",
         roots = roots.iter().map(|r| path(r)).collect::<Vec<_>>().join(", "),
-        skip = USUAL_SKIP
+        skip = usual_skip()
             .iter()
             .map(|p| format!("    {},\n", toml_str(p)))
             .collect::<String>(),
@@ -904,9 +1018,12 @@ fn is_ferrys_config(config: &str) -> bool {
 
 /// fsd's settings from Ferry's file for it, or the ones Install would write.
 pub fn settings() -> Result<FsdShown, String> {
+    if let Err(e) = upgrade_config() {
+        eprintln!("Can't add the usual exclusions to fsd's settings: {e}");
+    }
     Ok(FsdShown {
         settings: settings_in(&config_now()?)?,
-        usual: USUAL_SKIP.to_vec(),
+        usual: usual_skip(),
     })
 }
 
@@ -1041,7 +1158,13 @@ pub fn install() -> Result<FsdStatus, String> {
         }
         let exe = crate::platform::lasting_exe(&exe)?;
         let config = config_path();
+        let fresh = !config.exists();
         write_config(&config)?;
+        if fresh {
+            note_offered();
+        } else {
+            upgrade_config()?;
+        }
         let args = [
             "--config".to_string(),
             config.to_string_lossy().into_owned(),
@@ -1262,6 +1385,24 @@ mod tests {
         assert_eq!(plain("a: b".into()), "a: b");
     }
 
+    #[test]
+    fn an_older_file_gets_the_patterns_added_since_and_keeps_its_own() {
+        let old = "watch_paths = [\"/w\"]\n\n# mine\n[exclusions]\npath_patterns = [\"**/.git/**\", \"**/mine/**\"]\n\n[api]\nrest_enabled = true\n";
+        let offered: Vec<String> = USUAL_SKIP.iter().map(|p| p.to_string()).collect();
+        let (text, added) = with_new_skips(old, &offered).unwrap().unwrap();
+        let skip = settings_in(&text).unwrap().skip;
+        // Usual ones taken out before stay out; the user's own stays.
+        assert!(!skip.iter().any(|p| p == "**/node_modules/**"));
+        assert_eq!(&skip[..2], ["**/.git/**", "**/mine/**"]);
+        assert!(added.iter().any(|p| p == "**/.rustup/toolchains/**"));
+        assert_eq!(skip[2..], added[..]);
+        assert!(text.contains("# mine") && text.contains("rest_enabled = true"));
+        // Once offered, nothing more, even with one taken out again.
+        let all: Vec<String> = usual_skip().iter().map(|p| p.to_string()).collect();
+        let fewer = text.replace("\"**/.cargo/registry/**\"", "\"**/other/**\"");
+        assert!(with_new_skips(&fewer, &all).unwrap().is_none());
+    }
+
     // Unix paths: on Windows a full path starts with a drive.
     #[cfg(not(windows))]
     #[test]
@@ -1269,7 +1410,7 @@ mod tests {
         let text = config_text(&["/Users/me".into()], Path::new("/tmp/f"));
         let s = settings_in(&text).unwrap();
         assert_eq!(s.folders, ["/Users/me"]);
-        assert_eq!(s.skip, USUAL_SKIP);
+        assert_eq!(s.skip, usual_skip());
         assert!(!s.hidden);
         let changed = FsdSettings {
             folders: vec![
