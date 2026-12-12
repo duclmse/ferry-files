@@ -336,6 +336,12 @@ pub struct Preview {
     reading_ahead: bool,
     /// The thumbnail on the card, and the file's path it's for.
     about_thumb: Option<(String, Arc<gpui::RenderImage>)>,
+    /// The folder on the card's files and bytes, and its path; `None` while they're counted.
+    dir_size: Option<(String, Option<(u64, u64)>)>,
+    /// The folder on the card's own folders and other items, and its path.
+    dir_kids: Option<(String, (u64, u64))>,
+    /// Set to stop the count of `dir_size`, once something else is shown.
+    dir_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The text selected, and whether the button is down to change it.
     sel: Option<Sel>,
     selecting: bool,
@@ -455,6 +461,9 @@ impl Preview {
             near: vec![],
             reading_ahead: false,
             about_thumb: None,
+            dir_size: None,
+            dir_kids: None,
+            dir_stop: None,
             sel: None,
             selecting: false,
             turns: 0,

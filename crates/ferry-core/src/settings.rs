@@ -59,22 +59,48 @@ pub fn app_folder(which: &str) -> Result<PathBuf, String> {
 #[cfg(target_os = "macos")]
 mod bulk;
 
+/// How many folders and how many other items `dir` holds itself, not counting what's in its
+/// folders: one listing, no entry looked at. A link counts as an item, not a folder. `None` if
+/// it can't be listed.
+pub fn folder_children(dir: &Path) -> Option<(u64, u64)> {
+    let (mut folders, mut items) = (0, 0);
+    for item in std::fs::read_dir(dir).ok()?.flatten() {
+        match item.file_type() {
+            Ok(t) if t.is_dir() => folders += 1,
+            Ok(_) => items += 1,
+            Err(_) => {}
+        }
+    }
+    Some((folders, items))
+}
+
 /// How many files a folder holds, at any depth, and their bytes. Links aren't followed. Each
 /// folder's entries are looked at on every core; on a Mac each folder is read in batches of
 /// entries with their sizes (`bulk`): 200,000 files take 0.3 s, where a look at each entry on
 /// every core took 0.6 s, and one at a time 1.5 to 2.3 s.
 pub fn folder_size(dir: &Path) -> (u64, u64) {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    folder_size_or_stop(dir, &never).unwrap_or_default()
+}
+
+/// `folder_size`, given up once `stop` is set (`None`): what's left isn't looked at, so a
+/// large folder no longer wanted stops taking every core.
+pub fn folder_size_or_stop(dir: &Path, stop: &std::sync::atomic::AtomicBool) -> Option<(u64, u64)> {
     #[cfg(target_os = "macos")]
-    return bulk::folder_size(dir);
+    let size = bulk::folder_size(dir, stop);
     #[cfg(not(target_os = "macos"))]
-    walk_size(dir)
+    let size = walk_size(dir, stop);
+    (!stop.load(std::sync::atomic::Ordering::Relaxed)).then_some(size)
 }
 
 /// `folder_size` by a look at each entry, on every core: everywhere but a Mac, and on one for
-/// comparison.
+/// comparison. Stops looking once `stop` is set.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn walk_size(dir: &Path) -> (u64, u64) {
+fn walk_size(dir: &Path, stop: &std::sync::atomic::AtomicBool) -> (u64, u64) {
     use rayon::prelude::*;
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        return (0, 0);
+    }
     let items: Vec<std::fs::DirEntry> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -83,7 +109,7 @@ fn walk_size(dir: &Path) -> (u64, u64) {
     items
         .par_iter()
         .map(|item| match item.metadata() {
-            Ok(m) if m.is_dir() => walk_size(&item.path()),
+            Ok(m) if m.is_dir() => walk_size(&item.path(), stop),
             Ok(m) => (1, m.len()),
             Err(_) => (0, 0),
         })
@@ -162,5 +188,14 @@ mod tests {
         );
         assert_eq!(files, 3 + u64::from(cfg!(unix)));
         assert_eq!(super::folder_size(&dir.path().join("missing")), (0, 0));
+        // Asked to stop, it gives no answer rather than a short one.
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        assert_eq!(super::folder_size_or_stop(dir.path(), &stop), None);
+        // Its own: folders a and empty, then top.txt and, on Unix, the link.
+        assert_eq!(
+            super::folder_children(dir.path()),
+            Some((2, 1 + u64::from(cfg!(unix))))
+        );
+        assert_eq!(super::folder_children(&dir.path().join("missing")), None);
     }
 }
