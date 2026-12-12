@@ -138,6 +138,7 @@ icons! {
     Clear => "clear", r#"<path d="M6.5 13.5 2.6 9.6a1.2 1.2 0 0 1 0-1.7l5.3-5.3a1.2 1.2 0 0 1 1.7 0l3.8 3.8a1.2 1.2 0 0 1 0 1.7L7.5 13.5zM5 6.6l4.4 4.4M7.5 13.5h6"/>"#;
     // A window with its preview panel on the right: not Eye, which is Open as.
     Preview => "preview", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8.5 2.5v11"/><rect x="10.5" y="5.5" width="2" height="2" rx=".5"/><path d="M10.5 10h2"/>"#;
+    Sum => "sum", r#"<path d="M12 3.5H4.5L8.5 8l-4 4.5H12"/>"#;
 }
 
 pub struct Icons;

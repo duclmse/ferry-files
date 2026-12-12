@@ -347,16 +347,31 @@ impl Preview {
             .filter(|(p, _)| *p == e.path)
             .map(|(_, r)| r.clone());
         let e2 = e.clone();
-        let dir_size = self
-            .dir_size
-            .as_ref()
-            .filter(|(p, _)| e.dir && *p == e.path)
-            .map(|(_, size)| folder_size_words(*size));
         let dir_kids = self
             .dir_kids
             .as_ref()
             .filter(|(p, _)| e.dir && *p == e.path)
             .map(|(_, kids)| children_words(*kids));
+        // A folder that could be listed can be counted, when asked.
+        let dir_size = match self
+            .dir_size
+            .as_ref()
+            .filter(|(p, _)| e.dir && *p == e.path)
+        {
+            Some((_, size)) => Some(div().child(folder_size_words(*size)).into_any_element()),
+            None if dir_kids.is_some() => Some(
+                crate::widgets::icon_button(
+                    "preview-count-size",
+                    Icon::Sum,
+                    "Count the size of everything in it",
+                    true,
+                    t,
+                    cx.listener(|this, _, _, cx| this.count_size(cx)),
+                )
+                .into_any_element(),
+            ),
+            None => None,
+        };
         about(e, thumb, (dir_kids, dir_size), t)
             .when(!e.dir && crate::db::opens(&e.name), |d| {
                 d.child(
