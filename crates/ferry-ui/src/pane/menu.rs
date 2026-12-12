@@ -149,21 +149,9 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
-        let room = self.sub_room.clone();
         menu_item(id, i, label, "›", true, t, |_, _, _| {})
             .relative()
-            // Where it is, for its submenu to open beside it.
-            .child(
-                gpui::canvas(
-                    move |b, window, _| {
-                        let w = window.viewport_size().width;
-                        room.borrow_mut().insert(which, (b, w));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .child(self.sub_place(which))
             .when(self.sub == Some(which), |d| d.bg(t.hover_strong))
             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                 if *on && this.sub != Some(which) {
@@ -175,6 +163,22 @@ impl Pane {
                 this.sub = Some(which);
                 cx.notify();
             }))
+    }
+
+    /// Where the item that opens submenu `which` is, noted as it's drawn, for `beside` to open
+    /// the submenu next to it; a child of that item, which must be `relative`. Without it the
+    /// submenu never shows.
+    fn sub_place(&self, which: &'static str) -> impl IntoElement {
+        let room = self.sub_room.clone();
+        gpui::canvas(
+            move |b, window, _| {
+                let w = window.viewport_size().width;
+                room.borrow_mut().insert(which, (b, w));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 
     /// `trigger`, with its open submenu `sub` set aside (`sub_drawn`) to be drawn to its side:
@@ -268,6 +272,8 @@ impl Pane {
             t,
             cx,
         )
+        .relative()
+        .child(self.sub_place("copy"))
         .when(self.sub == Some("copy"), |d| d.bg(t.hover_strong))
         .on_hover(cx.listener(|this, on: &bool, _, cx| {
             if *on && this.sub != Some("copy") {
