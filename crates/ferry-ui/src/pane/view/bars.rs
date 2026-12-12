@@ -15,7 +15,7 @@ impl Pane {
             .items_center()
             .gap_0p5()
             .px_2()
-            .h(px(44.))
+            .h(px(36.))
             .flex_none()
             .border_b_1()
             .border_color(t.line)

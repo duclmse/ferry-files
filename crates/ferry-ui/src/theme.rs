@@ -323,7 +323,7 @@ pub mod size {
     /// The activity bar's width, down the window's left edge.
     pub const ACTIVITY: f32 = 36.;
     /// The sidebar's width, until it's dragged.
-    pub const SIDEBAR: f32 = 232.;
+    pub const SIDEBAR: f32 = 200.;
     /// The preview's width beside the files, until it's dragged.
     pub const PREVIEW: f32 = 340.;
     /// The gap between the frame's edge and the paper.
