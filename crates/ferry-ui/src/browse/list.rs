@@ -117,7 +117,14 @@ impl Browse {
                 .text_color(if on { t.text } else { t.subtle })
                 .hover(|d| d.text_color(t.text))
                 .child(label)
-                .when(on, |d| d.child(if v.asc { "▲" } else { "▼" }))
+                .items_center()
+                .when(on, |d| {
+                    d.child(crate::widgets::sized_icon(
+                        if v.asc { Icon::Up } else { Icon::Down },
+                        10.,
+                        t.subtle,
+                    ))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.set_view(|v| v.by(s), cx)))
         };
         div()

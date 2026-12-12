@@ -114,16 +114,21 @@ impl Pane {
         let t = theme(cx);
         // A column sorted by when clicked; a search's Folder column isn't.
         let column = |key: Option<SortKey>, label: &'static str, cx: &mut Context<Self>| {
-            let arrow = match (key.is_some_and(|k| self.sort.key == k), self.sort.down) {
-                (false, _) => "",
-                (true, false) => " ▲",
-                (true, true) => " ▼",
-            };
+            // The sorted column's chevron points the way it goes: up from the smallest.
+            let mark = key
+                .is_some_and(|k| self.sort.key == k)
+                .then_some(if self.sort.down { Icon::Down } else { Icon::Up });
             div()
                 .id(label)
                 .px_2()
-                .truncate()
-                .child(format!("{label}{arrow}"))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(div().min_w_0().truncate().child(label))
+                .when_some(mark, |d, i| {
+                    d.child(crate::widgets::sized_icon(i, 10., t.subtle).flex_none())
+                })
                 .when_some(key, |d, key| {
                     d.hover(|s| s.text_color(t.text))
                         .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
