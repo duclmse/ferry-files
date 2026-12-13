@@ -24,6 +24,7 @@ FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferr
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
 cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
+scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service
 scripts/ferry.sh build --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
 scripts/ferry.sh build web                    # fsd's web page and its WebAssembly (web/NOTES.md)
 scripts/ferry.sh run web                      # that page in the browser, with an fsd to serve it

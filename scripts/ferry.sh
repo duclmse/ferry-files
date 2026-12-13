@@ -76,12 +76,16 @@ run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both 
 when stale and use the fsd answering on the config's socket, or start one: run leaves its fsd
 running after the app quits (it prints how to stop it); run web's stops on Ctrl+C. run also
 rebuilds libs/fsd and fetches PDFium and ffmpeg when needed; an fsd from libs/fsd that is running
-is restarted after a rebuild, another is left as it is. The app only uses the default socket.
+is restarted after a rebuild, another is left as it is. The app asks on the config's socket.
+--rebuild-fsd is for working on fsd: it builds a debug fsd (target/debug) and runs the app with it
+on a config, index and socket of its own, so an installed Ferry Service goes on undisturbed. That
+fsd logs here and stops when the app quits; libs/fsd is left as it is.
   --release       release build of the app
   --web           also open the web page
-  --rebuild-fsd   rebuild libs/fsd even if it's up to date
-  --config FILE   default: FS_CONFIG, Ferry's own fsd config, else target/ferry-run/config.toml
-  --watch DIR     what a new target/ferry-run config watches (default: the repo)
+  --rebuild-fsd   build a debug fsd and run the app with it
+  --config FILE   default: FS_CONFIG, Ferry's own fsd config, else target/ferry-run/config.toml;
+                  with --rebuild-fsd, target/ferry-dev/config.toml
+  --watch DIR     what a new target/ferry-run or ferry-dev config watches (default: the repo)
   --no-open       print the page's address only
 EOF
 }
@@ -724,22 +728,29 @@ ferry_fsd_dir() {
 }
 
 # Sets `config`: the one given, FS_CONFIG, Ferry's, or target/ferry-run's (written when missing,
-# watching $1).
+# watching $1). With 1 as the second argument, the one given or target/ferry-dev's, which has a
+# socket of its own.
 find_config() {
-  local watch="$1" dir w
-  [ -n "$config" ] || config="${FS_CONFIG:-}"
-  if [ -z "$config" ] && [ -f "$(ferry_fsd_dir)/config.toml" ]; then
+  local watch="$1" dev="${2:-0}" dir w port=7780 listens="# On the usual socket."
+  [ -n "$config" ] || [ "$dev" = 1 ] || config="${FS_CONFIG:-}"
+  if [ -z "$config" ] && [ "$dev" = 0 ] && [ -f "$(ferry_fsd_dir)/config.toml" ]; then
     config="$(ferry_fsd_dir)/config.toml"
   fi
   if [ -z "$config" ]; then
     dir="$root/target/ferry-run"
+    if [ "$dev" = 1 ]; then
+      dir="$root/target/ferry-dev"
+      port=7781
+      # Not in target/: a socket's path can't be longer than about 100 characters.
+      listens="ipc_path     = '${TMPDIR:-/tmp}/ferry-dev.sock'"
+      [ -z "$ext" ] || listens="ipc_path     = '\\\\.\\pipe\\ferry-dev'"
+    fi
     config="$dir/config.toml"
     mkdir -p "$dir"
     if [ ! -f "$config" ]; then
       w="$(cd "$watch" && pwd)"
       cat >"$config" <<EOF
 # Written by scripts/ferry.sh run, for an fsd the app and fsd's web page use while working on them.
-# It listens on the usual socket, where the app asks.
 watch_paths = ["$w"]
 data_dir    = "$dir/data"
 log_dir     = "$dir/logs"
@@ -748,8 +759,9 @@ log_dir     = "$dir/logs"
 path_patterns = ["**/.git/**", "**/node_modules/**", "**/target/**"]
 
 [api]
-rest_port    = 7780
+rest_port    = $port
 grpc_enabled = false
+$listens
 EOF
     fi
   fi
@@ -846,15 +858,15 @@ stop_fsd() {
   fi
 }
 
-# After a build, stops the fsd answering on the config if it's libs/fsd's program, which then
-# starts again from the new build; another (Ferry's service, say) is only warned about.
+# Stops the fsd answering on the config if it's the program $1, which then starts again from the
+# new build; another (Ferry's service, say) is only warned about.
 restart_built_fsd() {
-  local built="$libs/fsd/bin/fsd$ext" running_pid cmd
+  local built="$1" running_pid cmd
   running_pid="$("${fs[@]}" info 2>/dev/null | sed -nE 's/^pid: *([0-9]+).*/\1/p')"
   cmd="$(ps -o args= -p "$running_pid" 2>/dev/null || true)"
   case "$cmd" in
     "$built "*|"$built")
-      echo "==> Stopping the fsd running from libs/fsd (pid $running_pid), to start the new build"
+      echo "==> Stopping the fsd running from $built (pid $running_pid), to start the new build"
       "$built" --config "$config" stop >/dev/null || true
       for _ in $(seq 1 600); do
         kill -0 "$running_pid" 2>/dev/null || return 0
@@ -864,7 +876,7 @@ restart_built_fsd() {
       exit 1
       ;;
     *)
-      echo "warning: the fsd running on this config (pid ${running_pid:-unknown}) isn't libs/fsd's," >&2
+      echo "warning: the fsd running on this config (pid ${running_pid:-unknown}) isn't $built," >&2
       echo "         so it is left as it is and doesn't run the new build." >&2
       ;;
   esac
@@ -915,7 +927,7 @@ done
 
 web_fresh
 # What a debug build looks for in libs/ (a release build looks in its bundle: ferry.sh build).
-build_fsd ipc,http "$rebuild_fsd"
+[ "$rebuild_fsd" = 1 ] || build_fsd ipc,http
 has "$libs/pdfium" || cmd_libs pdfium
 if [ "$os" = Darwin ]; then
   compgen -G "$libs/ffmpeg/lib/libavformat.*.dylib" > /dev/null || cmd_libs ffmpeg ||
@@ -924,17 +936,31 @@ else
   has "$libs/ffmpeg" || cmd_libs ffmpeg
 fi
 
-find_config "$watch"
+find_config "$watch" "$rebuild_fsd"
 fs_cli
 socket="$(sed -nE "s/^ipc_path *= *[\"'](.*)[\"'].*/\1/p" "$config" | head -1)"
-if [ -n "$socket" ]; then
-  echo "warning: this config's fsd listens on $socket; the app asks only on the usual socket." >&2
-fi
+# Where the app asks; unset, on the usual socket.
+unset FERRY_FSD_IPC
+[ -z "$socket" ] || export FERRY_FSD_IPC="$socket"
 pid=""
-if running && [ "$fsd_built" = 1 ]; then
-  restart_built_fsd
+if [ "$rebuild_fsd" = 1 ]; then
+  fsd="$root/target/debug/fsd$ext"
+  # Stopped before the build, as Windows can't replace a program that runs.
+  if running; then restart_built_fsd "$fsd"; fi
+  if running; then
+    echo "another fsd runs on this config: stop it, or leave --config out" >&2
+    exit 1
+  fi
+  echo "fsd: building it into target/debug..."
+  (cd "$root" && cargo build -p fs-daemon --bin fsd)
+  echo "==> Starting target/debug/fsd; it stops when the app quits"
+  start_fsd "$fsd"
+elif running && [ "$fsd_built" = 1 ]; then
+  restart_built_fsd "$libs/fsd/bin/fsd$ext"
 fi
-if running; then
+if [ "$rebuild_fsd" = 1 ]; then
+  : # Started above.
+elif running; then
   echo "==> fsd is running on this config"
   check_page
 else

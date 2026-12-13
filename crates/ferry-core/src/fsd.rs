@@ -30,9 +30,9 @@ impl Client {
     }
 }
 
-/// Where fsd listens: its usual socket or pipe (FERRY_FSD_IPC in tests, for a scratch fsd).
+/// Where fsd listens: its usual socket or pipe, or FERRY_FSD_IPC (a scratch fsd in tests, the one
+/// `scripts/ferry.sh run --rebuild-fsd` starts beside the installed service).
 fn ipc_path() -> std::path::PathBuf {
-    #[cfg(test)]
     if let Some(p) = std::env::var_os("FERRY_FSD_IPC") {
         return p.into();
     }
