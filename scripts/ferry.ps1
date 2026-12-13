@@ -64,15 +64,17 @@ Puts the libraries the app loads into libs\ (default: both); up-to-date ones are
 Versions are also in ferry.sh.
 '@
     'run' = @'
-usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-Config FILE] [-Watch DIR] [FOLDER...]
+usage: scripts\ferry.ps1 run [app] [-Release] [-Web] [-RebuildFsd] [-Config FILE] [-Watch DIR] [FOLDER...]
        scripts\ferry.ps1 run web [-Config FILE] [-Watch DIR] [-NoOpen]
 
 run starts the desktop app (opening FOLDER), run web opens fsd's web page. Both rebuild the page
 when stale and use the fsd answering on the config's pipe, or start one: run leaves its fsd
 running after the app quits (it prints how to stop it); run web's stops on Ctrl+C. run also
-rebuilds libs\fsd and fetches PDFium and ffmpeg when needed. The app only uses the default pipe.
+rebuilds libs\fsd and fetches PDFium and ffmpeg when needed; an fsd from libs\fsd that is running
+is restarted after a rebuild, another is left as it is. The app only uses the default pipe.
   -Release       release build of the app
   -Web           also open the web page
+  -RebuildFsd    rebuild libs\fsd even if it's up to date
   -Config FILE   default: FS_CONFIG, Ferry's own fsd config, else target\ferry-run\config.toml
   -Watch DIR     what a new target\ferry-run config watches (default: the repo)
   -NoOpen        print the page's address only
@@ -122,9 +124,10 @@ function Read-Options([string[]]$list, [hashtable]$spec) {
 }
 
 # fsd built into libs\fsd with these features (ipc first), when it's missing, older than its
-# crates or built with others, or when $rebuild is set.
+# crates or built with others, or when $rebuild is set. Sets $script:FsdBuilt when it built.
 function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     $built = Join-Path $libs 'fsd\bin\fsd.exe'
+    $script:FsdBuilt = $false
     $stale = $rebuild -or -not (Test-Path $built)
     if (-not $stale) {
         # Built with other features (libs\fsd\features says which; none: ipc alone, as before).
@@ -140,6 +143,7 @@ function Build-Fsd([string]$features, [bool]$rebuild = $false) {
         $stale = [bool]($sources | Where-Object { $_.LastWriteTimeUtc -gt $at } | Select-Object -First 1)
     }
     if ($stale) {
+        $script:FsdBuilt = $true
         Write-Host "fsd: building it into libs\fsd (features $features)..."
         Push-Location $root
         try {
@@ -638,6 +642,23 @@ function Stop-Fsd {
     }
 }
 
+# After a build, stops the fsd answering on the config if it's libs\fsd's program, which then
+# starts again from the new build; another (Ferry's service, say) is only warned about.
+function Restart-BuiltFsd([string]$built) {
+    $ErrorActionPreference = 'Continue'
+    $info = & $script:Fs --config $script:Config info 2>$null
+    $id = @($info) | ForEach-Object { if ($_ -match '^pid:\s*(\d+)') { [int]$Matches[1] } } | Select-Object -First 1
+    $proc = if ($id) { Get-Process -Id $id -ErrorAction SilentlyContinue }
+    if ($proc -and $proc.Path -and ((Resolve-Path $proc.Path).Path -eq (Resolve-Path $built).Path)) {
+        Write-Host "==> Stopping the fsd running from libs\fsd (pid $id), to start the new build"
+        & $built --config $script:Config stop | Out-Null
+        if (-not $proc.WaitForExit(60000)) { throw "fsd (pid $id) didn't stop within 60 s" }
+    } else {
+        $who = if ($id) { $id } else { 'unknown' }
+        Write-Warning "the fsd running on this config (pid $who) isn't libs\fsd's, so it is left as it is and doesn't run the new build."
+    }
+}
+
 function Invoke-Run([string[]]$list) {
     $what = if ($list.Count -gt 0) { $list[0] } else { '' }
     $more = if ($list.Count -gt 1) { $list[1..($list.Count - 1)] } else { @() }
@@ -649,13 +670,13 @@ function Invoke-Run([string[]]$list) {
 }
 
 function Run-App([string[]]$list) {
-    $o = Read-Options $list @{ release = 'switch'; web = 'switch'; config = 'value'; watch = 'value' }
+    $o = Read-Options $list @{ release = 'switch'; web = 'switch'; rebuildfsd = 'switch'; config = 'value'; watch = 'value' }
     if ($o.Help) { Write-Host $Usage['run']; return }
     $watch = if ($o.watch) { $o.watch } else { $root }
 
     Update-Web
     # What a debug build looks for in libs\ (a release build looks in its bundle: ferry.ps1 build).
-    $fsd = Build-Fsd 'ipc,http'
+    $fsd = Build-Fsd 'ipc,http' ([bool]$o.rebuildfsd)
     $fetch = @('pdfium', 'ffmpeg') | Where-Object { -not (Test-Filled (Join-Path $libs $_)) }
     if ($fetch) { Invoke-Libs $fetch }
 
@@ -666,6 +687,7 @@ function Run-App([string[]]$list) {
         Write-Warning "this config's fsd listens on $($pipe.Matches[0].Groups[1].Value); the app asks only on the usual pipe."
     }
     try {
+        if ($script:FsdBuilt -and (Test-Running)) { Restart-BuiltFsd $fsd }
         if (Test-Running) {
             Write-Host "==> fsd is running on this config"
         } else {
