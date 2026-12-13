@@ -141,6 +141,7 @@ pub(super) fn pause(d: Duration, stop: &std::sync::atomic::AtomicBool) -> bool {
 #[derive(Clone)]
 pub(super) struct Recovery {
     tx: mpsc::UnboundedSender<(u64, String)>,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     marks: Marks,
 }
 
@@ -213,6 +214,10 @@ impl Recovery {
                 let start = Instant::now();
                 let from_event = mark_before(&marks, since);
                 let plan = tokio::task::spawn_blocking(move || {
+                    // Only a Mac takes marks, so elsewhere there is no history to replay.
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = (from_event, start);
+                    #[cfg(target_os = "macos")]
                     if let Some(id) = from_event {
                         match journal::replay_since(&roots, id, &formats, &*index) {
                             CatchUp::FullCrawl(why) => tracing::info!(
