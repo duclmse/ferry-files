@@ -1,5 +1,5 @@
 import { id, q, qa, elementEvt, addClass, removeClass } from "../utils/dom.js";
-import { escHtml, debug, is, getIcon, openCtx, isArchiveVisited } from "../utils/utils.js";
+import { escHtml, debug, is, getIcon, openCtx, isArchiveVisited, PAGE_SIZE } from "../utils/utils.js";
 import { downloadUrl, fetchResults } from "../server/fetch.js";
 import { isSelected, toggleSelection } from "../files/selection.js";
 import { state } from "../state.js";
@@ -33,15 +33,6 @@ export function truncateCols(upToIdx) {
   debug("[finder] truncateCols", { upToIdx });
   state.finder.cols = state.finder.cols.slice(0, upToIdx + 1);
   state.finder.colWidths = state.finder.colWidths.slice(0, upToIdx + 1);
-}
-
-export function sortItems(items) {
-  return [...items].sort((a, b) => {
-    const aDir = a.type === "folder";
-    const bDir = b.type === "folder";
-    if (aDir !== bDir) return aDir ? -1 : 1;
-    return (a.name || "").localeCompare(b.name || "");
-  });
 }
 
 // ─── Column resizing ──────────────────────────────────────────────────────────
@@ -93,8 +84,57 @@ function _colLabel(col) {
       : "Browse";
 }
 
+// What a column's rows are drawn from. The item selected isn't part of it: it's marked on the
+// rows already drawn (`_markSelected`), so a click or an arrow key doesn't draw them all again.
 function _colKey(col) {
-  return `${col.loading}|${col.error}|${col.items.length}|${col.total}|${col.loadingMore}|${col.selectedName}|${col.selectedPath}`;
+  return `${col.loading}|${col.error}|${col.total}|${col.loadingMore}`;
+}
+
+/** Marks the row of `col`'s selected item in `el`, the column drawn, and unmarks the one before. */
+function _markSelected(el, col) {
+  const want = col.selectedName == null ? "" : `${col.selectedPath ?? ""}\u0000${col.selectedName}`;
+  if (el.dataset.sel === want) return;
+  el.dataset.sel = want;
+  q(".item.selected", el)?.classList.remove("selected");
+  if (!want) return;
+  const name = CSS.escape(col.selectedName);
+  const path = CSS.escape(col.selectedPath ?? "");
+  // A search's column lists items of many folders; a folder's has no path on its rows to match.
+  const row =
+    q(`.item[data-name="${name}"][data-path="${path}"]`, el) ?? q(`.item[data-name="${name}"]`, el);
+  row?.classList.add("selected");
+}
+
+/**
+ * Draws `col` into `el`'s rows: only the rows added when it grew by more of the same ("Load
+ * more"), else all of them.
+ */
+function _drawRows(el, col, colIdx) {
+  const inner = q(".col-inner", el);
+  const drawn = el._drawn;
+  const grew =
+    drawn &&
+    !col.loading &&
+    !col.error &&
+    drawn.count > 0 &&
+    col.items.length >= drawn.count &&
+    col.items[0] === drawn.first &&
+    col.items[drawn.count - 1] === drawn.last;
+  if (grew) {
+    q(".load-more", inner)?.remove();
+    inner.insertAdjacentHTML(
+      "beforeend",
+      _rowsHtml(col, colIdx, drawn.count) + _loadMoreHtml(col, colIdx)
+    );
+  } else {
+    inner.innerHTML = renderColInner(col, colIdx);
+  }
+  el._drawn = {
+    count: col.items.length,
+    first: col.items[0],
+    last: col.items[col.items.length - 1],
+  };
+  delete el.dataset.sel;
 }
 
 export function renderColView() {
@@ -125,15 +165,31 @@ export function renderColView() {
     const el = existingEls[i];
 
     if (el) {
-      if (el.dataset.colKey === key) continue; // nothing changed — skip
-      el.dataset.colKey = key;
-      q(".col-inner", el).innerHTML = renderColInner(col, i);
+      // The same rows: as many, the same first and last (new items of the same number, as a
+      // search's answer again, are drawn again).
+      const d = el._drawn;
+      const same =
+        el.dataset.colKey === key &&
+        d?.count === col.items.length &&
+        d.first === col.items[0] &&
+        d.last === col.items[col.items.length - 1];
+      if (!same) {
+        el.dataset.colKey = key;
+        _drawRows(el, col, i);
+      }
+      _markSelected(el, col);
     } else {
       const colW = state.finder.colWidths[i] ?? 220;
       const tmp = document.createElement("div");
       tmp.innerHTML = renderCol({ colIdx: i, label: _colLabel(col), colW, innerHtml: renderColInner(col, i) });
       const colEl = tmp.firstElementChild;
       colEl.dataset.colKey = key;
+      colEl._drawn = {
+        count: col.items.length,
+        first: col.items[0],
+        last: col.items[col.items.length - 1],
+      };
+      _markSelected(colEl, col);
       wrap.append(colEl);
       appended = true;
     }
@@ -173,14 +229,19 @@ function renderColInner(col, colIdx) {
     return html`<div class="col-state">Empty</div>`;
   }
 
+  return _rowsHtml(col, colIdx, 0) + _loadMoreHtml(col, colIdx);
+}
+
+/** The rows of `col`'s items from the `from`th. The selected one is marked by `_markSelected`. */
+function _rowsHtml(col, colIdx, from) {
   const isSearchCol = col.path === null;
-  const items = col.items
+  return col.items
+    .slice(from)
     .map((item) => {
       const name = item.name || "";
       const itemPath = item.path || "";
       const isFolder = item.type === "folder";
       const url = downloadUrl(item);
-      const sel = col.selectedName === name && col.selectedPath === itemPath ? " selected" : "";
       const visited = isArchiveVisited(url) ? " zip-visited" : "";
       const dlSel = isSelected({ name, path: itemPath }) ? " sel-active" : "";
       const pathLine =
@@ -188,7 +249,7 @@ function renderColInner(col, colIdx) {
           ? html`<span class="item-path">${escHtml(itemPath)}</span>`
           : "";
       return html`<div
-        class="item${sel}${visited}${dlSel}"
+        class="item${visited}${dlSel}"
         data-col="${colIdx}"
         data-name="${escHtml(name)}"
         data-path="${escHtml(itemPath)}"
@@ -207,7 +268,10 @@ function renderColInner(col, colIdx) {
       </div>`;
     })
     .join("");
+}
 
+/** The "… n more" row at the end of `col`, while there's more to load. */
+function _loadMoreHtml(col, colIdx) {
   const remaining = col.total != null ? col.total - col.items.length : 0;
   const loadMore =
     remaining > 0
@@ -222,7 +286,7 @@ function renderColInner(col, colIdx) {
         </div>`
       : "";
 
-  return items + loadMore;
+  return loadMore;
 }
 
 // ─── Persistent event delegation (registered once, survives innerHTML replacement)
@@ -267,6 +331,7 @@ elementEvt(mainContent, "click", (e) => {
 
   const { name, type, size, date, path, url, col: colStr } = itemEl.dataset;
   const colIdx = Number.parseInt(colStr, 10);
+  _keyCol = colIdx;
   debug("[finder] item click", { colIdx, name, path, type, url });
 
   // Ctrl/Meta+click → toggle selection without navigating
@@ -331,7 +396,8 @@ function _applyFetchResult(col, result) {
   if (result.error) {
     col.error = result.error;
   } else {
-    col.items = sortItems(result.results);
+    // In the order chosen, as fsd or the folder's listing gave it (`sortedItems`).
+    col.items = result.results;
     col.total = result.totalResults ?? col.items.length;
   }
   col.loading = false;
@@ -381,7 +447,7 @@ async function loadMore(colIdx) {
   if (data.error) {
     col.error = data.error;
   } else {
-    col.items = col.items.concat(sortItems(data.results));
+    col.items = col.items.concat(data.results);
     col.total = data.totalResults ?? col.total;
   }
 
@@ -433,6 +499,104 @@ export async function navigateColToPath(targetPath) {
     _applyFetchResult(col, result);
     renderColView();
   }
+}
+
+/**
+ * Lists again each folder's column for which `changed(path)` holds (all by default), as many of
+ * its items as it showed, after its files changed. The selection, and the columns after, stay.
+ */
+export async function refreshCols(changed = () => true) {
+  const cols = state.finder.cols.filter((c) => c.path && !c.onFolderOpen && !c.onFileOpen && !c.loading && changed(c.path));
+  await Promise.all(
+    cols.map(async (col) => {
+      const result = await fetchResults("", 0, col.path, Math.max(PAGE_SIZE, col.items.length));
+      if (!state.finder.cols.includes(col) || result.error) return;
+      col.items = result.results;
+      col.total = result.totalResults ?? col.items.length;
+    })
+  );
+  if (cols.length) renderColView();
+}
+
+// ─── Keys: ↑ ↓ through a column, ← to the one before, → into the folder picked
+
+// The column the keys act in: the one last clicked or moved to.
+let _keyCol = null;
+
+/** The column the keys act in: the one last moved to, else the last with an item picked. */
+export function keyColumn() {
+  const cols = state.finder.cols;
+  if (_keyCol != null && _keyCol < cols.length) return _keyCol;
+  for (let i = cols.length - 1; i >= 0; i--) if (cols[i].selectedName != null) return i;
+  return cols.length ? 0 : null;
+}
+
+/** The rows drawn for column `i`. */
+export const colRows = (i) => [...qa(`.col[data-col-idx="${i}"] .item`, id("cols") ?? mainContent)];
+
+/** The item picked in the keys' column, as its list has it. */
+export function keyItem() {
+  const i = keyColumn();
+  const col = i == null ? null : state.finder.cols[i];
+  if (!col || col.selectedName == null) return null;
+  return (
+    col.items.find((it) => it.name === col.selectedName && (it.path ?? "") === (col.selectedPath ?? "")) ??
+    col.items.find((it) => it.name === col.selectedName) ??
+    null
+  );
+}
+
+/** Picks `row` of column `i` as a click does, and keeps it in sight. */
+export function pickRow(i, row) {
+  if (!row) return;
+  _keyCol = i;
+  row.click();
+  // A folder's column is added as it opens; the row to keep in sight is the one in this column.
+  colRows(i).find((r) => r.dataset.name === row.dataset.name && r.dataset.path === row.dataset.path)?.scrollIntoView({ block: "nearest" });
+}
+
+/** Handles a key in the column view; whether it did. */
+export function columnKey(e) {
+  const i = keyColumn();
+  if (i == null) return false;
+  const rows = colRows(i);
+  const at = rows.findIndex((r) => r.classList.contains("selected"));
+  switch (e.key) {
+    case "ArrowDown":
+      pickRow(i, rows[at + 1] ?? (at < 0 ? rows[0] : null));
+      return true;
+    case "ArrowUp":
+      pickRow(i, at > 0 ? rows[at - 1] : at < 0 ? rows.at(-1) : null);
+      return true;
+    case "Home":
+      pickRow(i, rows[0]);
+      return true;
+    case "End":
+      pickRow(i, rows.at(-1));
+      return true;
+    case "ArrowRight":
+    case "Enter": {
+      // Into the folder picked: its column's first row, once it's listed.
+      if (at < 0 || rows[at].dataset.type !== "folder") return e.key === "ArrowRight";
+      const next = state.finder.cols[i + 1];
+      if (next && !next.loading) pickRow(i + 1, colRows(i + 1)[0]);
+      return true;
+    }
+    case "ArrowLeft": {
+      if (i === 0) return true;
+      // Back to the folder this column lists, which stays picked; what was picked here isn't.
+      const col = state.finder.cols[i];
+      col.selectedName = null;
+      col.selectedPath = null;
+      truncateCols(i);
+      clearPreview();
+      _keyCol = i - 1;
+      renderColView();
+      colRows(i - 1).find((r) => r.classList.contains("selected"))?.scrollIntoView({ block: "nearest" });
+      return true;
+    }
+  }
+  return false;
 }
 
 // ─── Zip finder column API ────────────────────────────────────────────────────

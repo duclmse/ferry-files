@@ -393,8 +393,8 @@ async fn write_then_read_roundtrip() {
     use tower::ServiceExt;
     let state = make_test_state();
     let app = make_test_app(state);
-    let tmp = tempfile::NamedTempFile::new().unwrap();
-    let path = tmp.path().to_string_lossy().into_owned();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("new.txt").to_string_lossy().into_owned();
     let content = b"hello filesystem api";
 
     let put = axum::http::Request::builder()
@@ -531,7 +531,7 @@ async fn copy_file() {
     let body = serde_json::json!({ "from": src_tmp.path().to_string_lossy(), "to": dst_path });
     let req = axum::http::Request::builder()
         .method("POST")
-        .uri("/fs/copy")
+        .uri("/fs/copy?replace=true")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(&body).unwrap()))
         .unwrap();
@@ -546,8 +546,8 @@ async fn copy_stream_returns_sse() {
     let app = make_test_app(state);
     let src_tmp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(src_tmp.path(), b"stream copy").unwrap();
-    let dst_tmp = tempfile::NamedTempFile::new().unwrap();
-    let dst_path = dst_tmp.path().to_string_lossy().into_owned();
+    let dst_tmp = tempfile::tempdir().unwrap();
+    let dst_path = dst_tmp.path().join("copy").to_string_lossy().into_owned();
 
     let body = serde_json::json!({ "from": src_tmp.path().to_string_lossy(), "to": dst_path });
     let req = axum::http::Request::builder()
@@ -567,6 +567,110 @@ async fn copy_stream_returns_sse() {
         ct.contains("text/event-stream"),
         "expected SSE content type, got: {ct}"
     );
+}
+
+async fn send(app: &axum::Router, method: &str, uri: String, body: Body) -> StatusCode {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+fn from_to(from: &std::path::Path, to: &std::path::Path) -> Body {
+    Body::from(
+        serde_json::to_vec(&serde_json::json!({
+            "from": from.to_string_lossy(), "to": to.to_string_lossy()
+        }))
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_taken_name_is_refused_unless_replace_is_asked_for() {
+    let app = make_test_app(make_test_state());
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&b, "b").unwrap();
+    let b_q = pct(&b.to_string_lossy());
+
+    let put = |q: &str| format!("/fs/write?path={b_q}{q}");
+    assert_eq!(
+        send(&app, "PUT", put(""), Body::from("new")).await,
+        StatusCode::CONFLICT
+    );
+    for uri in [
+        "/fs/copy",
+        "/fs/copy?stream=true",
+        "/fs/move",
+        "/fs/move?stream=true",
+    ] {
+        assert_eq!(
+            send(&app, "POST", uri.into(), from_to(&a, &b)).await,
+            StatusCode::CONFLICT,
+            "{uri}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
+
+    assert_eq!(
+        send(&app, "PUT", put("&replace=true"), Body::from("new")).await,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "new");
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/fs/move?replace=true".into(),
+            from_to(&a, &b)
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
+    assert!(!a.exists());
+}
+
+#[tokio::test]
+async fn a_folder_is_not_moved_or_copied_onto_another() {
+    let app = make_test_app(make_test_state());
+    let dir = tempfile::tempdir().unwrap();
+    let (x, y) = (dir.path().join("x"), dir.path().join("y"));
+    std::fs::create_dir_all(&x).unwrap();
+    std::fs::create_dir_all(&y).unwrap();
+    std::fs::write(x.join("in.txt"), "x").unwrap();
+    for uri in ["/fs/copy", "/fs/move"] {
+        assert_eq!(
+            send(&app, "POST", uri.into(), from_to(&x, &y)).await,
+            StatusCode::CONFLICT,
+            "{uri}"
+        );
+    }
+    assert!(std::fs::read_dir(&y).unwrap().next().is_none());
+    assert!(x.join("in.txt").exists());
+}
+
+#[tokio::test]
+async fn a_rename_that_changes_only_case_is_no_conflict() {
+    let app = make_test_app(make_test_state());
+    let dir = tempfile::tempdir().unwrap();
+    let (a, upper) = (dir.path().join("a.txt"), dir.path().join("A.txt"));
+    std::fs::write(&a, "a").unwrap();
+    assert_eq!(
+        send(&app, "POST", "/fs/move".into(), from_to(&a, &upper)).await,
+        StatusCode::OK
+    );
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["A.txt"]);
 }
 
 #[tokio::test]
@@ -1062,8 +1166,20 @@ async fn full_router_status(
 
 #[tokio::test]
 async fn writes_mode_leaves_other_routes_open() {
-    let status = full_router_status(make_test_state(), "GET", "/stats", None).await;
+    let state = make_test_state();
+    state.config.write().await.api.auth_mode = crate::config::AuthMode::Writes;
+    let status = full_router_status(state, "GET", "/stats", None).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn reads_need_a_sign_in_unless_the_config_says_otherwise() {
+    assert_eq!(
+        crate::config::ApiConfig::default().auth_mode,
+        crate::config::AuthMode::All
+    );
+    let status = full_router_status(make_test_state(), "GET", "/search?q=a", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -1088,6 +1204,96 @@ async fn all_mode_requires_the_token_everywhere_but_health() {
     assert_eq!(open, StatusCode::OK);
     let health = full_router_status(state, "GET", "/health", None).await;
     assert_eq!(health, StatusCode::OK);
+}
+
+/// A request to the whole REST router with these headers: its status, its
+/// `set-cookie` and its body.
+async fn full_router_with(
+    state: AppState,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Option<String>, String) {
+    use tower::ServiceExt;
+    let mut request = axum::http::Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = crate::api::rest::router(state)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .map(|v| v.to_str().unwrap().to_owned());
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, cookie, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn a_browser_signs_in_once_and_its_cookie_stands_for_the_token() {
+    let state = make_test_state();
+    state.config.write().await.api.auth_mode = crate::config::AuthMode::All;
+    let (_, _, health) = full_router_with(state.clone(), "GET", "/health", &[]).await;
+    assert!(
+        health.contains(r#""sign_in":{"required":true,"token":true,"password":false}"#),
+        "{health}"
+    );
+
+    let (status, cookie, _) = full_router_with(state.clone(), "POST", "/session", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(cookie.is_none());
+    let bearer = format!("Bearer {TEST_TOKEN}");
+    let (status, cookie, who) = full_router_with(
+        state.clone(),
+        "POST",
+        "/session",
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(who.contains(r#""who":"token""#), "{who}");
+    let cookie = cookie.unwrap();
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+
+    let with = |extra: Option<(&'static str, &'static str)>| {
+        let mut h = vec![("cookie", cookie.as_str())];
+        h.extend(extra);
+        h
+    };
+    let get = full_router_with(state.clone(), "GET", "/stats", &with(None)).await;
+    assert_eq!(get.0, StatusCode::OK);
+    // A change on the cookie alone could come from another page of this host.
+    let post = full_router_with(state.clone(), "POST", "/reindex", &with(None)).await;
+    assert_eq!(post.0, StatusCode::UNAUTHORIZED);
+    let post = full_router_with(
+        state.clone(),
+        "POST",
+        "/reindex",
+        &with(Some(("x-fsd-session", "1"))),
+    )
+    .await;
+    assert_ne!(post.0, StatusCode::UNAUTHORIZED);
+
+    let (status, cleared, _) = full_router_with(
+        state.clone(),
+        "DELETE",
+        "/session",
+        &with(Some(("x-fsd-session", "1"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(cleared.unwrap().contains("Max-Age=0"));
+    let after = full_router_with(state, "GET", "/stats", &with(None)).await;
+    assert_eq!(after.0, StatusCode::UNAUTHORIZED);
 }
 
 /// A request to the whole REST router as a user who signed in with their

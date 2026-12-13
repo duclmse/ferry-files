@@ -117,12 +117,13 @@ rest_cors_origins = []
 grpc_port = 7701
 grpc_bind = "127.0.0.1"
 
-# Which calls need the bearer token: "writes" (the REST routes that change
-# files) or "all" (every REST route but /health, and every gRPC call). Use
-# "all" when binding to anything but loopback.
-auth_mode = "writes"
-# BLAKE3 digest of the bearer token, from `fsd generate-token`. Unset, the
-# routes that change files are refused and "all" does not start.
+# Which calls need a sign-in: "all" (every REST route but /health and the
+# pages, and every gRPC call) or "writes" (only the REST routes that change
+# files: anyone who reaches the API may search and read). Keep "all" when
+# binding to anything but loopback.
+auth_mode = "all"
+# BLAKE3 digest of the bearer token, from `fsd generate-token`. Unset (and
+# without os_login), REST and gRPC refuse everything but /health.
 # auth_token_hash = "<64 hex characters>"
 
 # A system service refuses watch-path changes over IPC except from an

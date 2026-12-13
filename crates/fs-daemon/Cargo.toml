@@ -12,7 +12,7 @@ path = "src/main.rs"
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
 default = ["http", "grpc", "ipc"]
-http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "os-login"]
+http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "dep:image", "os-login"]
 grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
@@ -59,6 +59,8 @@ prost            = { version = "0.14", optional = true }
 axum       = { version = "0.8", features = ["macros"], optional = true }
 tower      = { version = "0.5", features = ["util"], optional = true }
 tower-http = { version = "0.7", features = ["cors", "fs"], optional = true }
+# The web page's thumbnails (/fs/thumb): the kinds of picture a camera or a browser makes.
+image      = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
 
 # Fuzzy matching
 nucleo = "0.5"
@@ -73,6 +75,8 @@ hashbrown = "0.17"
 rayon  = "1"
 memchr = "2"
 ignore = "0.4"
+# /fs/move: whether a rename that changes only case names the same file.
+same-file = "1"
 globset = "0.4"
 
 # Content extraction

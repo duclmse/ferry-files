@@ -17,3 +17,5 @@ pub mod os_login;
 pub mod privacy;
 #[cfg(feature = "http")]
 pub mod rest;
+#[cfg(feature = "http")]
+pub mod session;

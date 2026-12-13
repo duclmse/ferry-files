@@ -2,7 +2,16 @@
 // as server-sent events.
 import { id, fmtSize } from "../utils/utils.js";
 import { base, fsdHeaders } from "../server/server.js";
-import { baseName } from "../utils/path.js";
+import { baseName, parentOf } from "../utils/path.js";
+
+/**
+ * fsd refused to replace `to` (409, or a move's rename that found it taken): something got there
+ * after the page looked. Nothing was changed.
+ */
+const arrived = (to) =>
+  new Error(
+    `Something named "${baseName(to)}" appeared in ${baseName(parentOf(to)) || parentOf(to)} meanwhile, so nothing was replaced. Try again to be asked about it.`
+  );
 
 const progress = id("op-progress");
 
@@ -34,6 +43,7 @@ export async function fromTo(op, from, to, label) {
       body = await res.json();
     } catch {}
     if (res.status === 401) throw new Error(`fsd wants its token for this: set it in Settings (${body?.error || "unauthorized"}).`);
+    if (res.status === 409) throw arrived(to);
     throw new Error(body?.error || `HTTP ${res.status}`);
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -58,6 +68,7 @@ export async function fromTo(op, from, to, label) {
       } catch {
         continue;
       }
+      if (ev.error?.startsWith("already exists:")) throw arrived(to);
       if (ev.error) throw new Error(ev.error);
       if (label) {
         // Bytes when fsd sends them (one large file is one of one until it ends), else files.
@@ -95,6 +106,7 @@ export function putFile(path, file, label) {
       } catch {}
       if (xhr.status === 401)
         return reject(new Error(`fsd wants its token for this: set it in Settings (${body?.error || "unauthorized"}).`));
+      if (xhr.status === 409) return reject(arrived(path));
       reject(new Error(body?.error || `HTTP ${xhr.status}`));
     };
     xhr.onerror = () => reject(new Error("The upload didn't reach fsd"));

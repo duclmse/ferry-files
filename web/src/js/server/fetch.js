@@ -54,19 +54,41 @@ export async function fetchResults(query, offset = 0, path = null, count = PAGE_
   }
 }
 
+// The folder listed last, as fsd sent it and as shown (narrowed and sorted with `key`'s choices):
+// its later pages, a column's "more" and Next, are read from it rather than the folder being
+// listed whole again for each. Listing it from the start (offset 0) asks fsd again, and so does a
+// change made through the page (`forgetListings`).
+let _listing = null;
+
+/** Every entry of the folder at `path`, as fsd lists it: none narrowed or hidden. */
+export async function listFolder(path) {
+  const list = await fsdJson(`/fs/read?path=${encodeURIComponent(path)}`);
+  return list.map(fsdEntry);
+}
+
+/** Drops the folder listing kept: what's in it may have changed. */
+export function forgetListings() {
+  _listing = null;
+}
+
 async function _fsdResults(q, offset, path, count) {
   const { filter, size, date, sort, asc, regex, caseSensitive, wholeWord } = state.search;
   if (!q && path) {
     // A folder: fsd lists it whole; it's narrowed, sorted and paged here.
-    const list = await fsdJson(`/fs/read?path=${encodeURIComponent(path)}`);
-    const now = new Date();
-    const shown = list
-      .map(fsdEntry)
-      .filter(
+    if (offset === 0 || _listing?.path !== path) {
+      _listing = { path, items: await listFolder(path), key: null, shown: null };
+    }
+    const key = JSON.stringify([state.showHidden, filter, size, date, sort, asc]);
+    if (_listing.key !== key) {
+      const now = new Date();
+      const shown = _listing.items.filter(
         (i) =>
           (state.showHidden || !i.name.startsWith(".")) && ofKind(i, filter) && ofSizeAndDate(i, { size, date }, now)
       );
-    const all = sortedItems(shown, sort, asc);
+      _listing.shown = sortedItems(shown, sort, asc);
+      _listing.key = key;
+    }
+    const all = _listing.shown;
     return { results: all.slice(offset, offset + count), totalResults: all.length };
   }
   const query = fsdQuery(q, { path, filter, size, date, sort, asc, regex, caseSensitive, wholeWord });
@@ -104,8 +126,13 @@ export function ensureDrivesProbed() {
 }
 
 /** Forgets what was found at the old address: what fsd can do and its drives. */
-export function serverChanged() {
+/** Forgets the places probed, as when they were asked before signing in. */
+export function forgetPlaces() {
   state.drives = null;
   _drivesPromise = null;
+}
+
+export function serverChanged() {
+  forgetPlaces();
   return detectServer(true);
 }

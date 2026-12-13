@@ -3,11 +3,12 @@
 //! Routes:
 //!   HEAD   /fs/read?path= - file metadata as response headers
 //!   GET    /fs/read?path= - stream file; `Range:` header → 206 Partial Content
+//!   GET    /fs/thumb?path=[&size=N] - a picture made small (JPEG, or PNG with transparency)
 //!   GET    /fs/zip?path= - a zip file's entries, as JSON
 //!   GET    /fs/zip?path=&entry=N - entry N of a zip file, unpacked
-//!   PUT    /fs/write?path= - write/overwrite file content (request body → file)
-//!   POST   /fs/copy[?stream=true] - copy file or directory { "from", "to" }
-//!   POST   /fs/move[?stream=true] - move / rename          { "from", "to" }
+//!   PUT    /fs/write?path=[&replace=true] - write a file (request body → file)
+//!   POST   /fs/copy[?stream=true][&replace=true] - copy file or directory { "from", "to" }
+//!   POST   /fs/move[?stream=true][&replace=true] - move / rename          { "from", "to" }
 //!   DELETE /fs/delete?path=[&stream=true] - delete file or directory
 //!   POST   /fs/mkdir?path= - create directory (with parents)
 //!
@@ -17,6 +18,9 @@
 //!
 //! Routes that change the filesystem require `Authorization: Bearer <token>`
 //! and are refused entirely until `api.auth_token_hash` is configured.
+//!
+//! write, copy and move refuse a destination that's taken with 409 Conflict,
+//! before any work starts, unless `replace=true` is given.
 //!
 //! Paths must be absolute.  Relative paths and `..` components are rejected
 //! with 400 to prevent directory traversal.
@@ -32,15 +36,18 @@ use crate::api::rest::AppState;
 
 mod common;
 mod drives;
+mod no_replace;
 mod read;
 #[cfg(test)]
 mod tests;
+mod thumb;
 mod trash;
 mod write;
 mod zipfile;
 
 use drives::drives_handler;
 use read::{head_handler, read_handler};
+use thumb::thumb_handler;
 use trash::restore_handler;
 use write::{copy_handler, delete_handler, mkdir_handler, move_handler, write_handler};
 use zipfile::zip_handler;
@@ -67,6 +74,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/fs/read", get(read_handler).head(head_handler))
         .route("/fs/drives", get(drives_handler))
         .route("/fs/zip", get(zip_handler))
+        .route("/fs/thumb", get(thumb_handler))
         .merge(mutating)
         .with_state(state)
 }

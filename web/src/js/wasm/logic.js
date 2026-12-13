@@ -69,6 +69,25 @@ export function nameOrder(names) {
   return names.length ? call("name_order", names.join("\0")) : [];
 }
 
+/**
+ * The new names Rename many gives `items` (`{ folder, name, dir, mtime }`, mtime in seconds),
+ * in their order: `[{ new, problem }]`, problem null when the name is fine. `rule` is
+ * `{ swaps: [{ find, replace, pattern, matchCase, wholeWord, keepCase }], template, start, case }`;
+ * `taken` maps a folder to the other names in it. Throws when a find's pattern doesn't work.
+ */
+export function renamePlan(items, rule, taken = {}) {
+  // Fields apart by U+001F, records by U+001E (crates/ferry-wasm/src/rename.rs), as no name has either.
+  const rec = (...f) => f.join("\x1f") + "\x1e";
+  let s = rec("r", rule.template ?? "", rule.start ?? 1, rule.case ?? 0);
+  for (const w of rule.swaps ?? []) {
+    const o = (w.pattern ? 1 : 0) | (w.matchCase ? 2 : 0) | (w.wholeWord ? 4 : 0) | (w.keepCase ? 8 : 0);
+    s += rec("s", w.find ?? "", w.replace ?? "", o);
+  }
+  for (const i of items) s += rec("e", i.folder, i.name, i.dir ? 1 : 0, Math.floor(i.mtime || 0));
+  for (const [folder, names] of Object.entries(taken)) for (const n of names) s += rec("t", folder, n);
+  return call("rename_plan", s);
+}
+
 // ── Files read in pieces ────────────────────────────────────────────────────
 
 // The end of a file read first: where a zip's directory ends (with the longest comment it can

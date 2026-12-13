@@ -17,6 +17,9 @@ export const state = {
   showHidden: load("showHidden", false),
   // Whether fsd moves to the Trash (`/health`'s `trash`), found with the server.
   fsdTrash: false,
+  // How fsd takes a sign-in, from its /health (`sign-in.js`), and whether it answered.
+  fsdSignIn: null,
+  fsdUp: false,
   // Whether it puts back what it moved there (`/health`'s `restore`).
   fsdRestore: false,
   view: load("view", "list"),

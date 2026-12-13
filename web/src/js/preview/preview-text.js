@@ -1,5 +1,9 @@
 import { getFileExt } from "../utils/utils.js";
 
+// CodeMirror comes from esm.sh, imported the first time a text preview opens: imported at the top
+// of this file, the page couldn't start without the internet (a browser loads a module's imports
+// before running any of it). Without it, a text preview is plain text (`createEditorView`).
+//
 // These URLs must stay byte-for-byte identical to the "@codemirror/view" /
 // "@codemirror/state" entries in index.html's importmap — the browser's module
 // cache is keyed by exact URL, so matching them (including ?external=) is what
@@ -8,10 +12,27 @@ import { getFileExt } from "../utils/utils.js";
 // ?external= here, esm.sh bundles this file's own unpinned copy of its peer
 // deps, and CodeMirror's instanceof-based extension checks silently break (no
 // syntax highlighting, or a thrown "Unrecognized extension value" error).
-import { EditorView } from "https://esm.sh/@codemirror/view@6.41.1?external=@codemirror/state,@codemirror/view";
-import { EditorState } from "https://esm.sh/@codemirror/state@6.6.0?external=@codemirror/state";
-import { basicSetup } from "https://esm.sh/codemirror@6.0.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/commands,@codemirror/search,@codemirror/autocomplete,@codemirror/lint";
-import { oneDark } from "https://esm.sh/@codemirror/theme-one-dark@6.1.3?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight";
+let _core = null;
+function loadCore() {
+  _core ??= Promise.all([
+    import("https://esm.sh/@codemirror/view@6.41.1?external=@codemirror/state,@codemirror/view"),
+    import("https://esm.sh/@codemirror/state@6.6.0?external=@codemirror/state"),
+    import(
+      "https://esm.sh/codemirror@6.0.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/commands,@codemirror/search,@codemirror/autocomplete,@codemirror/lint"
+    ),
+    import(
+      "https://esm.sh/@codemirror/theme-one-dark@6.1.3?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight"
+    ),
+  ]).then(([view, state, setup, dark]) => ({
+    EditorView: view.EditorView,
+    EditorState: state.EditorState,
+    basicSetup: setup.basicSetup,
+    oneDark: dark.oneDark,
+  }));
+  // Failed (offline): asked again next time.
+  _core.catch(() => (_core = null));
+  return _core;
+}
 
 // Lang packs are fetched on demand from the CDN.
 // ?external= ensures they share the same @codemirror/state instance as the core above.
@@ -60,7 +81,6 @@ const LANG_LOADERS = {
 export const textViewer = {
   langCache: {},
   paneView: null,
-  textCache: {},
 };
 
 async function getLangExtension(ext) {
@@ -70,12 +90,28 @@ async function getLangExtension(ext) {
     textViewer.langCache[ext] = null;
     return null;
   }
-  const langExt = await loader();
-  textViewer.langCache[ext] = langExt;
+  // Offline, or the pack missing: the text without its colours, asked again next time.
+  const langExt = await loader().catch(() => null);
+  if (langExt) textViewer.langCache[ext] = langExt;
   return langExt;
 }
 
+/**
+ * `text` in a read-only CodeMirror in `parent`; plain text when CodeMirror can't be fetched.
+ * Returns what `.destroy()` takes away.
+ */
 export async function createEditorView(text, parent, ext) {
+  let cm;
+  try {
+    cm = await loadCore();
+  } catch {
+    const pre = document.createElement("pre");
+    pre.className = "fcp-plain";
+    pre.textContent = text;
+    parent.append(pre);
+    return { destroy: () => pre.remove() };
+  }
+  const { EditorView, EditorState, basicSetup, oneDark } = cm;
   const langExt = await getLangExtension(ext);
   const dt = document.documentElement.dataset.theme;
   const useDark =

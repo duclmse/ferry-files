@@ -4,6 +4,7 @@ import { html } from "../utils/html.js";
 import { state } from "../state.js";
 import { fsdJson } from "../server/server.js";
 import { crumbs, parentOf } from "../utils/path.js";
+import { askText } from "../ui/dialog.js";
 
 const q = (p) => encodeURIComponent(p);
 
@@ -18,7 +19,7 @@ export const picker = {
 
 /** Asks for a folder, browsing fsd's from `start`; the path typed or browsed to, or null. */
 export function pickFolder(title, start) {
-  if (!picker.overlay) return Promise.resolve(window.prompt(title, start)?.trim() || null);
+  if (!picker.overlay) return askText(title, { value: start || "/", ok: "Choose" }).then((p) => p || null);
   picker.title.textContent = title;
   picker.overlay.classList.add("open");
   showPicked(start || "/");

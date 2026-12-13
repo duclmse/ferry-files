@@ -147,6 +147,28 @@ pub struct AuthSettings {
     login: Settings,
 }
 
+impl AuthSettings {
+    /// What a browser's session depends on (`api/session.rs`).
+    #[cfg(feature = "http")]
+    pub fn session_now(&self) -> crate::api::session::Now<'_> {
+        crate::api::session::Now {
+            token_hash: self.token_hash.as_deref(),
+            os_login: self.os_login,
+        }
+    }
+
+    /// How a client may sign in, for `/health`: whether it must, and with
+    /// what.
+    #[cfg(feature = "http")]
+    pub fn sign_in(&self) -> (bool, bool, bool) {
+        (
+            self.mode == AuthMode::All,
+            self.token_hash.is_some(),
+            self.os_login,
+        )
+    }
+}
+
 impl From<&ApiConfig> for AuthSettings {
     fn from(api: &ApiConfig) -> Self {
         Self {
@@ -285,11 +307,13 @@ fn may_change(s: &AuthSettings, caller: &Caller) -> Result<(), Denied> {
 /// read what the user can't.
 #[cfg(feature = "http")]
 fn limited_user_may(method: &Method, path: &str) -> bool {
-    method == Method::GET
-        && matches!(
-            path,
-            "/search" | "/stats" | "/metrics" | "/watch_paths" | "/events"
-        )
+    // Signing in and out of a browser session too.
+    path == "/session"
+        || method == Method::GET
+            && matches!(
+                path,
+                "/search" | "/stats" | "/metrics" | "/watch_paths" | "/events"
+            )
 }
 
 #[cfg(feature = "http")]
@@ -331,7 +355,16 @@ pub async fn identify_caller(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    let caller = match identify(&s, header, loopback) {
+    // A browser signed in earlier (`api/session.rs`), when it sends nothing else.
+    let session = header
+        .is_none()
+        .then(|| crate::api::session::usable_cookie(request.method(), request.headers()))
+        .flatten()
+        .and_then(|id| crate::api::session::SESSIONS.find(&id, &s.session_now()));
+    let caller = match session
+        .map(|c| Identified::Done(Ok(c)))
+        .unwrap_or_else(|| identify(&s, header, loopback))
+    {
         Identified::Done(caller) => caller,
         Identified::Check { user, password } => {
             let settings = s.clone();

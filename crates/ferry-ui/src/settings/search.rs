@@ -1132,7 +1132,11 @@ impl SettingsView {
                             "Others on the network reach it at this computer's address, \
                                  with the token (made with fsd generate-token)."
                         }
-                        _ => {
+                        (false, true) => {
+                            "Only this computer reaches it, with the token (made with fsd \
+                                 generate-token)."
+                        }
+                        (false, false) => {
                             "Only this computer reaches it. Changing files needs the \
                                  token, made with fsd generate-token."
                         }

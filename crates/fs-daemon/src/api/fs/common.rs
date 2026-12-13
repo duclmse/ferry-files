@@ -54,12 +54,18 @@ pub(super) struct PathParam {
     /// For /fs/delete: to the Trash (Recycle Bin), not gone for good.
     #[serde(default)]
     pub(super) trash: bool,
+    /// For /fs/write: write over a file already at `path`, which is refused otherwise.
+    #[serde(default)]
+    pub(super) replace: bool,
 }
 
 #[derive(Deserialize)]
 pub(super) struct StreamParam {
     #[serde(default)]
     pub(super) stream: bool,
+    /// For /fs/copy and /fs/move: replace what's at `to`, which is refused otherwise.
+    #[serde(default)]
+    pub(super) replace: bool,
 }
 
 pub(super) fn bad_request(msg: impl Into<String>) -> (StatusCode, Json<ErrorBody>) {
@@ -67,6 +73,25 @@ pub(super) fn bad_request(msg: impl Into<String>) -> (StatusCode, Json<ErrorBody
         StatusCode::BAD_REQUEST,
         Json(ErrorBody { error: msg.into() }),
     )
+}
+
+/// Something is at the destination already: 409, so a client can ask before replacing it.
+pub(super) fn conflict(path: &Path) -> (StatusCode, Json<ErrorBody>) {
+    (
+        StatusCode::CONFLICT,
+        Json(ErrorBody {
+            error: format!("already exists: {}", path.display()),
+        }),
+    )
+}
+
+/// Refuses a `path` that anything is at, a link to nothing included.
+pub(super) async fn ensure_vacant(path: &Path) -> Result<(), (StatusCode, Json<ErrorBody>)> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(_) => Err(conflict(path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(internal(e.to_string())),
+    }
 }
 
 pub(super) fn not_found(msg: impl Into<String>) -> (StatusCode, Json<ErrorBody>) {

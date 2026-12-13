@@ -134,7 +134,7 @@ async fn a_change_that_does_not_validate_changes_nothing() {
     let d = daemon("");
     let before = std::fs::read_to_string(&d.file).unwrap();
     for change in [
-        set("api.auth_mode", "all"),
+        set("api.auth_token_hash", "not hex"),
         set("search.default_limit", "lots"),
         set("search.default_limit.x", "1"),
         ConfigChange::Replace {

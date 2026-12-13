@@ -1,16 +1,23 @@
 // Where fsd's file changes are offered: the context menu, the address bar's buttons, the
-// selection bar, files dropped on the list, and the Delete and Ctrl/Cmd+Z keys.
+// selection bar, files dropped on the list, and Ctrl/Cmd+Z; the other keys are keys.js's.
 import { elementEvt, idEvt, id } from "../utils/utils.js";
 import { state } from "../state.js";
 import { fullPath } from "../utils/path.js";
 import { selection } from "./selection.js";
 import { newFolder, remove, rename, transfer, trash, undoTrash, upload, undoOffered } from "./ops.js";
-import { picker } from "./picker.js";
+import { renameMany } from "./rename-many.js";
+import "./keys.js";
 
 const target = () => state.ctxTarget && { ...state.ctxTarget };
 const chosen = () => [...selection.values()];
 
-idEvt("ctx-rename", "click", () => target() && rename(target()));
+// Rename on one of several selected renames them all (Rename many).
+idEvt("ctx-rename", "click", () => {
+  const t = target();
+  if (!t) return;
+  if (selection.size > 1 && selection.has(fullPath(t))) renameMany(chosen());
+  else rename(t);
+});
 idEvt("ctx-copy-to", "click", () => target() && transfer([target()], false));
 idEvt("ctx-move-to", "click", () => target() && transfer([target()], true));
 idEvt("ctx-trash", "click", () => target() && trash([target()]));
@@ -36,7 +43,11 @@ if (fileInput)
   });
 
 elementEvt(document, "click", (e) => {
-  if (e.target.closest("#sel-copy-btn")) transfer(chosen(), false);
+  if (e.target.closest("#sel-rename-btn")) {
+    const items = chosen();
+    if (items.length === 1) rename(items[0]);
+    else renameMany(items);
+  } else if (e.target.closest("#sel-copy-btn")) transfer(chosen(), false);
   else if (e.target.closest("#sel-move-btn")) transfer(chosen(), true);
   else if (e.target.closest("#sel-trash-btn")) trash(chosen());
   else if (e.target.closest("#sel-delete-btn")) remove(chosen());
@@ -64,14 +75,4 @@ elementEvt(document, "keydown", (e) => {
   if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || !undoOffered()) return;
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (undoTrash()) e.preventDefault();
-});
-
-// Delete moves what's selected to the Trash, Shift+Delete deletes it for good; not while typing.
-elementEvt(document, "keydown", (e) => {
-  if (e.key !== "Delete" || !selection.size) return;
-  if (e.target.closest?.("input, textarea, [contenteditable]")) return;
-  if (picker.overlay?.classList.contains("open")) return;
-  e.preventDefault();
-  if (e.shiftKey) remove(chosen());
-  else trash(chosen());
 });

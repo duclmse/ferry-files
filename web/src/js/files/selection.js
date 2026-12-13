@@ -47,6 +47,7 @@ function _renderBar() {
       </svg>
       Save to disk
     </button>
+    <button class="sel-bar-btn" id="sel-rename-btn">Rename…</button>
     <button class="sel-bar-btn" id="sel-copy-btn">Copy to…</button>
     <button class="sel-bar-btn" id="sel-move-btn">Move to…</button>
     <button class="sel-bar-btn" id="sel-trash-btn">Move to Trash</button>

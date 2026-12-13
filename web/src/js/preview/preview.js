@@ -314,15 +314,39 @@ function _setMeta(label, size) {
   if (el) el.textContent = label + (size ? ` · ${fmtSize(Number.parseInt(size, 10) || 0)}` : "");
 }
 
+// Text is read up to this much (a Range request): a 2 GB log isn't read whole into memory.
+const TEXT_MOST = 2 * 1024 * 1024;
+// The last few texts read, newest last, as { text, cut } by address.
+const _texts = new Map();
+const TEXTS_KEPT = 8;
+
+/** The start of the file at `url` as text, and whether it was cut at `TEXT_MOST`. */
 async function _fetchText(url) {
-  let text = textViewer.textCache[url];
-  if (text === undefined) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    text = await res.text();
-    textViewer.textCache[url] = text;
+  const kept = _texts.get(url);
+  if (kept) {
+    _texts.delete(url);
+    _texts.set(url, kept);
+    return kept;
   }
-  return text;
+  const res = await fetch(url, { headers: { Range: `bytes=0-${TEXT_MOST - 1}` } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  // A 206 says how long the whole file is; a server that sent it all anyway is cut here.
+  const whole = Number(res.headers.get("Content-Range")?.split("/")[1]);
+  const cut = (res.status === 206 && whole > bytes.length) || bytes.length > TEXT_MOST;
+  let text = new TextDecoder().decode(bytes.subarray(0, TEXT_MOST));
+  // Cut inside a character: its first bytes are dropped rather than shown as �.
+  if (cut) text = text.replace(/\uFFFD$/, "");
+  const got = { text, cut };
+  _texts.set(url, got);
+  if (_texts.size > TEXTS_KEPT) _texts.delete(_texts.keys().next().value);
+  return got;
+}
+
+/** "1,234 lines", and that it's only the start when it was cut. */
+function _linesLabel({ text, cut }, what = "lines") {
+  const n = text.split("\n").length.toLocaleString();
+  return cut ? `First ${n} ${what} (the first ${fmtSize(TEXT_MOST)})` : `${n} ${what}`;
 }
 
 function _sourceBar(btnId, label) {
@@ -368,10 +392,11 @@ async function _loadContent(name, url, meta = {}) {
         break;
 
       case "markdown": {
-        const text = await _fetchText(url);
+        const got = await _fetchText(url);
+        const { text } = got;
         if (!body.isConnected) return;
         const { marked } = await import("https://esm.sh/marked@18.0.2");
-        _setMeta(`${text.split("\n").length.toLocaleString()} lines`, meta.size);
+        _setMeta(_linesLabel(got), meta.size);
         body.innerHTML =
           _sourceBar("fcp-view-raw", "View source") +
           `<div class="fcp-md">${marked.parse(text)}</div>`;
@@ -383,12 +408,15 @@ async function _loadContent(name, url, meta = {}) {
       }
 
       case "csv": {
-        const text = await _fetchText(url);
+        const { text, cut } = await _fetchText(url);
         if (!body.isConnected) return;
-        const wb = delimitedSheet(new TextEncoder().encode(text), getFileExt(name));
+        // Cut short: the last row, likely cut too, is left out.
+        const rows = cut ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
+        const wb = delimitedSheet(new TextEncoder().encode(rows), getFileExt(name));
         showWorkbook(body, wb, _sourceBar("fcp-view-raw", "View source"));
         const [sheet] = wb.sheets;
-        _setMeta(`${(sheet.rows.length + sheet.moreRows).toLocaleString()} rows`, meta.size);
+        const n = (sheet.rows.length + sheet.moreRows).toLocaleString();
+        _setMeta(cut ? `First ${n} rows (the first ${fmtSize(TEXT_MOST)})` : `${n} rows`, meta.size);
         idEvt("fcp-view-raw", "click", () => {
           _forceView = "text";
           _loadContent(name, url, meta);
@@ -397,10 +425,10 @@ async function _loadContent(name, url, meta = {}) {
       }
 
       case "text": {
-        const text = await _fetchText(url);
+        const got = await _fetchText(url);
+        const { text } = got;
         if (!body.isConnected) return;
-        const lines = text.split("\n").length;
-        _setMeta(`${lines.toLocaleString()} lines`, meta.size);
+        _setMeta(_linesLabel(got), meta.size);
         body.innerHTML = "";
         textViewer.paneView = await createEditorView(text, body, getFileExt(name));
         break;

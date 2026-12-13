@@ -106,7 +106,11 @@ fn make_test_app_state(dir: &TempDir, registry: Arc<ArchiveRegistry>) -> AppStat
         source_path: None,
         exclusions: ExclusionConfig::default(),
         content: ContentConfig::default(),
-        api: ApiConfig::default(),
+        // Anyone may read: these tests are about ranges, not sign-in.
+        api: ApiConfig {
+            auth_mode: crate::config::AuthMode::Writes,
+            ..ApiConfig::default()
+        },
         search: SearchConfig::default(),
         indexer: IndexerConfig::default(),
         archive_index: ArchiveIndexConfig::default(),

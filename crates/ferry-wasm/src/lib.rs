@@ -14,6 +14,7 @@
 mod docx;
 mod epub;
 mod json;
+mod rename;
 mod sheet;
 
 use ferry_logic::find::FindOpts;
@@ -197,6 +198,17 @@ pub fn name_order_json(names: &str) -> Json {
 pub unsafe extern "C" fn name_order(p: *mut u8, len: usize) -> u64 {
     // SAFETY: passed on as the caller promises.
     give(name_order_json(&unsafe { take_text(p, len) }).into())
+}
+
+/// The new names Rename many would give (`rename::rename_plan_json`, which says what the page
+/// sends): `[{"new", "problem"}]`, or `{"error"}` when a find's pattern doesn't work.
+///
+/// # Safety
+/// As `take_text`.
+#[no_mangle]
+pub unsafe extern "C" fn rename_plan(p: *mut u8, len: usize) -> u64 {
+    // SAFETY: passed on as the caller promises.
+    answer(rename::rename_plan_json(&unsafe { take_text(p, len) }).map(Answer::from))
 }
 
 // ---- Files read in pieces ----

@@ -87,6 +87,8 @@ log_dir     = "{logs}"
 rest_port = {rest_port}
 grpc_port = {grpc_port}
 ipc_path  = {ipc_toml}
+# These search and read without a token; changes still need one.
+auth_mode = "writes"
 
 [indexer]
 commit_interval_secs = 1
@@ -112,6 +114,8 @@ txt  = 131072
 
 struct TestDaemon {
     rest_base: String,
+    // Read by the gRPC tests only.
+    #[cfg_attr(not(feature = "grpc"), allow(dead_code))]
     grpc_port: u16,
     config_path: std::path::PathBuf,
     ipc: String,

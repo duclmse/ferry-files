@@ -528,8 +528,8 @@ pub struct FsdHttp {
     /// Listening on every network the computer is on (`api.rest_bind` other than loopback),
     /// not this computer alone.
     pub network: bool,
-    /// Every call needs the token, reading files too (`api.auth_mode = "all"`), not only those
-    /// that change them.
+    /// Every call needs the token, reading files too (`api.auth_mode = "all"`, fsd's default),
+    /// not only those that change them.
     pub token_for_all: bool,
 }
 
@@ -539,7 +539,7 @@ impl Default for FsdHttp {
             on: true,
             port: 7700,
             network: false,
-            token_for_all: false,
+            token_for_all: true,
         }
     }
 }
@@ -560,7 +560,7 @@ fn http_in(api: Option<&toml_edit::Item>) -> FsdHttp {
             .and_then(toml_edit::Item::as_str)
             .and_then(|a| a.parse::<std::net::IpAddr>().ok())
             .is_some_and(|a| !a.is_loopback()),
-        token_for_all: get("auth_mode").and_then(toml_edit::Item::as_str) == Some("all"),
+        token_for_all: get("auth_mode").and_then(toml_edit::Item::as_str) != Some("writes"),
     }
 }
 
@@ -1592,7 +1592,7 @@ mod tests {
         let h = FsdHttp {
             port: 8123,
             network: true,
-            token_for_all: true,
+            token_for_all: false,
             ..s.http
         };
         let on = with_settings(
@@ -1607,7 +1607,7 @@ mod tests {
         assert_eq!(back.http, h);
         assert_eq!(back.web_address, "http://127.0.0.1:8123/");
         assert!(on.contains("rest_bind = \"0.0.0.0\""), "{on}");
-        assert!(on.contains("auth_mode = \"all\""), "{on}");
+        assert!(on.contains("auth_mode = \"writes\""), "{on}");
         // Saved again unchanged, an address of the user's own stays.
         let own = on.replace("\"0.0.0.0\"", "\"192.168.1.20\"");
         let kept = with_settings(&own, &settings_in(&own).unwrap()).unwrap();

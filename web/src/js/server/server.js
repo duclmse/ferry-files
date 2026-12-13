@@ -2,6 +2,9 @@
 import { debug } from "../utils/utils.js";
 import { state } from "../state.js";
 
+/** Says fsd no longer takes this browser's sign-in, for the sign-in screen to ask again. */
+export const signedOut = () => globalThis.dispatchEvent(new Event("fsd-signed-out"));
+
 export const base = () => (state.serverUrl || "").replace(/\/$/, "");
 
 let _asking = null;
@@ -18,14 +21,21 @@ export function detectServer(force = false) {
     // An fsd before the Trash ignores `trash=true` and deletes for good: offered only when it says so.
     state.fsdTrash = body?.trash === true;
     state.fsdRestore = body?.restore === true;
+    // How fsd takes a sign-in (null from an fsd before it, or none answering), and whether it answered.
+    state.fsdSignIn = body?.sign_in ?? null;
+    state.fsdUp = body !== null;
     debug("[fetch] server asked", { url: state.serverUrl, trash: state.fsdTrash, restore: state.fsdRestore });
   })();
   return _asking;
 }
 
-/** Headers for fsd's API: the token, when one is set in Settings. */
+/**
+ * Headers for fsd's API: the token, when one is set in Settings, and the mark that lets fsd take
+ * a change on this browser's sign-in (its cookie), which another site's page can't send.
+ */
 export function fsdHeaders(extra = {}) {
-  return state.token ? { ...extra, Authorization: `Bearer ${state.token}` } : extra;
+  const h = { ...extra, "X-Fsd-Session": "1" };
+  return state.token ? { ...h, Authorization: `Bearer ${state.token}` } : h;
 }
 
 /** fsd's answer to `path` (`/search?…`) as JSON; its error words when it fails. */
@@ -36,6 +46,7 @@ export async function fsdJson(path, init = {}) {
     body = await res.json();
   } catch {}
   if (!res.ok) {
+    if (res.status === 401) signedOut();
     if (res.status === 401)
       throw new Error(`fsd wants its token for this: set it in Settings (${body?.error || "unauthorized"}).`);
     throw new Error(body?.error || `HTTP ${res.status}`);

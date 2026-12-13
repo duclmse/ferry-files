@@ -16,12 +16,13 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, ensure_unprotected, internal, not_found, validate_path, OkResponse, PathParam,
-    ProgressEvent, StreamParam,
+    bad_request, conflict, ensure_unprotected, ensure_vacant, internal, not_found, validate_path,
+    OkResponse, PathParam, ProgressEvent, StreamParam,
 };
+use super::no_replace::{case_only, rename_new};
 
 // ---------------------------------------------------------------------------
-// PUT /fs/write?path=
+// PUT /fs/write?path=[&replace=true]
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -46,6 +47,13 @@ pub(super) async fn write_handler(
     if let Err(e) = ensure_unprotected(&state, &[&path]).await {
         return e.into_response();
     }
+    // Checked before the body is read, so a taken name doesn't cost the upload; create_new below
+    // still catches a file that arrives meanwhile.
+    if !params.replace {
+        if let Err(e) = ensure_vacant(&path).await {
+            return e.into_response();
+        }
+    }
 
     if let Some(parent) = path.parent() {
         if let Err(e) = tokio::fs::create_dir_all(parent).await {
@@ -59,11 +67,31 @@ pub(super) async fn write_handler(
     };
     let written = bytes.len() as u64;
 
-    if let Err(e) = tokio::fs::write(&path, &bytes).await {
-        return internal(e.to_string()).into_response();
+    let written_to = if params.replace {
+        tokio::fs::write(&path, &bytes).await
+    } else {
+        write_new(&path, &bytes).await
+    };
+    match written_to {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return conflict(&path).into_response()
+        }
+        Err(e) => return internal(e.to_string()).into_response(),
     }
 
     Json(WriteResponse { written }).into_response()
+}
+
+async fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut f = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await?;
+    f.write_all(bytes).await?;
+    f.flush().await
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +119,7 @@ fn make_sse(rx: tokio::sync::mpsc::Receiver<ProgressEvent>) -> Response {
 }
 
 // ---------------------------------------------------------------------------
-// POST /fs/copy[?stream=true]  { "from": "...", "to": "..." }
+// POST /fs/copy[?stream=true][&replace=true]  { "from": "...", "to": "..." }
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -117,6 +145,12 @@ pub(super) async fn copy_handler(
     if let Err(e) = ensure_unprotected(&state, &[&dst]).await {
         return e.into_response();
     }
+    // Only the destination itself is checked: a copy is no single step the system could refuse.
+    if !qp.replace {
+        if let Err(e) = ensure_vacant(&dst).await {
+            return e.into_response();
+        }
+    }
 
     if qp.stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(16);
@@ -140,7 +174,7 @@ pub(super) async fn copy_handler(
 }
 
 // ---------------------------------------------------------------------------
-// POST /fs/move[?stream=true]  { "from": "...", "to": "..." }
+// POST /fs/move[?stream=true][&replace=true]  { "from": "...", "to": "..." }
 // ---------------------------------------------------------------------------
 
 pub(super) async fn move_handler(
@@ -161,21 +195,50 @@ pub(super) async fn move_handler(
         return e.into_response();
     }
 
+    // A rename that changes only case finds its own file at the new name.
+    let replace = qp.replace || {
+        let (s, d) = (src.clone(), dst.clone());
+        tokio::task::spawn_blocking(move || case_only(&s, &d))
+            .await
+            .unwrap_or(false)
+    };
+    if !replace {
+        if let Err(e) = ensure_vacant(&dst).await {
+            return e.into_response();
+        }
+    }
+
     if let Some(parent) = dst.parent() {
         if let Err(e) = tokio::fs::create_dir_all(parent).await {
             return internal(format!("cannot create destination directory: {e}")).into_response();
         }
     }
 
+    let rename = move |src: &Path, dst: &Path| {
+        if replace {
+            std::fs::rename(src, dst)
+        } else {
+            rename_new(src, dst)
+        }
+    };
+
     if qp.stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<ProgressEvent>(16);
         tokio::task::spawn_blocking(move || {
             // Try atomic rename first (O(1), same filesystem).
-            if std::fs::rename(&src, &dst).is_ok() {
-                let mut t = Tracker::new(&tx, 1, 0);
-                t.processed = 1;
-                t.send(&src.display().to_string(), true, None);
-                return;
+            match rename(&src, &dst) {
+                Ok(()) => {
+                    let mut t = Tracker::new(&tx, 1, 0);
+                    t.processed = 1;
+                    t.send(&src.display().to_string(), true, None);
+                    return;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Tracker::new(&tx, 1, 0)
+                        .finish(Some(format!("already exists: {}", dst.display())));
+                    return;
+                }
+                Err(_) => {}
             }
             // Fall back to copy+delete across filesystems.
             let mut t = Tracker::for_tree(&tx, &src);
@@ -187,12 +250,20 @@ pub(super) async fn move_handler(
         });
         make_sse(rx)
     } else {
-        match tokio::fs::rename(&src, &dst).await {
-            Ok(()) => return Json(OkResponse { ok: true }).into_response(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        let (s, d) = (src.clone(), dst.clone());
+        let renamed = tokio::task::spawn_blocking(move || rename(&s, &d))
+            .await
+            .map_err(|e| internal(e.to_string()));
+        match renamed {
+            Ok(Ok(())) => return Json(OkResponse { ok: true }).into_response(),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 return not_found(format!("source not found: {}", src.display())).into_response()
             }
-            Err(_) => {} // fallthrough: cross-filesystem rename
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return conflict(&dst).into_response()
+            }
+            Ok(Err(_)) => {} // fallthrough: cross-filesystem rename
+            Err(e) => return e.into_response(),
         }
         let r = tokio::task::spawn_blocking(move || {
             copy_recursive(&src, &dst)?;

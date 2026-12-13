@@ -5,6 +5,7 @@ import { doSearch } from "../search.js";
 import { serverChanged } from "../server/fetch.js";
 import { renderPlaces } from "../sidebar.js";
 import { detectServer, fsdJson } from "../server/server.js";
+import { signOut } from "../server/sign-in.js";
 import { html } from "../utils/html.js";
 import { escHtml } from "../utils/xml.js";
 
@@ -14,6 +15,9 @@ serverUrl.value = state.serverUrl;
 // ─── Settings modal
 export function openSettings() {
   idAddClass("settings-overlay", "open");
+  // Only when fsd takes a sign-in: with none, there's nothing to end.
+  const ways = state.fsdSignIn;
+  id("signout-field").hidden = !(ways?.token || ways?.password);
   showIndex();
 }
 
@@ -59,6 +63,8 @@ idEvt("index-reindex", "click", async () => {
   }
   setTimeout(showIndex, 1000);
 });
+
+idEvt("signout-btn", "click", () => signOut());
 
 export function closeSettings() {
   idRemoveClass("settings-overlay", "open");

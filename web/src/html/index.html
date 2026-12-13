@@ -407,6 +407,33 @@
   </div>
 
   <!----- FOLDER PICKER (copy / move to) ----->
+  <!-- Shown until fsd takes this browser's sign-in (sign-in.js); there from the start, so nothing shows before it. -->
+  <div class="signin" id="signin" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+    <div class="signin-box">
+      <h1 class="signin-title" id="signin-title">Sign in to fsd</h1>
+      <p class="signin-note" id="signin-note">Checking with fsd…</p>
+      <form class="signin-form" id="signin-form" hidden autocomplete="on">
+        <div class="settings-field" id="signin-token-field" hidden>
+          <label class="settings-label" for="signin-token">Token</label>
+          <input class="settings-input" id="signin-token" type="password" spellcheck="false" autocomplete="current-password">
+        </div>
+        <div id="signin-login-fields" hidden>
+          <div class="settings-field">
+            <label class="settings-label" for="signin-user">User name</label>
+            <input class="settings-input" id="signin-user" type="text" spellcheck="false" autocomplete="username">
+          </div>
+          <div class="settings-field">
+            <label class="settings-label" for="signin-password">Password</label>
+            <input class="settings-input" id="signin-password" type="password" autocomplete="current-password">
+          </div>
+        </div>
+        <p class="signin-error" id="signin-error" role="alert"></p>
+        <button class="addr-action pick-ok" id="signin-ok" type="submit">Sign in</button>
+      </form>
+      <button class="addr-action" id="signin-retry" type="button" hidden>Try again</button>
+    </div>
+  </div>
+
   <div class="settings-overlay" id="pick-overlay">
     <div class="settings-dialog pick-dialog">
       <div class="settings-header">
@@ -422,6 +449,59 @@
           title="Type a folder and press Enter to open it">
         <button class="addr-action" id="pick-cancel">Cancel</button>
         <button class="addr-action pick-ok" id="pick-ok">Choose this folder</button>
+      </div>
+    </div>
+  </div>
+
+  <!----- RENAME MANY ----->
+  <div class="settings-overlay" id="ren-overlay">
+    <div class="settings-dialog pick-dialog ren-dialog" role="dialog" aria-labelledby="ren-title">
+      <div class="settings-header">
+        <span class="settings-title" id="ren-title">Rename</span>
+      </div>
+      <div class="ren-form">
+        <label class="ren-field">Find<input class="settings-input" id="ren-find" type="text" spellcheck="false" autocomplete="off"></label>
+        <label class="ren-field">Replace with<input class="settings-input" id="ren-replace" type="text" spellcheck="false" autocomplete="off"
+          title="With a regular expression, $1, $2… put in what its groups found"></label>
+        <div class="ren-opts">
+          <label title="Find is a regular expression"><input type="checkbox" id="ren-pattern"> Regular expression</label>
+          <label><input type="checkbox" id="ren-case"> Match case</label>
+          <label><input type="checkbox" id="ren-word"> Whole word</label>
+          <label title="What's put in takes the case of what it replaces"><input type="checkbox" id="ren-keep"> Keep case</label>
+        </div>
+        <label class="ren-field">Name<input class="settings-input" id="ren-template" type="text" spellcheck="false" autocomplete="off"
+          placeholder="{name}" title="The new name before its extension: {name} is the name now, {n} or {n:3} a number, {date} the day it was changed"></label>
+        <div class="ren-opts">
+          <label>Numbers from <input class="settings-input ren-start" id="ren-start" type="number" value="1"></label>
+          <label>Case <select class="settings-input ren-case" id="ren-recase">
+            <option value="0">Keep as is</option><option value="1">lower case</option>
+            <option value="2">UPPER CASE</option><option value="3">Title Case</option>
+          </select></label>
+        </div>
+      </div>
+      <div class="pick-list ren-list" id="ren-list"></div>
+      <div class="pick-foot">
+        <span class="ren-note" id="ren-note"></span>
+        <button class="addr-action" id="ren-cancel">Cancel</button>
+        <button class="addr-action pick-ok" id="ren-ok">Rename</button>
+      </div>
+    </div>
+  </div>
+
+  <!----- QUESTIONS (ui/dialog.js) ----->
+  <div class="settings-overlay ask-overlay" id="ask-overlay">
+    <div class="settings-dialog ask-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text">
+      <div class="settings-header">
+        <span class="settings-title" id="ask-title"></span>
+      </div>
+      <div class="ask-body">
+        <p class="ask-text" id="ask-text"></p>
+        <input class="settings-input ask-input" id="ask-input" type="text" spellcheck="false" autocomplete="off" aria-labelledby="ask-title">
+        <p class="ask-error" id="ask-error" role="alert"></p>
+      </div>
+      <div class="pick-foot ask-foot">
+        <button class="addr-action" id="ask-cancel">Cancel</button>
+        <button class="addr-action pick-ok" id="ask-ok">OK</button>
       </div>
     </div>
   </div>
@@ -454,8 +534,12 @@
           <label class="settings-label" for="server-token">fsd token</label>
           <input class="settings-input" id="server-token" type="password" value=""
             placeholder="Only to copy, move, rename or delete" spellcheck="false" autocomplete="off">
-          <p class="settings-hint">fsd's bearer token (<code>fsd token</code> makes one). Kept in this browser. Reading
+          <p class="settings-hint">fsd's bearer token (<code>fsd generate-token</code> makes one). Kept in this browser. Reading
             and searching don't need it unless fsd's <code>auth_mode</code> is "all".</p>
+        </div>
+        <div class="settings-field" style="margin-top:16px" id="signout-field">
+          <button class="addr-action" id="signout-btn" type="button">Sign out</button>
+          <p class="settings-hint">Ends this browser's sign-in to fsd.</p>
         </div>
         <div class="settings-field" style="margin-top:16px" id="index-field">
           <label class="settings-label">fsd's index</label>
@@ -557,6 +641,21 @@
           <div class="shortcuts-group">
             <div class="shortcuts-group-title">Preview pane</div>
             <div class="shortcut-row"><div class="shortcut-keys"><kbd>←</kbd><kbd>→</kbd></div><span>Previous / next image</span></div>
+          </div>
+          <div class="shortcuts-group">
+            <div class="shortcuts-group-title">Files <span class="shortcuts-hint">(Cmd for Ctrl on a Mac)</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>F2</kbd></div><span>Rename (several: Rename many)</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>F7</kbd></div><span>New folder</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><kbd>C</kbd><kbd>X</kbd><kbd>V</kbd></div><span>Copy, cut, paste files</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><kbd>A</kbd></div><span>Select all</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><kbd>.</kbd></div><span>Show hidden files</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>F5</kbd><kbd>F6</kbd></div><span>Copy / move selection to…</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Del</kbd></div><span>Move to Trash</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Shift</kbd><kbd>Del</kbd></div><span>Delete for good</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Z</kbd></div><span>Undo Move to Trash</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Backspace</kbd></div><span>Up a folder</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><kbd>L</kbd></div><span>Type a path</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>a</kbd>–<kbd>z</kbd></div><span>Go to a name</span></div>
           </div>
           <div class="shortcuts-group">
             <div class="shortcuts-group-title">Other</div>

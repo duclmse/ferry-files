@@ -1,9 +1,9 @@
 import { escHtml, PAGE_SIZE, debug, id } from "./utils/utils.js";
 import { state } from "./state.js";
-import { fetchResults, ensureDrivesProbed } from "./server/fetch.js";
+import { fetchResults, ensureDrivesProbed, forgetListings } from "./server/fetch.js";
 import { narrowed } from "./server/query.js";
 import { renderList, renderThumbs, renderStacks, renderPagination, renderAddress, renderFolderAddress } from "./view/index.js";
-import { sortItems, renderColView, createEmptyCol } from "./view/finder.js";
+import { renderColView, createEmptyCol, refreshCols } from "./view/finder.js";
 import { clearPreview } from "./preview/preview.js";
 import { destroyZipViewer } from "./archive/zip-viewer.js";
 import { destroyTarViewer } from "./archive/tar-viewer.js";
@@ -78,7 +78,36 @@ function _refreshEmptyStateWhenDrivesReady() {
 
 // ── Search ────────────────────────────────────────────────────────────────────
 
-export async function doSearch(offset = 0) {
+// Counts the searches started: an answer to one that a newer one has replaced is dropped, so a
+// slow answer for "photo" isn't shown once "photos" has been typed.
+let _asked = 0;
+// The page shown, for `refreshShown`.
+let _offset = 0;
+
+/**
+ * Shows what's shown again as it now is, after a change to the files: the page of results or the
+ * folder (with `changed(folder)`, a folder only if it holds), keeping the preview, the place scrolled to and the item focused; in columns, each
+ * folder's column.
+ */
+export function refreshShown(changed = null) {
+  if (state.view === "col") return refreshCols(changed ?? (() => true));
+  const { folderPath, query } = state.search;
+  if (changed) {
+    // A change somewhere: a folder shown again when it's in it. Search results aren't, as a
+    // change anywhere could change them and they'd jump about while read.
+    if (!folderPath || query.trim() || !changed(folderPath)) return;
+  }
+  forgetListings();
+  return doSearch(_offset, { quiet: true });
+}
+
+/**
+ * Searches, or lists the folder, and shows it. `quiet` shows it again in place: no "Searching…"
+ * meanwhile, and the preview, scroll and focus stay.
+ */
+export async function doSearch(offset = 0, { quiet = false } = {}) {
+  const asked = ++_asked;
+  _offset = offset;
   destroyZipViewer();
   destroyTarViewer();
 
@@ -133,15 +162,18 @@ export async function doSearch(offset = 0) {
   }
 
   state.results.loading = true;
-  mainContent.innerHTML = html`<div class="state-box">
-    <div class="spinner"></div>
-    <p>${folderPath && !query ? "Loading folder…" : "Searching…"}</p>
-  </div>`;
-  const paginationSlot = id("pagination-slot");
-  if (paginationSlot) paginationSlot.innerHTML = "";
-  resultCount.textContent = folderPath && !query ? "Loading…" : "Searching…";
+  if (!quiet) {
+    mainContent.innerHTML = html`<div class="state-box">
+      <div class="spinner"></div>
+      <p>${folderPath && !query ? "Loading folder…" : "Searching…"}</p>
+    </div>`;
+    const paginationSlot = id("pagination-slot");
+    if (paginationSlot) paginationSlot.innerHTML = "";
+    resultCount.textContent = folderPath && !query ? "Loading…" : "Searching…";
+  }
 
   const data = await fetchResults(query, offset, folderPath);
+  if (asked !== _asked) return;
 
   if (data.error) {
     console.error("[search] fetch error", data.error);
@@ -193,7 +225,7 @@ export async function doSearch(offset = 0) {
     const firstCol = {
       path: null,
       label: query,
-      items: sortItems(filtered),
+      items: filtered,
       total,
       loading: false,
       loadingMore: false,
@@ -219,13 +251,16 @@ export async function doSearch(offset = 0) {
     renderFolderAddress(folderPath);
   } else {
     renderAddress(query);
-    if (offset === 0) addRecentSearch(query);
+    if (offset === 0 && !quiet) addRecentSearch(query);
   }
 
   // Clear preview when showing new search results (for non-column views)
-  if (state.view !== "col" && offset === 0) {
+  if (state.view !== "col" && offset === 0 && !quiet) {
     clearPreview();
   }
+  // Where it was scrolled to, and the item focused, to find again once drawn.
+  const scroller = mainContent.parentElement;
+  const keep = quiet && { top: mainContent.scrollTop, outer: scroller?.scrollTop ?? 0, focused: document.activeElement?.closest?.("#main-content [data-name]")?.dataset };
 
   debug("[search] rendering view", { view: state.view, items: filtered.length, offset });
   const content = renderView(state.view, filtered, query);
@@ -235,6 +270,13 @@ export async function doSearch(offset = 0) {
   resultCount.innerHTML = `<span class="rc-full">Showing <strong>${offset + 1}-${offset + shown} / ${total.toLocaleString()}</strong> ${label}</span><span class="rc-compact">${offset + 1}-${offset + shown}/${total.toLocaleString()}</span>`;
   mainContent.innerHTML = content;
   renderPagination(total, offset);
+  if (keep) {
+    mainContent.scrollTop = keep.top;
+    if (scroller) scroller.scrollTop = keep.outer;
+    const f = keep.focused;
+    if (f)
+      mainContent.querySelector(`[data-name="${CSS.escape(f.name)}"][data-path="${CSS.escape(f.path ?? "")}"]`)?.focus({ preventScroll: true });
+  }
 
   state.results.loading = false;
 }

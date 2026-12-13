@@ -58,13 +58,35 @@ The filter button holds kind, size and date (`state.search.filter`, `.size`, `.d
 search with nothing typed. They become query terms (`narrowSuffix`: `ext:`/`folder:`, `size:large`,
 `dm:today`); a folder fsd lists whole is narrowed here the same way (`ofSizeAndDate`).
 
+The page opens on a sign-in screen (`server/sign-in.js`) whenever fsd takes a sign-in (`/health`'s
+`sign_in`: a token is set, or `api.os_login`), and shows nothing until fsd takes this browser: the token,
+or a user name and password of fsd's computer, posted once to `POST /session`, which answers with an
+HttpOnly, `SameSite=Strict` cookie standing for that sign-in on every request after, the browser's own
+(pictures, downloads, ranges) too. A change is taken on the cookie only with the `X-Fsd-Session` header
+(`fsdHeaders` sends it), which another site's page can't send. Nothing typed there is kept by the page;
+Settings › Sign out ends the session (`DELETE /session`), and a 401 later asks again. fsd keeps
+people out by default (`api.auth_mode = "all"`); with "writes" it answers reads without a sign-in, and the
+page opens straight away.
+
 `files/ops.js` changes files through fsd's `/fs/*` routes with the token from Settings (`Authorization:
 Bearer`): new folder, rename (a move), copy and move (`?stream=true`, read as server-sent events for the
 progress strip, in bytes when fsd sends them; the folder is chosen in a picker that browses `/fs/read`), Trash (`/fs/delete?trash=true`,
 offered only when `/health` says `trash: true`, since an older fsd would delete for good; what can't go
 there may be deleted for good once asked), delete, upload (`PUT /fs/write` through XMLHttpRequest for its byte progress, or drop files on the list).
 Delete is the Trash, Shift+Delete for good. After a move to the Trash an undo bar shows for 10 s (and
-Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`. Settings shows `/stats`
+Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`.
+fsd's move, copy and write refuse a destination that's taken (409) unless sent `replace=true`, which the
+page never sends. Each first asks `HEAD /fs/read` there (`taken`) and asks once before replacing what's
+there (`askReplace`): what's replaced goes to the
+Trash just before its replacement arrives (with no Trash it's deleted for good, as the question says),
+and a folder can't be replaced by what's in it. Something that appears there after the look is
+refused by fsd, and `progress.js` says so (`arrived`); an older fsd, which replaces, is kept safe by the
+look alone. A rename only of case steps through a passing name. Questions and names are asked in the
+page (`ui/dialog.js`), never with `window.prompt` or `confirm`.
+Rename many (`files/rename-many.js`) names the items with Ferry's own rule (`renamePlan`, ferry-logic's
+`rename::plan`), shown before anything is renamed, and renames them in an order where none takes a name
+another still has (`renameAll`). A folder shown follows fsd's changes (`server/live.js`, `/events`'s
+`applied` notices, read with fetch for the token) and is listed again in place (`refreshShown`). Settings shows `/stats`
 and `/watch_paths`, and Update index posts `/reindex`.
 
 ## JS module map
@@ -75,6 +97,8 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `utils.js`           | Formatting, `escHtml`/`highlight`, `persist`/`load`, file-type detection (`is`, `getIcon`), toast/context-menu helpers, `initSwipe`, `debug` |
 | **Server layer** (`server/`) | |
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
+| `server/sign-in.js`  | `signIn()`: the sign-in screen, before anything else; `signOut()` |
+| `server/live.js`     | `followChanges()`: shows a folder again when fsd's `/events` say it changed |
 | `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
 | `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, Word documents, EPUB books and tars; anything but a 206 is an error. A file's later parts are asked `If-Match` its end's `ETag`, so one that changed while read fails (412) rather than mixing versions |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |
@@ -84,9 +108,12 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `files/ops.js`       | fsd's changes: `newFolder`, `rename`, `transfer` (copy/move), `trash` with undo, `remove`, `upload` |
 | `files/progress.js`  | `fromTo()` (copy/move read as server-sent events), the progress strip |
 | `files/picker.js`    | `pickFolder()`: the folder picker for copy and move |
-| `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Delete and Ctrl/Cmd+Z |
-| `search.js`          | `doSearch(offset)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
+| `files/actions.js`   | Where they're offered: context menu, address bar, selection bar, dropped files, Ctrl/Cmd+Z |
+| `files/keys.js`      | Ferry's file keys where a browser allows them: F2, F7, copy/cut/paste, select all, Ctrl/Cmd+. (hidden), up, Ctrl/Cmd+L, F5/F6, Delete and Cmd+Backspace, the column view's arrows, typing a name |
+| `files/rename-many.js` | Rename many: find and replace, a name with `{n}` and `{date}`, case, shown before renaming |
+| `search.js`          | `doSearch(offset, {quiet})`, `refreshShown(changed)`, `scheduleSearch()`, `parseUrlParams()`, `updateUrl()`                                                                    |
 | `wasm/logic.js`      | ferry-logic in the page: `complete`, `fsdWords`, `nameOrder`, `docxHtml`, `openEpub`, `openFile` (a file read in ranges: the module answers `{need: [{start, len}]}` and the ranges are fetched in one request), `zipEntries`, `zipEntry`, `zipUnpack` (an entry's bytes the page fetched itself), `zipWrite`, `tarScan` |
+| `ui/dialog.js`       | The page's questions: `askText` (a name, checked as typed), `askYes` (Cancel focused when it destroys something); `dialogOpen` keeps the list's keys off |
 | `ui/ui-complete.js`  | The search box's suggestions from `complete`: Tab or a click takes one, ↑ ↓ pick, Enter takes the one picked |
 | `sidebar.js`         | Recents, bookmarks (incl. pinned folders) — `initSidebar()`, `addRecentSearch()`, `addBookmark()`                                            |
 | `text-viewer.js`     | Code/text pane via CodeMirror, PDF via pdf.js                                                                                                |

@@ -11,6 +11,19 @@
   flex-shrink: 0;
 }
 
+/* ─── Plain text, when CodeMirror can't be fetched ─── */
+
+.fcp-plain {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 16px;
+  font: 12.5px/1.5 var(--font);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
 /* ─── Markdown ─── */
 
 .fcp-md {

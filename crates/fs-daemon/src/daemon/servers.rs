@@ -127,6 +127,21 @@ fn warn_if_open(addr: std::net::SocketAddr, api: &ApiConfig, what: &str) {
     }
 }
 
+/// A server that needs a sign-in for everything with no way to sign in set up.
+#[cfg(any(feature = "http", feature = "grpc"))]
+fn warn_if_shut(api: &ApiConfig, what: &str) {
+    if api.auth_mode == crate::config::AuthMode::All
+        && api.auth_token_hash.is_none()
+        && !api.os_login
+    {
+        tracing::warn!(
+            "{what}: every call needs a sign-in and none is set up. Set api.auth_token_hash \
+             (`fsd generate-token`) or api.os_login = true, or api.auth_mode = \"writes\" to let \
+             anyone search and read"
+        );
+    }
+}
+
 /// Binds `addr`, or says why it can't.
 #[cfg(any(feature = "http", feature = "grpc"))]
 async fn bind(addr: std::net::SocketAddr) -> Result<tokio::net::TcpListener, String> {
@@ -177,6 +192,7 @@ impl Server for Rest {
             api,
             "REST is reachable from the network and only file changes need a token",
         );
+        warn_if_shut(api, "REST answers only /health and its pages");
         let router = router(self.0.clone())
             .layer(axum::Extension(ServerStop(stop.clone())))
             .layer(cors_layer(&wanted.cors));
@@ -229,6 +245,7 @@ impl Server for Grpc {
             api,
             "gRPC is reachable from the network without a token",
         );
+        warn_if_shut(api, "gRPC refuses every call");
         let svc = grpc::FileSearchService {
             stop: stop.clone(),
             ..self.0.clone()

@@ -336,9 +336,11 @@ impl ContentConfig {
 #[serde(rename_all = "snake_case")]
 pub enum AuthMode {
     /// Only REST routes that change files need the token.
-    #[default]
     Writes,
-    /// Every REST route except `/health`, and every gRPC call, need the token.
+    /// Every REST route except `/health`, and every gRPC call, need the token (or an account's
+    /// password, with `os_login`). Without either set up, REST and gRPC refuse everything; IPC,
+    /// which checks who's calling itself, still answers.
+    #[default]
     All,
 }
 
@@ -351,7 +353,8 @@ pub struct ApiConfig {
     #[serde(default = "default_rest_bind")]
     pub rest_bind: std::net::IpAddr,
 
-    /// Which REST and gRPC calls need the bearer token.
+    /// Which REST and gRPC calls need the bearer token: all of them unless the operator opts
+    /// out, as search results and file contents are private too.
     #[serde(default)]
     pub auth_mode: AuthMode,
 
@@ -816,12 +819,6 @@ pub fn validate(cfg: &Config) -> Vec<String> {
             errors.push("api.auth_token_hash must be a 64-character hex digest".into());
         }
     }
-    if cfg.api.auth_mode == AuthMode::All && cfg.api.auth_token_hash.is_none() && !cfg.api.os_login
-    {
-        errors.push(
-            "api.auth_mode = \"all\" requires api.auth_token_hash or api.os_login = true".into(),
-        );
-    }
     if let Some(dir) = &cfg.api.web_dir {
         if !dir.is_absolute() {
             errors.push(format!(
@@ -1120,12 +1117,14 @@ log_dir     = "{dir}/logs"
     }
 
     #[test]
-    fn auth_mode_all_requires_a_token_hash_or_os_login() {
+    fn auth_mode_all_starts_without_a_way_in() {
+        // It starts shut (servers.rs warns): IPC still works, and an old config that had no
+        // auth_mode keeps starting.
         let dir = tempfile::tempdir().unwrap();
         let base = minimal_config_toml(dir.path());
         let f = write_config(&format!("{base}\n[api]\nauth_mode = \"all\""));
-        let errs = validate(&load(f.path()).unwrap());
-        assert!(errs.iter().any(|e| e.contains("auth_token_hash")));
+        let cfg = load(f.path()).unwrap();
+        assert!(validate(&cfg).is_empty(), "{:?}", validate(&cfg));
 
         let f = write_config(&format!(
             "{base}\n[api]\nauth_mode = \"all\"\nos_login = true"
@@ -1136,13 +1135,15 @@ log_dir     = "{dir}/logs"
     }
 
     #[test]
-    fn auth_defaults_to_writes_and_accepts_the_old_hash_key() {
+    fn auth_defaults_to_all_and_accepts_the_old_hash_key() {
         let dir = tempfile::tempdir().unwrap();
         let base = minimal_config_toml(dir.path());
         let f = write_config(&format!("{base}\n[api]\nrest_file_token_hash = \"ab\""));
         let cfg = load(f.path()).unwrap();
-        assert_eq!(cfg.api.auth_mode, AuthMode::Writes);
+        assert_eq!(cfg.api.auth_mode, AuthMode::All);
         assert_eq!(cfg.api.auth_token_hash.as_deref(), Some("ab"));
+        let f = write_config(&format!("{base}\n[api]\nauth_mode = \"writes\""));
+        assert_eq!(load(f.path()).unwrap().api.auth_mode, AuthMode::Writes);
     }
 
     #[test]

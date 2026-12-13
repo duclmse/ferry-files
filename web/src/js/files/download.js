@@ -1,5 +1,5 @@
 import { debug, elementEvt, showToast } from "../utils/utils.js";
-import { downloadUrl, fetchResults } from "../server/fetch.js";
+import { downloadUrl, listFolder } from "../server/fetch.js";
 import { openZip, extractEntry } from "../archive/zip.js";
 import { openTar, extractTarEntry } from "../archive/tar.js";
 import { fullPath } from "../utils/path.js";
@@ -80,20 +80,15 @@ async function _gunzip(url) {
 async function _writeFolder(dirHandle, item) {
   const folderPath = fullPath(item);
   debug("[download] writeFolder", { folderPath });
-  let offset = 0;
-  for (;;) {
-    const { results, totalResults, error } = await fetchResults("", offset, folderPath);
-    if (error) throw new Error(error);
-    for (const child of results) {
-      if (child.type === "folder") {
-        const subDir = await dirHandle.getDirectoryHandle(child.name, { create: true });
-        await _writeFolder(subDir, child);
-      } else {
-        await _writeItem(dirHandle, child.name, downloadUrl(child));
-      }
+  // Listed once, whole: not as shown (the filters chosen and hidden files don't apply to what's
+  // saved).
+  for (const child of await listFolder(folderPath)) {
+    if (child.type === "folder") {
+      const subDir = await dirHandle.getDirectoryHandle(child.name, { create: true });
+      await _writeFolder(subDir, child);
+    } else {
+      await _writeItem(dirHandle, child.name, downloadUrl(child));
     }
-    offset += results.length;
-    if (!results.length || offset >= totalResults) break;
   }
 }
 

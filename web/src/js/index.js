@@ -8,6 +8,11 @@ import { parentOf } from "./utils/path.js";
 import { updateSortMenu, setViewButtons, initFilterUI, readUrlParams, openFolderInApp, goHome } from "./ui/ui.js";
 import { initPreviewResizing } from "./preview/preview.js";
 import { doSearch } from "./search.js";
+import { signIn } from "./server/sign-in.js";
+import { followChanges } from "./server/live.js";
+
+// Nothing is shown or asked of fsd until it takes this browser's sign-in.
+await signIn();
 
 // Apply persisted UI state to controls
 initAddressBar();
@@ -108,3 +113,6 @@ function initAddressBar() {
     }
   });
 }
+
+// Folders shown follow their changes.
+followChanges();

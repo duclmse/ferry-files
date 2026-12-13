@@ -9,6 +9,9 @@
 //!   POST /open     { "path": "..." }
 //!   GET    /watch_paths
 //!   GET    /events[?kinds=watch_paths,root,applied]   server-sent events
+//!   GET    /session             who the caller is
+//!   POST   /session             signs a browser in: a cookie for what it sent
+//!   DELETE /session             signs it out
 //!   POST   /watch_paths         { "path": "..." }  (token)
 //!   DELETE /watch_paths?path=[&forget=true]       (token)
 //!   GET    /config[?key=]                         (token)
@@ -111,6 +114,52 @@ struct HealthResponse {
     trash: bool,
     /// `POST /fs/restore?path=` puts back what `trash=true` moved from there.
     restore: bool,
+    /// How a client signs in, so a page can ask before anything else.
+    sign_in: SignIn,
+}
+
+#[derive(Serialize)]
+struct SignIn {
+    /// `api.auth_mode = "all"`: nothing but `/health` and the page without it.
+    required: bool,
+    /// A bearer token is set.
+    token: bool,
+    /// A user name and password of this computer are taken (`api.os_login`).
+    password: bool,
+}
+
+/// Who a caller is, as `/session` says.
+#[derive(Serialize)]
+struct Who {
+    /// "token", "user" or "anonymous".
+    who: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// May change files (the token, or an administrator).
+    may_change: bool,
+}
+
+impl Who {
+    fn of(caller: &crate::api::auth::Caller) -> Self {
+        use crate::api::auth::Caller;
+        match caller {
+            Caller::Anonymous => Who {
+                who: "anonymous",
+                name: None,
+                may_change: false,
+            },
+            Caller::Token => Who {
+                who: "token",
+                name: None,
+                may_change: true,
+            },
+            Caller::User(u) => Who {
+                who: "user",
+                name: Some(u.name.clone()),
+                may_change: !caller.limited(),
+            },
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -141,6 +190,10 @@ pub fn router(state: AppState) -> Router {
         .route("/open", post(open_handler))
         .route("/watch_paths", get(watch_paths_handler))
         .route("/events", get(events_handler))
+        .route(
+            "/session",
+            get(session_get).post(session_post).delete(session_delete),
+        )
         .merge(watch_changes(state.clone()))
         .merge(config_routes(state.clone()))
         .merge(crate::api::fs::router(state.clone()));
@@ -689,12 +742,65 @@ pub(crate) fn notice_json(n: &fs_protocol::ipc_protocol::Notice) -> serde_json::
     }
 }
 
-async fn health_handler() -> impl IntoResponse {
+async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let s = crate::api::auth::AuthSettings::from(&state.config.read().await.api);
+    let (required, token, password) = s.sign_in();
     Json(HealthResponse {
         status: "ok",
         trash: true,
         restore: true,
+        sign_in: SignIn {
+            required,
+            token,
+            password,
+        },
     })
+}
+
+fn caller_of(caller: Option<Extension<crate::api::auth::Caller>>) -> crate::api::auth::Caller {
+    caller
+        .map(|Extension(c)| c)
+        .unwrap_or(crate::api::auth::Caller::Anonymous)
+}
+
+async fn session_get(caller: Option<Extension<crate::api::auth::Caller>>) -> impl IntoResponse {
+    Json(Who::of(&caller_of(caller)))
+}
+
+/// Signs a browser in with what it sent (the token, or a password), which the
+/// auth layer checked: a cookie that stands for it (`api/session.rs`).
+async fn session_post(
+    State(state): State<AppState>,
+    caller: Option<Extension<crate::api::auth::Caller>>,
+) -> axum::response::Response {
+    use crate::api::session::{set_cookie, SESSIONS};
+    let caller = caller_of(caller);
+    if matches!(caller, crate::api::auth::Caller::Anonymous) {
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "sign in: send the bearer token, or a user name and password of this computer",
+        )
+        .into_response();
+    }
+    let s = crate::api::auth::AuthSettings::from(&state.config.read().await.api);
+    let id = SESSIONS.start(caller.clone(), &s.session_now());
+    let mut response = Json(Who::of(&caller)).into_response();
+    response
+        .headers_mut()
+        .insert(axum::http::header::SET_COOKIE, set_cookie(&id));
+    response
+}
+
+async fn session_delete(headers: axum::http::HeaderMap) -> axum::response::Response {
+    use crate::api::session::{clear_cookie, cookie, SESSIONS};
+    if let Some(id) = cookie(&headers) {
+        SESSIONS.end(&id);
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response
+        .headers_mut()
+        .insert(axum::http::header::SET_COOKIE, clear_cookie());
+    response
 }
 
 async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {

@@ -416,14 +416,15 @@ Send it as `Authorization: Bearer <token>` (gRPC: `authorization` metadata).
 
 | `api.auth_mode`      | Needs the token                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `"writes"` (default) | REST routes that change files (`/fs/write`, `copy`, `move`, `delete`, `mkdir`), and watch-path changes over REST and gRPC |
-| `"all"`              | Every REST route but `/health`, and every gRPC call                                                                       |
+| `"all"` (default)    | Every REST route but `/health` and the pages, and every gRPC call                                                         |
+| `"writes"`           | REST routes that change files (`/fs/write`, `copy`, `move`, `delete`, `mkdir`), and watch-path changes over REST and gRPC |
 
-Without `api.auth_token_hash` (and without `api.os_login`, below):
-
-- the routes that need a token are refused (403 Forbidden, gRPC
-  `PERMISSION_DENIED` for watch-path changes);
-- `"all"` refuses to start.
+Without `api.auth_token_hash` (and without `api.os_login`, below), the routes
+that need a token are refused (401 or 403, gRPC `UNAUTHENTICATED` or
+`PERMISSION_DENIED`). Under `"all"` that is everything but `/health`: fsd
+starts, says so in its log, and answers over IPC alone until one is set. Set
+`auth_mode = "writes"` to let anyone who reaches the port search and read, as
+fsd did before.
 
 A wrong token is refused (401) even on a route that needs none.
 
@@ -489,8 +490,8 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
 | `GET /fs/zip?path=`                                      | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
-| `PUT /fs/write?path=`                                     | Writes the request body to a file (token)                                        |
-| `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token)                                         |
+| `PUT /fs/write?path=`                                     | Writes the request body to a new file (token); `&replace=true` writes over one that's there |
+| `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token); `?replace=true` replaces what's at `to` |
 | `DELETE /fs/delete?path=`                                 | Deletes a file or folder (token); `&trash=true` moves it to the Trash of fsd's account instead, refused where there's none |
 | `POST /fs/restore?path=`                                  | Puts back the item last moved to the Trash from `path` (token). On macOS only items this fsd moved since it started; refused if something is at `path` now |
 | `POST /fs/mkdir?path=`                                    | Creates a folder with its parents (token)                                        |
@@ -499,6 +500,11 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 **Rules for `/fs/*` and progress.**
 
 - `/fs/*` paths must be absolute; `..` is refused.
+- Write, copy and move refuse a `to` that's taken with 409 Conflict before they
+  start, unless `replace=true` is given: a client asks its user first. A move
+  checks in the rename itself on Linux, macOS and Windows, so a file that
+  arrives meanwhile isn't replaced either; a copy checks only before it starts.
+  A rename that changes only the case of a name is no conflict.
 - Copy, move and delete take `?stream=true` and then report progress as
   server-sent events: `{processed, total, current, done, error?, bytes_done,
   bytes_total}`. `processed` counts files; a file of 4 MB or more reports its
@@ -506,7 +512,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 
 **Browsers.** A browser may read responses only from origins listed in
 `api.rest_cors_origins`, which is empty by default. Don't use `["*"]`:
-`/fs/read` and `/fs/zip` need no token in `"writes"` mode.
+in `"writes"` mode, `/fs/read` and `/fs/zip` need no token.
 
 **fsd's page.** Open `http://localhost:7700/` in a browser for a file browser
 on fsd: search with the query language above, folders to open, previews of
@@ -520,7 +526,7 @@ by itself whether it talks to fsd or to voidtools Everything's HTTP server,
 whose pages it came from. Its source is `web/` in the repo; `npm run build`
 there writes `crates/fs-daemon/web/index.html`, and `npm run wasm` the
 `logic.wasm` it fetches (fsd's `/logic.wasm`), which fsd builds in. Reading
-and searching need no token unless `auth_mode` is `"all"`.
+and searching need a sign-in too unless `auth_mode` is `"writes"`.
 
 **Your own pages.** `api.web_dir` names a folder (an absolute path) that REST
 serves at every path no API route takes: `index.html` at `/`, and the rest by
