@@ -33,9 +33,11 @@ COMMAND -Help for options; write them -Name or --name.
 usage: scripts\ferry.ps1 build [app] [-Debug] [-RebuildFsd] [-Fsd PATH] [-FsdFeatures LIST] [-Zip]
 
 Builds the app into crates\ferry-ui\target\<profile>\bundle\Ferry, with fsd (as ferry-fsd.exe),
-PDFium and ffmpeg; what's missing from libs\ is built or fetched first.
+PDFium and ffmpeg; what's missing from libs\ is built or fetched first. PDFium and ffmpeg are hard
+links to libs\, which take no more disk. When Ferry Service runs the bundle's ferry-fsd.exe and
+fsd changed, it's stopped, given the new one and started again (Windows asks for an administrator).
   -Debug             debug build
-  -RebuildFsd        rebuild libs\fsd even if it's up to date
+  -RebuildFsd        rebuild libs\fsd (always a release build, also with -Debug) even if it's up to date
   -Fsd PATH          bundle this fsd.exe instead (or FERRY_FSD)
   -FsdFeatures LIST  fsd's features besides ipc (default http; http,grpc; none)
   -Zip               also zip the bundle
@@ -148,7 +150,7 @@ function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     }
     if ($stale) {
         $script:FsdBuilt = $true
-        Write-Host "fsd: building it into libs\fsd (features $features)..."
+        Write-Host "fsd: building it into libs\fsd (release, features $features)..."
         Push-Location $root
         try {
             Invoke-Checked 'Building fsd' {
@@ -173,6 +175,53 @@ function Invoke-Build([string[]]$list) {
         'fs' { Build-Fs $more }
         'web' { Build-Web $more }
         default { Build-App $list }
+    }
+}
+
+# Whether Ferry Service (FsDaemon) is running from the program $exe.
+function Test-ServiceRuns([string]$exe) {
+    $service = Get-CimInstance Win32_Service -Filter "Name='FsDaemon'"
+    [bool]($service -and $service.State -ne 'Stopped' -and
+        $service.PathName.IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+}
+
+# What Update-ServiceProgram runs as an administrator: stops the service, copies $from over $dest
+# and starts it again, whether or not the copy worked. Exit code 1: not replaced; 2: not started.
+function Get-SwapScript([string]$from, [string]$dest) {
+    $from = $from.Replace("'", "''")
+    $dest = $dest.Replace("'", "''")
+    @"
+`$ErrorActionPreference = 'Stop'
+`$code = 1
+try {
+    Stop-Service FsDaemon
+    # Windows can hold the program for a moment after the service has stopped.
+    for (`$i = 0; `$i -lt 50 -and `$code; `$i++) {
+        try { Copy-Item -Force -LiteralPath '$from' -Destination '$dest'; `$code = 0 }
+        catch { Start-Sleep -Milliseconds 200 }
+    }
+} catch { } finally {
+    try { Start-Service FsDaemon } catch { `$code = 2 }
+}
+exit `$code
+"@
+}
+
+# Replaces the program Ferry Service runs, in one step as an administrator, so Windows asks once
+# and the service is down only for the copy.
+function Update-ServiceProgram([string]$from, [string]$dest) {
+    Write-Host "Ferry Service: stopping it to replace $dest, then starting it again (Windows asks for an administrator)..."
+    $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-SwapScript $from $dest)))
+    try {
+        $swap = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+            -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $code
+    } catch {
+        throw "Ferry Service runs $dest, and it wasn't stopped to replace it: $($_.Exception.Message) Build again and allow it, or stop the service first (Stop-Service FsDaemon, as an administrator)."
+    }
+    switch ($swap.ExitCode) {
+        0 { Write-Host "Ferry Service: running the new build" }
+        2 { throw "Ferry Service didn't start again. Start it as an administrator: Start-Service FsDaemon" }
+        default { throw "Couldn't replace $dest; Ferry Service is running the build it had." }
     }
 }
 
@@ -214,7 +263,9 @@ function Build-App([string[]]$list) {
     $dir = Join-Path $out 'bundle\Ferry'
 
     # The bundle is kept between builds: listed first (path in bundle -> source), then only
-    # changed files (size or time) are copied and what it no longer gets is removed.
+    # changed files (size or time) are copied and what it no longer gets is removed. The libraries
+    # are hard links to libs\ (copies on another disk, or one without links). The programs are
+    # copies: one that runs from the bundle would keep the next build from writing its own.
     $files = [ordered]@{}
     $addTree = {
         param([string]$to, [string]$from)
@@ -249,17 +300,32 @@ function Build-App([string[]]$list) {
 
     New-Item -ItemType Directory -Force $dir | Out-Null
     $copied = 0
+    $canLink = $true
     foreach ($to in $files.Keys) {
         $from = Get-Item -Force $files[$to]
         $dest = Join-Path $dir $to
         $there = Get-Item -Force $dest -ErrorAction SilentlyContinue
-        if ($there -and $there.Length -eq $from.Length -and $there.LastWriteTimeUtc -eq $from.LastWriteTimeUtc) {
-            continue
-        }
+        $same = $there -and $there.Length -eq $from.Length -and $there.LastWriteTimeUtc -eq $from.LastWriteTimeUtc
+        $link = $canLink -and ($to -like 'ffmpeg\*' -or $to -eq 'pdfium.dll')
+        if ($same -and (-not $link -or $there.LinkType -eq 'HardLink')) { continue }
         New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
-        try { Copy-Item -Force $from.FullName $dest }
-        catch {
-            throw "Couldn't replace $dest. If Ferry, or Ferry Service (the FsDaemon service), runs from the bundle, quit or stop it and build again. ($_)"
+        try {
+            if ($to -eq 'ferry-fsd.exe' -and (Test-ServiceRuns $dest)) {
+                Update-ServiceProgram $from.FullName $dest
+                $copied++
+                continue
+            }
+            if ($link) {
+                if ($there) { Remove-Item -Force $dest }
+                try { New-Item -ItemType HardLink -Path $dest -Value $from.FullName | Out-Null }
+                catch { $canLink = $false }
+            }
+            if (-not $link -or -not $canLink) { Copy-Item -Force $from.FullName $dest }
+        } catch {
+            # The same file, in use: it's made a link another time.
+            if ($link -and $same -and (Test-Path $dest)) { continue }
+            if ($to -eq 'ferry-fsd.exe' -and $_.Exception.Message -match 'Ferry Service') { throw }
+            throw "Couldn't replace $dest. If Ferry runs from the bundle, quit it and build again. ($_)"
         }
         $copied++
     }
@@ -272,7 +338,7 @@ function Build-App([string[]]$list) {
     Get-ChildItem -Recurse -Directory -Force $dir | Sort-Object { $_.FullName.Length } -Descending |
         Where-Object { -not (Get-ChildItem -Force $_.FullName) } | Remove-Item -Force
     $unchanged = $files.Count - $copied
-    Write-Host "Ferry ${version}: $dir ($copied copied, $unchanged unchanged$(if ($removed) { ", $removed removed" }))"
+    Write-Host "Ferry ${version}: $dir ($copied updated, $unchanged unchanged$(if ($removed) { ", $removed removed" }))"
 
     if ($o.zip) {
         $archName = if ($arm) { 'arm64' } else { 'x64' }

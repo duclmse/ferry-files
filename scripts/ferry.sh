@@ -24,9 +24,12 @@ usage_build() {
 usage: scripts/ferry.sh build [app] [--debug] [--rebuild-fsd] [--fsd-features LIST] [--zip]
 
 Builds the app into crates/ferry-ui/target/<profile>/bundle, with fsd (as ferry-fsd), PDFium,
-ffmpeg and, on macOS, libmtp; what's missing from libs/ is built or fetched first.
+ffmpeg and, on macOS, libmtp; what's missing from libs/ is built or fetched first. On Linux,
+PDFium and ffmpeg are hard links to libs/, which take no more disk (macOS signs its copies). When
+Ferry Service runs the bundle's ferry-fsd and fsd changed, it's restarted on the new one (sudo
+asks for a service of the whole computer). On Git Bash this runs ferry.ps1 build.
   --debug             debug build
-  --rebuild-fsd       rebuild libs/fsd even if it's up to date
+  --rebuild-fsd       rebuild libs/fsd (always a release build, also with --debug) even if it's up to date
   --fsd-features L    fsd's features besides ipc (default http; http,grpc; none)
   --zip               also pack the bundle (.tar.gz on Linux)
 FERRY_FSD=path bundles that fsd instead. On macOS, APPLE_SIGNING_IDENTITY signs (default ad hoc).
@@ -100,7 +103,7 @@ build_fsd() {
   fsd_built=0
   if [ "$rebuild" = 1 ] || fsd_stale "$built" "$features"; then
     fsd_built=1
-    echo "fsd: building it into libs/fsd (features $features)..."
+    echo "fsd: building it into libs/fsd (release, features $features)..."
     (cd "$root" && cargo install --locked --quiet --force --path crates/fs-daemon --bin fsd \
       --no-default-features --features "$features" --root "$libs/fsd" \
       --target-dir target/ferry-fsd)
@@ -131,6 +134,12 @@ cmd_build() {
 
 # Each command runs in a subshell of its own, so its variables, traps and exits stay its own.
 build_app() (
+case "$os" in
+  MINGW* | MSYS* | CYGWIN*)
+    [ -z "${FERRY_FSD:-}" ] || FERRY_FSD="$(cygpath -w "$FERRY_FSD")"
+    exec powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/scripts/ferry.ps1")" build "$@"
+    ;;
+esac
 app_dir="$root/crates/ferry-ui"
 
 profile=release
@@ -215,11 +224,61 @@ put() {
   cp -p "$src" "$dest"
   copied=$((copied + 1))
 }
-# Every file under a folder, to the same places under another.
+# fsd, which a service may be running: a running program can't be written over, but its name can be
+# given to a new file. Sets fsd_changed.
+fsd_changed=0
+put_fsd() {
+  local before="$copied"
+  if [ "$fsd" -nt "$1" ] || { [ "$os" != Darwin ] && [ "$1" -nt "$fsd" ]; }; then rm -f "$1"; fi
+  put "$fsd" "$1"
+  [ "$copied" = "$before" ] || fsd_changed=1
+}
+# Restarts Ferry Service (as `fsd install-service` names it) when it runs the program $1 and that
+# changed.
+restart_service() {
+  local exe="$1" scope domain sudo
+  [ "$fsd_changed" = 1 ] || return 0
+  if [ "$os" = Darwin ]; then
+    for domain in "gui/$(id -u)" system; do
+      launchctl print "$domain/fs.fsd" 2>/dev/null | grep -F "program = $exe" >/dev/null || continue
+      sudo=""
+      [ "$domain" != system ] || sudo=sudo
+      echo "Ferry Service: restarting it on the new build"
+      $sudo launchctl kickstart -k "$domain/fs.fsd" ||
+        echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+    done
+  elif command -v systemctl >/dev/null; then
+    for scope in --user --system; do
+      systemctl "$scope" is-active --quiet fsd.service 2>/dev/null || continue
+      systemctl "$scope" show -p ExecStart fsd.service | grep -F "path=$exe ;" >/dev/null || continue
+      sudo=""
+      [ "$scope" != --system ] || sudo=sudo
+      echo "Ferry Service: restarting it on the new build"
+      $sudo systemctl "$scope" restart fsd.service ||
+        echo "Ferry Service wasn't restarted: it runs the build it had." >&2
+    done
+  fi
+}
+# A library, as a hard link to the one in libs/; a copy where that can't be (another disk).
+put_link() {
+  local src="$1" dest="$2"
+  if [ "$src" -ef "$dest" ]; then
+    printf '%s\n' "$dest" >> "$kept"
+    return 0
+  fi
+  mkdir -p "$(dirname "$dest")"
+  if ln -f "$src" "$dest" 2>/dev/null; then
+    printf '%s\n' "$dest" >> "$kept"
+    copied=$((copied + 1))
+  else
+    put "$src" "$dest"
+  fi
+}
+# Every file under a folder, to the same places under another, as links.
 put_tree() {
   local from="$1" to="$2" f
   while IFS= read -r f; do
-    put "$f" "$to/${f#"$from"/}"
+    put_link "$f" "$to/${f#"$from"/}"
   done < <(find "$from" -type f)
 }
 # A file the build writes (Info.plist): replaced only when its text changed.
@@ -249,7 +308,7 @@ prune() {
 report() {
   local total
   total="$(sort -u "$kept" | wc -l | tr -d ' ')"
-  echo "Ferry $version: $1 ($copied copied, $((total - copied)) unchanged$(
+  echo "Ferry $version: $1 ($copied updated, $((total - copied)) unchanged$(
     [ "$removed" = 0 ] || echo ", $removed removed"))"
 }
 
@@ -268,7 +327,7 @@ put_licenses() {
 if [ "$os" = Darwin ]; then
   app="$bundle/Ferry.app"
   put "$out/Ferry" "$app/Contents/MacOS/Ferry"
-  put "$fsd" "$app/Contents/MacOS/ferry-fsd"
+  put_fsd "$app/Contents/MacOS/ferry-fsd"
   put "$libs/pdfium/libpdfium.dylib" "$app/Contents/Frameworks/libpdfium.dylib"
   for lib in libmtp.9.dylib libusb-1.0.0.dylib; do
     if [ -f "$libs/$lib" ]; then put "$libs/$lib" "$app/Contents/Frameworks/$lib"; fi
@@ -338,14 +397,15 @@ EOF
     "${sign[@]}" "$app"
     codesign --verify --strict "$app"
   fi
+  restart_service "$app/Contents/MacOS/ferry-fsd"
   report "$app"
 else
   dir="$bundle/Ferry"
   put "$out/Ferry$ext" "$dir/Ferry$ext"
-  put "$fsd" "$dir/ferry-fsd$ext"
+  put_fsd "$dir/ferry-fsd$ext"
   pdfium="$(find "$libs/pdfium" -maxdepth 2 \( -name 'libpdfium.so' -o -name 'pdfium.dll' \) |
     head -1)"
-  [ -z "$pdfium" ] || put "$pdfium" "$dir/$(basename "$pdfium")"
+  [ -z "$pdfium" ] || put_link "$pdfium" "$dir/$(basename "$pdfium")"
   if has "$libs/ffmpeg"; then put_tree "$libs/ffmpeg" "$dir/ffmpeg"; fi
   put_licenses "$dir/licenses"
   if [ -z "$ext" ]; then
@@ -353,6 +413,7 @@ else
     put "$app_dir/assets/icon.png" "$dir/icon.png"
   fi
   prune "$dir"
+  restart_service "$dir/ferry-fsd$ext"
   report "$dir"
 fi
 

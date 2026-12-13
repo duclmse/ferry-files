@@ -62,7 +62,12 @@ ways building without warnings.
 - It goes in `Ferry.app/Contents/MacOS` on macOS, beside the program in the
   `Ferry/` folder elsewhere. The bundle is kept between builds: only a changed
   file is copied in (on macOS, a source newer than its signed copy, and the app
-  is signed again only then), and what it no longer gets is removed.
+  is signed again only then), and what it no longer gets is removed. PDFium and
+  ffmpeg are hard links to `libs/` (copies on macOS, which signs them); the
+  programs are copies, as one running from the bundle would block the next build.
+- When the installed service runs the bundle's `ferry-fsd` and that changed, the
+  build restarts it on the new one (on Windows through one administrator prompt).
+  `ferry.sh build` on Git Bash runs `ferry.ps1 build`.
 - `scripts/ferry.ps1 build` does the same on Windows, with its own copies of the
   PDFium and ffmpeg fetches: change the two scripts together.
 - A debug build of ferry-core looks for fsd in `libs/fsd/bin`; plain
