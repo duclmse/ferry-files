@@ -19,8 +19,8 @@ Without a config of yours it writes one to `target/ferry-run/`, on port 7780, wa
 The steps:
 
 `npm install`, then `npm run build`: Vite with `vite-plugin-singlefile` writes one
-`../crates/fs-daemon/web/index.html`, which `rest.rs` takes in with `include_bytes!` (cargo doesn't run
-npm, so rebuild the page and commit it with a change to `src/`). `npm test` runs vitest; `npm run dev`
+`../crates/fs-daemon/web/index.html`, which `rest.rs` takes in with `include_bytes!` (it isn't
+kept in git: fsd's build.rs runs npm only when the file is missing, so rebuild the page after a change to `src/`). `npm test` runs vitest; `npm run dev`
 serves the page from Vite, where it talks to the address in Settings.
 
 Some of the page is Ferry's Rust: `crates/ferry-logic` (the logic the app and the page share), built

@@ -172,7 +172,7 @@ function serveWasm() {
 }
 
 // One page, built to a single HTML file in fs-daemon's `web/`, which fsd embeds and serves at
-// `/` (when `api.web_dir` isn't set), beside the module it fetches (`npm run wasm`). Cargo doesn't run npm: build here, then rebuild fsd.
+// `/` (when `api.web_dir` isn't set), beside the module it fetches (`npm run wasm`). Cargo runs npm only when the page is missing: after a change, build here, then rebuild fsd.
 export default defineConfig(({ mode }) => {
   const htmlRoot = dir(["src", "html"]);
   return {

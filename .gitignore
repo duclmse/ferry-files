@@ -9,5 +9,6 @@ dist/
 /data/
 /logs/
 
-# Built: npm run wasm in web/, or fsd's build.rs when missing.
+# Built: npm run build and npm run wasm in web/, or fsd's build.rs when missing.
+/crates/fs-daemon/web/index.html
 /crates/fs-daemon/web/logic.wasm

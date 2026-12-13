@@ -48,7 +48,7 @@ usage_build_web() {
   cat <<'EOF'
 usage: scripts/ferry.sh build web [--no-test]
 
-Builds crates/fs-daemon/web/logic.wasm and index.html (commit both), then runs the page's tests.
+Builds crates/fs-daemon/web/logic.wasm and index.html (neither is kept in git), then runs the page's tests.
 Needs npm and the wasm32-unknown-unknown target.
   --no-test   skip the tests
 EOF

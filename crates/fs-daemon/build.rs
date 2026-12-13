@@ -1,6 +1,8 @@
 fn main() {
     // The crates fsd is built from, as scripts/ferry.sh's `fsd_stale` lists them.
     build_version(&[".", "../fs-common", "../fs-protocol", "../../Cargo.lock"]);
+    #[cfg(feature = "http")]
+    web_page();
     logic_wasm();
 
     #[cfg(feature = "grpc")]
@@ -20,6 +22,61 @@ fn main() {
             .file_descriptor_set_path(out_dir.join("fs_descriptor.bin"))
             .compile_protos(&["proto/fs.proto"], &["proto"])
             .unwrap_or_else(|e| panic!("tonic_prost_build failed: {e}"));
+    }
+}
+
+/// The web page, which `rest.rs` builds in from `FSD_PAGE`. It isn't kept in git: `npm run build`
+/// in web/ writes `web/index.html`, and when it's missing, as in a fresh clone, that's run here.
+/// Without npm that fails: fsd is built with a page that says so, and its API works as ever.
+#[cfg(feature = "http")]
+fn web_page() {
+    use std::path::PathBuf;
+    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let file = here.join("web").join("index.html");
+    println!("cargo:rerun-if-changed={}", file.display());
+    if !file.exists() {
+        if let Err(e) = build_page(&here.join("..").join("..").join("web"), &file) {
+            println!("cargo:warning=fsd is built without its web page ({e}): install Node.js, then run `npm ci` and `npm run build` in web/");
+            let stand_in = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("index.html");
+            std::fs::write(
+                &stand_in,
+                "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>fsd</title>\
+                 <p>This fsd was built without its web page. Its API works. To get the page, run \
+                 <code>npm ci</code> and <code>npm run build</code> in <code>web/</code>, then \
+                 build fsd again.</p>",
+            )
+            .unwrap();
+            println!("cargo:rustc-env=FSD_PAGE={}", stand_in.display());
+            return;
+        }
+    }
+    println!("cargo:rustc-env=FSD_PAGE={}", file.display());
+}
+
+#[cfg(feature = "http")]
+fn build_page(web: &std::path::Path, file: &std::path::Path) -> Result<(), String> {
+    let npm = |args: &[&str]| {
+        let ok = std::process::Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" })
+            .args(args)
+            .current_dir(web)
+            .status()
+            .map_err(|e| format!("npm didn't start: {e}"))?
+            .success();
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("npm {} failed", args.join(" ")))
+        }
+    };
+    // Written by npm when an install finishes.
+    if !web.join("node_modules").join(".package-lock.json").exists() {
+        npm(&["ci"])?;
+    }
+    npm(&["run", "build"])?;
+    if file.exists() {
+        Ok(())
+    } else {
+        Err("npm run build wrote no page".into())
     }
 }
 

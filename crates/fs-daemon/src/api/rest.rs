@@ -213,7 +213,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 /// A file of fsd's own web page, built from the repo's `web/` folder (`npm run build` and
-/// `npm run wasm` there write them here; cargo doesn't run npm). A browser keeps it and asks each
+/// `npm run wasm` there write them here, and build.rs when they're missing). A browser keeps it and asks each
 /// time whether it's still the one (no-cache, 304 while it is), and gets it gzipped when it takes
 /// that, made the first time it's asked for.
 struct Embedded {
@@ -223,11 +223,9 @@ struct Embedded {
     gzip: std::sync::OnceLock<Vec<u8>>,
 }
 
-/// The page, one HTML file.
-static PAGE: Embedded = Embedded::new(
-    include_bytes!("../../web/index.html"),
-    "text/html; charset=utf-8",
-);
+/// The page, one HTML file. Built by build.rs when it's missing; a note saying so when it couldn't
+/// be.
+static PAGE: Embedded = Embedded::new(include_bytes!(env!("FSD_PAGE")), "text/html; charset=utf-8");
 /// ferry-logic in WebAssembly, which the page compiles as it downloads: apart from the page, a
 /// change to the page alone doesn't send it again. Built by build.rs when it's missing; empty
 /// when it couldn't be.

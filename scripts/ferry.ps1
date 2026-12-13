@@ -51,7 +51,7 @@ setup.ps1, a sample config and USAGE.md in target\release\bundle\fs.
     'build web' = @'
 usage: scripts\ferry.ps1 build web [-NoTest]
 
-Builds crates\fs-daemon\web\logic.wasm and index.html (commit both), then runs the page's tests.
+Builds crates\fs-daemon\web\logic.wasm and index.html (neither is kept in git), then runs the page's tests.
 Needs npm and the wasm32-unknown-unknown target.
   -NoTest   skip the tests
 '@
