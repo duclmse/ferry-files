@@ -841,6 +841,36 @@ fn a_bookmark_goes_above_the_entry_for_its_chapter() {
 }
 
 #[test]
+fn two_entries_for_one_chapter_are_changed_each_on_its_own() {
+    let mut b = sample();
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    let first = b.toc().unwrap()[0].label.clone();
+    // Each new bookmark goes above the chapter's other entries.
+    b.add_bookmark(c1, "Part One").unwrap();
+    b.add_bookmark(c1, "The Book").unwrap();
+    let toc = b.toc().unwrap();
+    let names: Vec<&str> = toc[..3].iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(names, ["The Book", "Part One", first.as_str()]);
+    b.rename_toc(1, "Part 1").unwrap();
+    b.rename_toc(2, "Chapter One").unwrap();
+    let names: Vec<String> = b.toc().unwrap()[..3]
+        .iter()
+        .map(|e| e.label.clone())
+        .collect();
+    assert_eq!(names, ["The Book", "Part 1", "Chapter One"]);
+    b.shift_toc(1, true).unwrap();
+    let depths: Vec<usize> = b.toc().unwrap()[..3].iter().map(|e| e.depth).collect();
+    assert_eq!(depths[1], depths[0] + 1);
+    b.remove_toc(1).unwrap();
+    let names: Vec<String> = b.toc().unwrap()[..2]
+        .iter()
+        .map(|e| e.label.clone())
+        .collect();
+    assert_eq!(names, ["The Book", "Chapter One"]);
+    xml::check(&b.text("OEBPS/nav.xhtml").unwrap()).unwrap();
+}
+
+#[test]
 fn a_change_that_fails_partway_changes_nothing() {
     let mut b = sample();
     let toc = b.toc().unwrap();

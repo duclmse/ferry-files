@@ -666,20 +666,9 @@ impl Book {
     /// Takes the contents' entry `index` (as `toc` lists them) out, from the nav and the NCX:
     /// what opens the same place there. What was under it moves up to take its place.
     pub fn remove_toc(&mut self, index: usize) -> Result<()> {
-        let entry = self
-            .toc()?
-            .into_iter()
-            .nth(index)
-            .ok_or("That entry is no longer in the contents.")?;
+        let (entry, nth) = self.toc_entry(index)?;
         let mut written = vec![];
-        for mut l in self.toc_lists()? {
-            let Some(k) = l
-                .nodes
-                .iter()
-                .position(|n| n.path == entry.path && n.fragment == entry.fragment)
-            else {
-                continue;
-            };
+        for (mut l, k) in self.lists_with(&entry, nth)? {
             let depth = l.nodes[k].depth;
             l.nodes.remove(k);
             // Its children come up a level, so they stay together where it was.
@@ -723,7 +712,9 @@ fn subtree(nodes: &[Node], k: usize) -> std::ops::Range<usize> {
 
 impl Book {
     /// The list entry that opens the place `entry` opens, in each list (nav, NCX), with the list.
-    fn lists_with(&self, entry: &TocEntry) -> Result<Vec<(List, usize)>> {
+    /// The lists with the entry, and where it is in each: the `nth` of the entries for the same
+    /// place, as two bookmarks at one chapter are told apart.
+    fn lists_with(&self, entry: &TocEntry, nth: usize) -> Result<Vec<(List, usize)>> {
         Ok(self
             .toc_lists()?
             .into_iter()
@@ -731,18 +722,27 @@ impl Book {
                 let k = l
                     .nodes
                     .iter()
-                    .position(|n| n.path == entry.path && n.fragment == entry.fragment)?;
+                    .enumerate()
+                    .filter(|(_, n)| n.path == entry.path && n.fragment == entry.fragment)
+                    .nth(nth)?
+                    .0;
                 Some((l, k))
             })
             .collect())
     }
 
-    fn toc_entry(&self, index: usize) -> Result<TocEntry> {
-        Ok(self
-            .toc()?
-            .into_iter()
-            .nth(index)
-            .ok_or("That entry is no longer in the contents.")?)
+    /// Entry `index` of the contents, and how many entries before it are for the same place.
+    fn toc_entry(&self, index: usize) -> Result<(TocEntry, usize)> {
+        let toc = self.toc()?;
+        let entry = toc
+            .get(index)
+            .cloned()
+            .ok_or("That entry is no longer in the contents.")?;
+        let nth = toc[..index]
+            .iter()
+            .filter(|e| e.path == entry.path && e.fragment == entry.fragment)
+            .count();
+        Ok((entry, nth))
     }
 
     fn write_lists(&mut self, lists: Vec<List>) -> Result<()> {
@@ -761,9 +761,9 @@ impl Book {
     /// entry before it) or, with `inward` false, a level out. Moving out, the entries after it
     /// at its old level come under it, as in an outline.
     pub fn shift_toc(&mut self, index: usize, inward: bool) -> Result<()> {
-        let entry = self.toc_entry(index)?;
+        let (entry, nth) = self.toc_entry(index)?;
         let mut lists = vec![];
-        for (mut l, k) in self.lists_with(&entry)? {
+        for (mut l, k) in self.lists_with(&entry, nth)? {
             let d = l.nodes[k].depth;
             if inward {
                 let Some(before) = k.checked_sub(1).map(|b| l.nodes[b].depth) else {
@@ -802,9 +802,9 @@ impl Book {
         if label.is_empty() {
             return Err("Type a name for the entry.".into());
         }
-        let entry = self.toc_entry(index)?;
+        let (entry, nth) = self.toc_entry(index)?;
         let mut lists = vec![];
-        for (mut l, k) in self.lists_with(&entry)? {
+        for (mut l, k) in self.lists_with(&entry, nth)? {
             let body = l.nodes[k].relabeled(l.ncx, &label)?;
             l.nodes[k].body = body;
             l.nodes[k].label = label.clone();
