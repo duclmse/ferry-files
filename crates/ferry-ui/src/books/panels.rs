@@ -392,7 +392,9 @@ impl BookView {
                             },
                         )]),
                     ))
-                    // This match alone, with what's in Replace with.
+                    // This match alone, with what's in Replace with. The row's hover colour
+                    // is see-through, so it's laid on the panel's own: the words under the
+                    // button don't show through it.
                     .when(open, |d| {
                         d.child(
                             div()
@@ -400,25 +402,31 @@ impl BookView {
                                 .top_0()
                                 .bottom_0()
                                 .right_0()
-                                .pl_1()
-                                .pr_0p5()
-                                .flex()
-                                .items_center()
                                 .rounded_r(crate::theme::size::r4())
-                                .bg(t.hover)
+                                .bg(t.bg)
                                 .invisible()
                                 .group_hover(group, |s| s.visible())
-                                .child(icon_button(
-                                    ("book-hit-replace", i),
-                                    Icon::Replace,
-                                    "Replace this one",
-                                    true,
-                                    t,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.replace_hit(&here, k, cx)
-                                    }),
-                                )),
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .pl_1()
+                                        .pr_0p5()
+                                        .flex()
+                                        .items_center()
+                                        .rounded_r(crate::theme::size::r4())
+                                        .bg(t.hover)
+                                        .child(icon_button(
+                                            ("book-hit-replace", i),
+                                            Icon::Replace,
+                                            "Replace this one",
+                                            true,
+                                            t,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.replace_hit(&here, k, cx)
+                                            }),
+                                        )),
+                                ),
                         )
                     })
                     .on_click(
