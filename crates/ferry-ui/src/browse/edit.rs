@@ -136,7 +136,8 @@ impl Browse {
         }
     }
 
-    /// Moves what's picked to the Trash.
+    /// Moves what's picked to the Trash, off the UI thread: Windows' shell runs the thread's
+    /// message loop meanwhile, which GPUI can't take in the middle of an update.
     pub(super) fn trash_picked(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<(String, String)> = self
             .picked
@@ -144,24 +145,38 @@ impl Browse {
             .filter_map(|&i| self.entries.get(i))
             .map(|e| (e.path.clone(), e.name.clone()))
             .collect();
+        self.menu = None;
         if paths.is_empty() {
             return;
         }
-        let mut failed = None;
-        let mut went = vec![];
-        for (p, name) in &paths {
-            match self.dev.trash(p) {
-                Ok(true) => went.push(p.clone()),
-                Ok(false) => failed = Some(format!("There's no Trash for “{name}”.")),
-                Err(e) => failed = Some(format!("Couldn't move “{name}” to the Trash: {e}")),
+        // Not picked any more, so a second press doesn't ask for the same again.
+        self.picked.clear();
+        self.anchor = None;
+        cx.notify();
+        let dev = self.dev.clone();
+        let work = cx.background_executor().spawn(async move {
+            let mut failed = None;
+            let mut went = vec![];
+            for (p, name) in paths {
+                match dev.trash(&p) {
+                    Ok(true) => went.push(p),
+                    Ok(false) => failed = Some(format!("There's no Trash for “{name}”.")),
+                    Err(e) => failed = Some(format!("Couldn't move “{name}” to the Trash: {e}")),
+                }
             }
-        }
-        self.menu = None;
-        if !went.is_empty() {
-            self.trashed = went;
-        }
-        self.error_next = failed;
-        self.relist(cx);
+            (went, failed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (went, failed) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if !went.is_empty() {
+                    this.trashed = went;
+                }
+                this.error_next = failed;
+                this.relist(cx);
+            });
+        })
+        .detach();
     }
 
     /// ⌘Z: what the last Move to Trash took is put back, and picked.
@@ -170,19 +185,28 @@ impl Browse {
         if items.is_empty() {
             return;
         }
-        let mut back = vec![];
-        let mut failed = None;
-        for p in items.iter().rev() {
-            match platform::put_back(&platform::native(p)) {
-                Ok(()) => back.push(p.clone()),
-                Err(e) => {
-                    failed.get_or_insert(e);
+        let work = cx.background_executor().spawn(async move {
+            let mut back = vec![];
+            let mut failed = None;
+            for p in items.into_iter().rev() {
+                match platform::put_back(&platform::native(&p)) {
+                    Ok(()) => back.push(p),
+                    Err(e) => {
+                        failed.get_or_insert(e);
+                    }
                 }
             }
-        }
-        self.error_next = failed;
-        self.pick_next = back;
-        self.relist(cx);
+            (back, failed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (back, failed) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.error_next = failed;
+                this.pick_next = back;
+                this.relist(cx);
+            });
+        })
+        .detach();
     }
 
     /// The new folder's or new name's field, at the top of the list.

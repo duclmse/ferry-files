@@ -187,7 +187,7 @@ impl PdfView {
         match self.link_at(at) {
             Some((Some(p), _)) => self.go_page(p, cx),
             Some((None, Some(uri))) if pdfium::openable(&uri) => {
-                let _ = ferry_core::platform::open_url(&uri);
+                cx.open_url(&uri);
             }
             _ => return false,
         }

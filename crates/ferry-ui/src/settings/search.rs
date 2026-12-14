@@ -954,8 +954,8 @@ impl SettingsView {
                                         .text_color(t.accent)
                                         .hover(|d| d.underline())
                                         .child(address.clone())
-                                        .on_click(move |_, _, _| {
-                                            let _ = ferry_core::platform::open_url(&address);
+                                        .on_click(move |_, _, cx| {
+                                            cx.open_url(&address);
                                         }),
                                 )
                                 .child(icon_button(
@@ -1099,8 +1099,8 @@ impl SettingsView {
                                 .text_color(t.accent)
                                 .hover(|d| d.underline())
                                 .child(address.clone())
-                                .on_click(move |_, _, _| {
-                                    let _ = ferry_core::platform::open_url(&address);
+                                .on_click(move |_, _, cx| {
+                                    cx.open_url(&address);
                                 }),
                         ),
                 )

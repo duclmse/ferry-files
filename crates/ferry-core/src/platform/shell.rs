@@ -2,7 +2,9 @@
 
 use super::*;
 
-/// Opens a file in its default app, or a folder in the file manager.
+/// Opens a file in its default app, or a folder in the file manager. Not from a UI's thread:
+/// Windows' ShellExecuteEx runs the thread's message loop while it works, and with it whatever
+/// the UI has waiting, in the middle of what it's doing.
 pub fn open(path: &Path) -> Result<(), String> {
     // A missing file is an error, not a dialog from the system.
     path.metadata()
@@ -10,8 +12,9 @@ pub fn open(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Can't open {}: {e}", path.display()))
 }
 
-/// Opens a web or mail address in its default app.
-pub fn open_url(url: &str) -> Result<(), String> {
+/// Opens a web or mail address in its default app. A UI has its own way (GPUI's `open_url`),
+/// as this has `open`'s limit on threads.
+fn open_url(url: &str) -> Result<(), String> {
     open::that_detached(url).map_err(|e| format!("Can't open {url}: {e}"))
 }
 

@@ -1111,7 +1111,7 @@ impl Render for EpubPeek {
                         t,
                         cx.listener(|this, _, _, cx| {
                             if let Some(url) = this.web_ask.take() {
-                                let _ = ferry_core::platform::open_url(&url);
+                                cx.open_url(&url);
                             }
                             cx.notify();
                         }),

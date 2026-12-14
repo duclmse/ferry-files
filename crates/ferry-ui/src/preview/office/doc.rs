@@ -355,7 +355,7 @@ impl DocView {
     }
 
     /// A click on a link (even one that slipped a pixel or two) opens it in the browser.
-    fn release(&mut self, pos: Point<Pixels>) {
+    fn release(&mut self, pos: Point<Pixels>, cx: &App) {
         let Some(link) = self.dragging.take() else {
             return;
         };
@@ -365,7 +365,7 @@ impl DocView {
         });
         if let Some(url) = link.filter(|u| still && openable(u)) {
             self.sel = None;
-            let _ = ferry_core::platform::open_url(&url);
+            cx.open_url(&url);
         } else if self.sel.is_some_and(|s| s.is_empty()) {
             self.sel = None;
         }
@@ -1287,7 +1287,7 @@ pub(super) fn view(
             gpui::MouseButton::Left,
             cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
                 if let Body::Doc(v) = &mut this.body {
-                    v.release(ev.position);
+                    v.release(ev.position, cx);
                     cx.notify();
                 }
             }),
@@ -1296,7 +1296,7 @@ pub(super) fn view(
             gpui::MouseButton::Left,
             cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
                 if let Body::Doc(v) = &mut this.body {
-                    v.release(ev.position);
+                    v.release(ev.position, cx);
                     cx.notify();
                 }
             }),

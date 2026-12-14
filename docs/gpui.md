@@ -354,6 +354,10 @@ open beside you.
 
 ## Platform notes
 
+- **Windows' shell calls** (opening a file or address, the Trash) run the
+  thread's message loop while they work, and with it GPUI's waiting tasks: made
+  inside an update, the next task panics with "RefCell already borrowed". Make
+  them in `background_executor()`, and open addresses with `cx.open_url`.
 - **Windows' ConPTY** asks where the cursor is (`ESC [6n`) before it shows a
   shell's output; the terminal answers it (`TermView::got`). Without that the
   shell starts and shows nothing.
