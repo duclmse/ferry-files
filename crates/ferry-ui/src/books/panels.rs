@@ -370,6 +370,7 @@ impl BookView {
             }
             let (path, k) = (h.path.clone(), h.k);
             let here = path.clone();
+            let kept = path.clone();
             let group: SharedString = format!("book-hit-{i}").into();
             rows.push(
                 div()
@@ -392,30 +393,30 @@ impl BookView {
                             },
                         )]),
                     ))
-                    // This match alone, with what's in Replace with. The row's hover colour
-                    // is see-through, so it's laid on the panel's own: the words under the
-                    // button don't show through it.
-                    .when(open, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right_0()
-                                .rounded_r(crate::theme::size::r4())
-                                .bg(t.bg)
-                                .invisible()
-                                .group_hover(group, |s| s.visible())
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .pl_1()
-                                        .pr_0p5()
-                                        .flex()
-                                        .items_center()
-                                        .rounded_r(crate::theme::size::r4())
-                                        .bg(t.hover)
-                                        .child(icon_button(
+                    // This match alone, with what's in Replace with, or taken out of the list.
+                    // The row's hover colour is see-through, so it's laid on the panel's own:
+                    // the words under the buttons don't show through it.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .rounded_r(crate::theme::size::r4())
+                            .bg(t.bg)
+                            .invisible()
+                            .group_hover(group, |s| s.visible())
+                            .child(
+                                div()
+                                    .h_full()
+                                    .pl_1()
+                                    .pr_0p5()
+                                    .flex()
+                                    .items_center()
+                                    .rounded_r(crate::theme::size::r4())
+                                    .bg(t.hover)
+                                    .when(open, |d| {
+                                        d.child(icon_button(
                                             ("book-hit-replace", i),
                                             Icon::Replace,
                                             "Replace this one",
@@ -425,10 +426,21 @@ impl BookView {
                                                 cx.stop_propagation();
                                                 this.replace_hit(&here, k, cx)
                                             }),
-                                        )),
-                                ),
-                        )
-                    })
+                                        ))
+                                    })
+                                    .child(icon_button(
+                                        ("book-hit-keep", i),
+                                        Icon::Close,
+                                        "Take out of the list: Replace all leaves it",
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.keep_hit(&kept, k, cx)
+                                        }),
+                                    )),
+                            ),
+                    )
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_hit(&path, k, window, cx)),
                     )
@@ -568,9 +580,17 @@ impl BookView {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().child(format!(
-                            "Replace every “{what}” with “{with}” in all chapters?"
-                        )))
+                        .child(div().flex_1().min_w_0().truncate().child(
+                            match self.kept.len() {
+                                0 => format!(
+                                    "Replace every “{what}” with “{with}” in all chapters?"
+                                ),
+                                n => format!(
+                                    "Replace every “{what}” with “{with}” in all chapters, but \
+                                     the {n} taken out of the list?"
+                                ),
+                            },
+                        ))
                         .child(word_button(
                             "book-replace-no",
                             None,

@@ -115,6 +115,7 @@ impl BookView {
             return;
         };
         let q2 = q.clone();
+        let (key, rev) = (search_key(&q), book.borrow().rev);
         let texts = match self.chapter_texts(&book.borrow()) {
             Ok(t) => t,
             Err(e) => {
@@ -159,6 +160,14 @@ impl BookView {
                             })
                             .collect();
                         this.skipped = found.skipped;
+                        // What was taken out stays out while it's the same search of the same
+                        // book.
+                        if this.kept_for != key || this.kept_rev != rev {
+                            this.kept.clear();
+                        }
+                        let kept = &this.kept;
+                        this.hits
+                            .retain(|h| !kept.iter().any(|(p, k)| *p == h.path && *k == h.k));
                         this.marker = marker_for(q);
                         this.mark_source(None, cx);
                         if say {
@@ -322,6 +331,7 @@ impl BookView {
             let after = count(&book.borrow());
             let fewer = matches!((before, after), (Some(b), Some(a)) if a + 1 == b);
             self.drop_hit(path, k, fewer);
+            self.kept_rev = book.borrow().rev;
         }
         self.note = Some(match r {
             Ok(true) => {
@@ -359,7 +369,31 @@ impl BookView {
             for h in self.hits.iter_mut().filter(|h| h.path == path && h.k > k) {
                 h.k -= 1;
             }
+            for (_, j) in self.kept.iter_mut().filter(|(p, j)| p == path && *j > k) {
+                *j -= 1;
+            }
         }
+    }
+
+    /// Takes match `k` of the chapter at `path` out of the list: Replace all leaves it.
+    pub(super) fn keep_hit(&mut self, path: &str, k: usize, cx: &mut Context<Self>) {
+        let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
+            return;
+        };
+        let key = search_key(&q);
+        if self.kept_for != key || self.kept_rev != book.borrow().rev {
+            self.kept.clear();
+        }
+        self.kept_for = key;
+        self.kept_rev = book.borrow().rev;
+        self.kept.push((path.to_string(), k));
+        self.drop_hit(path, k, false);
+        self.confirm_all = false;
+        self.note = Some((
+            "Taken out of the list: Replace all leaves it.".into(),
+            false,
+        ));
+        cx.notify();
     }
 
     /// Replace all, asked first.
@@ -375,12 +409,63 @@ impl BookView {
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             return;
         };
+        // Which matches were taken out is known only for the book as it was then.
+        if !self.kept.is_empty()
+            && (self.kept_for != search_key(&q) || self.kept_rev != book.borrow().rev)
+        {
+            self.kept.clear();
+            self.note = Some((
+                "The book changed after matches were taken out of the list, so they're back in \
+                 it. Look them over, then Replace all again."
+                    .into(),
+                true,
+            ));
+            self.search_with(false, cx);
+            return;
+        }
         self.typing_state.forget(None);
-        let r = book.borrow_mut().replace_all(&q);
+        let r = book.borrow_mut().replace_all_but(&q, &self.kept);
         self.note = Some(match r {
-            Ok(n) => (format!("Replaced {n}. Save the book to write it."), false),
+            Ok(n) if self.kept.is_empty() => {
+                (format!("Replaced {n}. Save the book to write it."), false)
+            }
+            Ok(n) => (
+                format!(
+                    "Replaced {n}, leaving the {} taken out of the list. Save the book to write it.",
+                    self.kept.len()
+                ),
+                false,
+            ),
             Err(e) => (e.to_string(), true),
         });
+        // What's left of each chapter's matches is what was taken out, numbered from 0 now;
+        // unless what replaced them is a match too, and then which is which isn't known.
+        let b = book.borrow();
+        let mut paths: Vec<String> = self.kept.iter().map(|(p, _)| p.clone()).collect();
+        paths.sort();
+        paths.dedup();
+        let mut kept = vec![];
+        for p in paths {
+            let mut ks: Vec<usize> = self
+                .kept
+                .iter()
+                .filter(|(x, _)| *x == p)
+                .map(|(_, k)| *k)
+                .collect();
+            ks.sort_unstable();
+            ks.dedup();
+            let left = b
+                .text(&p)
+                .ok()
+                .and_then(|t| Book::match_places(&q, &t).ok())
+                .map(|m| m.len());
+            if left == Some(ks.len()) {
+                kept.extend((0..ks.len()).map(|k| (p.clone(), k)));
+            }
+        }
+        self.kept = kept;
+        self.kept_rev = b.rev;
+        drop(b);
         let at = self.at;
         self.show(at, cx);
         // The count of what's left must not hide what was replaced.
@@ -396,4 +481,10 @@ fn marker_for(q: Query) -> Option<Marker> {
     Some(Arc::new(move |text: &str| {
         ferry_core::books::epub::match_ranges(&q, re.as_ref(), text)
     }))
+}
+
+/// What a search finds by, without what it replaces with: matches taken out of the list hold
+/// while it's the same.
+fn search_key(q: &Query) -> String {
+    format!("{}\0{}{}{}", q.find, q.match_case, q.whole_word, q.regex)
 }

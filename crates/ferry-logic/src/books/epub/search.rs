@@ -474,6 +474,12 @@ impl Book {
 
     /// Replaces every match in chapter text (never in markup). Returns how many were replaced.
     pub fn replace_all(&mut self, q: &Query) -> Result<usize> {
+        self.replace_all_but(q, &[])
+    }
+
+    /// `replace_all`, leaving the matches in `keep` as they are: (a chapter's path, the match's
+    /// number there, from 0, as `find` lists them).
+    pub fn replace_all_but(&mut self, q: &Query, keep: &[(String, usize)]) -> Result<usize> {
         if q.find.trim().is_empty() {
             return Ok(0);
         }
@@ -486,7 +492,12 @@ impl Book {
             let Ok(toks) = xml::tokenize(&text) else {
                 continue;
             };
-            let ms = Self::matches(&text, &toks, q, re.as_ref());
+            let ms: Vec<_> = Self::matches(&text, &toks, q, re.as_ref())
+                .into_iter()
+                .enumerate()
+                .filter(|(k, _)| !keep.iter().any(|(p, j)| *p == ch.path && j == k))
+                .map(|(_, m)| m)
+                .collect();
             if !ms.is_empty() {
                 total += ms.len();
                 let new = xml::splice(&text, ms.into_iter().flat_map(|m| m.1).collect());

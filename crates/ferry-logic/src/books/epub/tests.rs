@@ -852,3 +852,24 @@ fn a_change_that_fails_partway_changes_nothing() {
     assert_eq!(b.toc().unwrap()[0].label, toc[0].label);
     assert!(!b.dirty);
 }
+
+#[test]
+fn replace_all_leaves_the_matches_taken_out() {
+    let mut b = sample();
+    let q = Query {
+        find: "cat".into(),
+        replace: "dog".into(),
+        match_case: false,
+        whole_word: true,
+        regex: false,
+        preserve_case: false,
+    };
+    let f = b.find(&q).unwrap();
+    assert_eq!(f.total, 2);
+    let (path, snippet) = (f.hits[0].path.clone(), f.hits[0].snippets[0].clone());
+    assert_eq!(b.replace_all_but(&q, &[(path.clone(), 0)]).unwrap(), 1);
+    let left = b.find(&q).unwrap();
+    assert_eq!(left.total, 1);
+    assert_eq!(left.hits[0].path, path);
+    assert_eq!(left.hits[0].snippets[0].before, snippet.before);
+}

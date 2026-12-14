@@ -169,6 +169,12 @@ pub struct BookView {
     mark_block: Option<usize>,
     /// Asked to confirm Replace all.
     confirm_all: bool,
+    /// Matches taken out of Find's list, which Replace all leaves as they are: (chapter's path,
+    /// the match's number there). They hold for the search (`kept_for`, its words and options)
+    /// and the book's revision (`kept_rev`) they were taken out at.
+    kept: Vec<(String, usize)>,
+    kept_for: String,
+    kept_rev: u32,
     /// The reading text's size, in pixels.
     text_px: f32,
     /// The chapters' text for the book's revision (`Book::rev`) it was taken at, for Find.
@@ -282,6 +288,9 @@ impl BookView {
             replace_open: false,
             mark_block: None,
             confirm_all: false,
+            kept: vec![],
+            kept_for: String::new(),
+            kept_rev: 0,
             text_px: crate::settings::prefs_ref(cx)
                 .sizes
                 .get(TEXT_KEY)
