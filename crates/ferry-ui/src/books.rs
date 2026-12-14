@@ -716,11 +716,21 @@ impl Render for BookView {
                             ))
                         },
                     )
-                    .child(div().min_w_0().truncate().child(format!(
-                        "{}{}",
-                        self.name,
-                        if dirty { " (changed)" } else { "" }
-                    )))
+                    .child(div().min_w_0().truncate().child(self.name.clone()))
+                    // Changes not saved: a dot after the name, as an Editor tab has.
+                    .when(dirty, |d| {
+                        d.child(
+                            div()
+                                .id("book-changed")
+                                .flex_none()
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(t.text)
+                                .tooltip(|_, cx| {
+                                    crate::widgets::Tip::view("Changes not saved".into(), cx)
+                                }),
+                        )
+                    })
                     .child(div().flex_1())
                     .when(!self.chapters.is_empty(), |d| {
                         d.child(
