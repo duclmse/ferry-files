@@ -549,10 +549,10 @@ impl BookView {
             .size_full()
             .flex()
             .flex_col()
-            .px_3()
-            .pt_2()
-            .pb_3()
-            .gap_2()
+            .px_2()
+            .pt_1p5()
+            .pb_2()
+            .gap_1p5()
             // Not centred: the chevron stretches down beside both rows.
             .child(
                 div().flex().flex_row().gap_1().child(toggle).child(
@@ -561,7 +561,7 @@ impl BookView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap_1p5()
                         .child(find_row)
                         .children(replace_row),
                 ),
