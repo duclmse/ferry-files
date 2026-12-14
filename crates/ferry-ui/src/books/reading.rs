@@ -43,8 +43,11 @@ gpui::actions!(
 );
 gpui::actions!(
     book,
-    [FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize]
+    [FindInBook, SaveBook, NextMatch, PrevMatch, Bigger, Smaller, UsualSize, PrevName]
 );
+
+/// Contents' Find and Replace in the names: ⇧↩ goes to the name found before.
+pub(super) const NAMES: &str = "BookNames";
 
 /// The whole book view's keys (the reading page's are `CONTEXT`'s).
 pub(super) const BOOK: &str = "Book";
@@ -116,6 +119,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("cmd-s", SaveBook, at),
         gpui::KeyBinding::new("cmd-g", NextMatch, at),
         gpui::KeyBinding::new("cmd-shift-g", PrevMatch, at),
+        gpui::KeyBinding::new("shift-enter", PrevName, Some(NAMES)),
         gpui::KeyBinding::new("cmd-=", Bigger, at),
         gpui::KeyBinding::new("cmd-+", Bigger, at),
         gpui::KeyBinding::new("cmd--", Smaller, at),

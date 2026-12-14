@@ -139,6 +139,8 @@ icons! {
     // A window with its preview panel on the right: not Eye, which is Open as.
     Preview => "preview", r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8.5 2.5v11"/><rect x="10.5" y="5.5" width="2" height="2" rx=".5"/><path d="M10.5 10h2"/>"#;
     Sum => "sum", r#"<path d="M12 3.5H4.5L8.5 8l-4 4.5H12"/>"#;
+    ExpandAll => "expand-all", r#"<path d="M5 5.5 8 2.5 11 5.5"/><path d="M5 10.5 8 13.5 11 10.5"/>"#;
+    CollapseAll => "collapse-all", r#"<path d="M5 2.5 8 5.5 11 2.5"/><path d="M5 13.5 8 10.5 11 13.5"/>"#;
 }
 
 pub struct Icons;
