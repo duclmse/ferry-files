@@ -733,7 +733,9 @@ impl BookView {
                     },
                     cx,
                 ))
+                .child(separator(t))
             })
+            // Rename ▸ and what names a row, in a group of their own.
             .child(self.rename_menu(&rows, cx))
             .when(bookmark_at.is_some(), |d| {
                 d.child(item(
@@ -769,22 +771,23 @@ impl BookView {
                 ))
             })
             .when(!entries.is_empty(), |d| {
-                d.child(item(
-                    "toc-out",
-                    Icon::Left,
-                    "Move a level out".into(),
-                    entries.iter().all(|&(_, d)| d > 1),
-                    |this, _, cx| this.shift_entries(false, cx),
-                    cx,
-                ))
-                .child(item(
-                    "toc-in",
-                    Icon::Right,
-                    "Move a level in".into(),
-                    entries.iter().all(|&(k, _)| k > 0),
-                    |this, _, cx| this.shift_entries(true, cx),
-                    cx,
-                ))
+                d.when(!chapters.is_empty(), |d| d.child(separator(t)))
+                    .child(item(
+                        "toc-out",
+                        Icon::Left,
+                        "Move a level out".into(),
+                        entries.iter().all(|&(_, d)| d > 1),
+                        |this, _, cx| this.shift_entries(false, cx),
+                        cx,
+                    ))
+                    .child(item(
+                        "toc-in",
+                        Icon::Right,
+                        "Move a level in".into(),
+                        entries.iter().all(|&(k, _)| k > 0),
+                        |this, _, cx| this.shift_entries(true, cx),
+                        cx,
+                    ))
             })
             .when(only_entries, |d| {
                 d.child(item(
