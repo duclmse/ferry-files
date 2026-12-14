@@ -1,7 +1,8 @@
 //! A book's Contents: the chapters in reading order, each with the entries of the table of contents
 //! that point into it, indented by their level. A click picks a row and shows its chapter; a double
 //! click reads it; ⌘-click and ⇧-click pick more. A right-click opens the menu for the rows picked:
-//! read it, rename it (in its place, or in Title Case or UPPERCASE, all at once), add a bookmark at
+//! read it, rename it (in its place, in Title Case or UPPERCASE, or with words found and replaced,
+//! all at once), add a bookmark at
 //! a chapter, move chapters up or down, move entries a level in or out, take entries out of the
 //! contents, remove chapters from the book. A change to several rows is made whole or not at all.
 
@@ -13,8 +14,24 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::books::case;
-use ferry_core::books::epub::{contents_rows, ContentsRow};
+use ferry_core::books::epub::{contents_rows, replace_in, Book, ContentsRow, Query};
 use gpui::{div, prelude::*, px, Context, Focusable, Window};
+
+/// Find and replace in the names of the rows picked (Rename ▸ Find and Replace…): the words to
+/// find, what goes in their place, and the rows.
+pub(super) struct NameSwap {
+    rows: Vec<ContentsRow>,
+    find: gpui::Entity<TextField>,
+    with: gpui::Entity<TextField>,
+    /// Match case, whole word, regular expression, as Find has them; and preserve case.
+    opts: ferry_core::find::FindOpts,
+    keep_case: bool,
+    _subs: [gpui::Subscription; 2],
+}
+
+/// A rename: a row's entry (else its chapter's own name), its chapter's path, its name and
+/// the new one.
+type Rename = (Option<usize>, String, String, String);
 
 impl BookView {
     /// Reads the contents and the chapters again, after a change.
@@ -39,6 +56,8 @@ impl BookView {
             return;
         };
         let shown = self.chapters.get(self.at).map(|c| c.path.clone());
+        // Its rows may be other rows now.
+        self.name_swap = None;
         let r = book.borrow_mut().all_or_none(f);
         self.note = Some(match r {
             Ok(()) => (format!("{done} Save the book to write it."), false),
@@ -146,6 +165,7 @@ impl BookView {
             }
             FieldEvent::Changed(_) => {}
         });
+        self.name_swap = None;
         self.renaming = Some((f, sub));
         cx.notify();
     }
@@ -353,16 +373,25 @@ impl BookView {
 
     /// Renames every row picked to its name as `to` writes it (Title Case, UPPERCASE).
     fn recase_rows(&mut self, to: fn(&str) -> String, cx: &mut Context<Self>) {
-        let jobs: Vec<(Option<usize>, String, String, String)> = self
-            .picked_rows()
-            .iter()
+        let rows = self.picked_rows();
+        let jobs = self.renames(&rows, to);
+        self.rename_all(jobs, cx);
+    }
+
+    /// The rows of `rows` whose name `to` changes, and how.
+    fn renames(&self, rows: &[ContentsRow], to: impl Fn(&str) -> String) -> Vec<Rename> {
+        rows.iter()
             .filter_map(|r| {
                 let old = self.row_label(r);
                 let new = to(&old);
                 let (entry, path) = self.rename_target(r)?;
                 (new != old).then_some((entry, path, old, new))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Makes the renames, all or none.
+    fn rename_all(&mut self, jobs: Vec<Rename>, cx: &mut Context<Self>) {
         if jobs.is_empty() || !self.commit_chapter(cx) {
             return;
         }
@@ -377,6 +406,203 @@ impl BookView {
             },
             cx,
         );
+    }
+
+    /// Shows the fields to find and replace words in the names of the rows picked.
+    fn start_name_swap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.picked_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let field = |hint: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut f = TextField::new("", 0..0, cx);
+                f.set_hint(hint);
+                f.set_bare();
+                f
+            })
+        };
+        let find = field("Find in the names", cx);
+        let with = field("Replace with", cx);
+        window.focus(&find.focus_handle(cx));
+        let on = |this: &mut Self, _, ev: &FieldEvent, cx: &mut Context<Self>| match ev {
+            FieldEvent::Submit(_) => this.swap_names(cx),
+            FieldEvent::Cancel => {
+                this.name_swap = None;
+                cx.notify();
+            }
+            FieldEvent::Changed(_) => cx.notify(),
+        };
+        let subs = [cx.subscribe(&find, on), cx.subscribe(&with, on)];
+        self.renaming = None;
+        self.adding = None;
+        self.name_swap = Some(NameSwap {
+            rows,
+            find,
+            with,
+            opts: self.find_opts,
+            keep_case: self.keep_case,
+            _subs: subs,
+        });
+        cx.notify();
+    }
+
+    /// The renames find and replace would make and how many rows it's for, or why the words
+    /// to find can't be used.
+    fn name_swaps(&self, cx: &gpui::App) -> (Result<Vec<Rename>, String>, usize) {
+        let Some(s) = &self.name_swap else {
+            return (Ok(vec![]), 0);
+        };
+        let n = s.rows.len();
+        let q = Query {
+            find: s.find.read(cx).text().to_string(),
+            replace: s.with.read(cx).text().to_string(),
+            match_case: s.opts.case,
+            whole_word: s.opts.word,
+            regex: s.opts.regex,
+            preserve_case: s.keep_case,
+        };
+        if q.find.is_empty() {
+            return (Ok(vec![]), n);
+        }
+        let re = match Book::regex(&q) {
+            Ok(re) => re,
+            Err(e) => return (Err(e), n),
+        };
+        let jobs = self.renames(&s.rows, |old| replace_in(&q, re.as_ref(), old));
+        (Ok(jobs), n)
+    }
+
+    /// Flips one of find and replace's options.
+    fn set_swap_opt(
+        &mut self,
+        flip: fn(&mut ferry_core::find::FindOpts, &mut bool),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = &mut self.name_swap {
+            flip(&mut s.opts, &mut s.keep_case);
+            cx.notify();
+        }
+    }
+
+    /// Replaces the words in the names, then closes the fields.
+    fn swap_names(&mut self, cx: &mut Context<Self>) {
+        let (Ok(jobs), _) = self.name_swaps(cx) else {
+            return;
+        };
+        if jobs.is_empty() {
+            return;
+        }
+        self.rename_all(jobs, cx);
+    }
+
+    /// The find and replace fields, under the contents, and how many names they change.
+    fn name_swap_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let s = self.name_swap.as_ref()?;
+        let t = theme(cx);
+        let (jobs, n) = self.name_swaps(cx);
+        let bad = jobs.as_ref().err().cloned();
+        let jobs = jobs.unwrap_or_default();
+        let said = match &bad {
+            Some(e) => e.clone(),
+            None if s.find.read(cx).text().is_empty() => {
+                format!("In {}", plural(n, "name", "names"))
+            }
+            None => format!("Changes {} of {n}", jobs.len()),
+        };
+        let o = s.opts;
+        let opt = |id: &'static str,
+                   glyph: &'static str,
+                   label: &'static str,
+                   on: bool,
+                   flip: fn(&mut ferry_core::find::FindOpts, &mut bool)| {
+            crate::widgets::toggle_button(
+                id,
+                glyph,
+                label,
+                on,
+                t,
+                cx.listener(move |this, _, _, cx| this.set_swap_opt(flip, cx)),
+            )
+        };
+        let fields = vec![s.find.clone(), s.with.clone()];
+        Some(
+            crate::text_field::tab_between(div(), fields)
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .px_2()
+                .pt_2()
+                .pb_2()
+                .border_t_1()
+                .border_color(t.line)
+                .child(
+                    crate::widgets::search_box(&s.find, bad.is_some(), window, cx)
+                        .child(opt("toc-swap-case", "Aa", "Match case", o.case, |o, _| {
+                            o.case = !o.case
+                        }))
+                        .child(opt(
+                            "toc-swap-word",
+                            "ab",
+                            "Match whole word",
+                            o.word,
+                            |o, _| o.word = !o.word,
+                        ))
+                        .child(opt(
+                            "toc-swap-regex",
+                            ".*",
+                            "Use regular expression",
+                            o.regex,
+                            |o, _| o.regex = !o.regex,
+                        )),
+                )
+                .child(crate::widgets::field_box(&s.with, window, cx).child(opt(
+                    "toc-swap-keep",
+                    "AB",
+                    "Preserve case: Foo becomes Bar, FOO becomes BAR",
+                    s.keep_case,
+                    |_, k| *k = !*k,
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(if bad.is_some() { t.danger } else { t.muted })
+                                .child(said),
+                        )
+                        .child(crate::widgets::word_button(
+                            "toc-swap-no",
+                            None,
+                            "Cancel",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.name_swap = None;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(div().when(jobs.is_empty(), |d| d.opacity(0.5)).child(
+                            crate::widgets::word_button(
+                                "toc-swap-yes",
+                                None,
+                                "Replace",
+                                true,
+                                t,
+                                cx.listener(|this, _, _, cx| this.swap_names(cx)),
+                            ),
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Asks, in the ask dialog, before the rows picked go: chapters from the book, entries from
@@ -494,6 +720,7 @@ impl BookView {
             FieldEvent::Changed(_) => {}
         });
         self.renaming = None;
+        self.name_swap = None;
         self.adding = Some((at, f, sub));
         cx.notify();
     }
@@ -535,7 +762,11 @@ impl BookView {
         }
     }
 
-    pub(super) fn contents_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn contents_view(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let t = theme(cx);
         let rows = contents_rows(&self.chapters, &self.toc);
         let all = rows.clone();
@@ -664,6 +895,7 @@ impl BookView {
             .flex()
             .flex_col()
             .child(list)
+            .children(self.name_swap_view(window, cx))
             .children(self.toc_menu_view(cx))
             .into_any_element()
     }
@@ -922,6 +1154,20 @@ impl BookView {
                 "UPPERCASE",
                 case::upper,
                 cx,
+            ))
+            .child(separator(t))
+            .child(menu_item(
+                "toc-swap",
+                Icon::ReplaceAll,
+                "Find and Replace…",
+                "",
+                true,
+                t,
+                cx.listener(|this, _, window, cx| {
+                    this.toc_menu = None;
+                    this.toc_sub = false;
+                    this.start_name_swap(window, cx);
+                }),
             ))
             // Where it is, so a click in it doesn't count as outside the menu.
             .child(

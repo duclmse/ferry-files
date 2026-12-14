@@ -182,6 +182,42 @@ pub fn match_ranges(q: &Query, re: Option<&regex::Regex>, text: &str) -> Vec<(us
     }
 }
 
+/// `text` with every match of `q` replaced, as Find replaces a chapter's words (`re` is
+/// `Book::regex(q)`): for a name, such as an entry's in the contents.
+pub fn replace_in(q: &Query, re: Option<&regex::Regex>, text: &str) -> String {
+    if q.find.is_empty() {
+        return text.to_string();
+    }
+    let found: Vec<((usize, usize), String)> = match re {
+        Some(re) => re
+            .captures_iter(text)
+            .filter_map(|c| {
+                let m = c.get(0).filter(|m| !m.is_empty())?;
+                let mut with = String::new();
+                c.expand(&q.replace, &mut with);
+                Some(((m.start(), m.end()), with))
+            })
+            .collect(),
+        None => find_all(text, &q.find, q.match_case, q.whole_word)
+            .into_iter()
+            .map(|m| (m, q.replace.clone()))
+            .collect(),
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for ((a, b), with) in found {
+        out.push_str(&text[at..a]);
+        if q.preserve_case {
+            out.push_str(&keep_case(&text[a..b], &with));
+        } else {
+            out.push_str(&with);
+        }
+        at = b;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 impl Found {
     /// The match numbered `n` over the whole book (from 0, in reading order): its chapter's
     /// place in `hits` and its number in that chapter.

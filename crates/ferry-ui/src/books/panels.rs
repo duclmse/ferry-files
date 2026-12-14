@@ -211,7 +211,7 @@ impl BookView {
             .border_r_1()
             .border_color(t.line)
             .child(div().flex_1().min_h_0().child(match self.pane {
-                Pane::Contents => self.contents_view(cx),
+                Pane::Contents => self.contents_view(window, cx),
                 Pane::Find => self.find_view(window, cx),
             }))
             .into_any_element()

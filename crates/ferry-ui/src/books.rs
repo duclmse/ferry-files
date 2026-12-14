@@ -133,6 +133,8 @@ pub struct BookView {
     renaming: Option<(Entity<TextField>, Subscription)>,
     /// A bookmark's name being typed, in a row above chapter `.0`'s.
     adding: Option<(usize, Entity<TextField>, Subscription)>,
+    /// Rename ▸ Find and Replace… in the names of the rows picked.
+    name_swap: Option<contents::NameSwap>,
     /// Where a Contents row's menu is open (it acts on `row`).
     toc_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Its Rename ▸ submenu: open, where its item is (with the window's width, to open it to
@@ -269,6 +271,7 @@ impl BookView {
             row: None,
             picks: vec![],
             adding: None,
+            name_swap: None,
             toc_menu: None,
             toc_sub: false,
             toc_sub_room: Rc::default(),
@@ -544,6 +547,7 @@ impl BookView {
         self.note = None;
         self.renaming = None;
         self.adding = None;
+        self.name_swap = None;
         match m {
             Mode::Source => self.open_source(cx),
             Mode::Info => {
@@ -561,6 +565,7 @@ impl BookView {
         self.side = true;
         self.renaming = None;
         self.adding = None;
+        self.name_swap = None;
         match p {
             Pane::Find => self.open_find(cx),
             Pane::Contents => self.reload_contents(),
@@ -574,6 +579,7 @@ impl BookView {
             self.side = false;
             self.renaming = None;
             self.adding = None;
+            self.name_swap = None;
             cx.notify();
         } else {
             self.open_pane(p, cx);

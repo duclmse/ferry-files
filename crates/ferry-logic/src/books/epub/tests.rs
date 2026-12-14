@@ -903,3 +903,38 @@ fn replace_all_leaves_the_matches_taken_out() {
     assert_eq!(left.hits[0].path, path);
     assert_eq!(left.hits[0].snippets[0].before, snippet.before);
 }
+
+#[test]
+fn replace_in_a_name_follows_the_options() {
+    let q = |find: &str, replace: &str| Query {
+        find: find.into(),
+        replace: replace.into(),
+        match_case: false,
+        whole_word: false,
+        regex: false,
+        preserve_case: false,
+    };
+    let name = "Chapter 1: The chapter of Chapters";
+    assert_eq!(
+        replace_in(&q("chapter", "Part"), None, name),
+        "Part 1: The Part of Parts"
+    );
+    let mut w = q("chapter", "Part");
+    w.whole_word = true;
+    w.match_case = true;
+    assert_eq!(
+        replace_in(&w, None, name),
+        "Chapter 1: The Part of Chapters"
+    );
+    let mut k = q("chapter", "part");
+    k.preserve_case = true;
+    assert_eq!(replace_in(&k, None, name), "Part 1: The part of Parts");
+    let mut r = q(r"Chapter (\d+)", "$1.");
+    r.regex = true;
+    let re = Book::regex(&r).unwrap();
+    assert_eq!(
+        replace_in(&r, re.as_ref(), name),
+        "1.: The chapter of Chapters"
+    );
+    assert_eq!(replace_in(&q("", "x"), None, name), name);
+}

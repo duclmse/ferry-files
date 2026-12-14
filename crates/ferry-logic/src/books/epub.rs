@@ -23,7 +23,7 @@ pub mod sample;
 
 pub use check::Issue;
 pub use part::{Cut, Moved};
-pub use search::match_ranges;
+pub use search::{match_ranges, replace_in};
 pub use toc::{contents_rows, ContentsRow, Level, TocEntry};
 
 pub struct Book {
