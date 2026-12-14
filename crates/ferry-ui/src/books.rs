@@ -124,7 +124,12 @@ pub struct BookView {
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
+    /// Every row picked, when ⌘ or ⇧ picked more than one (`row` is the last clicked); empty:
+    /// `row` alone.
+    picks: Vec<ContentsRow>,
     renaming: Option<(Entity<TextField>, Subscription)>,
+    /// A bookmark's name being typed, in a row above chapter `.0`'s.
+    adding: Option<(usize, Entity<TextField>, Subscription)>,
     /// Where a Contents row's menu is open (it acts on `row`).
     toc_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Its Rename ▸ submenu: open, where its item is (with the window's width, to open it to
@@ -251,6 +256,8 @@ impl BookView {
             chapter_spot: Default::default(),
             toc: vec![],
             row: None,
+            picks: vec![],
+            adding: None,
             toc_menu: None,
             toc_sub: false,
             toc_sub_room: Rc::default(),
@@ -505,6 +512,7 @@ impl BookView {
         self.mode = m;
         self.note = None;
         self.renaming = None;
+        self.adding = None;
         match m {
             Mode::Source => self.open_source(cx),
             Mode::Info => {
@@ -521,6 +529,7 @@ impl BookView {
         self.pane = p;
         self.side = true;
         self.renaming = None;
+        self.adding = None;
         match p {
             Pane::Find => self.open_find(cx),
             Pane::Contents => self.reload_contents(),
@@ -533,6 +542,7 @@ impl BookView {
         if self.side && self.pane == p {
             self.side = false;
             self.renaming = None;
+            self.adding = None;
             cx.notify();
         } else {
             self.open_pane(p, cx);

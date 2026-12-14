@@ -1,9 +1,11 @@
 //! A book's Contents: the chapters in reading order, each with the entries of the table of contents
 //! that point into it, indented by their level. A click picks a row and shows its chapter; a double
-//! click reads it. A right-click opens the row's menu: read it, rename it (in its place), move a
-//! chapter up or down, move an entry a level in or out, take an entry out of the contents, remove a
-//! chapter from the book.
+//! click reads it; ⌘-click and ⇧-click pick more. A right-click opens the menu for the rows picked:
+//! read it, rename it (in its place, or in Title Case or UPPERCASE, all at once), add a bookmark at
+//! a chapter, move chapters up or down, move entries a level in or out, take entries out of the
+//! contents, remove chapters from the book. A change to several rows is made whole or not at all.
 
+use super::library::plural;
 use super::{BookView, Mode};
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -36,13 +38,17 @@ impl BookView {
         let Some(book) = self.book.clone() else {
             return;
         };
-        let r = f(&mut book.borrow_mut());
+        let shown = self.chapters.get(self.at).map(|c| c.path.clone());
+        let r = book.borrow_mut().all_or_none(f);
         self.note = Some(match r {
             Ok(()) => (format!("{done} Save the book to write it."), false),
             Err(e) => (e.to_string(), true),
         });
         self.reload_contents();
-        // The chapter shown may have moved or been renamed.
+        // The chapter shown may have moved or been renamed: it stays shown, where it is now.
+        if let Some(i) = shown.and_then(|p| self.chapters.iter().position(|c| c.path == p)) {
+            self.at = i;
+        }
         let at = self.at;
         let mode = self.mode;
         self.mode = Mode::Read;
@@ -76,31 +82,6 @@ impl BookView {
         }
     }
 
-    fn move_chapter(&mut self, at: usize, later: bool, cx: &mut Context<Self>) {
-        if !self.commit_chapter(cx) {
-            return;
-        }
-        let Some(path) = self.chapters.get(at).map(|c| c.path.clone()) else {
-            return;
-        };
-        let to = if later { at + 1 } else { at.saturating_sub(1) };
-        if self.at == at {
-            self.at = to;
-        } else if self.at == to {
-            self.at = at;
-        }
-        self.change_contents(
-            format!("Chapter moved {}.", if later { "down" } else { "up" }),
-            |b| b.move_chapter(&path, later),
-            cx,
-        );
-        // Keep the moved chapter picked, with its entry as the rows now have it.
-        let rows = contents_rows(&self.chapters, &self.toc);
-        self.row = rows
-            .into_iter()
-            .find(|r| matches!(r, ContentsRow::Chapter { at, .. } if *at == to));
-    }
-
     /// Takes chapter `at` out of the book, once asked.
     pub(super) fn remove_chapter(&mut self, at: usize, cx: &mut Context<Self>) {
         if !self.commit_chapter(cx) {
@@ -109,10 +90,8 @@ impl BookView {
         let Some(path) = self.chapters.get(at).map(|c| c.path.clone()) else {
             return;
         };
-        if self.at > at {
-            self.at -= 1;
-        }
         self.row = None;
+        self.picks.clear();
         self.change_contents("Chapter removed.".into(), |b| b.remove_chapter(&path), cx);
     }
 
@@ -141,30 +120,6 @@ impl BookView {
         )
         .icon(Icon::Trash)
         .show(cx);
-    }
-
-    fn shift_entry(&mut self, k: usize, inward: bool, cx: &mut Context<Self>) {
-        if !self.commit_chapter(cx) {
-            return;
-        }
-        self.change_contents(
-            format!("Moved a level {}.", if inward { "in" } else { "out" }),
-            |b| b.shift_toc(k, inward),
-            cx,
-        );
-    }
-
-    fn remove_entry(&mut self, k: usize, cx: &mut Context<Self>) {
-        if !self.commit_chapter(cx) {
-            return;
-        }
-        let label = self.toc.get(k).map_or(String::new(), |e| e.label.clone());
-        self.row = None;
-        self.change_contents(
-            format!("Took “{label}” out of the contents."),
-            |b| b.remove_toc(k),
-            cx,
-        );
     }
 
     /// Shows a field to rename the picked row, focused.
@@ -207,31 +162,15 @@ impl BookView {
             return;
         }
         let old = self.row_label(&row);
-        let entry = match row {
-            ContentsRow::Entry(k) | ContentsRow::Chapter { entry: Some(k), .. } => Some(k),
-            ContentsRow::Chapter { entry: None, .. } => None,
-        };
-        let path = match (entry, &row) {
-            (Some(k), _) => self.toc.get(k).map(|e| e.path.clone()),
-            (None, ContentsRow::Chapter { at, .. }) => {
-                self.chapters.get(*at).map(|c| c.path.clone())
-            }
-            _ => None,
-        };
-        let Some(path) = path else {
+        let Some((entry, path)) = self.rename_target(&row) else {
             return;
         };
-        // A heading that read as the old name reads as the new one too.
         let heading = std::rc::Rc::new(std::cell::Cell::new(false));
         let also = heading.clone();
         self.change_contents(
             "Renamed.".into(),
             |b| {
-                match entry {
-                    Some(k) => b.rename_toc(k, &label)?,
-                    None => b.rename_chapter(&path, &label)?,
-                }
-                also.set(b.rename_heading(&path, &old, &label)?);
+                also.set(rename_in(b, entry, &path, &old, &label)?);
                 Ok(())
             },
             cx,
@@ -241,6 +180,339 @@ impl BookView {
                 "Renamed, and the chapter's heading too. Save the book to write it.".into(),
                 false,
             ));
+        }
+    }
+
+    /// What renaming the row changes: its entry in the contents (else its chapter's own name),
+    /// and the chapter's path.
+    fn rename_target(&self, row: &ContentsRow) -> Option<(Option<usize>, String)> {
+        let entry = match row {
+            ContentsRow::Entry(k) | ContentsRow::Chapter { entry: Some(k), .. } => Some(*k),
+            ContentsRow::Chapter { entry: None, .. } => None,
+        };
+        let path = match (entry, row) {
+            (Some(k), _) => self.toc.get(k).map(|e| e.path.clone()),
+            (None, ContentsRow::Chapter { at, .. }) => {
+                self.chapters.get(*at).map(|c| c.path.clone())
+            }
+            _ => None,
+        }?;
+        Some((entry, path))
+    }
+
+    /// The rows picked: every one ⌘ or ⇧ picked, else the one clicked.
+    fn picked_rows(&self) -> Vec<ContentsRow> {
+        if self.picks.is_empty() {
+            self.row.clone().into_iter().collect()
+        } else {
+            self.picks.clone()
+        }
+    }
+
+    /// A click on `row` (of `rows`, as listed): ⌘ adds it to the rows picked or takes it out,
+    /// ⇧ picks every row from the last clicked to it, else it's picked alone.
+    fn pick(&mut self, row: &ContentsRow, rows: &[ContentsRow], m: gpui::Modifiers) {
+        let at = |r: &ContentsRow| rows.iter().position(|x| x == r);
+        if m.shift {
+            if let (Some(a), Some(b)) = (self.row.as_ref().and_then(at), at(row)) {
+                self.picks = rows[a.min(b)..=a.max(b)].to_vec();
+                return;
+            }
+        } else if m.secondary() {
+            let mut all = self.picked_rows();
+            match all.iter().position(|r| r == row) {
+                Some(i) => {
+                    all.remove(i);
+                }
+                None => all.push(row.clone()),
+            }
+            all.sort_by_key(|r| at(r));
+            self.row = all.last().cloned();
+            self.picks = if all.len() > 1 { all } else { vec![] };
+            return;
+        }
+        self.row = Some(row.clone());
+        self.picks.clear();
+    }
+
+    /// The chapters among the rows picked, in reading order.
+    fn picked_chapters(&self) -> Vec<usize> {
+        let mut ats: Vec<usize> = self
+            .picked_rows()
+            .iter()
+            .filter_map(|r| match r {
+                ContentsRow::Chapter { at, .. } => Some(*at),
+                ContentsRow::Entry(_) => None,
+            })
+            .collect();
+        ats.sort_unstable();
+        ats.dedup();
+        ats
+    }
+
+    /// The entries in the contents of the rows picked, leaving out one under another picked (it
+    /// moves with that one), in the contents' order.
+    fn picked_entries(&self) -> Vec<usize> {
+        let mut ks: Vec<usize> = self
+            .picked_rows()
+            .iter()
+            .filter_map(|r| self.row_entry(r).map(|(k, _)| k))
+            .collect();
+        ks.sort_unstable();
+        ks.dedup();
+        let under = |k: usize, top: usize| {
+            let d = self.toc[top].depth;
+            k > top && self.toc[top + 1..=k].iter().all(|e| e.depth > d)
+        };
+        ks.iter()
+            .copied()
+            .filter(|&k| !ks.iter().any(|&top| under(k, top)))
+            .collect()
+    }
+
+    /// Picks the rows of these chapters again (after they moved).
+    fn pick_chapters(&mut self, ats: &[usize]) {
+        let rows: Vec<ContentsRow> = contents_rows(&self.chapters, &self.toc)
+            .into_iter()
+            .filter(|r| matches!(r, ContentsRow::Chapter { at, .. } if ats.contains(at)))
+            .collect();
+        self.row = rows.last().cloned();
+        self.picks = if rows.len() > 1 { rows } else { vec![] };
+    }
+
+    /// Moves the chapters picked one place up (or down), together.
+    fn move_chapters(&mut self, later: bool, cx: &mut Context<Self>) {
+        let ats = self.picked_chapters();
+        let n = self.chapters.len();
+        let can = if later {
+            ats.last().is_some_and(|&a| a + 1 < n)
+        } else {
+            ats.first().is_some_and(|&a| a > 0)
+        };
+        if !can || !self.commit_chapter(cx) {
+            return;
+        }
+        let mut paths: Vec<String> = ats
+            .iter()
+            .filter_map(|&a| self.chapters.get(a).map(|c| c.path.clone()))
+            .collect();
+        // The one nearest where they go moves first, so the others follow into its place.
+        if later {
+            paths.reverse();
+        }
+        self.change_contents(
+            format!(
+                "Moved {} {}.",
+                plural(ats.len(), "chapter", "chapters"),
+                if later { "down" } else { "up" }
+            ),
+            |b| {
+                for p in &paths {
+                    b.move_chapter(p, later)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
+        if self.note.as_ref().is_some_and(|n| n.1) {
+            return;
+        }
+        let to: Vec<usize> = ats
+            .iter()
+            .map(|&a| if later { a + 1 } else { a - 1 })
+            .collect();
+        self.pick_chapters(&to);
+    }
+
+    /// Moves the entries picked a level in (or out), with what's under each.
+    fn shift_entries(&mut self, inward: bool, cx: &mut Context<Self>) {
+        let ks = self.picked_entries();
+        if ks.is_empty() || !self.commit_chapter(cx) {
+            return;
+        }
+        let many = ks.len() > 1;
+        self.change_contents(
+            format!(
+                "Moved {} a level {}.",
+                if many {
+                    plural(ks.len(), "entry", "entries")
+                } else {
+                    "it".into()
+                },
+                if inward { "in" } else { "out" }
+            ),
+            |b| {
+                for &k in &ks {
+                    b.shift_toc(k, inward)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
+    }
+
+    /// Renames every row picked to its name as `to` writes it (Title Case, UPPERCASE).
+    fn recase_rows(&mut self, to: fn(&str) -> String, cx: &mut Context<Self>) {
+        let jobs: Vec<(Option<usize>, String, String, String)> = self
+            .picked_rows()
+            .iter()
+            .filter_map(|r| {
+                let old = self.row_label(r);
+                let new = to(&old);
+                let (entry, path) = self.rename_target(r)?;
+                (new != old).then_some((entry, path, old, new))
+            })
+            .collect();
+        if jobs.is_empty() || !self.commit_chapter(cx) {
+            return;
+        }
+        let n = jobs.len();
+        self.change_contents(
+            format!("Renamed {}.", plural(n, "row", "rows")),
+            |b| {
+                for (entry, path, old, new) in &jobs {
+                    rename_in(b, *entry, path, old, new)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
+    }
+
+    /// Asks, in the ask dialog, before the rows picked go: chapters from the book, entries from
+    /// the contents.
+    fn ask_remove_rows(&mut self, cx: &mut Context<Self>) {
+        let ats = self.picked_chapters();
+        let paths: Vec<String> = ats
+            .iter()
+            .filter_map(|&a| self.chapters.get(a).map(|c| c.path.clone()))
+            .collect();
+        // Entries of a chapter that goes go with it.
+        let mut ks: Vec<usize> = self
+            .picked_rows()
+            .iter()
+            .filter_map(|r| match r {
+                ContentsRow::Entry(k) => Some(*k),
+                _ => None,
+            })
+            .filter(|&k| self.toc.get(k).is_some_and(|e| !paths.contains(&e.path)))
+            .collect();
+        ks.sort_unstable();
+        ks.dedup();
+        if paths.is_empty() && ks.is_empty() {
+            return;
+        }
+        if paths.len() >= self.chapters.len() {
+            self.note = Some(("A book keeps at least one chapter.".into(), true));
+            cx.notify();
+            return;
+        }
+        // Entries alone are only taken out of the contents, as one is, without asking.
+        if paths.is_empty() {
+            self.remove_rows(vec![], ks, cx);
+            return;
+        }
+        let (question, detail) = match (paths.len(), ks.len()) {
+            (c, 0) => (
+                format!("Remove {} from the book?", plural(c, "chapter", "chapters")),
+                "Their files and their entries in the contents go too. Links to them from \
+                 other chapters stop working."
+                    .to_string(),
+            ),
+            (c, k) => (
+                format!(
+                    "Remove {} from the book, and take {} out of the contents?",
+                    plural(c, "chapter", "chapters"),
+                    plural(k, "entry", "entries")
+                ),
+                "The chapters' files go too. Links to them from other chapters stop working."
+                    .to_string(),
+            ),
+        };
+        let me = cx.entity().downgrade();
+        crate::ask::Ask::new(question, detail, "Remove", move |_, cx| {
+            let (paths, ks) = (paths.clone(), ks.clone());
+            let _ = me.update(cx, |this, cx| this.remove_rows(paths, ks, cx));
+        })
+        .icon(Icon::Trash)
+        .show(cx);
+    }
+
+    /// Removes these chapters from the book and takes the entries `ks` out of the contents.
+    fn remove_rows(&mut self, paths: Vec<String>, ks: Vec<usize>, cx: &mut Context<Self>) {
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        let done = if paths.is_empty() {
+            format!(
+                "Took {} out of the contents.",
+                plural(ks.len(), "entry", "entries")
+            )
+        } else {
+            "Removed.".to_string()
+        };
+        self.row = None;
+        self.picks.clear();
+        self.change_contents(
+            done,
+            |b| {
+                // From the last, so the others keep their place in the list.
+                for &k in ks.iter().rev() {
+                    b.remove_toc(k)?;
+                }
+                for p in &paths {
+                    b.remove_chapter(p)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
+    }
+
+    /// Shows a field for a bookmark's name above chapter `at`'s row, focused.
+    fn start_bookmark(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let f = cx.new(|cx| {
+            let mut f = TextField::new("", 0..0, cx);
+            f.set_hint("Bookmark name, as the contents will show it");
+            f
+        });
+        window.focus(&f.focus_handle(cx));
+        let sub = cx.subscribe(&f, move |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(s) => {
+                let label = s.trim().to_string();
+                this.adding = None;
+                if label.is_empty() {
+                    cx.notify();
+                    return;
+                }
+                this.add_bookmark(at, label, cx);
+            }
+            FieldEvent::Cancel => {
+                this.adding = None;
+                cx.notify();
+            }
+            FieldEvent::Changed(_) => {}
+        });
+        self.renaming = None;
+        self.adding = Some((at, f, sub));
+        cx.notify();
+    }
+
+    fn add_bookmark(&mut self, at: usize, label: String, cx: &mut Context<Self>) {
+        let Some(path) = self.chapters.get(at).map(|c| c.path.clone()) else {
+            return;
+        };
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        self.change_contents(
+            format!("Added the bookmark “{label}”."),
+            |b| b.add_bookmark(&path, &label),
+            cx,
+        );
+        // The chapter's row now has the bookmark's name.
+        if self.note.as_ref().is_some_and(|n| !n.1) {
+            self.pick_chapters(&[at]);
         }
     }
 
@@ -266,16 +538,20 @@ impl BookView {
     pub(super) fn contents_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
         let rows = contents_rows(&self.chapters, &self.toc);
-        let picked = self.row.clone();
+        let all = rows.clone();
+        let picked = self.picked_rows();
         let renaming = self.renaming.as_ref().map(|r| r.0.clone());
+        let adding = self.adding.as_ref().map(|(at, f, _)| (*at, f.clone()));
         let list = div()
             .id("book-contents")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .py_1()
-            .children(rows.into_iter().enumerate().map(|(i, row)| {
-                let on = picked.as_ref() == Some(&row);
+            .children(rows.into_iter().enumerate().flat_map(|(i, row)| {
+                let on = picked.contains(&row);
+                let alone = picked.len() == 1;
+                let all = all.clone();
                 let depth = match &row {
                     ContentsRow::Chapter { at, entry } => entry
                         .and_then(|k| self.toc.get(k).map(|e| e.depth))
@@ -287,9 +563,26 @@ impl BookView {
                 let in_contents = self.row_entry(&row).is_some();
                 let label = self.row_label(&row);
                 // The new name is typed where the old one is.
-                let field = renaming.clone().filter(|_| on);
+                let field = renaming.clone().filter(|_| on && alone);
                 let menu_row = row.clone();
-                div()
+                // A new bookmark's name is typed in a row of its own, above its chapter's.
+                let bookmark = match (&adding, &row) {
+                    (Some((a, f)), ContentsRow::Chapter { at, .. }) if a == at => Some(
+                        div()
+                            .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
+                            .pr_3()
+                            .py_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::widgets::icon(Icon::List, t.muted))
+                            .child(div().flex_1().min_w_0().child(f.clone()))
+                            .into_any_element(),
+                    ),
+                    _ => None,
+                };
+                let line = div()
                     .id(("toc-row", i))
                     .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
                     .pr_3()
@@ -332,8 +625,10 @@ impl BookView {
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            if this.row.as_ref() != Some(&menu_row) {
+                            // A row of those picked keeps them all picked for the menu.
+                            if !this.picked_rows().contains(&menu_row) {
                                 this.row = Some(menu_row.clone());
+                                this.picks.clear();
                                 this.renaming = None;
                             }
                             this.toc_menu = Some(ev.position);
@@ -345,19 +640,23 @@ impl BookView {
                         if this.renaming.is_some() && this.row.as_ref() == Some(&row) {
                             return;
                         }
-                        if ev.click_count() >= 2 {
+                        let m = ev.modifiers();
+                        if ev.click_count() >= 2 && !m.shift && !m.secondary() {
                             this.open_row(&row, cx);
                         } else {
                             // Picked, and its chapter shown as it's shown now (read, or its raw
                             // content).
-                            this.row = Some(row.clone());
+                            this.pick(&row, &all, m);
                             this.renaming = None;
+                            this.adding = None;
                             match this.row_chapter(&row) {
                                 Some(at) if at != this.at => this.show(at, cx),
                                 _ => cx.notify(),
                             }
                         }
                     }))
+                    .into_any_element();
+                bookmark.into_iter().chain(std::iter::once(line))
             }))
             .scrollbars();
         div()
@@ -372,17 +671,25 @@ impl BookView {
     /// A row's menu (a right-click on it): what can be done to it.
     fn toc_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let at = self.toc_menu?;
-        let row = self.row.clone()?;
+        let rows = self.picked_rows();
+        let row = rows.first()?.clone();
         let t = theme(cx);
         let n = self.chapters.len();
-        let chapter = match &row {
-            ContentsRow::Chapter { at, .. } => Some(*at),
-            ContentsRow::Entry(_) => None,
+        let one = rows.len() == 1;
+        let chapters = self.picked_chapters();
+        let entries: Vec<(usize, usize)> = rows.iter().filter_map(|r| self.row_entry(r)).collect();
+        // Only entries: they're taken out of the contents, not the book.
+        let only_entries = rows.iter().all(|r| matches!(r, ContentsRow::Entry(_)));
+        let many = |what: &str, all: &str| {
+            if chapters.len() > 1 {
+                all.to_string()
+            } else {
+                what.to_string()
+            }
         };
-        let entry = self.row_entry(&row);
         let item = |id: &'static str,
                     i: Icon,
-                    label: &'static str,
+                    label: String,
                     enabled: bool,
                     f: fn(&mut BookView, &mut Window, &mut Context<BookView>),
                     cx: &mut Context<Self>| {
@@ -406,101 +713,105 @@ impl BookView {
                 }
             }))
         };
+        let bookmark_at = match &row {
+            ContentsRow::Chapter { at, .. } if one => Some(*at),
+            _ => None,
+        };
         let menu = menu_box(t)
             .id("toc-menu")
             .occlude()
-            .child(item(
-                "toc-read",
-                Icon::Eye,
-                "Read it",
-                true,
-                |this, _, cx| {
-                    if let Some(r) = this.row.clone() {
-                        this.open_row(&r, cx)
-                    }
-                },
-                cx,
-            ))
-            .child(self.rename_menu(&row, cx))
+            .when(one, |d| {
+                d.child(item(
+                    "toc-read",
+                    Icon::Eye,
+                    "Read it".into(),
+                    true,
+                    |this, _, cx| {
+                        if let Some(r) = this.row.clone() {
+                            this.open_row(&r, cx)
+                        }
+                    },
+                    cx,
+                ))
+            })
+            .child(self.rename_menu(&rows, cx))
+            .when(bookmark_at.is_some(), |d| {
+                d.child(item(
+                    "toc-bookmark",
+                    Icon::Plus,
+                    "Add a bookmark here…".into(),
+                    true,
+                    |this, window, cx| {
+                        if let Some(a) = this.picked_chapter() {
+                            this.start_bookmark(a, window, cx)
+                        }
+                    },
+                    cx,
+                ))
+            })
             .child(separator(t))
-            .when(chapter.is_some(), |d| {
+            .when(!chapters.is_empty(), |d| {
                 d.child(item(
                     "toc-up",
                     Icon::ArrowUp,
-                    "Move the chapter up",
-                    chapter.is_some_and(|a| a > 0),
-                    |this, _, cx| {
-                        if let Some(a) = this.picked_chapter() {
-                            this.move_chapter(a, false, cx)
-                        }
-                    },
+                    many("Move the chapter up", "Move the chapters up"),
+                    chapters.first().is_some_and(|&a| a > 0),
+                    |this, _, cx| this.move_chapters(false, cx),
                     cx,
                 ))
                 .child(item(
                     "toc-down",
                     Icon::ArrowDown,
-                    "Move the chapter down",
-                    chapter.is_some_and(|a| a + 1 < n),
-                    |this, _, cx| {
-                        if let Some(a) = this.picked_chapter() {
-                            this.move_chapter(a, true, cx)
-                        }
-                    },
+                    many("Move the chapter down", "Move the chapters down"),
+                    chapters.last().is_some_and(|&a| a + 1 < n),
+                    |this, _, cx| this.move_chapters(true, cx),
                     cx,
                 ))
             })
-            .when(entry.is_some(), |d| {
+            .when(!entries.is_empty(), |d| {
                 d.child(item(
                     "toc-out",
                     Icon::Left,
-                    "Move a level out",
-                    entry.is_some_and(|(_, d)| d > 1),
-                    |this, _, cx| {
-                        if let Some((k, _)) = this.row.clone().and_then(|r| this.row_entry(&r)) {
-                            this.shift_entry(k, false, cx)
-                        }
-                    },
+                    "Move a level out".into(),
+                    entries.iter().all(|&(_, d)| d > 1),
+                    |this, _, cx| this.shift_entries(false, cx),
                     cx,
                 ))
                 .child(item(
                     "toc-in",
                     Icon::Right,
-                    "Move a level in",
-                    entry.is_some_and(|(k, _)| k > 0),
-                    |this, _, cx| {
-                        if let Some((k, _)) = this.row.clone().and_then(|r| this.row_entry(&r)) {
-                            this.shift_entry(k, true, cx)
-                        }
-                    },
+                    "Move a level in".into(),
+                    entries.iter().all(|&(k, _)| k > 0),
+                    |this, _, cx| this.shift_entries(true, cx),
                     cx,
                 ))
             })
-            .when(chapter.is_none(), |d| {
+            .when(only_entries, |d| {
                 d.child(item(
                     "toc-remove",
                     Icon::Close,
-                    "Take out of the contents",
+                    "Take out of the contents".into(),
                     true,
-                    |this, _, cx| {
-                        if let Some(ContentsRow::Entry(k)) = this.row.clone() {
-                            this.remove_entry(k, cx)
-                        }
-                    },
+                    |this, _, cx| this.ask_remove_rows(cx),
                     cx,
                 ))
             })
-            .when(chapter.is_some(), |d| {
+            .when(!chapters.is_empty(), |d| {
                 d.child(separator(t))
                     .child(crate::widgets::danger_menu_item(
                         "toc-delete",
                         Icon::Trash,
                         "Remove from the book…",
                         "",
-                        n > 1,
+                        chapters.len() < n,
                         t,
-                        cx.listener(|this, _, _, cx| {
+                        cx.listener(move |this, _, _, cx| {
                             this.toc_menu = None;
-                            this.ask_remove_chapter(cx);
+                            if one {
+                                this.ask_remove_chapter(cx);
+                            } else {
+                                this.ask_remove_rows(cx);
+                            }
                             cx.notify();
                         }),
                     ))
@@ -521,16 +832,18 @@ impl BookView {
         ))
     }
 
-    /// Rename ▸: beside it, renaming in place, and the name in Title Case or in UPPERCASE.
-    fn rename_menu(&self, row: &ContentsRow, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Rename ▸, as Copy is in a pane's menu: a click renames the row in its place, and beside
+    /// it are the names in Title Case and in UPPERCASE, for every row picked.
+    fn rename_menu(&self, rows: &[ContentsRow], cx: &mut Context<Self>) -> gpui::AnyElement {
         /// As wide as the submenu is likely to be, to tell whether it fits on the right.
         const SUB_W: f32 = 240.;
         let t = theme(cx);
         let room = self.toc_sub_room.clone();
+        let one = rows.len() == 1;
         let trigger = menu_item(
             "toc-rename",
             Icon::Rename,
-            "Rename",
+            if one { "Rename" } else { "Rename all" },
             "›",
             true,
             t,
@@ -554,31 +867,37 @@ impl BookView {
                 cx.notify();
             }
         }))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toc_sub = true;
+        .on_click(cx.listener(move |this, _, window, cx| {
+            // Several rows have no one name to type over: the submenu is all there is.
+            if one {
+                this.toc_menu = None;
+                this.toc_sub = false;
+                this.start_rename(window, cx);
+            } else {
+                this.toc_sub = true;
+            }
             cx.notify();
         }));
         if !self.toc_sub {
             return trigger.into_any_element();
         }
-        let name = self.row_label(row);
+        let names: Vec<String> = rows.iter().map(|r| self.row_label(r)).collect();
         let case = |id: &'static str,
                     i: Icon,
                     label: &'static str,
                     to: fn(&str) -> String,
                     cx: &mut Context<Self>| {
-            let renamed = to(&name);
             menu_item(
                 id,
                 i,
                 label,
                 "",
-                renamed != name,
+                names.iter().any(|n| to(n) != *n),
                 t,
                 cx.listener(move |this, _, _, cx| {
                     this.toc_menu = None;
                     this.toc_sub = false;
-                    this.rename_row(renamed.clone(), cx);
+                    this.recase_rows(to, cx);
                     cx.notify();
                 }),
             )
@@ -587,21 +906,6 @@ impl BookView {
         let sub = menu_box(t)
             .id("toc-rename-sub")
             .occlude()
-            .child(menu_item(
-                "toc-rename-in-place",
-                Icon::Rename,
-                "Rename…",
-                "",
-                true,
-                t,
-                cx.listener(|this, _, window, cx| {
-                    this.toc_menu = None;
-                    this.toc_sub = false;
-                    this.start_rename(window, cx);
-                    cx.notify();
-                }),
-            ))
-            .child(separator(t))
             .child(case(
                 "toc-title-case",
                 Icon::Text,
@@ -644,4 +948,20 @@ impl BookView {
             _ => None,
         }
     }
+}
+
+/// Renames a row: its entry `entry` in the contents, else the chapter at `path`'s own name; a
+/// heading in the chapter that read as the old name reads as the new one too (true when one did).
+fn rename_in(
+    b: &mut ferry_core::books::epub::Book,
+    entry: Option<usize>,
+    path: &str,
+    old: &str,
+    new: &str,
+) -> ferry_core::books::epub::Result<bool> {
+    match entry {
+        Some(k) => b.rename_toc(k, new)?,
+        None => b.rename_chapter(path, new)?,
+    }
+    b.rename_heading(path, old, new)
 }

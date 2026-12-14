@@ -806,3 +806,49 @@ fn matches_are_placed_in_the_xhtml() {
     let found: Vec<&str> = at.iter().map(|&(a, b)| &src[a..b]).collect();
     assert_eq!(found, ["Cat", "cat"]);
 }
+
+#[test]
+fn a_bookmark_goes_above_the_entry_for_its_chapter() {
+    let mut b = sample();
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    let before = b.toc().unwrap();
+    assert_eq!(before[0].path, c1);
+    assert!(b.add_bookmark(c1, "  ").unwrap_err().contains("name"));
+    b.add_bookmark(c1, "The Book").unwrap();
+    let toc = b.toc().unwrap();
+    assert_eq!(toc.len(), before.len() + 1);
+    assert_eq!(
+        (
+            toc[0].label.as_str(),
+            toc[0].path.as_str(),
+            toc[0].fragment.as_deref()
+        ),
+        ("The Book", c1, None)
+    );
+    assert_eq!(toc[0].depth, before[0].depth);
+    assert_eq!(toc[1].label, before[0].label);
+    xml::check(&b.text("OEBPS/nav.xhtml").unwrap()).unwrap();
+    // As the editor lists them: the chapter is named by its bookmark, its old entry under it.
+    let rows = contents_rows(&b.chapters().unwrap(), &toc);
+    assert_eq!(
+        rows[0],
+        ContentsRow::Chapter {
+            at: 0,
+            entry: Some(0)
+        }
+    );
+    assert_eq!(rows[1], ContentsRow::Entry(1));
+}
+
+#[test]
+fn a_change_that_fails_partway_changes_nothing() {
+    let mut b = sample();
+    let toc = b.toc().unwrap();
+    let r = b.all_or_none(|b| {
+        b.rename_toc(0, "Renamed")?;
+        b.rename_toc(99, "Nowhere")
+    });
+    assert!(r.is_err());
+    assert_eq!(b.toc().unwrap()[0].label, toc[0].label);
+    assert!(!b.dirty);
+}

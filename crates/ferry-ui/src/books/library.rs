@@ -80,7 +80,7 @@ fn shrink_settings(side: &str, quality: &str) -> Result<(u32, u8), String> {
     Ok((side, quality))
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 

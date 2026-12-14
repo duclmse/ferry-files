@@ -402,6 +402,19 @@ pub fn snippet(hay: &str, (s, e): (usize, usize)) -> Snippet {
 }
 
 impl Book {
+    /// Runs `f`, a change made of several, and when it fails puts every file back as it was,
+    /// so the book isn't left half changed.
+    pub fn all_or_none<T>(&mut self, f: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
+        let (files, dirty, rev) = (self.files.clone(), self.dirty, self.rev);
+        let r = f(self);
+        if r.is_err() {
+            self.files = files;
+            self.dirty = dirty;
+            self.rev = rev;
+        }
+        r
+    }
+
     pub fn open(data: &[u8], source: String, version: String) -> Result<Book> {
         Book::open_from(Cursor::new(data), source, version)
     }

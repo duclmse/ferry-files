@@ -462,6 +462,31 @@ impl Book {
         label: &str,
         level: Level,
     ) -> Result<()> {
+        self.add_entry(path, cut, names, label, level, false)
+    }
+
+    /// Adds a bookmark named `label`: an entry in the contents that opens the start of the
+    /// chapter at `path`, though one does already (a book's name at its first chapter, a part's
+    /// at the chapter it starts with). It goes above the entries that open that place, at their
+    /// level.
+    pub fn add_bookmark(&mut self, path: &str, label: &str) -> Result<()> {
+        if squash(label).is_empty() {
+            return Err("Type a name for the bookmark.".into());
+        }
+        self.add_entry(path, Cut::Block(0), None, label, Level::Chapter, true)
+    }
+
+    /// `add_toc`; `bookmark`: an entry that opens the same place as others may be added, above
+    /// them.
+    fn add_entry(
+        &mut self,
+        path: &str,
+        cut: Cut,
+        names: Option<&[String]>,
+        label: &str,
+        level: Level,
+        bookmark: bool,
+    ) -> Result<()> {
         let spine = self.chapters()?;
         if !spine.iter().any(|c| c.path == path) {
             return Err(format!(
@@ -550,9 +575,10 @@ impl Book {
         let key = self.reading_key(&spine, &mut ids, path, fragment.as_deref());
         let mut written = vec![];
         for l in &mut lists {
-            if l.nodes
-                .iter()
-                .any(|n| n.path == path && n.fragment == fragment)
+            if !bookmark
+                && l.nodes
+                    .iter()
+                    .any(|n| n.path == path && n.fragment == fragment)
             {
                 return Err(format!(
                     "“{label}” is in the contents already: an entry opens that place."
@@ -563,13 +589,19 @@ impl Book {
                 .iter()
                 .map(|n| self.reading_key(&spine, &mut ids, &n.path, n.fragment.as_deref()))
                 .collect();
-            let at = keys.iter().position(|k| *k > key).unwrap_or(l.nodes.len());
+            let at = keys
+                .iter()
+                .position(|k| if bookmark { *k >= key } else { *k > key })
+                .unwrap_or(l.nodes.len());
             let before = at.checked_sub(1).map(|i| l.nodes[i].depth);
-            let depth = match (level, before) {
-                (_, None) => 1,
-                (Level::Chapter, Some(d)) => d,
-                (Level::Section, Some(d)) => d.saturating_sub(1).max(1),
-                (Level::Subsection, Some(d)) => d + 1,
+            // A bookmark above an entry for the same place takes that entry's level.
+            let same = (bookmark && keys.get(at) == Some(&key)).then(|| l.nodes[at].depth);
+            let depth = match (level, before, same) {
+                (_, _, Some(d)) => d,
+                (_, None, _) => 1,
+                (Level::Chapter, Some(d), _) => d,
+                (Level::Section, Some(d), _) => d.saturating_sub(1).max(1),
+                (Level::Subsection, Some(d), _) => d + 1,
             };
             let href = {
                 let rel = relative(&l.file, path);
