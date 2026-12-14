@@ -520,7 +520,6 @@ impl BookView {
             .text_size(px(size))
             .line_height(gpui::relative(1.55))
             .pt_4()
-            .px(px(20.))
             .child(
                 // Only the blocks in view (and a little around them) are built and laid out.
                 crate::scrollbar::list(
@@ -528,7 +527,9 @@ impl BookView {
                     list(self.list.clone(), move |i, _, _| {
                         let last = i + 1 == total;
                         // Each row has its own space below it, as a list has no gap.
-                        let row = div().pb(px(if last { 60. } else { 12. }));
+                        // The page's margins are the rows', so the scroll bar is past the
+                        // words, at the page's edge.
+                        let row = div().px(px(20.)).pb(px(if last { 60. } else { 12. }));
                         if let Some((h, words)) = text.get(i) {
                             if *h == PICTURE {
                                 return row
