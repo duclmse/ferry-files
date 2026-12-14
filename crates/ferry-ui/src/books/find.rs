@@ -99,10 +99,16 @@ impl BookView {
     fn search_with(&mut self, say: bool, cx: &mut Context<Self>) {
         self.find_gen += 1;
         let gen = self.find_gen;
-        self.hits.clear();
-        self.skipped.clear();
-        self.hits_shown = super::HITS_SHOWN;
+        // A new search starts from an empty list; finding again after a change (`say` false)
+        // keeps the list as it is until the new one comes, so it doesn't blink.
+        if say {
+            self.hits.clear();
+            self.skipped.clear();
+            self.hits_shown = super::HITS_SHOWN;
+        }
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
+            self.hits.clear();
+            self.skipped.clear();
             self.marker = None;
             self.mark_source(None, cx);
             cx.notify();
@@ -302,7 +308,21 @@ impl BookView {
             return;
         };
         self.typing_state.forget(Some(path));
+        let count = |b: &Book| {
+            b.text(path)
+                .ok()
+                .and_then(|t| Book::match_places(&q, &t).ok())
+                .map(|m| m.len())
+        };
+        let before = count(&book.borrow());
         let r = book.borrow_mut().replace_nth(&q, path, k);
+        if let Ok(true) = r {
+            // The row goes at once, without waiting for the search again. The matches after it
+            // count one less, unless what replaced it is a match too.
+            let after = count(&book.borrow());
+            let fewer = matches!((before, after), (Some(b), Some(a)) if a + 1 == b);
+            self.drop_hit(path, k, fewer);
+        }
         self.note = Some(match r {
             Ok(true) => {
                 let label =
@@ -329,6 +349,17 @@ impl BookView {
             self.show(at, cx);
         }
         self.search_with(false, cx);
+    }
+
+    /// Takes match `k` of the chapter at `path` out of the list; `fewer`: the chapter has one
+    /// match fewer, so the ones after it are numbered one less.
+    pub(super) fn drop_hit(&mut self, path: &str, k: usize, fewer: bool) {
+        self.hits.retain(|h| !(h.path == path && h.k == k));
+        if fewer {
+            for h in self.hits.iter_mut().filter(|h| h.path == path && h.k > k) {
+                h.k -= 1;
+            }
+        }
     }
 
     /// Replace all, asked first.

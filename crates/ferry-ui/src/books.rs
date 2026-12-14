@@ -395,8 +395,21 @@ impl BookView {
                 if this.show_gen != gen {
                     return None;
                 }
-                this.retired.extend(this.pictures.values().cloned());
-                this.pictures = Rc::new(HashMap::new());
+                // The same chapter again keeps the pictures it still shows, so they don't blink
+                // out while the others are decoded.
+                let kept: HashMap<_, _> = this
+                    .pictures
+                    .iter()
+                    .filter(|(p, _)| same && paths.contains(p))
+                    .map(|(p, i)| (p.clone(), i.clone()))
+                    .collect();
+                this.retired.extend(
+                    this.pictures
+                        .iter()
+                        .filter(|(p, _)| !kept.contains_key(*p))
+                        .map(|(_, i)| i.clone()),
+                );
+                this.pictures = Rc::new(kept);
                 this.set_text(text, same);
                 match std::mem::replace(&mut this.land, Land::Top) {
                     Land::Top => {}
@@ -413,6 +426,7 @@ impl BookView {
                 Some(
                     paths
                         .into_iter()
+                        .filter(|p| !this.pictures.contains_key(p))
                         .filter_map(|p| Some((b.file(&p)?.to_vec(), p)))
                         .collect::<Vec<_>>(),
                 )
@@ -437,7 +451,9 @@ impl BookView {
                     // Not shown any more: its textures were never put on the screen.
                     return;
                 }
-                this.pictures = Rc::new(pictures);
+                let mut all = (*this.pictures).clone();
+                all.extend(pictures);
+                this.pictures = Rc::new(all);
                 // The blocks are measured again, with their pictures in.
                 let n = this.list.item_count();
                 resplice(&this.list, n);
