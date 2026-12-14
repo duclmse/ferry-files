@@ -525,6 +525,16 @@ impl BookView {
                                                             return;
                                                         }
                                                         if let Some(c) = layout.caret_at(at) {
+                                                            // A little past the line both ways,
+                                                            // so it reads as the line's height.
+                                                            let out = c.size.height * 0.1;
+                                                            let c = crate::text_field::caret_bounds(
+                                                                c.left(),
+                                                                c.left(),
+                                                                c.top() - out,
+                                                                c.size.height + out * 2.,
+                                                                window.scale_factor(),
+                                                            );
                                                             window.paint_quad(gpui::fill(c, fg));
                                                         }
                                                     },

@@ -714,7 +714,7 @@ impl Render for EpubPeek {
         let base = 15.0 * self.zoom as f32 / 100.0;
         let place = match self.at {
             Some(i) => format!(
-                "{} of {n}: {}",
+                "{}/{n}: {}",
                 i + 1,
                 self.chapters.get(i).map_or("", |c| c.label.as_str())
             ),

@@ -687,9 +687,9 @@ impl Render for BookView {
                                             let n = self.chapters.len();
                                             match self.chapters.get(self.at) {
                                                 Some(c) if !c.label.is_empty() => {
-                                                    format!("{} of {n}: {}", self.at + 1, c.label)
+                                                    format!("{}/{n}: {}", self.at + 1, c.label)
                                                 }
-                                                _ => format!("{} of {n}", self.at + 1),
+                                                _ => format!("{}/{n}", self.at + 1),
                                             }
                                         }))
                                         .tooltip(|_, cx| {

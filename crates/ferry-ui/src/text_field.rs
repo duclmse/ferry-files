@@ -662,10 +662,6 @@ struct Line {
     field: Entity<TextField>,
 }
 
-/// Where a caret at `x` (on the screen) is drawn: on whole device pixels and as wide everywhere
-/// (2 at 1×, 3 at 2×), never left of `left`, the edge of the box it's in. Drawn where it falls,
-/// a thin bar is blended across the pixels it covers part of, so it looked thicker in one
-/// place than another, and at the box's edge could fade almost away.
 /// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
 /// signs next to it, then past the letters, digits and underscores of the word after them.
 fn word_edge(text: &str, at: usize, forward: bool) -> usize {
@@ -693,6 +689,10 @@ fn word_edge(text: &str, at: usize, forward: bool) -> usize {
     at
 }
 
+/// Where a caret at `x` (on the screen) is drawn: on whole device pixels and as wide everywhere
+/// (2 at 1×, 3 at 2×), never left of `left`, the edge of the box it's in. Drawn where it falls,
+/// a thin bar is blended across the pixels it covers part of, so it looked thicker in one
+/// place than another, and at the box's edge could fade almost away.
 pub fn caret_bounds(
     x: Pixels,
     left: Pixels,

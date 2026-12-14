@@ -175,8 +175,10 @@ fn group_box(t: Theme) -> gpui::Div {
 }
 
 /// A part of a joined group: rounded where it ends the group, split from the one before it by
-/// a hairline.
+/// a hairline. Inside the group's 1 px border, its corners are a pixel tighter than the
+/// group's, or a filled part's corner leaves a sliver unfilled against the border's curve.
 fn segment(id: ElementId, first: bool, last: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
+    let r = (size::r8() - px(1.)).max(px(0.));
     div()
         .id(id)
         .flex()
@@ -184,8 +186,8 @@ fn segment(id: ElementId, first: bool, last: bool, t: Theme) -> gpui::Stateful<g
         .items_center()
         .justify_center()
         .h(px(size::CTL_SM - 2.))
-        .when(first, |d| d.rounded_l(size::r8()))
-        .when(last, |d| d.rounded_r(size::r8()))
+        .when(first, |d| d.rounded_l(r))
+        .when(last, |d| d.rounded_r(r))
         .when(!first, |d| d.border_l_1().border_color(t.line))
 }
 
