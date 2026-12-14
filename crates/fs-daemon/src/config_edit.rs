@@ -144,6 +144,13 @@ impl ConfigEditor {
                     .into(),
             ));
         }
+        if next.api.terminal != running.api.terminal {
+            return Err(ConfigError::Refused(
+                "api.terminal lets a browser run programs, so it changes only in the file, while \
+                 fsd is stopped"
+                    .into(),
+            ));
+        }
         let started = match self.started.get() {
             Some(s) => s.clone(),
             None => {

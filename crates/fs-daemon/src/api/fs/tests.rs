@@ -24,7 +24,7 @@ fn pct(s: &str) -> String {
     out
 }
 
-const TEST_TOKEN: &str = "test-token";
+pub(crate) const TEST_TOKEN: &str = "test-token";
 
 // Handler tests are not about auth, so they all arrive authorized unless the
 // request already carries its own header.
@@ -1061,6 +1061,17 @@ async fn write_to_config_file_is_forbidden() {
 }
 
 #[tokio::test]
+async fn the_config_file_is_protected_without_an_extensions_dir() {
+    let (_tmp, root, _) = protected_setup().await;
+    let state = make_test_state();
+    state.config.write().await.source_path = Some(root.join("app/config.toml"));
+    let uri = format!("/fs/write?path={}", root.join("app/config.toml").display());
+    let body = axum::body::Body::from("x");
+    let status = status_of(make_test_app(state), "PUT", uri, body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn moving_a_parent_of_extensions_dir_is_forbidden() {
     let (_tmp, root, app) = protected_setup().await;
     // Built with serde_json: Windows paths hold `\`, which needs escaping.
@@ -1092,7 +1103,7 @@ async fn unrelated_writes_still_work_when_protected() {
     assert_eq!(status, StatusCode::OK);
 }
 
-fn make_test_state() -> AppState {
+pub(crate) fn make_test_state() -> AppState {
     use crate::api::archive::ArchiveRegistry;
     use crate::config::{
         ApiConfig, ArchiveIndexConfig, ArchiveServiceConfig, ContentConfig, ExclusionConfig,

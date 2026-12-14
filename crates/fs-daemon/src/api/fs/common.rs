@@ -132,21 +132,24 @@ pub(super) fn validate_path(raw: &str) -> Result<PathBuf, String> {
 
 /// Refuses changes that could plant code the daemon would later execute.
 ///
-/// The extensions folder and the config that names it stay off limits; file
-/// permissions cannot do this, since the API runs as the daemon's own user.
+/// The config file, which names the extensions folder and turns the web page's
+/// terminal on, and that folder stay off limits; file permissions cannot do
+/// this, since the API runs as the daemon's own user.
 pub(super) async fn ensure_unprotected(
     state: &AppState,
     targets: &[&Path],
 ) -> Result<(), (StatusCode, Json<ErrorBody>)> {
     let protected: Vec<PathBuf> = {
         let cfg = state.config.read().await;
-        match &cfg.extensions_dir {
-            Some(dir) => std::iter::once(dir.clone())
-                .chain(cfg.source_path.clone())
-                .collect(),
-            None => return Ok(()),
-        }
+        cfg.extensions_dir
+            .iter()
+            .chain(&cfg.source_path)
+            .cloned()
+            .collect()
     };
+    if protected.is_empty() {
+        return Ok(());
+    }
     let targets: Vec<PathBuf> = targets.iter().map(|p| p.to_path_buf()).collect();
     let blocked = tokio::task::spawn_blocking(move || {
         let protected: Vec<PathBuf> = protected.iter().map(|p| resolve(p)).collect();

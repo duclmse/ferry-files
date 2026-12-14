@@ -104,6 +104,11 @@ rest_cors_origins = []
 # (index.html at /). No token is needed for them. Absolute path.
 # web_dir = "/opt/fsd/web"
 
+# A terminal in fsd's web page, for who signs in with the token or as an
+# administrator. The shell runs as fsd's own account (root or SYSTEM for a
+# system service). Changes only in this file, while fsd is stopped.
+# terminal = false
+
 # gRPC (with reflection).
 grpc_port = 7701
 grpc_bind = "127.0.0.1"

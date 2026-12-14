@@ -159,6 +159,14 @@ async fn extensions_dir_is_not_changed_through_the_api() {
 }
 
 #[tokio::test]
+async fn the_terminal_is_not_turned_on_through_the_api() {
+    let d = daemon("");
+    let e = d.editor.change(set("api.terminal", "true")).await;
+    assert!(matches!(e, Err(ConfigError::Refused(_))), "{e:?}");
+    assert!(!d.config.read().await.api.terminal);
+}
+
+#[tokio::test]
 async fn an_extension_whose_section_changed_reloads() {
     let d = daemon("\n[extensions.demo]\nlevel = 1\n");
     let applied = d

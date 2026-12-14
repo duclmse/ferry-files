@@ -19,6 +19,8 @@
 //!   PATCH  /config              { "key": "...", "value": "<TOML>" }  (token)
 //!   DELETE /config?key=                           (token)
 //!   POST   /config/reload       applies the file after an edit by hand (token)
+//!   POST /terminal              a ticket for a shell, where api.terminal is on (token)
+//!   GET  /terminal/ws?ticket=   the shell, over a WebSocket
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -191,7 +193,8 @@ pub fn router(state: AppState) -> Router {
         )
         .merge(watch_changes(state.clone()))
         .merge(config_routes(state.clone()))
-        .merge(crate::api::fs::router(state.clone()));
+        .merge(crate::api::fs::router(state.clone()))
+        .merge(crate::api::terminal::router(state.clone()));
 
     if state.archive_registry.is_enabled() {
         r = r.merge(crate::api::archive::router(state.clone()));
@@ -203,6 +206,8 @@ pub fn router(state: AppState) -> Router {
         crate::api::auth::identify_caller,
     ))
     .route("/health", get(health_handler))
+    // Its ticket is the sign-in.
+    .route("/terminal/ws", get(crate::api::terminal::socket))
     .fallback(web_page)
     .with_state(state)
 }

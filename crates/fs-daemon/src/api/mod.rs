@@ -19,3 +19,5 @@ pub mod privacy;
 pub mod rest;
 #[cfg(feature = "http")]
 pub mod session;
+#[cfg(feature = "http")]
+pub mod terminal;

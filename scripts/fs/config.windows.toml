@@ -154,6 +154,11 @@ rest_port = 7700
 # gRPC refuse everything but /health. Create one with `fsd generate-token`.
 # auth_token_hash = "<64 hex characters>"
 
+# A terminal in fsd's web page, for who signs in with the token or as an
+# administrator. The shell runs as fsd's own account (root or SYSTEM for a
+# system service). Changes only in this file, while fsd is stopped.
+# terminal = false
+
 # Address gRPC listens on. Default is loopback.
 # grpc_bind = "127.0.0.1"
 

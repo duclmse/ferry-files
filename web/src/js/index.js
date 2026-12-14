@@ -10,6 +10,7 @@ import { initPreviewResizing } from "./preview/preview.js";
 import { doSearch } from "./search.js";
 import { signIn } from "./server/sign-in.js";
 import { followChanges } from "./server/live.js";
+import { initTerminal } from "./terminal.js";
 
 // Nothing is shown or asked of fsd until it takes this browser's sign-in.
 await signIn();
@@ -21,6 +22,7 @@ initPreviewResizing();
 updateSortMenu();
 setViewButtons(state.view);
 initFilterUI();
+initTerminal();
 
 // Show initial address bar state for non-col views
 if (state.view !== "col") renderAddress(state.search.query);

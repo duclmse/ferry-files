@@ -97,6 +97,7 @@ and `/watch_paths`, and Update index posts `/reindex`.
 | `server/server.js`   | What fsd can do (`detectServer`), `base()`, fsd's token (`fsdHeaders`) and errors (`fsdJson`) |
 | `server/sign-in.js`  | `signIn()`: the sign-in screen, before anything else; `signOut()` |
 | `server/live.js`     | `followChanges()`: shows a folder again when fsd's `/events` say it changed |
+| `terminal.js`        | A shell on fsd's computer (xterm.js) in a panel under the files: asks `POST /terminal` for a ticket, then opens the WebSocket `/terminal/ws` with it, as a browser can put no header on one. fsd refuses unless its config has `terminal = true`; the panel then says so |
 | `server/fetch.js`    | `fetchResults()` (search and folders), `downloadUrl(item)`, places (`probeDrives`, `ensureDrivesProbed`), `serverChanged()` |
 | `server/range.js`    | `fetchTail()` (a file's end and size, one request), `fetchRange()`, `fetchRanges()` (several in one request, fsd's `multipart/byteranges` answer read by `byteranges()`): parts of files from fsd for zips, Word documents, EPUB books and tars; anything but a 206 is an error. A file's later parts are asked `If-Match` its end's `ETag`, so one that changed while read fails (412) rather than mixing versions |
 | `server/query.js`    | Pure: `fsdQuery()`, `narrowSuffix()`, `sortedItems()`, `ofKind()`, `ofSizeAndDate()`, `dateRange()` |

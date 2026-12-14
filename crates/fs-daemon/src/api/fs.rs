@@ -39,7 +39,7 @@ mod drives;
 mod no_replace;
 mod read;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod thumb;
 mod trash;
 mod write;

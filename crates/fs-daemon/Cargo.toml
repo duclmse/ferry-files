@@ -12,7 +12,7 @@ path = "src/main.rs"
 # so at startup; `grpc` also drops tonic and the bundled protoc from the build.
 [features]
 default = ["http", "grpc", "ipc"]
-http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "dep:image", "os-login"]
+http    = ["dep:axum", "dep:tower", "dep:tower-http", "dep:trash", "dep:objc2-foundation", "dep:image", "dep:portable-pty", "os-login"]
 grpc    = ["dep:tonic", "dep:tonic-prost", "dep:tonic-reflection", "dep:prost", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "os-login"]
 ipc     = []
 # Part of http and grpc: signing in with an account of the computer (api.os_login).
@@ -53,11 +53,14 @@ tonic-reflection = { version = "0.14", optional = true }
 prost            = { version = "0.14", optional = true }
 
 # REST
-axum       = { version = "0.8", features = ["macros"], optional = true }
+axum       = { version = "0.8", features = ["macros", "ws"], optional = true }
 tower      = { version = "0.5", features = ["util"], optional = true }
 tower-http = { version = "0.7", features = ["cors", "fs"], optional = true }
 # The web page's thumbnails (/fs/thumb): the kinds of picture a camera or a browser makes.
 image      = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"], optional = true }
+
+# The web page's terminal (/terminal): a real pseudo-terminal, ConPTY on Windows. Ferry's too.
+portable-pty = { version = "0.9", optional = true }
 
 # Fuzzy matching
 nucleo = "0.5"
@@ -128,6 +131,7 @@ sd-notify = "0.5"
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
 windows = { version = "0.62", features = [
+    "Win32_System_Console",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Security",
@@ -150,6 +154,8 @@ protoc-bin-vendored = { version = "3", optional = true }
 tempfile   = "3"
 # The tests talk plain HTTP to a local daemon, so no TLS.
 reqwest    = { version = "0.13", default-features = false, features = ["json"] }
+# The terminal's tests open its WebSocket; the version axum builds.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 criterion  = { version = "0.8", features = ["async_tokio"] }
 
 [[bench]]

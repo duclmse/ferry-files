@@ -342,6 +342,13 @@ pub struct ApiConfig {
     #[serde(default)]
     pub os_login: bool,
 
+    /// Whether whoever may change files may also open a shell from the web page
+    /// (`api/terminal.rs`). It runs as the account fsd runs as, root or SYSTEM
+    /// for some services, so it's off by default and changes only in this
+    /// file, never through the APIs.
+    #[serde(default)]
+    pub terminal: bool,
+
     /// The PAM service that checks `os_login` passwords (`/etc/pam.d/…`).
     #[serde(default = "default_pam_service")]
     pub pam_service: String,
@@ -405,6 +412,7 @@ impl Default for ApiConfig {
             ipc_enabled: true,
             admin_group: None,
             os_login: false,
+            terminal: false,
             pam_service: default_pam_service(),
         }
     }

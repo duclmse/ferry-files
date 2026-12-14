@@ -150,8 +150,9 @@ through fsd instead:
   reachable only by restarting it.
 - **Extensions.** An extension whose `[extensions.<name>]` changed is asked to
   reload (`reload` asks every one). sftpd takes new settings at restart.
-- **Not through the API:** `extensions_dir`, which names the programs fsd runs.
-  Change it in the file while fsd is stopped.
+- **Not through the API:** `extensions_dir`, which names the programs fsd runs,
+  and `api.terminal`, which lets a browser run them. Change them in the file
+  while fsd is stopped. `/fs/*` refuses to change the config file too.
 - **Who may.** REST and gRPC need the token in every `api.auth_mode`, even to
   read: the config may hold passwords. A system service takes these over IPC
   only from an administrator, as with watch paths (section 4).
@@ -487,6 +488,8 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `PUT /config`, `POST /config/reload`                      | Replaces the file with the body, or applies it after a hand edit (token)         |
 | `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                       |
 | `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
+| `POST /terminal` `{"rows", "cols", "dir"?}`               | A ticket for a shell, where `api.terminal` is on (token): `{ticket}`, good once, for 30 s |
+| `GET /terminal/ws?ticket=`                                | The shell, over a WebSocket: binary messages are what it prints and what is typed; `{"rows", "cols"}` as text resizes it, and it says `{"exit": code}` when it ends |
 | `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
 | `GET /fs/zip?path=`                                      | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
@@ -528,6 +531,31 @@ whose pages it came from. Its source is `web/` in the repo; `npm run build`
 there writes `crates/fs-daemon/web/index.html`, and `npm run wasm` the
 `logic.wasm` it fetches (fsd's `/logic.wasm`), which fsd builds in. Reading
 and searching need a sign-in too unless `auth_mode` is `"writes"`.
+
+**A terminal in the page.** Off by default. To turn it on, stop fsd, set it in
+the config file and start fsd again:
+
+```toml
+[api]
+terminal = true
+```
+
+The page's terminal button, or Ctrl+`, then opens a shell in the folder shown:
+Windows PowerShell on Windows, `$SHELL` (else `/bin/sh`) elsewhere. Hiding the
+panel keeps the shell; closing it, or the page, ends it. At most 16 are open at
+once.
+
+- **It runs as fsd's own account.** For a system service that is root or
+  SYSTEM: whoever signs in with the token, or as an administrator, can then do
+  anything on that computer. Turn it on only for an fsd whose token you guard
+  as you would that account's password.
+- **fsd has no TLS.** What is typed and printed crosses the network unencrypted.
+  From another computer, go through an SSH tunnel or a TLS proxy (one that
+  passes WebSockets on).
+- A new token ends the shells opened on the old one, within about 10 s.
+  Signing out in the page ends that page's shell.
+- fsd's log says when a terminal opens and closes and for whom, not what is
+  typed.
 
 **Your own pages.** `api.web_dir` names a folder (an absolute path) that REST
 serves at every path no API route takes: `index.html` at `/`, and the rest by
