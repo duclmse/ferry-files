@@ -2,7 +2,6 @@
 //! two panes, and the transfers running between them. Devices are looked for again when USB,
 //! adb's list or the mounted disks change, and every minute in case (`devices::connect::look`).
 
-use crate::backups::{BackupsEvent, BackupsView};
 use crate::batch::{BatchEvent, BatchView};
 use crate::dupes::{DupesEvent, DupesView};
 use crate::icons::Icon;
@@ -468,8 +467,6 @@ pub struct Ferry {
     settings: Option<(Entity<SettingsView>, Subscription)>,
     /// The actions that can be undone, oldest first: what each was, and how.
     undos: Vec<(String, Undo)>,
-    /// The History tab of the History and Backups panel is shown in place of the panes.
-    history_on: bool,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
     /// The Developer view (databases, scripts, the terminal) in the sidebar's place.
@@ -759,7 +756,6 @@ impl Ferry {
             panel: None,
             settings: None,
             undos: vec![],
-            history_on: false,
             cmp_content: false,
             pairs: saved.pairs.clone(),
             dev_on: false,
@@ -983,11 +979,11 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_settings_at(Some(crate::settings::SettingsAt::Keys), window, cx)
             }))
-            .on_action(cx.listener(|this, _: &OpenBackups, _, cx| this.open_backups(cx)))
-            .on_action(cx.listener(|this, _: &OpenHistory, _, cx| {
-                this.panel = None;
-                this.history_on = true;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &OpenBackups, window, cx| {
+                this.open_settings_at(Some(crate::settings::SettingsAt::Backups), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
+                this.open_settings_at(Some(crate::settings::SettingsAt::History), window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
@@ -1106,19 +1102,8 @@ impl Render for Ferry {
                     .pr(px(inset))
                     .pb(px(inset))
                     .when(!self.sidebar_on, |d| d.pl(px(inset)))
-                    .when_some(self.panel.as_ref(), |d, p| {
-                        if p.tool == "backups" {
-                            let v = p.view().into_any_element();
-                            d.child(paper(false).child(self.records(false, v, cx)))
-                        } else {
-                            d.child(paper(false).child(p.view()))
-                        }
-                    })
-                    .when(self.panel.is_none() && self.history_on, |d| {
-                        let v = self.history(cx).into_any_element();
-                        d.child(paper(false).child(self.records(true, v, cx)))
-                    })
-                    .when(self.panel.is_none() && !self.history_on, |d| {
+                    .when_some(self.panel.as_ref(), |d, p| d.child(paper(false).child(p.view())))
+                    .when(self.panel.is_none(), |d| {
                         // The first side's share of the width, as its edge was dragged.
                         let share = crate::split::size(PANES.key, 0.5, cx);
                         let sides = self

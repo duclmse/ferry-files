@@ -10,12 +10,19 @@ impl Ferry {
         }
     }
 
-    /// The activity bar's tool shown now: a panel's, History, or the files.
-    pub(super) fn tool_on(&self) -> &'static str {
-        match (&self.panel, self.history_on) {
-            _ if self.settings.is_some() => "settings",
-            (Some(p), _) if !p.tool.is_empty() => p.tool,
-            (_, true) => "history",
+    /// The activity bar's tool shown now: Settings (at Backups or History, which have buttons
+    /// of their own), a panel's, or the files.
+    pub(super) fn tool_on(&self, cx: &gpui::App) -> &'static str {
+        use crate::settings::SettingsAt;
+        if let Some((s, _)) = &self.settings {
+            return match s.read(cx).at() {
+                Some(SettingsAt::Backups) => "backups",
+                Some(SettingsAt::History) => "history",
+                _ => "settings",
+            };
+        }
+        match &self.panel {
+            Some(p) if !p.tool.is_empty() => p.tool,
             _ if self.dev_on && self.sidebar_on => "developer",
             _ => "files",
         }
@@ -23,10 +30,10 @@ impl Ferry {
 
     /// The bar down the window's left edge, as in VS Code: the files (again to show or hide the
     /// sidebar), Developer and the commands at the top; backups, history and settings at the
-    /// bottom.
+    /// bottom (the first two are tabs of Settings).
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let on = self.tool_on();
+        let on = self.tool_on(cx);
         // The sidebar hidden: neither Files nor Developer is lit, as neither is shown.
         let lit = if on == "files" && !self.sidebar_on {
             ""
@@ -109,7 +116,17 @@ impl Ferry {
                 Icon::Backups,
                 "Backups: files kept before they were replaced or deleted".into(),
                 on == "backups",
-                Box::new(|this, _, cx| this.open_backups(cx)),
+                Box::new(|this, window, cx| {
+                    if this.tool_on(cx) == "backups" {
+                        this.close_settings(window, cx)
+                    } else {
+                        this.open_settings_at(
+                            Some(crate::settings::SettingsAt::Backups),
+                            window,
+                            cx,
+                        )
+                    }
+                }),
                 cx,
             ))
             .child(button(
@@ -117,10 +134,16 @@ impl Ferry {
                 Icon::History,
                 "History: undo a rename, new folder, delete, copy or move".into(),
                 on == "history",
-                Box::new(|this, _, cx| {
-                    this.panel = None;
-                    this.history_on = !this.history_on;
-                    cx.notify();
+                Box::new(|this, window, cx| {
+                    if this.tool_on(cx) == "history" {
+                        this.close_settings(window, cx)
+                    } else {
+                        this.open_settings_at(
+                            Some(crate::settings::SettingsAt::History),
+                            window,
+                            cx,
+                        )
+                    }
                 }),
                 cx,
             ))

@@ -1,4 +1,4 @@
-//! The Backups tab of the History and Backups panel: every file backed up before it was replaced or
+//! Settings > Backups: every file backed up before it was replaced or
 //! deleted, newest first, where it came from, and Restore, which puts it back where it was
 //! (replacing what's there now, which is backed up in turn), through ferry-core's `safety`.
 
@@ -327,7 +327,6 @@ impl Render for BackupsView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
             .child(
                 div()
                     .flex()

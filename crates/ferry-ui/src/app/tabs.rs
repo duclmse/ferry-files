@@ -329,10 +329,9 @@ impl Ferry {
         cx: &mut Context<Self>,
     ) {
         // As the activity bar's Files: shown, or hidden when it's what's shown already.
-        self.sidebar_on = self.tool_on() != "files" || !self.sidebar_on;
+        self.sidebar_on = self.tool_on(cx) != "files" || !self.sidebar_on;
         self.dev_on = false;
         self.panel = None;
-        self.history_on = false;
         if !self.sidebar_on {
             self.cancel_workspace_name(window, cx);
         }

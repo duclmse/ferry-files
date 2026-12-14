@@ -393,7 +393,6 @@ impl Ferry {
                     complete,
                 } => {
                     this.panel = None;
-                    this.history_on = false;
                     this.open_tab(Some(("pc".into(), places::home())), window, cx);
                     let (q, f, c) = (query.clone(), found.clone(), *complete);
                     this.active_pane()

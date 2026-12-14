@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 mod connections;
 mod databases;
 mod keyboard;
+mod records;
 mod scripts;
 mod search;
 mod sidebar;
@@ -289,12 +290,14 @@ pub fn prefs_ref(cx: &App) -> &Prefs {
         .unwrap_or_else(|| NONE.get_or_init(Prefs::default))
 }
 
-/// A tab Settings is opened at from elsewhere: the keyboard shortcuts (?), or Scripts (the
-/// gear by the developer panel's Scripts).
+/// A tab Settings is opened at from elsewhere: the keyboard shortcuts (?), Scripts (the gear
+/// by the developer panel's Scripts), or Backups and History (the activity bar's buttons).
 #[derive(Clone, Copy, PartialEq)]
 pub enum SettingsAt {
     Keys,
     Scripts,
+    Backups,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -308,6 +311,8 @@ enum Tab {
     Keys,
     Scripts,
     Databases,
+    Backups,
+    History,
 }
 
 impl SettingsView {
@@ -336,6 +341,13 @@ pub enum SettingsEvent {
     RemoveServer(String),
     /// Show this folder of the computer's (an app path) in the active pane.
     ShowFolder(String),
+    /// A backup went back to this folder on `src`: panes showing it list it again.
+    Restored {
+        src: String,
+        dir: String,
+    },
+    /// Undo the action at this place in the app's list (Settings > History).
+    Undo(usize),
 }
 
 /// A connection as Settings > Connections lists it: the app's server list and how each is.
@@ -365,6 +377,13 @@ pub struct SettingsView {
     servers: Servers,
     conns: connections::Conns,
     drivers: databases::Drivers,
+    /// Settings > Backups' list (made when the tab is opened) and what it needs.
+    backups: Option<(
+        gpui::Entity<crate::backups::BackupsView>,
+        gpui::Subscription,
+    )>,
+    state: Option<std::sync::Arc<ferry_core::state::AppState>>,
+    history: records::History,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -389,6 +408,9 @@ impl SettingsView {
             servers: std::rc::Rc::new(|_| vec![]),
             conns: Default::default(),
             drivers: Default::default(),
+            backups: None,
+            state: None,
+            history: std::rc::Rc::new(|_| vec![]),
         };
         this.load_folders(cx);
         this
@@ -411,6 +433,20 @@ impl SettingsView {
                 self.tab = Tab::Scripts;
                 self.load_scripts(cx);
             }
+            SettingsAt::Backups => {
+                self.tab = Tab::Backups;
+                self.load_backups(cx);
+            }
+            SettingsAt::History => self.tab = Tab::History,
+        }
+    }
+
+    /// The tab shown, when it's one the activity bar has a button for.
+    pub fn at(&self) -> Option<SettingsAt> {
+        match self.tab {
+            Tab::Backups => Some(SettingsAt::Backups),
+            Tab::History => Some(SettingsAt::History),
+            _ => None,
         }
     }
 
@@ -804,6 +840,9 @@ impl Render for SettingsView {
                     if id == Tab::Scripts {
                         this.load_scripts(cx);
                     }
+                    if id == Tab::Backups {
+                        this.load_backups(cx);
+                    }
                     cx.notify();
                 }))
         };
@@ -821,6 +860,8 @@ impl Render for SettingsView {
             Tab::Connections => self.conns_tab(cx),
             Tab::Scripts => self.scripts_tab(cx),
             Tab::Databases => self.drivers_tab(cx),
+            Tab::Backups => self.backups_tab(cx),
+            Tab::History => self.history_tab(cx),
         };
         // A dialog over the window (the layer is `Ferry`'s): a header, the sections on the left
         // and the chosen one's settings on the right, scrolling inside.
@@ -895,7 +936,9 @@ impl Render for SettingsView {
                             .child(tab(Tab::Video, "Video", cx))
                             .child(tab(Tab::Keys, "Keyboard", cx))
                             .child(tab(Tab::Scripts, "Scripts", cx))
-                            .child(tab(Tab::Databases, "Databases", cx)),
+                            .child(tab(Tab::Databases, "Databases", cx))
+                            .child(tab(Tab::Backups, "Backups", cx))
+                            .child(tab(Tab::History, "History", cx)),
                     )
                     .child(
                         div()
@@ -904,7 +947,7 @@ impl Render for SettingsView {
                             .flex()
                             .flex_col()
                             .map(|d| {
-                                if self.tab == Tab::Keys {
+                                if matches!(self.tab, Tab::Keys | Tab::Backups) {
                                     // Its own list scrolls, under a box that stays.
                                     d.child(div().flex_1().min_h_0().child(body))
                                 } else {

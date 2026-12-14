@@ -6,12 +6,11 @@ impl Ferry {
     /// ⇧⌘2, as the activity bar's Developer: shown, or the sidebar hidden when it's what's shown
     /// already (as ⇧⌘1 does for the files).
     pub(super) fn open_developer(&mut self, cx: &mut Context<Self>) {
-        if self.tool_on() == "developer" {
+        if self.tool_on(cx) == "developer" {
             self.sidebar_on = false;
         } else {
             self.dev_on = true;
             self.sidebar_on = true;
-            self.history_on = false;
             self.panel = None;
             crate::scripts::find_again(cx);
         }
@@ -515,7 +514,6 @@ impl Ferry {
             d.unfolded = true;
         }
         self.panel = None;
-        self.history_on = false;
         if let Some((side, tab)) = self.db_pane(view, cx) {
             if self.tab_on.get(side) != Some(&tab) {
                 self.show_tab(side, tab, window, cx);

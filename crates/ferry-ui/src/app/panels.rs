@@ -1,4 +1,4 @@
-//! The panels shown in place of the panes: Backups, Settings, Databases, the Library, Run script, Find duplicates, Import photos, Rename several.
+//! The panels shown in place of the panes, and Settings: Databases, the Library, Run script, Find duplicates, Import photos, Rename several.
 
 use super::*;
 
@@ -9,7 +9,6 @@ impl Ferry {
         sub: Subscription,
         cx: &mut Context<Self>,
     ) {
-        self.history_on = false;
         self.panel = Some(Panel {
             view,
             tool: "",
@@ -330,30 +329,6 @@ impl Ferry {
         self.show_panel(v.into(), sub, cx);
     }
 
-    pub(super) fn open_backups(&mut self, cx: &mut Context<Self>) {
-        let v = cx.new(|cx| BackupsView::new(self.st.clone(), cx));
-        let sub = cx.subscribe(&v, |this, _, ev: &BackupsEvent, cx| match ev {
-            BackupsEvent::Show(dir) => {
-                this.panel = None;
-                let pane = this.active_pane();
-                pane.update(cx, |p, cx| p.go("pc", dir.clone(), cx));
-                cx.notify();
-            }
-            BackupsEvent::Restored { src, dir } => {
-                for p in this.every() {
-                    let (src, dir) = (src.clone(), dir.clone());
-                    p.update(cx, |p, cx| {
-                        if p.src == src && p.path == dir {
-                            p.load(cx);
-                        }
-                    });
-                }
-            }
-        });
-        self.show_panel(v.into(), sub, cx);
-        self.tool("backups");
-    }
-
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_at(None, window, cx);
     }
@@ -388,11 +363,22 @@ impl Ferry {
         let me = cx.entity().downgrade();
         let v = cx.new(|cx| {
             let mut s = SettingsView::new(cx);
-            s.with_servers(std::rc::Rc::new(move |cx| {
-                me.upgrade()
-                    .map(|f| f.read(cx).server_rows())
-                    .unwrap_or_default()
+            s.with_servers(std::rc::Rc::new({
+                let me = me.clone();
+                move |cx| {
+                    me.upgrade()
+                        .map(|f| f.read(cx).server_rows())
+                        .unwrap_or_default()
+                }
             }));
+            s.with_records(
+                self.st.clone(),
+                std::rc::Rc::new(move |cx| {
+                    me.upgrade()
+                        .map(|f| f.read(cx).undos.iter().map(|(w, _)| w.clone()).collect())
+                        .unwrap_or_default()
+                }),
+            );
             if let Some(at) = at {
                 s.show_at(at, cx);
             }
@@ -429,6 +415,22 @@ impl Ferry {
                     this.close_settings(window, cx);
                     let pane = this.active_pane();
                     pane.update(cx, |p, cx| p.edit_file(path.clone(), cx));
+                }
+                SettingsEvent::Restored { src, dir } => {
+                    for p in this.every() {
+                        let (src, dir) = (src.clone(), dir.clone());
+                        p.update(cx, |p, cx| {
+                            if p.src == src && p.path == dir {
+                                p.load(cx);
+                            }
+                        });
+                    }
+                }
+                SettingsEvent::Undo(i) => {
+                    this.undo_at(*i, cx);
+                    if let Some((v, _)) = &this.settings {
+                        v.update(cx, |_, cx| cx.notify());
+                    }
                 }
                 SettingsEvent::ShowFolder(path) => {
                     this.close_settings(window, cx);

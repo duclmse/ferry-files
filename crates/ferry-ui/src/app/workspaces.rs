@@ -149,7 +149,6 @@ impl Ferry {
         self.tabs = sides;
         self.tab_on = on;
         self.panel = None;
-        self.history_on = false;
         self.activate(0, window, cx);
         self.remember(cx);
         cx.notify();
