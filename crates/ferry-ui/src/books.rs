@@ -79,6 +79,9 @@ enum Land {
     Mark(usize),
 }
 
+/// The toolbar's width from which the text size control shows.
+const ZOOM_FROM: f32 = 640.;
+
 /// Find lists this many matches at first, and this many more at each Show more.
 const HITS_SHOWN: usize = 500;
 
@@ -177,6 +180,8 @@ pub struct BookView {
     kept_rev: u32,
     /// The reading text's size, in pixels.
     text_px: f32,
+    /// The toolbar's width, as last drawn (`ZOOM_FROM`).
+    bar_w: Rc<std::cell::Cell<f32>>,
     /// The chapters' text for the book's revision (`Book::rev`) it was taken at, for Find.
     find_text: Option<(u32, Arc<ChapterTexts>)>,
     find_opts: FindOpts,
@@ -291,6 +296,7 @@ impl BookView {
             kept: vec![],
             kept_for: String::new(),
             kept_rev: 0,
+            bar_w: Rc::new(std::cell::Cell::new(f32::MAX)),
             text_px: crate::settings::prefs_ref(cx)
                 .sizes
                 .get(TEXT_KEY)
@@ -619,6 +625,10 @@ impl Render for BookView {
         };
         use reading::{Bigger, FindInBook, NextMatch, PrevMatch, SaveBook, Smaller, UsualSize};
         let reading = self.mode == Mode::Read;
+        // Narrow, the text size goes (⌘+ and ⌘− still size the text), so the book's and the
+        // chapter's names keep their room.
+        let bar_w = self.bar_w.clone();
+        let zoom_shown = bar_w.get() >= ZOOM_FROM;
         div()
             .size_full()
             .flex()
@@ -648,6 +658,23 @@ impl Render for BookView {
                     .py_1()
                     .border_b_1()
                     .border_color(t.line)
+                    .relative()
+                    .child(
+                        gpui::canvas(
+                            move |b, window, _| {
+                                let now: f32 = b.size.width.into();
+                                if (now - bar_w.get()).abs() > 1.0 {
+                                    bar_w.set(now);
+                                    // Drawn again next frame: `refresh` while drawing does
+                                    // nothing.
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(button_group(
                         "book-side",
                         vec![
@@ -755,7 +782,7 @@ impl Render for BookView {
                         cx.listener(|this, _, _, cx| this.go(-1, cx)),
                         cx.listener(|this, _, _, cx| this.go(1, cx)),
                     ))
-                    .when(reading, |d| {
+                    .when(reading && zoom_shown, |d| {
                         let reset = cx.listener(|this, _, _, cx| this.text_size(0., cx));
                         d.child(crate::widgets::zoom_control(
                             "book-size",
