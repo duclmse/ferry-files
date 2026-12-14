@@ -648,8 +648,9 @@ impl Render for BookView {
             .on_action(cx.listener(|this, _: &Smaller, _, cx| this.text_size(-1., cx)))
             .on_action(cx.listener(|this, _: &UsualSize, _, cx| this.text_size(0., cx)))
             .child(
-                // One line at any width: the book's and the chapter's names give up their room
-                // (each to its own most), the buttons keep theirs.
+                // One line at any width: the book's and the chapter's names show whole while
+                // there's room, and give it up (ending in "…") when there isn't; the buttons keep
+                // theirs.
                 div()
                     .flex()
                     .flex_row()
@@ -715,7 +716,7 @@ impl Render for BookView {
                             ))
                         },
                     )
-                    .child(div().min_w_0().max_w(px(280.)).truncate().child(format!(
+                    .child(div().min_w_0().truncate().child(format!(
                         "{}{}",
                         self.name,
                         if dirty { " (changed)" } else { "" }
@@ -726,7 +727,6 @@ impl Render for BookView {
                             div()
                                 .relative()
                                 .min_w_0()
-                                .max_w(px(300.))
                                 .child(
                                     div()
                                         .id("book-chapter-choose")
