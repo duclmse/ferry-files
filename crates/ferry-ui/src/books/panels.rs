@@ -491,7 +491,7 @@ impl BookView {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(18.))
+            .w(px(14.))
             .rounded(crate::theme::size::r4())
             .child(crate::widgets::sized_icon(
                 if open { Icon::Down } else { Icon::Right },
@@ -560,7 +560,7 @@ impl BookView {
             .gap_1p5()
             // Not centred: the chevron stretches down beside both rows.
             .child(
-                div().flex().flex_row().gap_1().child(toggle).child(
+                div().flex().flex_row().gap_0p5().child(toggle).child(
                     div()
                         .flex_1()
                         .min_w_0()
