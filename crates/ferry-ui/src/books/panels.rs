@@ -491,7 +491,7 @@ impl BookView {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(14.))
+            .w(px(12.))
             .rounded(crate::theme::size::r4())
             .child(crate::widgets::sized_icon(
                 if open { Icon::Down } else { Icon::Right },
@@ -503,7 +503,7 @@ impl BookView {
                 crate::widgets::Tip::view(if open { "Hide replace" } else { "Replace" }.into(), cx)
             })
             .on_click(cx.listener(|this, _, window, cx| this.toggle_replace(window, cx)));
-        let find_row = crate::widgets::field_box(f, window, cx)
+        let find_box = crate::widgets::field_box(f, window, cx)
             .flex_1()
             .min_w_0()
             .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
@@ -523,6 +523,21 @@ impl BookView {
                 o.regex,
                 |o, _| o.regex = !o.regex,
             ));
+        // Previous and next match, as ⇧⌘G and ⌘G.
+        let find_row =
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .child(find_box)
+                .child(crate::widgets::step_stack(
+                    "book-step",
+                    ("Previous match (⇧⌘G)", "Next match (⌘G)"),
+                    !self.hits.is_empty(),
+                    t,
+                    cx.listener(|this, _, _, cx| this.step_mark(-1, cx)),
+                    cx.listener(|this, _, _, cx| this.step_mark(1, cx)),
+                ));
         let replace_row = open.then(|| {
             div()
                 .flex()
@@ -554,9 +569,9 @@ impl BookView {
             .size_full()
             .flex()
             .flex_col()
-            .px_2()
-            .pt_1p5()
-            .pb_2()
+            .px_1()
+            .pt_1()
+            .pb_1()
             .gap_1p5()
             // Not centred: the chevron stretches down beside both rows.
             .child(
@@ -622,11 +637,6 @@ impl BookView {
                     "Not searched, because their XHTML is broken: {}. Fix them in Edit the chapter.",
                     self.skipped.join(", ")
                 )))
-            })
-            .when(!self.hits.is_empty(), |d| {
-                d.child(div().text_xs().text_color(t.muted).child(
-                    "Click a match to go to it. ⌘G and ⇧⌘G go to the next and previous one.",
-                ))
             })
             .child(
                 div()

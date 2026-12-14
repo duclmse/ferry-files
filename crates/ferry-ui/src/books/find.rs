@@ -20,7 +20,7 @@ impl BookView {
             f
         });
         let subs = vec![cx.subscribe(&f, |this, _, ev: &FieldEvent, cx| match ev {
-            FieldEvent::Submit(_) => this.search(cx),
+            FieldEvent::Submit(_) => this.search_afresh(cx),
             FieldEvent::Changed(_) => {
                 this.confirm_all = false;
                 this.search_soon(cx)
@@ -68,6 +68,15 @@ impl BookView {
 
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         self.search_with(true, cx)
+    }
+
+    /// ↩ in Find: the search again from the start, with the chapters read again and the matches
+    /// taken out of the list back in it.
+    fn search_afresh(&mut self, cx: &mut Context<Self>) {
+        self.find_text = None;
+        self.kept.clear();
+        self.confirm_all = false;
+        self.search(cx)
     }
 
     /// Finds in the whole book; `say` puts the count in the note.
@@ -150,12 +159,15 @@ impl BookView {
                                 } else {
                                     h.label.clone()
                                 };
-                                h.snippets.iter().enumerate().map(move |(k, s)| FoundAt {
-                                    path: h.path.clone(),
-                                    label: label.clone(),
-                                    snippet: format!("{}{}{}", s.before, s.text, s.after),
-                                    k,
-                                    at: s.before.len()..s.before.len() + s.text.len(),
+                                h.snippets.iter().enumerate().map(move |(k, s)| {
+                                    let before = last_words(&s.before, 4);
+                                    FoundAt {
+                                        path: h.path.clone(),
+                                        label: label.clone(),
+                                        snippet: format!("{before}{}{}", s.text, s.after),
+                                        k,
+                                        at: before.len()..before.len() + s.text.len(),
+                                    }
                                 })
                             })
                             .collect();
@@ -487,4 +499,40 @@ fn marker_for(q: Query) -> Option<Marker> {
 /// while it's the same.
 fn search_key(q: &Query) -> String {
     format!("{}\0{}{}{}", q.find, q.match_case, q.whole_word, q.regex)
+}
+
+/// The last `n` words of what comes before a match, after an ellipsis when there were more, so
+/// the match shows near the start of its row in a narrow panel.
+fn last_words(before: &str, n: usize) -> std::borrow::Cow<'_, str> {
+    let starts: Vec<usize> = before
+        .char_indices()
+        .filter(|&(i, c)| {
+            !c.is_whitespace()
+                && before[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    match starts.len().checked_sub(n) {
+        Some(k) if k > 0 => format!("…{}", &before[starts[k]..]).into(),
+        _ => before.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_words;
+
+    #[test]
+    fn a_match_keeps_four_words_before_it() {
+        assert_eq!(
+            last_words("one two three four five ", 4),
+            "…two three four five "
+        );
+        assert_eq!(last_words("two three four five", 4), "two three four five");
+        assert_eq!(last_words("one two three four fi", 4), "…two three four fi");
+        assert_eq!(last_words("", 4), "");
+    }
 }

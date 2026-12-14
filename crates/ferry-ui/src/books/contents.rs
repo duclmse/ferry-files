@@ -590,39 +590,14 @@ impl BookView {
         let fields = vec![s.find.clone(), s.with.clone()];
         let found = self.swap_hits(cx).is_some_and(|h| !h.is_empty());
         // Previous and next, one over the other, as tall as the box beside them.
-        let step = |id: &'static str, glyph: Icon, tip: &'static str, back: bool| {
-            div()
-                .id(id)
-                .flex_1()
-                .w(px(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(crate::theme::size::r4())
-                .child(crate::widgets::sized_icon(glyph, 10., t.muted))
-                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.into(), cx))
-                .when(!found, |d| d.opacity(0.4))
-                .when(found, |d| {
-                    d.hover(|s| s.bg(t.hover_strong))
-                        .on_click(cx.listener(move |this, _, _, cx| this.step_swap_hit(back, cx)))
-                })
-        };
-        let stack = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(step(
-                "toc-swap-prev",
-                Icon::Up,
-                "Previous name found (⇧↩)",
-                true,
-            ))
-            .child(step(
-                "toc-swap-next",
-                Icon::Down,
-                "Next name found (↩)",
-                false,
-            ));
+        let stack = crate::widgets::step_stack(
+            "toc-swap-step",
+            ("Previous name found (⇧↩)", "Next name found (↩)"),
+            found,
+            t,
+            cx.listener(|this, _, _, cx| this.step_swap_hit(true, cx)),
+            cx.listener(|this, _, _, cx| this.step_swap_hit(false, cx)),
+        );
         Some(
             crate::text_field::tab_between(div(), fields)
                 .key_context(super::reading::NAMES)
@@ -682,7 +657,16 @@ impl BookView {
                                     "Preserve case: Foo becomes Bar, FOO becomes BAR",
                                     s.keep_case,
                                     |_, k| *k = !*k,
-                                ))
+                                )),
+                        )
+                        // Where previous and next are on Find's row, so the boxes line up.
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(crate::theme::size::CTL_SM))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .child(crate::widgets::icon_button(
                                     "toc-swap-yes",
                                     Icon::ReplaceAll,
@@ -691,9 +675,7 @@ impl BookView {
                                     t,
                                     cx.listener(|this, _, _, cx| this.swap_names(cx)),
                                 )),
-                        )
-                        // Lines the box up with Find's, beside previous and next.
-                        .child(div().flex_none().w(px(18.))),
+                        ),
                 )
                 .child(
                     div()
@@ -908,9 +890,11 @@ impl BookView {
                         let alone = picked.len() == 1;
                         let all = all.clone();
                         // A row with rows under it can fold them away (⌥-click: every row).
+                        // Close to the icon after it: the row's gap, less 4 px.
                         let chevron = div()
                             .flex_none()
                             .w(px(12.))
+                            .mr(px(-4.))
                             .flex()
                             .justify_center()
                             .when_some(fold, |d, folded| {
@@ -942,7 +926,7 @@ impl BookView {
                         let bookmark = match (&adding, &row) {
                             (Some((a, f)), ContentsRow::Chapter { at, .. }) if a == at => Some(
                                 div()
-                                    .pl(px(24. + 16. * depth.saturating_sub(1) as f32))
+                                    .pl(px(20. + 16. * depth.saturating_sub(1) as f32))
                                     .pr_3()
                                     .py_1()
                                     .flex()
@@ -1097,21 +1081,6 @@ impl BookView {
         let menu = menu_box(t)
             .id("toc-menu")
             .occlude()
-            .when(one, |d| {
-                d.child(item(
-                    "toc-read",
-                    Icon::Eye,
-                    "Read it".into(),
-                    true,
-                    |this, _, cx| {
-                        if let Some(r) = this.row.clone() {
-                            this.open_row(&r, cx)
-                        }
-                    },
-                    cx,
-                ))
-                .child(separator(t))
-            })
             // Rename ▸ and what names a row, in a group of their own.
             .child(self.rename_menu(&rows, cx))
             .when(bookmark_at.is_some(), |d| {

@@ -66,6 +66,43 @@ pub fn icon_button(
     icon_button_in(id, i, label, enabled, t.muted, t, on_click)
 }
 
+/// Previous and next, one above the other, beside a find box: as wide as an [`icon_button`], so
+/// one under them lines up, and as tall as the row they're in. Faded and inert while `enabled`
+/// is false (nothing found).
+pub fn step_stack(
+    id: &'static str,
+    tips: (&'static str, &'static str),
+    enabled: bool,
+    t: Theme,
+    on_prev: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let step = |k: &'static str, glyph: Icon, tip: &'static str| {
+        div()
+            .id((id, if k == "prev" { 0usize } else { 1 }))
+            .flex_1()
+            .w(px(size::CTL_SM))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(size::r4())
+            .child(sized_icon(glyph, 10., t.muted))
+            .tooltip(move |_, cx| Tip::view(tip.into(), cx))
+            .when(!enabled, |d| d.opacity(0.4))
+            .when(enabled, |d| d.hover(|s| s.bg(t.hover_strong)))
+    };
+    let (prev, next) = (
+        step("prev", Icon::Up, tips.0),
+        step("next", Icon::Down, tips.1),
+    );
+    let (prev, next) = if enabled {
+        (prev.on_click(on_prev), next.on_click(on_next))
+    } else {
+        (prev, next)
+    };
+    div().flex_none().flex().flex_col().child(prev).child(next)
+}
+
 /// [`icon_button`] for an option that's on or off (wrapping, line numbers): on, its icon is in
 /// the accent colour on a faint accent ground, as a group's button that's on.
 pub fn icon_toggle(
