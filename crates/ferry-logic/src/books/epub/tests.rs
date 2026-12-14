@@ -961,3 +961,36 @@ fn replace_in_a_name_follows_the_options() {
     );
     assert_eq!(replace_in(&q("", "x"), None, name), name);
 }
+
+#[test]
+fn a_replacement_changes_case_with_u_l_and_e() {
+    let q = |find: &str, replace: &str| Query {
+        find: find.into(),
+        replace: replace.into(),
+        match_case: true,
+        whole_word: false,
+        regex: true,
+        preserve_case: false,
+    };
+    let run = |find: &str, replace: &str, text: &str| {
+        let q = q(find, replace);
+        let re = Book::regex(&q).unwrap();
+        replace_in(&q, re.as_ref(), text)
+    };
+    // A sentence's first letter made a capital, at the start and after a full stop.
+    assert_eq!(
+        run(
+            r"(^|[.!?]\s+)(\p{Ll})",
+            r"$1\u$2",
+            "she came. then left! and? ok"
+        ),
+        "She came. Then left! And? Ok"
+    );
+    assert_eq!(run(r"(\w+) (\w+)", r"\U$1\E $2", "big cat"), "BIG cat");
+    assert_eq!(run(r"(\w+)", r"\L\u$1", "hELLO"), "Hello");
+    assert_eq!(run(r"(\w+)", r"\l$1", "Word"), "word");
+    // `\u` waits for a letter: a quote before the word is left as it is.
+    assert_eq!(run(r"(\S+)", r"\u$1", "“yes”"), "“Yes”");
+    // Other backslashes and `$` groups are as before.
+    assert_eq!(run(r"(a)", r"\n${1}b", "a"), r"\nab");
+}

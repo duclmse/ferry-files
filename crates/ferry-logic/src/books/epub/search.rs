@@ -149,6 +149,58 @@ fn changed<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
     (pre, old.len() - suf, &new[pre..new.len() - suf])
 }
 
+/// A regular expression's replacement for one match: `$1`, `${name}` and the rest as the regex
+/// crate expands them, and the case changes other editors know: `\u` and `\l` make the next
+/// letter a capital or small, `\U` and `\L` every letter after them until `\E`.
+pub fn fill(c: &regex::Captures, with: &str) -> String {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Case {
+        As,
+        Up,
+        Down,
+    }
+    let mut out = String::new();
+    let (mut all, mut next) = (Case::As, Case::As);
+    let put = |part: &str, all: Case, next: &mut Case, out: &mut String| {
+        let mut text = String::new();
+        c.expand(part, &mut text);
+        for ch in text.chars() {
+            let case = if *next != Case::As { *next } else { all };
+            match case {
+                Case::Up => out.extend(ch.to_uppercase()),
+                Case::Down => out.extend(ch.to_lowercase()),
+                Case::As => out.push(ch),
+            }
+            if *next != Case::As && ch.is_alphabetic() {
+                *next = Case::As;
+            }
+        }
+    };
+    let mut part = String::new();
+    let mut chars = with.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let mark = match (ch, chars.peek()) {
+            ('\\', Some(&m @ ('u' | 'l' | 'U' | 'L' | 'E'))) => m,
+            _ => {
+                part.push(ch);
+                continue;
+            }
+        };
+        chars.next();
+        put(&part, all, &mut next, &mut out);
+        part.clear();
+        match mark {
+            'u' => next = Case::Up,
+            'l' => next = Case::Down,
+            'U' => all = Case::Up,
+            'L' => all = Case::Down,
+            _ => all = Case::As,
+        }
+    }
+    put(&part, all, &mut next, &mut out);
+    out
+}
+
 /// `with` in the case of `matched`: all capitals, all small letters, or a capital first (as the
 /// text editor's Preserve case does).
 fn keep_case(matched: &str, with: &str) -> String {
@@ -193,9 +245,7 @@ pub fn replace_in(q: &Query, re: Option<&regex::Regex>, text: &str) -> String {
             .captures_iter(text)
             .filter_map(|c| {
                 let m = c.get(0).filter(|m| !m.is_empty())?;
-                let mut with = String::new();
-                c.expand(&q.replace, &mut with);
-                Some(((m.start(), m.end()), with))
+                Some(((m.start(), m.end()), fill(&c, &q.replace)))
             })
             .collect(),
         None => find_all(text, &q.find, q.match_case, q.whole_word)
@@ -304,9 +354,7 @@ impl Book {
                     .captures_iter(&run.plain)
                     .filter_map(|c| {
                         let m = c.get(0).filter(|m| !m.is_empty())?;
-                        let mut with = String::new();
-                        c.expand(&q.replace, &mut with);
-                        Some(((m.start(), m.end()), with))
+                        Some(((m.start(), m.end()), fill(&c, &q.replace)))
                     })
                     .collect(),
                 None => find_all(&run.plain, &q.find, q.match_case, q.whole_word)
