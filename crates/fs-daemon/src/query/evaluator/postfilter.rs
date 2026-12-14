@@ -57,6 +57,7 @@ fn post_filter_match(f: &PostFilter, r: &FileRecord, store: &FileStore) -> bool 
         PostFilter::Literal {
             text,
             whole,
+            from_start,
             on_path,
             case_sensitive,
         } => {
@@ -64,6 +65,8 @@ fn post_filter_match(f: &PostFilter, r: &FileRecord, store: &FileStore) -> bool 
             let text = folded(text, *case_sensitive);
             if *whole {
                 hay == text
+            } else if *from_start {
+                hay.starts_with(&*text)
             } else {
                 hay.contains(&*text)
             }

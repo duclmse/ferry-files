@@ -44,7 +44,10 @@ Quotes inside a word do the same and are dropped, as in Everything:
 `path:"my notes"` and `content:"two words"` are one term each.
 
 A term containing `/` or `\` searches full paths, as if `path:` were given
-(`nopath:` turns this off).
+(`nopath:` turns this off), and finds them wherever the text appears. With an
+explicit `path:`, a term that starts at a root (`/`, `\`, `C:`) is read from
+the start of the path: `path:/zzqx` is what sits in `/zzqx`, while `path:zzqx`
+and `path:*/zzqx*` find it anywhere.
 
 The clients (`fs`, its TUI and Ferry) fill in path shorthand before sending a
 search, from the user's own environment rather than that of the account fsd runs
@@ -73,7 +76,7 @@ functions instead (`dir:` is then `parent:`), and a single letter with a value
 | -------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `case:`        | `cs:`                      | Case-sensitive matching                                                                                |
 | `nocase:`      | `i:`                       | Case-insensitive (default), for any letter with upper and lower case (`CAFÉ` finds `café`)             |
-| `path:`        |                            | Match against full path + filename. `path:src` is `path: src`: the path contains `src`                 |
+| `path:`        |                            | Match against full path + filename. `path:src` (or `path: src`): the path contains `src`; `path:/src`: it starts with `/src`|
 | `nopath:`      |                            | Match filename only (default)                                                                          |
 | `file:`        | `files:`                   | Files only                                                                                             |
 | `folder:`      | `folders:`, `dir:`         | Folders only                                                                                           |

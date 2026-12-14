@@ -191,8 +191,13 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
                 let (literal, widened) =
                     like_pattern(s, case_sensitive, like_escape, like_escape_nocase);
                 let whole = whole_fn && !match_path;
+                // An explicit `path:` that starts at a root reads from the
+                // path's start; `path:*/x` searches below every folder.
+                let from_start = mods.match_path == Some(true) && rooted(s);
                 let pattern = if whole {
                     literal
+                } else if from_start {
+                    format!("{literal}%")
                 } else {
                     format!("%{literal}%")
                 };
@@ -205,6 +210,7 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
                     p.post_filters.push(PostFilter::Literal {
                         text: s.clone(),
                         whole,
+                        from_start,
                         on_path: match_path,
                         case_sensitive,
                     });
@@ -417,4 +423,10 @@ fn merge_mods(parent: &Modifiers, child: &Modifiers) -> Modifiers {
         wildcards: child.wildcards.or(parent.wildcards),
         archive_only: child.archive_only.or(parent.archive_only),
     }
+}
+
+/// `/usr`, `\\server`, `C:` and `C:\\x` name a place from the top.
+fn rooted(s: &str) -> bool {
+    let b = s.as_bytes();
+    s.starts_with(['/', '\\']) || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
 }

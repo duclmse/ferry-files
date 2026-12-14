@@ -58,6 +58,8 @@ pub enum PostFilter {
     Literal {
         text: String,
         whole: bool,
+        /// The text begins the path (`path:/usr`), rather than appearing in it.
+        from_start: bool,
         on_path: bool,
         case_sensitive: bool,
     },

@@ -142,7 +142,8 @@ searches a second and `readme`'s p99 from 31 to 20 ms, while the quickest
 queries' p99 rose from about 7 to 11 ms, as each query's own thread now
 competes with the pool for the 8 cores. `cargo bench --bench memory_search`
 on both: `path: zzqx` 9.3 → 7.1 ms, `parent:` 3.4–3.5 → 0.7 ms, `path:/zzqx`
-(a contains with a separator) unchanged at 12.4–12.7 ms.
+12.4 → 6.1 ms: it was a contains with a separator, and is now read from the
+path's start (a plain `path:zzqx` still finds it anywhere).
 
 `bench-live.py --backends notify` (macOS has only `notify`), 40 folders × 1,000
 files: one new file is searchable in 532 ms (the 500 ms window), 40,000 files

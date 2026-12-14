@@ -371,7 +371,8 @@ fn like_syntax_in_terms_is_escaped() {
     };
     assert!(has("my_file", r"%my\_file%"));
     assert!(has("100%", r"%100\%%"));
-    assert!(has("path:/a_b", r"%/a\_b%"));
+    assert!(has("path:/a_b", r"/a\_b%"));
+    assert!(has("path:a_b", r"%a\_b%"));
     assert!(has("path: *.rs", "%.rs"));
     assert!(has("path: */a_b/?.rs", r"%/a\_b/_.rs"));
 }
@@ -666,6 +667,13 @@ mod functions_end_to_end {
                     "/r/src/sub/x.rs",
                 ],
             ),
+            ("path:/src", &[]),
+            ("path:/r/SRC/sub", &["/r/src/sub", "/r/src/sub/x.rs"]),
+            ("case: path:/r/src/Main", &["/r/src/Main.RS"]),
+            ("case: path:/r/src/main", &[]),
+            ("path:*/sub", &["/r/src/sub"]),
+            ("path:*/sub*", &["/r/src/sub", "/r/src/sub/x.rs"]),
+            ("/src/sub", &["/r/src/sub", "/r/src/sub/x.rs"]),
             ("path:sub/*.rs", &[]),
             ("path:*/sub/*.rs", &["/r/src/sub/x.rs"]),
             ("startwith:main", &["/r/src/Main.RS"]),
