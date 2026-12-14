@@ -599,9 +599,10 @@ impl BookView {
                                                             // A little past the line both ways,
                                                             // so it reads as the line's height.
                                                             let out = c.size.height * 0.1;
+                                                            let x = c.left() - px(1.);
                                                             let c = crate::text_field::caret_bounds(
-                                                                c.left(),
-                                                                c.left(),
+                                                                x,
+                                                                x,
                                                                 c.top() - out,
                                                                 c.size.height + out * 2.,
                                                                 window.scale_factor(),
