@@ -67,7 +67,11 @@ impl Preview {
 
     /// The details panel, over the picture's right side: the camera's details, the histogram
     /// and the colour under the pointer.
-    pub(in crate::preview) fn details_panel(&self, t: Theme, cx: &gpui::App) -> Option<AnyElement> {
+    pub(in crate::preview) fn details_panel(
+        &self,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.tools.details {
             return None;
         }
@@ -144,6 +148,7 @@ impl Preview {
         Some(
             div()
                 .id("pic-details")
+                .group("pic-details")
                 .occlude()
                 .absolute()
                 .top(px(if self.full { 64. } else { 8. }))
@@ -161,10 +166,33 @@ impl Preview {
                 .text_xs()
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text)
-                        .child("Details"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        // The button's own room shouldn't push the rows down.
+                        .h(px(18.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text)
+                                .child("Details"),
+                        )
+                        // Shown while the pointer is over the panel.
+                        .child(
+                            div()
+                                .invisible()
+                                .group_hover("pic-details", |s| s.visible())
+                                .child(crate::widgets::icon_button(
+                                    "pic-details-close",
+                                    crate::icons::Icon::Close,
+                                    "Close (I)",
+                                    true,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.toggle_details(cx)),
+                                )),
+                        ),
                 )
                 .children(rows)
                 .child(div().pt_1().child(histogram_view(hist, t)))
