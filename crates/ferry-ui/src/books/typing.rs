@@ -61,6 +61,8 @@ fn utf16_len(s: &str) -> usize {
 /// A move of the caret, `true` being back (or up).
 #[derive(Clone, Copy)]
 pub(super) enum Move {
+    /// A character along, into the block before or after at an edge.
+    Char(bool),
     /// To the start or end of the line it's on (as wrapped).
     LineEnd(bool),
     /// A line up or down, keeping across from where it was.
@@ -75,8 +77,8 @@ pub(super) enum Move {
 impl Move {
     fn back(self) -> bool {
         match self {
-            Move::LineEnd(b) | Move::Line(b) | Move::Word(b) | Move::Paragraph(b) => b,
-            Move::Chapter(b) => b,
+            Move::Char(b) | Move::LineEnd(b) | Move::Line(b) | Move::Word(b) => b,
+            Move::Paragraph(b) | Move::Chapter(b) => b,
         }
     }
 }
@@ -251,11 +253,43 @@ impl BookView {
         if self.sel.is_none() {
             return;
         }
-        let (b, i) = self.edge(m.back());
+        let (to, column) = self.moved(m, self.edge(m.back()));
+        self.caret_to(to, column, cx);
+    }
+
+    /// ⇧ with a key that moves the caret: the selection's moving end goes that way, its other
+    /// end staying where it was; from a caret, it starts there.
+    pub(super) fn select_by(&mut self, m: Move, cx: &mut Context<Self>) {
+        let Some(s) = self.sel else {
+            return;
+        };
+        let (to, column) = self.moved(m, s.focus);
+        self.typing_state.marked = None;
+        self.typing_state.column = column;
+        self.sel = Some(Sel {
+            anchor: s.anchor,
+            focus: to,
+        });
+        if to.0 != s.focus.0 {
+            self.list.scroll_to_reveal_item(to.0);
+        }
+        cx.notify();
+    }
+
+    /// Where `m` takes a place, and the column to keep for the next ↑ or ↓.
+    fn moved(&self, m: Move, (b, i): (usize, usize)) -> ((usize, usize), Option<Pixels>) {
         let len = self.words(b).len();
         let i = i.min(len);
         let mut column = None;
         let to = match m {
+            Move::Char(back) => {
+                let j = step(self.words(b), i, back);
+                if j != i {
+                    (b, j)
+                } else {
+                    self.over_edge(b, back).unwrap_or((b, i))
+                }
+            }
             Move::LineEnd(back) => {
                 let r = self.line_of(b, i).map_or(0..len, |(_, r, _)| r);
                 (b, if back { r.start } else { r.end })
@@ -321,7 +355,7 @@ impl BookView {
                 k.map_or((b, i), |k| (k, if back { 0 } else { self.words(k).len() }))
             }
         };
-        self.caret_to(to, column, cx);
+        (to, column)
     }
 
     /// The caret at `to`, in view; `column` kept for the next ↑ or ↓.

@@ -7,9 +7,9 @@ use crate::theme::theme;
 use gpui::{
     actions, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, ContentMask,
     Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
-    Window,
+    Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window,
 };
 use std::ops::Range;
 
@@ -167,6 +167,8 @@ pub struct TextField {
     placeholder: SharedString,
     /// Drawn without its own box, inside one its owner draws (with buttons in it).
     bare: bool,
+    /// The left button went down in the field and is still down: moving selects.
+    dragging: bool,
 }
 
 /// What a password's characters are shown as.
@@ -196,6 +198,7 @@ impl TextField {
             masked: false,
             placeholder: SharedString::default(),
             bare: false,
+            dragging: false,
         }
     }
 
@@ -463,11 +466,41 @@ impl TextField {
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         let at = self.index_at(ev.position);
+        self.dragging = true;
         if ev.modifiers.shift {
             self.select_to(at, cx);
+        } else if ev.click_count >= 3 || (ev.click_count == 2 && self.masked) {
+            self.selected = 0..self.content.len();
+            self.reversed = false;
+            self.dragging = false;
+            cx.notify();
+        } else if ev.click_count == 2 {
+            self.selected = word_around(&self.content, at);
+            self.reversed = false;
+            self.dragging = false;
+            cx.notify();
         } else {
             self.move_to(at, cx);
         }
+    }
+
+    /// Dragging from where the button went down selects to the mouse, past the box's ends too.
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.dragging {
+            return;
+        }
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.dragging = false;
+            return;
+        }
+        let at = self.index_at(ev.position);
+        if at != self.cursor() {
+            self.select_to(at, cx);
+        }
+    }
+
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.dragging = false;
     }
 
     fn index_at(&self, p: Point<Pixels>) -> usize {
@@ -639,6 +672,9 @@ impl Render for TextField {
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .w_full()
             .min_w_0()
             .flex()
@@ -664,6 +700,24 @@ struct Line {
 
 /// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
 /// signs next to it, then past the letters, digits and underscores of the word after them.
+/// The word (letters, digits, `_`) at byte `at`, for a double-click; else the one character there.
+fn word_around(text: &str, at: usize) -> Range<usize> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let at = at.min(text.len());
+    let mut start = at;
+    while let Some(c) = text[..start].chars().next_back().filter(|&c| is_word(c)) {
+        start -= c.len_utf8();
+    }
+    let mut end = at;
+    while let Some(c) = text[end..].chars().next().filter(|&c| is_word(c)) {
+        end += c.len_utf8();
+    }
+    if start == end {
+        end = text[at..].chars().next().map_or(at, |c| at + c.len_utf8());
+    }
+    start..end
+}
+
 pub(crate) fn word_edge(text: &str, at: usize, forward: bool) -> usize {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut at = at.min(text.len());
@@ -995,6 +1049,15 @@ pub(crate) fn composing_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_picks_the_word_under_it() {
+        assert_eq!(word_around("one two_3 four", 5), 4..9);
+        assert_eq!(word_around("one two", 3), 0..3);
+        assert_eq!(word_around("a, b", 2), 2..3);
+        assert_eq!(word_around("", 0), 0..0);
+        assert_eq!(word_around("café au", 2), 0..5);
+    }
 
     #[test]
     fn a_composed_caret_counts_within_what_is_composed() {

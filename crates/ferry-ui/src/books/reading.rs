@@ -38,7 +38,19 @@ gpui::actions!(
         CutText,
         PasteText,
         UndoTyping,
-        StopTyping
+        StopTyping,
+        SelectLeft,
+        SelectRight,
+        SelectLineStart,
+        SelectLineEnd,
+        SelectUp,
+        SelectDown,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectParagraphUp,
+        SelectParagraphDown,
+        SelectTop,
+        SelectBottom
     ]
 );
 gpui::actions!(
@@ -113,6 +125,38 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("ctrl-up", CaretParagraphUp, at),
         gpui::KeyBinding::new("ctrl-down", CaretParagraphDown, at),
     ]);
+    // ⇧ with those keys selects, with a caret or a selection, which may go over several
+    // paragraphs (and so out of typing).
+    for at in [Some(TYPING), Some(CONTEXT)] {
+        cx.bind_keys([
+            gpui::KeyBinding::new("shift-left", SelectLeft, at),
+            gpui::KeyBinding::new("shift-right", SelectRight, at),
+            gpui::KeyBinding::new("shift-up", SelectUp, at),
+            gpui::KeyBinding::new("shift-down", SelectDown, at),
+            gpui::KeyBinding::new("shift-home", SelectLineStart, at),
+            gpui::KeyBinding::new("shift-end", SelectLineEnd, at),
+            gpui::KeyBinding::new("shift-ctrl-left", SelectWordLeft, at),
+            gpui::KeyBinding::new("shift-ctrl-right", SelectWordRight, at),
+            gpui::KeyBinding::new("shift-ctrl-home", SelectTop, at),
+            gpui::KeyBinding::new("shift-ctrl-end", SelectBottom, at),
+        ]);
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([
+            gpui::KeyBinding::new("shift-cmd-left", SelectLineStart, at),
+            gpui::KeyBinding::new("shift-cmd-right", SelectLineEnd, at),
+            gpui::KeyBinding::new("shift-alt-left", SelectWordLeft, at),
+            gpui::KeyBinding::new("shift-alt-right", SelectWordRight, at),
+            gpui::KeyBinding::new("shift-alt-up", SelectParagraphUp, at),
+            gpui::KeyBinding::new("shift-alt-down", SelectParagraphDown, at),
+            gpui::KeyBinding::new("shift-cmd-up", SelectTop, at),
+            gpui::KeyBinding::new("shift-cmd-down", SelectBottom, at),
+        ]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([
+            gpui::KeyBinding::new("shift-ctrl-up", SelectParagraphUp, at),
+            gpui::KeyBinding::new("shift-ctrl-down", SelectParagraphDown, at),
+        ]);
+    }
     let at = Some(BOOK);
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-f", FindInBook, at),
@@ -456,6 +500,46 @@ impl BookView {
             .children(input)
             .on_action(cx.listener(|this, _: &DeleteBack, _, cx| this.delete_char(true, cx)))
             .on_action(cx.listener(|this, _: &DeleteForward, _, cx| this.delete_char(false, cx)))
+            .on_action(
+                cx.listener(|this, _: &SelectLeft, _, cx| this.select_by(Move::Char(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectRight, _, cx| this.select_by(Move::Char(false), cx)),
+            )
+            .on_action(cx.listener(|this, _: &SelectLineStart, _, cx| {
+                this.select_by(Move::LineEnd(true), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectLineEnd, _, cx| {
+                this.select_by(Move::LineEnd(false), cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &SelectUp, _, cx| this.select_by(Move::Line(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectDown, _, cx| this.select_by(Move::Line(false), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectWordLeft, _, cx| this.select_by(Move::Word(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectWordRight, _, cx| {
+                    this.select_by(Move::Word(false), cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &SelectParagraphUp, _, cx| {
+                this.select_by(Move::Paragraph(true), cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectParagraphDown, _, cx| {
+                this.select_by(Move::Paragraph(false), cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &SelectTop, _, cx| this.select_by(Move::Chapter(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectBottom, _, cx| {
+                    this.select_by(Move::Chapter(false), cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(
@@ -492,8 +576,21 @@ impl BookView {
             .on_action(cx.listener(|this, _: &PasteText, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &UndoTyping, _, cx| this.undo_typing(cx)))
             .on_action(cx.listener(|this, _: &StopTyping, _, cx| this.stop_typing(cx)))
-            .on_action(cx.listener(|this, _: &NextChapter, _, cx| this.turn(1, cx)))
-            .on_action(cx.listener(|this, _: &PrevChapter, _, cx| this.turn(-1, cx)))
+            // A selection over several paragraphs closes to its edge first, as in typing.
+            .on_action(cx.listener(|this, _: &NextChapter, _, cx| {
+                if this.sel.is_some_and(|s| !s.is_empty()) {
+                    this.move_caret(false, cx)
+                } else {
+                    this.turn(1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevChapter, _, cx| {
+                if this.sel.is_some_and(|s| !s.is_empty()) {
+                    this.move_caret(true, cx)
+                } else {
+                    this.turn(-1, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page_key(1, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.page_key(-1, cx)))
             .on_action(cx.listener(|this, _: &CopyText, _, cx| this.copy(cx)))
