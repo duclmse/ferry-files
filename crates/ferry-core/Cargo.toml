@@ -132,8 +132,6 @@ rusqlite = { workspace = true, features = ["column_decltype", "backup"] }
 
 # For `db::testdb` (feature `test-support`).
 tempfile = { version = "3", optional = true }
-# The editor's Timeline compares a save with the text now, line by line.
-similar = { version = "2", default-features = false, features = ["text"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Trash through NSFileManager, which says where the item went, so Undo can put it back.
