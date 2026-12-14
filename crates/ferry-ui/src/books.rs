@@ -135,6 +135,8 @@ pub struct BookView {
     adding: Option<(usize, Entity<TextField>, Subscription)>,
     /// Rename ▸ Find and Replace… in the names of the rows picked.
     name_swap: Option<contents::NameSwap>,
+    /// The Contents rows whose rows under them are folded away (`fold_key`).
+    folded: std::collections::HashSet<String>,
     /// Where a Contents row's menu is open (it acts on `row`).
     toc_menu: Option<gpui::Point<gpui::Pixels>>,
     /// Its Rename ▸ submenu: open, where its item is (with the window's width, to open it to
@@ -272,6 +274,7 @@ impl BookView {
             picks: vec![],
             adding: None,
             name_swap: None,
+            folded: Default::default(),
             toc_menu: None,
             toc_sub: false,
             toc_sub_room: Rc::default(),

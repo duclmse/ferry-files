@@ -5,6 +5,7 @@
 //! all at once), add a bookmark at
 //! a chapter, move chapters up or down, move entries a level in or out, take entries out of the
 //! contents, remove chapters from the book. A change to several rows is made whole or not at all.
+//! A row's chevron folds the rows under it away (⌥-click: under every row).
 
 use super::library::plural;
 use super::{BookView, Mode};
@@ -768,8 +769,8 @@ impl BookView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let t = theme(cx);
-        let rows = contents_rows(&self.chapters, &self.toc);
-        let all = rows.clone();
+        let rows = self.shown_rows();
+        let all: Vec<ContentsRow> = rows.iter().map(|r| r.0.clone()).collect();
         let picked = self.picked_rows();
         let renaming = self.renaming.as_ref().map(|r| r.0.clone());
         let adding = self.adding.as_ref().map(|(at, f, _)| (*at, f.clone()));
@@ -779,27 +780,63 @@ impl BookView {
             .min_h_0()
             .overflow_y_scroll()
             .py_1()
-            .children(rows.into_iter().enumerate().flat_map(|(i, row)| {
-                let on = picked.contains(&row);
-                let alone = picked.len() == 1;
-                let all = all.clone();
-                let depth = match &row {
-                    ContentsRow::Chapter { at, entry } => entry
-                        .and_then(|k| self.toc.get(k).map(|e| e.depth))
-                        .or_else(|| self.chapters.get(*at).map(|c| c.depth))
-                        .unwrap_or(1),
-                    ContentsRow::Entry(k) => self.toc.get(*k).map_or(1, |e| e.depth),
-                };
-                let is_chapter = matches!(row, ContentsRow::Chapter { .. });
-                let in_contents = self.row_entry(&row).is_some();
-                let label = self.row_label(&row);
-                // The new name is typed where the old one is.
-                let field = renaming.clone().filter(|_| on && alone);
-                let menu_row = row.clone();
-                // A new bookmark's name is typed in a row of its own, above its chapter's.
-                let bookmark = match (&adding, &row) {
-                    (Some((a, f)), ContentsRow::Chapter { at, .. }) if a == at => Some(
-                        div()
+            .children(
+                rows.into_iter()
+                    .enumerate()
+                    .flat_map(|(i, (row, depth, fold))| {
+                        let on = picked.contains(&row);
+                        let alone = picked.len() == 1;
+                        let all = all.clone();
+                        // A row with rows under it can fold them away (⌥-click: every row).
+                        let chevron = div()
+                            .flex_none()
+                            .w(px(12.))
+                            .flex()
+                            .justify_center()
+                            .when_some(fold, |d, folded| {
+                                let key = self.fold_key(&row);
+                                d.cursor_pointer()
+                                    .child(crate::widgets::sized_icon(
+                                        if folded { Icon::Right } else { Icon::Down },
+                                        10.,
+                                        t.muted,
+                                    ))
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(
+                                            move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.fold(&key, !folded, ev.modifiers.alt);
+                                                cx.notify();
+                                            },
+                                        ),
+                                    )
+                            });
+                        let is_chapter = matches!(row, ContentsRow::Chapter { .. });
+                        let in_contents = self.row_entry(&row).is_some();
+                        let label = self.row_label(&row);
+                        // The new name is typed where the old one is.
+                        let field = renaming.clone().filter(|_| on && alone);
+                        let menu_row = row.clone();
+                        // A new bookmark's name is typed in a row of its own, above its chapter's.
+                        let bookmark = match (&adding, &row) {
+                            (Some((a, f)), ContentsRow::Chapter { at, .. }) if a == at => Some(
+                                div()
+                                    .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
+                                    .pr_3()
+                                    .py_1()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(crate::widgets::icon(Icon::List, t.muted))
+                                    .child(div().flex_1().min_w_0().child(f.clone()))
+                                    .into_any_element(),
+                            ),
+                            _ => None,
+                        };
+                        let line = div()
+                            .id(("toc-row", i))
                             .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
                             .pr_3()
                             .py_1()
@@ -807,88 +844,75 @@ impl BookView {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(crate::widgets::icon(Icon::List, t.muted))
-                            .child(div().flex_1().min_w_0().child(f.clone()))
-                            .into_any_element(),
-                    ),
-                    _ => None,
-                };
-                let line = div()
-                    .id(("toc-row", i))
-                    .pl(px(12. + 16. * depth.saturating_sub(1) as f32))
-                    .pr_3()
-                    .py_1()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .when(on, |d| d.bg(t.selected))
-                    .hover(|s| s.bg(t.hover))
-                    .child(crate::widgets::icon(
-                        if is_chapter {
-                            Icon::FileText
-                        } else {
-                            Icon::List
-                        },
-                        t.muted,
-                    ))
-                    .child(match field {
-                        Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
-                        None => div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(is_chapter, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                            .child(label)
-                            .into_any_element(),
-                    })
-                    .when(
-                        is_chapter && !in_contents && !(on && renaming.is_some()),
-                        |d| {
-                            d.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(t.muted)
-                                    .child("not in the contents"),
+                            .when(on, |d| d.bg(t.selected))
+                            .hover(|s| s.bg(t.hover))
+                            .child(chevron)
+                            .child(crate::widgets::icon(
+                                if is_chapter {
+                                    Icon::FileText
+                                } else {
+                                    Icon::List
+                                },
+                                t.muted,
+                            ))
+                            .child(match field {
+                                Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
+                                None => div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(is_chapter, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+                                    .child(label)
+                                    .into_any_element(),
+                            })
+                            .when(
+                                is_chapter && !in_contents && !(on && renaming.is_some()),
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(t.muted)
+                                            .child("not in the contents"),
+                                    )
+                                },
                             )
-                        },
-                    )
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            // A row of those picked keeps them all picked for the menu.
-                            if !this.picked_rows().contains(&menu_row) {
-                                this.row = Some(menu_row.clone());
-                                this.picks.clear();
-                                this.renaming = None;
-                            }
-                            this.toc_menu = Some(ev.position);
-                            this.toc_sub = false;
-                            cx.notify();
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                        if this.renaming.is_some() && this.row.as_ref() == Some(&row) {
-                            return;
-                        }
-                        let m = ev.modifiers();
-                        if ev.click_count() >= 2 && !m.shift && !m.secondary() {
-                            this.open_row(&row, cx);
-                        } else {
-                            // Picked, and its chapter shown as it's shown now (read, or its raw
-                            // content).
-                            this.pick(&row, &all, m);
-                            this.renaming = None;
-                            this.adding = None;
-                            match this.row_chapter(&row) {
-                                Some(at) if at != this.at => this.show(at, cx),
-                                _ => cx.notify(),
-                            }
-                        }
-                    }))
-                    .into_any_element();
-                bookmark.into_iter().chain(std::iter::once(line))
-            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    // A row of those picked keeps them all picked for the menu.
+                                    if !this.picked_rows().contains(&menu_row) {
+                                        this.row = Some(menu_row.clone());
+                                        this.picks.clear();
+                                        this.renaming = None;
+                                    }
+                                    this.toc_menu = Some(ev.position);
+                                    this.toc_sub = false;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                if this.renaming.is_some() && this.row.as_ref() == Some(&row) {
+                                    return;
+                                }
+                                let m = ev.modifiers();
+                                if ev.click_count() >= 2 && !m.shift && !m.secondary() {
+                                    this.open_row(&row, cx);
+                                } else {
+                                    // Picked, and its chapter shown as it's shown now (read, or its raw
+                                    // content).
+                                    this.pick(&row, &all, m);
+                                    this.renaming = None;
+                                    this.adding = None;
+                                    match this.row_chapter(&row) {
+                                        Some(at) if at != this.at => this.show(at, cx),
+                                        _ => cx.notify(),
+                                    }
+                                }
+                            }))
+                            .into_any_element();
+                        bookmark.into_iter().chain(std::iter::once(line))
+                    }),
+            )
             .scrollbars();
         div()
             .size_full()
@@ -1188,6 +1212,74 @@ impl BookView {
             .when(!left, |d| d.left_full().pl_1())
             .child(sub);
         trigger.child(beside).into_any_element()
+    }
+
+    /// The rows listed, each with its level and, for one with rows under it, whether they're
+    /// folded away; rows under a folded one aren't listed.
+    fn shown_rows(&self) -> Vec<(ContentsRow, usize, Option<bool>)> {
+        let rows = contents_rows(&self.chapters, &self.toc);
+        let depths: Vec<usize> = rows
+            .iter()
+            .map(|row| match row {
+                ContentsRow::Chapter { at, entry } => entry
+                    .and_then(|k| self.toc.get(k).map(|e| e.depth))
+                    .or_else(|| self.chapters.get(*at).map(|c| c.depth))
+                    .unwrap_or(1),
+                ContentsRow::Entry(k) => self.toc.get(*k).map_or(1, |e| e.depth),
+            })
+            .collect();
+        let mut out = vec![];
+        let mut under: Option<usize> = None;
+        for (i, row) in rows.into_iter().enumerate() {
+            let d = depths[i];
+            if under.is_some_and(|u| d > u) {
+                continue;
+            }
+            under = None;
+            let parent = depths.get(i + 1).is_some_and(|&n| n > d);
+            let folded = parent && self.folded.contains(&self.fold_key(&row));
+            if folded {
+                under = Some(d);
+            }
+            out.push((row, d, parent.then_some(folded)));
+        }
+        out
+    }
+
+    /// What a row is known by for folding, so it stays folded as rows around it change: its
+    /// chapter, or its entry's place and name.
+    fn fold_key(&self, row: &ContentsRow) -> String {
+        match row {
+            ContentsRow::Chapter { at, .. } => self
+                .chapters
+                .get(*at)
+                .map_or(String::new(), |c| c.path.clone()),
+            ContentsRow::Entry(k) => self.toc.get(*k).map_or(String::new(), |e| {
+                format!(
+                    "{}#{}\n{}",
+                    e.path,
+                    e.fragment.as_deref().unwrap_or(""),
+                    e.label
+                )
+            }),
+        }
+    }
+
+    /// Folds the rows under the row `key` (`fold`), or shows them; `all`: under every row.
+    fn fold(&mut self, key: &str, fold: bool, all: bool) {
+        let keys: Vec<String> = if all {
+            let rows = contents_rows(&self.chapters, &self.toc);
+            rows.iter().map(|r| self.fold_key(r)).collect()
+        } else {
+            vec![key.to_string()]
+        };
+        for k in keys {
+            if fold {
+                self.folded.insert(k);
+            } else {
+                self.folded.remove(&k);
+            }
+        }
     }
 
     /// The chapter picked in Contents, when a chapter's row is picked.
