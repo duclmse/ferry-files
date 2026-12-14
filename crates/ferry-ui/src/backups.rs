@@ -56,6 +56,8 @@ pub struct BackupsView {
     shown: Vec<Backup>,
     filter: Entity<TextField>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     loading: bool,
     _sub: Subscription,
 }
@@ -80,6 +82,7 @@ impl BackupsView {
             shown: vec![],
             filter,
             note: None,
+            teller: Default::default(),
             loading: true,
             _sub: sub,
         };
@@ -317,6 +320,8 @@ fn when(secs: i64) -> String {
 
 impl Render for BackupsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Backups".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         let n = self.shown.len();
         let total: u64 = self.all.iter().map(|b| b.size).sum();
@@ -477,16 +482,6 @@ impl Render for BackupsView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
-            })
-            // Notices are at the bottom.
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
             })
     }
 }

@@ -366,6 +366,8 @@ pub struct SettingsView {
     tab: Tab,
     folders: Vec<(String, Folder)>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     search: search::Search,
     keyboard: keyboard::Keyboard,
     /// The Video tab's field for the subtitle languages.
@@ -401,6 +403,7 @@ impl SettingsView {
             tab: Tab::General,
             folders: vec![],
             note: None,
+            teller: Default::default(),
             search: Default::default(),
             keyboard: Default::default(),
             langs: None,
@@ -804,6 +807,8 @@ fn check(
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Settings".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         let shown = self.tab;
         let tab = move |id: Tab, words: &'static str, cx: &mut Context<Self>| {
@@ -963,19 +968,7 @@ impl Render for SettingsView {
                             })
                             // Beside the page, not in it: in a page scrolled down GPUI moves
                             // what's drawn over everything up by as much.
-                            .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten())
-                            // Notices are at the bottom.
-                            .when_some(self.note.clone(), |d, (w, bad)| {
-                                d.child(
-                                    div()
-                                        .px_4()
-                                        .py_2()
-                                        .border_t_1()
-                                        .border_color(t.line)
-                                        .text_color(if bad { t.danger } else { t.ok })
-                                        .child(w),
-                                )
-                            }),
+                            .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten()),
                     ),
             )
     }

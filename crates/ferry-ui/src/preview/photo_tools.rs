@@ -291,9 +291,6 @@ pub(super) struct Tools {
     /// An animated GIF paused: the frame shown, the turns it's drawn at, and its pixels.
     pub frame: Option<(usize, u8, Arc<gpui::RenderImage>)>,
     pub crop: Option<Crop>,
-    /// What just happened (an error when true), and which note it is, to take it away later.
-    pub note: Option<(String, bool)>,
-    pub note_run: u64,
     /// A save under way.
     pub busy: bool,
     /// The More menu, where it was asked for, and whether it was a right-click on the picture:
@@ -381,22 +378,14 @@ impl Preview {
         }
     }
 
-    /// Shows a note over the picture for a few seconds.
+    /// Tells what just happened (an error when `error`), in the window's notifications.
     pub(super) fn set_note(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
-        self.tools.note = Some((words, error));
-        self.tools.note_run += 1;
-        let run = self.tools.note_run;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.tools.note_run == run {
-                    this.tools.note = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        let id = cx.entity_id();
+        cx.default_global::<crate::told::Told>().queue.push((
+            id,
+            Some((words, error)),
+            "Photo".into(),
+        ));
     }
 
     /// Frees what the tools made for the picture shown, before another is shown.

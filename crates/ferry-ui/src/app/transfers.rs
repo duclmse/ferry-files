@@ -327,6 +327,80 @@ impl Ferry {
         cx.notify();
     }
 
+    /// Takes what views told (`told.rs`): a card for each, and the list of notifications gets
+    /// what's done or an error. A view's new note takes the place of its card before.
+    pub(super) fn take_told(&mut self, cx: &mut Context<Self>) {
+        // Taking them out tells this again: only take them when there are some.
+        if cx.global::<crate::told::Told>().queue.is_empty() {
+            return;
+        }
+        let queue = std::mem::take(&mut cx.global_mut::<crate::told::Told>().queue);
+        for (from, note, place) in queue {
+            self.told.retain(|c| c.0 != from);
+            let Some(note) = note else {
+                continue;
+            };
+            let working = crate::told::working(&note);
+            if !working {
+                self.log(note.0.clone(), note.1, place);
+            }
+            self.told_n += 1;
+            let n = self.told_n;
+            self.told.push((from, note, working, n));
+            if !working {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(TOLD_FADES).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.told.retain(|c| c.3 != n);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The cards for what views told: work going on, what's done and errors, each with Dismiss.
+    fn told_cards(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let t = theme(cx);
+        self.told
+            .iter()
+            .filter(|c| !self.history_open || c.2)
+            .map(|(_, (words, error), working, n)| {
+                let color = if *error {
+                    t.danger
+                } else if *working {
+                    t.muted
+                } else {
+                    t.ok
+                };
+                let n = *n;
+                card(t)
+                    .id(("told", n as usize))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .border_color(gpui::Rgba { a: 0.45, ..color })
+                    .text_color(color)
+                    .child(div().flex_1().min_w_0().child(words.clone()))
+                    .child(crate::widgets::icon_button(
+                        ("told-dismiss", n as usize),
+                        Icon::Close,
+                        "Dismiss",
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.told.retain(|c| c.3 != n);
+                            cx.notify();
+                        }),
+                    ))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     /// Adds a notification to the list.
     fn log(&mut self, words: String, error: bool, place: String) {
         let at = std::time::SystemTime::now()
@@ -491,6 +565,7 @@ impl Ferry {
                 .map(|r| r.into_any_element()),
         );
         cards.extend(self.progress(cx));
+        cards.extend(self.told_cards(cx));
         let tabs: Vec<Entity<Pane>> = self.tabs.iter().flatten().cloned().collect();
         for (k, tab) in tabs.into_iter().enumerate() {
             // The list open shows what a notice says: only those with more get a card.
@@ -754,6 +829,9 @@ impl Ferry {
         }
     }
 }
+
+/// How long a card for what a view told stays, as a pane's notice does.
+const TOLD_FADES: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The notifications kept in the list, the oldest going first.
 pub(super) const HISTORY_MAX: usize = 200;

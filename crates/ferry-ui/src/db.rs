@@ -72,6 +72,8 @@ pub struct DbView {
     done: bool,
     sql: Entity<TextField>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     busy: bool,
     /// A server's session, not a file's.
     server: bool,
@@ -206,6 +208,7 @@ impl DbView {
             done: true,
             sql,
             note: None,
+            teller: Default::default(),
             busy: false,
             server: false,
             driver: "sqlite".into(),
@@ -486,6 +489,8 @@ impl Drop for DbView {
 
 impl Render for DbView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Database".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         if std::mem::take(&mut self.focus_script) {
             if let Some(s) = &self.script {
                 s.ed.read(cx).focus(window);
@@ -601,13 +606,6 @@ impl Render for DbView {
                     this.run_sql(s, false, cx)
                 }),
             ));
-        let note = self.note.clone().map(|(w, bad)| {
-            div()
-                .px_3()
-                .py_1()
-                .text_color(if bad { t.danger } else { t.ok })
-                .child(w)
-        });
         let top = div()
             .flex_none()
             .flex()
@@ -722,8 +720,6 @@ impl Render for DbView {
                         d.child(self.main_area(right, grid, cx))
                     }),
             )
-            // Notices are at the bottom, over the status bar.
-            .children(note)
             .child(self.status_bar(cx))
     }
 }

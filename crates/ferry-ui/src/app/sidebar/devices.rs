@@ -207,17 +207,6 @@ impl Ferry {
                     ),
             );
         }
-        if let Some((words, bad)) = &self.note {
-            devs = devs.child(
-                div()
-                    .pl(side_note_pl())
-                    .pr_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(if *bad { t.danger } else { t.text })
-                    .child(words.clone()),
-            );
-        }
         devs
     }
 }

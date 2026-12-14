@@ -193,7 +193,9 @@ pub struct BookView {
     keep_case: bool,
     /// Bumped by each search, so a pending one that's been overtaken doesn't run.
     find_gen: u64,
+    /// What to tell, handed to the window's notifications as it's drawn (`told.rs`).
     note: Option<(String, bool)>,
+    teller: crate::told::Teller,
     saving: bool,
     /// Asked to close with changes not saved: Save, Close without saving, or Keep editing.
     leaving: bool,
@@ -312,6 +314,7 @@ impl BookView {
             keep_case: false,
             find_gen: 0,
             note: None,
+            teller: Default::default(),
             saving: false,
             leaving: false,
             close_after_save: false,
@@ -598,6 +601,8 @@ impl BookView {
 impl Render for BookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         free_all(&mut self.retired, window, cx);
+        let id = cx.entity_id();
+        self.teller.hand_on(id, &mut self.note, &self.name, cx);
         let t = theme(cx);
         use crate::widgets::{button_group, group_button};
         let tab = |i: Icon, label: &'static str, m: Mode, cx: &mut Context<Self>| {
@@ -943,16 +948,6 @@ impl Render for BookView {
             )
             .children(self.save_menu_view(t, cx))
             .children(self.chapter_menu_view(t, cx))
-            // Notices are at the bottom.
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
     }
 }
 

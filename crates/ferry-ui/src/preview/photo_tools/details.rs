@@ -223,32 +223,6 @@ impl Preview {
                 .into_any_element(),
         )
     }
-
-    /// A note over the picture.
-    pub(in crate::preview) fn note_view(&self, t: Theme) -> Option<AnyElement> {
-        let (words, error) = self.tools.note.clone()?;
-        Some(
-            div()
-                .absolute()
-                .top(px(if self.full { 64. } else { 8. }))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .rounded(crate::theme::size::r8())
-                        .bg(t.overlay)
-                        .shadow(t.floating())
-                        .text_sm()
-                        .text_color(if error { t.danger } else { t.text })
-                        .child(words),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 /// A histogram: brightness in grey, and red, green and blue over it, in 64 bars each.

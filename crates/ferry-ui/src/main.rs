@@ -40,6 +40,7 @@ mod sync;
 mod terminal;
 mod text_field;
 mod theme;
+mod told;
 mod widgets;
 mod wifi;
 

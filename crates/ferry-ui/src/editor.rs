@@ -287,6 +287,8 @@ pub struct Editor {
     /// What's wrong with the regular expression typed.
     find_err: Option<String>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     saving: bool,
     /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
     /// the book is saved.
@@ -400,6 +402,7 @@ impl Editor {
             keep_case: false,
             find_err: None,
             note: None,
+            teller: Default::default(),
             saving: false,
             save_to: None,
             trailer: None,
@@ -699,6 +702,11 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (
+            cx.entity_id(),
+            ferry_core::device::basename(&self.path).to_string(),
+        );
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         // The font is monospaced: one character's width places the caret and the selection.
         let font_size = px(13.);

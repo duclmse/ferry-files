@@ -165,8 +165,7 @@ impl Preview {
                 d.child(edge("pic-edge-right", false, can_on))
             })
             .children(self.loupe_view(source, t, cx))
-            .children(self.details_panel(t, cx))
-            .children(self.note_view(t));
+            .children(self.details_panel(t, cx));
         let crop_bar = self.crop_bar(t, window, cx);
         let sizes_menu = self.crop_sizes_menu(t, cx);
         let more = self.more_menu(t, cx);

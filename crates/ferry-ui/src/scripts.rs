@@ -78,6 +78,8 @@ pub struct ScriptsView {
     found: Option<Result<Vec<ScriptInfo>, String>>,
     name: Entity<TextField>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     _subs: Vec<Subscription>,
 }
 
@@ -119,6 +121,7 @@ impl ScriptsView {
             found: None,
             name,
             note: None,
+            teller: Default::default(),
             _subs: vec![sub],
         };
         this.load(cx);
@@ -300,6 +303,8 @@ impl ScriptsView {
 
 impl Render for ScriptsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Scripts".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         let body: gpui::AnyElement = div()
             .id("scripts-body")
@@ -353,13 +358,6 @@ impl Render for ScriptsView {
                 t,
                 cx.listener(|this, _, _, cx| this.add_place(cx)),
             )))
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .text_color(if bad { t.danger } else { t.muted })
-                        .child(w),
-                )
-            })
             .scrollbars()
             .into_any_element();
         div()

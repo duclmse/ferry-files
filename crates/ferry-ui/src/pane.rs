@@ -498,6 +498,8 @@ pub struct Pane {
     notice: Option<Notice>,
     /// The notice that goes by itself (`Notice::fades`) on show, and when it goes.
     notice_fading: Option<String>,
+    /// Counts the notices told (`tell`), so the same words told again go in the list again.
+    notice_n: u64,
     /// While comparing: the folder compared and its items' marks against the other pane's.
     cmp: Option<(String, HashMap<String, &'static str>)>,
     /// Files were compared by content too.
@@ -692,6 +694,7 @@ impl Pane {
 
             notice: None,
             notice_fading: None,
+            notice_n: 0,
             cmp: None,
             cmp_content: false,
             diff_only: false,
@@ -1018,6 +1021,7 @@ impl Pane {
     ) {
         match again {
             Some(a) => {
+                self.notice_n += 1;
                 self.notice = Some(Notice::Again(words, error, a));
                 cx.notify();
             }
@@ -1051,7 +1055,11 @@ impl Pane {
 
     /// The notice's state, as `Notice::state` gives it; None without one.
     pub(crate) fn notice_state(&self) -> Option<(String, Option<(String, bool)>)> {
-        self.notice.as_ref().map(Notice::state)
+        let n = self.notice_n;
+        self.notice
+            .as_ref()
+            .map(Notice::state)
+            .map(|(key, said)| (format!("{n} {key}"), said))
     }
 
     /// Whether the notice only says something (done, or an error), with nothing to press or
@@ -1072,6 +1080,7 @@ impl Pane {
     }
 
     pub fn tell(&mut self, words: String, error: bool, cx: &mut Context<Self>) {
+        self.notice_n += 1;
         self.notice = Some(if error {
             Notice::Error(words)
         } else {

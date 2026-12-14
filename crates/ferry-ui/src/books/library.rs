@@ -111,6 +111,8 @@ pub struct LibraryView {
     /// Each book's check, once asked for.
     checks: HashMap<String, Result<Vec<Issue>, String>>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     filter: Entity<TextField>,
     _filter_sub: Subscription,
     /// The books picked (paths), and each one's note from the last batch.
@@ -171,6 +173,7 @@ impl LibraryView {
             view: None,
             checks: HashMap::new(),
             note: None,
+            teller: Default::default(),
             filter,
             _filter_sub,
             picked: HashSet::new(),
@@ -661,6 +664,8 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Books".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         let shown = self.shown(cx);
         let n = shown.len();
@@ -927,16 +932,6 @@ impl Render for LibraryView {
                 .flex_1()
                 .scrollbars(),
             )
-            // Notices are at the bottom.
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
-            })
     }
 }
 

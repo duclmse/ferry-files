@@ -66,6 +66,8 @@ pub struct DupesView {
     /// Picked to delete: (folder index, path).
     chosen: HashSet<(usize, String)>,
     note: Option<(String, bool)>,
+    /// Hands the note to the window's notifications as it's drawn (`told.rs`).
+    teller: crate::told::Teller,
     deleting: bool,
 }
 
@@ -93,6 +95,7 @@ impl DupesView {
             rows: vec![],
             chosen: HashSet::new(),
             note: None,
+            teller: Default::default(),
             deleting: false,
         }
     }
@@ -521,6 +524,8 @@ impl DupesView {
 
 impl Render for DupesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, place) = (cx.entity_id(), "Duplicates".to_string());
+        self.teller.hand_on(id, &mut self.note, &place, cx);
         let t = theme(cx);
         let searching = self.stop.is_some();
         let progress = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
@@ -672,16 +677,6 @@ impl Render for DupesView {
                 .flex_1()
                 .scrollbars()
                 .into_any_element()
-            })
-            // Notices are at the bottom.
-            .when_some(self.note.clone(), |d, (w, bad)| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_color(if bad { t.danger } else { t.ok })
-                        .child(w),
-                )
             })
     }
 }
