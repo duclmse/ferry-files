@@ -1,6 +1,7 @@
 //! The reading page: quiet colours of its own, in light or dark with the app, and scrolling on past
 //! the end of a chapter (or back before its start) into the next (or previous) one. ← and → turn
-//! the chapter too; Page Down and Space scroll a page, and turn at the end.
+//! the chapter too; Page Down and Space scroll a page, and turn at the end. A click leaves a caret
+//! for typing (`typing.rs`): then ← and → move it, and Space is typed.
 
 use super::{picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{
@@ -17,7 +18,15 @@ gpui::actions!(
         PageDown,
         PageUp,
         CopyText,
-        SelectAllText
+        SelectAllText,
+        DeleteBack,
+        DeleteForward,
+        CaretLeft,
+        CaretRight,
+        CutText,
+        PasteText,
+        UndoTyping,
+        StopTyping
     ]
 );
 gpui::actions!(
@@ -29,6 +38,8 @@ gpui::actions!(
 pub(super) const BOOK: &str = "Book";
 
 const CONTEXT: &str = "BookRead";
+/// The reading page with a caret in it: ← and → move it, and Space is typed.
+const TYPING: &str = "BookType";
 
 pub fn bind_keys(cx: &mut gpui::App) {
     let at = Some(CONTEXT);
@@ -41,6 +52,23 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("shift-space", PageUp, at),
         gpui::KeyBinding::new("secondary-c", CopyText, at),
         gpui::KeyBinding::new("secondary-a", SelectAllText, at),
+        // Typing taken back leaves no caret; ⌘Z goes on taking it back.
+        gpui::KeyBinding::new("secondary-z", UndoTyping, at),
+    ]);
+    let at = Some(TYPING);
+    cx.bind_keys([
+        gpui::KeyBinding::new("pagedown", PageDown, at),
+        gpui::KeyBinding::new("pageup", PageUp, at),
+        gpui::KeyBinding::new("secondary-c", CopyText, at),
+        gpui::KeyBinding::new("secondary-a", SelectAllText, at),
+        gpui::KeyBinding::new("secondary-x", CutText, at),
+        gpui::KeyBinding::new("secondary-v", PasteText, at),
+        gpui::KeyBinding::new("secondary-z", UndoTyping, at),
+        gpui::KeyBinding::new("backspace", DeleteBack, at),
+        gpui::KeyBinding::new("delete", DeleteForward, at),
+        gpui::KeyBinding::new("left", CaretLeft, at),
+        gpui::KeyBinding::new("right", CaretRight, at),
+        gpui::KeyBinding::new("escape", StopTyping, at),
     ]);
     let at = Some(BOOK);
     cx.bind_keys([
@@ -104,6 +132,7 @@ impl BookView {
         // Another chapter, or this one read again: the selection's places would be wrong.
         self.sel = None;
         self.selecting = false;
+        self.typing_state.reset();
         self.text = Rc::new(text.into_iter().map(|(h, w)| (h, w.into())).collect());
         let n = self.rows();
         if keep {
@@ -170,6 +199,10 @@ impl BookView {
     /// while it's in view, else after the top of the page; past the chapter's, the next (or
     /// previous) chapter with one, round the book.
     pub(super) fn step_mark(&mut self, dir: i32, cx: &mut Context<Self>) {
+        if self.mode == super::Mode::Source {
+            self.step_source(dir, cx);
+            return;
+        }
         if self.marker.is_none() || self.hits.is_empty() {
             return;
         }
@@ -340,10 +373,51 @@ impl BookView {
         let (sel, spots) = (self.sel, self.spots.clone());
         spots.borrow_mut().clear();
         let view = cx.entity();
+        let typing = self.typing();
+        // The caret: only for a click without a drag, in the block it's in.
+        let caret = sel.filter(|s| s.is_empty()).map(|s| s.focus);
+        let composed = self
+            .typing_at()
+            .and_then(|(b, _)| Some((b, self.typing_state.marked()?)));
+        let underline = gpui::HighlightStyle {
+            underline: Some(gpui::UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (focus, fg) = (self.read_focus.clone(), p.fg);
+        let input = typing.then(|| {
+            let (focus, view) = (focus.clone(), view.clone());
+            // Takes the keyboard's text (and the input method's) while there's a caret.
+            gpui::canvas(
+                |_, _, _| {},
+                move |b, _, window, cx| {
+                    window.handle_input(
+                        &focus,
+                        gpui::ElementInputHandler::new(b, view.clone()),
+                        cx,
+                    );
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
         div()
             .id("book-text")
-            .key_context(CONTEXT)
+            .key_context(if typing { TYPING } else { CONTEXT })
             .track_focus(&self.read_focus)
+            .children(input)
+            .on_action(cx.listener(|this, _: &DeleteBack, _, cx| this.delete_char(true, cx)))
+            .on_action(cx.listener(|this, _: &DeleteForward, _, cx| this.delete_char(false, cx)))
+            .on_action(cx.listener(|this, _: &CaretLeft, _, cx| this.move_caret(true, cx)))
+            .on_action(cx.listener(|this, _: &CaretRight, _, cx| this.move_caret(false, cx)))
+            .on_action(cx.listener(|this, _: &CutText, _, cx| this.cut(cx)))
+            .on_action(cx.listener(|this, _: &PasteText, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &UndoTyping, _, cx| this.undo_typing(cx)))
+            .on_action(cx.listener(|this, _: &StopTyping, _, cx| this.stop_typing(cx)))
             .on_action(cx.listener(|this, _: &NextChapter, _, cx| this.turn(1, cx)))
             .on_action(cx.listener(|this, _: &PrevChapter, _, cx| this.turn(-1, cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page_key(1, cx)))
@@ -354,6 +428,7 @@ impl BookView {
                 gpui::MouseButton::Left,
                 cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
                     window.focus(&this.read_focus);
+                    this.typing_state.reset();
                     this.press(ev.position, ev.modifiers.shift, cx);
                 }),
             )
@@ -415,18 +490,44 @@ impl BookView {
                                             let chosen = sel
                                                 .and_then(|s| s.range(i, words.len()))
                                                 .map(|r| (r, chosen));
+                                            let lined: Vec<_> = composed
+                                                .clone()
+                                                .filter(|(b, _)| *b == i)
+                                                .map(|(_, r)| (r, underline))
+                                                .into_iter()
+                                                .collect();
+                                            let lights: Vec<_> =
+                                                gpui::combine_highlights(marks, chosen).collect();
                                             let text = super::prose(words.clone()).with_highlights(
-                                                gpui::combine_highlights(marks, chosen),
+                                                gpui::combine_highlights(lights, lined),
                                             );
                                             let layout = text.layout();
                                             let spots = spots.clone();
+                                            let here = caret.filter(|c| c.0 == i).map(|c| c.1);
+                                            let focus = focus.clone();
                                             div().relative().child(text).child(
-                                                // Where the words are on screen, for the mouse.
+                                                // Where the words are on screen, for the mouse,
+                                                // and the caret, while the page has the keys.
                                                 gpui::canvas(
-                                                    move |b, _, _| {
-                                                        spots.borrow_mut().insert(i, (b, layout));
+                                                    {
+                                                        let layout = layout.clone();
+                                                        move |b, _, _| {
+                                                            spots
+                                                                .borrow_mut()
+                                                                .insert(i, (b, layout));
+                                                        }
                                                     },
-                                                    |_, _, _, _| {},
+                                                    move |_, _, window, _| {
+                                                        let Some(at) = here else {
+                                                            return;
+                                                        };
+                                                        if !focus.is_focused(window) {
+                                                            return;
+                                                        }
+                                                        if let Some(c) = layout.caret_at(at) {
+                                                            window.paint_quad(gpui::fill(c, fg));
+                                                        }
+                                                    },
                                                 )
                                                 .absolute()
                                                 .top_0()

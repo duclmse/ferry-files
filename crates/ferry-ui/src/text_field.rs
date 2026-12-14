@@ -968,7 +968,7 @@ impl Element for Line {
 }
 
 /// The byte of `text` that is `at` UTF-16 units in, on a character's start.
-fn byte_of_utf16(text: &str, at: usize) -> usize {
+pub(crate) fn byte_of_utf16(text: &str, at: usize) -> usize {
     let mut n = 0;
     for (i, c) in text.char_indices() {
         if n >= at {
@@ -981,7 +981,11 @@ fn byte_of_utf16(text: &str, at: usize) -> usize {
 
 /// The selection while an input method composes `text` at byte `start`: it gives its caret
 /// in UTF-16 units of `text` alone, not of the whole field.
-fn composing_selection(start: usize, text: &str, sel: Option<Range<usize>>) -> Range<usize> {
+pub(crate) fn composing_selection(
+    start: usize,
+    text: &str,
+    sel: Option<Range<usize>>,
+) -> Range<usize> {
     match sel {
         Some(s) => start + byte_of_utf16(text, s.start)..start + byte_of_utf16(text, s.end),
         None => start + text.len()..start + text.len(),

@@ -62,6 +62,23 @@ impl ProseLayout {
     }
 }
 
+impl ProseLayout {
+    /// Where a caret before byte `i` goes, as drawn last: a thin bar a line high. At a break
+    /// between lines, the end of the line before.
+    pub fn caret_at(&self, i: usize) -> Option<Bounds<Pixels>> {
+        let laid = self.0.borrow();
+        let l = laid.as_ref()?;
+        let b = l.bounds?;
+        let k = l.starts.partition_point(|&s| s <= i).saturating_sub(1);
+        let line = l.lines.get(k)?;
+        let x = line.x_for_index(i.saturating_sub(l.starts[k]).min(line.len));
+        Some(Bounds::new(
+            gpui::point(b.left() + x, b.top() + l.line_height * k as f32),
+            gpui::size(px(1.5), l.line_height),
+        ))
+    }
+}
+
 /// `text` as a paragraph: a line break starts a new line, as in `StyledText`; tabs and carriage
 /// returns are spaces (same length, so highlights keep their ranges).
 pub fn prose(text: impl Into<SharedString>) -> Prose {

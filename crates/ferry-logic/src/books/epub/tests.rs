@@ -719,3 +719,90 @@ fn renames_a_heading_that_reads_as_the_entry() {
         "{t}"
     );
 }
+
+#[test]
+fn words_typed_on_the_page_are_spliced_into_their_text() {
+    let mut b = sample();
+    let c1 = "OEBPS/text/ch 1.xhtml";
+    let head = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body>";
+    b.set_source(
+        c1,
+        &format!("{head}<p>Same</p>\n<p>\n  A <b>bold</b>   word &amp; more\n</p><p>Same</p></body></html>"),
+    )
+    .unwrap();
+    let body = |b: &Book| {
+        let t = b.text(c1).unwrap();
+        t[t.find("<body>").unwrap() + 6..t.find("</body>").unwrap()].to_string()
+    };
+    // Shown as "A bold word & more": a word changed in the bold, the spaces as written kept.
+    b.edit_words(c1, "A bold word & more", (0, 1), "A bolder word & more")
+        .unwrap();
+    assert!(body(&b).contains("<p>\n  A <b>bolder</b>   word &amp; more\n</p>"));
+    // Typed after the bold word: in it, as a word processor would.
+    b.edit_words(c1, "A bolder word & more", (0, 1), "A bolder! word & more")
+        .unwrap();
+    assert!(body(&b).contains("<b>bolder!</b>   word"));
+    // Across the spaces: they go, and what's typed is escaped.
+    b.edit_words(
+        c1,
+        "A bolder! word & more",
+        (0, 1),
+        "A bolder! w<o>rd & more",
+    )
+    .unwrap();
+    assert!(
+        body(&b).contains("w&lt;o&gt;rd &amp; more\n</p>"),
+        "{}",
+        body(&b)
+    );
+    b.edit_words(
+        c1,
+        "A bolder! w<o>rd & more",
+        (0, 1),
+        "A bolder!w<o>rd & more",
+    )
+    .unwrap();
+    assert!(body(&b).contains("<b>bolder!</b>w&lt;o&gt;rd"));
+    // A space typed at the end stays, and the next word follows it.
+    b.edit_words(
+        c1,
+        "A bolder!w<o>rd & more",
+        (0, 1),
+        "A bolder!w<o>rd & more ",
+    )
+    .unwrap();
+    b.edit_words(
+        c1,
+        "A bolder!w<o>rd & more ",
+        (0, 1),
+        "A bolder!w<o>rd & more x",
+    )
+    .unwrap();
+    assert!(body(&b).contains("&amp; more x\n</p>"), "{}", body(&b));
+    // The second of two blocks with the same words.
+    b.edit_words(c1, "Same", (1, 2), "Second").unwrap();
+    assert!(body(&b).starts_with("<p>Same</p>"));
+    assert!(body(&b).ends_with("<p>Second</p>"));
+    // Words that aren't there are refused, and nothing changes.
+    let was = body(&b);
+    assert!(b.edit_words(c1, "Nowhere", (0, 1), "x").is_err());
+    assert!(b.edit_words(c1, "Same", (1, 3), "x").is_err());
+    assert!(b.edit_words(c1, "Second", (1, 1), "x").is_err());
+    assert_eq!(body(&b), was);
+}
+
+#[test]
+fn matches_are_placed_in_the_xhtml() {
+    let src = "<html><body><p>a <b>Cat</b> c&amp;t cat</p><p>x</p></body></html>";
+    let q = Query {
+        find: "cat".into(),
+        replace: String::new(),
+        match_case: false,
+        whole_word: false,
+        regex: false,
+        preserve_case: false,
+    };
+    let at = Book::match_places(&q, src).unwrap();
+    let found: Vec<&str> = at.iter().map(|&(a, b)| &src[a..b]).collect();
+    assert_eq!(found, ["Cat", "cat"]);
+}

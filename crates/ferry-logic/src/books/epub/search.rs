@@ -54,6 +54,99 @@ impl Run {
         }
         Some(out)
     }
+
+    /// The edit that puts `with` at `at` in `plain`: at the end of the token it ends, if it ends
+    /// one (so words typed after a bold word are bold too), else in the token holding it.
+    fn insert(&self, at: usize, with: &str) -> Option<Edits> {
+        let p = self
+            .pieces
+            .iter()
+            .find(|p| at >= p.from && at < p.from + p.at.len())?;
+        let x = p.at[at - p.from]?;
+        Some(vec![(x, x, with.to_string())])
+    }
+}
+
+/// Where each place in `shown` (each byte offset, and its end) is in `plain`, the same words with
+/// their spaces as written: `shown` has its spaces collapsed and trimmed where it hasn't been
+/// typed in. None when the words aren't the same.
+fn align(shown: &str, plain: &str) -> Option<Vec<usize>> {
+    let u: Vec<(usize, char)> = shown.char_indices().collect();
+    let r: Vec<(usize, char)> = plain.char_indices().collect();
+    let raw = |j: usize| r.get(j).map_or(plain.len(), |c| c.0);
+    let mut map = vec![0; shown.len() + 1];
+    let (mut i, mut j) = (0, 0);
+    // Spaces the words start with, as written, aren't shown.
+    if u.first().is_none_or(|c| !c.1.is_whitespace()) {
+        while r.get(j).is_some_and(|c| c.1.is_whitespace()) {
+            j += 1;
+        }
+    }
+    while i < u.len() {
+        let (at, c) = u[i];
+        if c.is_whitespace() {
+            let i2 = (i..u.len())
+                .find(|&k| !u[k].1.is_whitespace())
+                .unwrap_or(u.len());
+            let j2 = (j..r.len())
+                .find(|&k| !r[k].1.is_whitespace())
+                .unwrap_or(r.len());
+            if j2 == j && j < r.len() {
+                return None;
+            }
+            for k in 0..i2 - i {
+                map[u[i + k].0] = raw(j + k.min(j2 - j));
+            }
+            // Spaces typed at the end: what's typed next goes after them, not after the
+            // spaces as written that end the text (a line break before </p>).
+            let j_end = if i2 == u.len() {
+                j + (i2 - i).min(j2 - j)
+            } else {
+                j2
+            };
+            (i, j) = (i2, j_end);
+            continue;
+        }
+        if r.get(j).is_none_or(|rc| rc.1 != c) {
+            return None;
+        }
+        for k in 0..c.len_utf8() {
+            map[at + k] = r[j].0 + k;
+        }
+        (i, j) = (i + 1, j + 1);
+    }
+    // What's left as written is spaces alone; the end is before them.
+    if r[j..].iter().any(|c| !c.1.is_whitespace()) {
+        return None;
+    }
+    map[shown.len()] = raw(j);
+    Some(map)
+}
+
+/// Words with their spaces collapsed and trimmed, as the reading page shows them.
+fn collapsed(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What changed from `old` to `new`: the bytes of `old` replaced, and what's in their place.
+fn changed<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
+    let pre = old
+        .char_indices()
+        .zip(new.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(old.len().min(new.len()), |((i, _), _)| i);
+    let pre = (0..=pre)
+        .rev()
+        .find(|&i| old.is_char_boundary(i) && new.is_char_boundary(i))
+        .unwrap_or(0);
+    let mut suf = 0;
+    for (a, b) in old[pre..].chars().rev().zip(new[pre..].chars().rev()) {
+        if a != b {
+            break;
+        }
+        suf += a.len_utf8();
+    }
+    (pre, old.len() - suf, &new[pre..new.len() - suf])
 }
 
 /// `with` in the case of `matched`: all capitals, all small letters, or a capital first (as the
@@ -311,6 +404,72 @@ impl Book {
         let new = xml::splice(&text, edits);
         self.set_file(path, new.into_bytes());
         Ok(true)
+    }
+
+    /// Where each match of `q` is in a chapter's XHTML `text`, as byte ranges, numbered as
+    /// `find` lists them (a match across formatting takes in the tags inside it).
+    pub fn match_places(q: &Query, text: &str) -> Result<Vec<(usize, usize)>> {
+        if q.find.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let re = Self::regex(q)?;
+        let toks = xml::tokenize(text)?;
+        Ok(Self::matches(text, &toks, q, re.as_ref())
+            .into_iter()
+            .filter_map(|(_, e)| Some((e.first()?.0, e.last()?.1)))
+            .collect())
+    }
+
+    /// Puts `new` in place of a paragraph's words (or a heading's…) in the chapter at `path`, as
+    /// they were typed on the reading page: the block that showed `old`, the `nth` (from 0) of
+    /// the `of` the page shows with those words. Only what changed is spliced in, into the text
+    /// it's written in, so the markup around and inside the words keeps its bytes. When the
+    /// chapter's text doesn't have `of` such blocks, which one is meant isn't known, and nothing
+    /// changes.
+    pub fn edit_words(
+        &mut self,
+        path: &str,
+        old: &str,
+        (nth, of): (usize, usize),
+        new: &str,
+    ) -> Result<()> {
+        let text = self.text(path)?;
+        let toks = xml::tokenize(&text)?;
+        let want = collapsed(old);
+        let not_here = || {
+            format!(
+                "These words couldn't be found as they're written in {path} (markup inside them \
+                 splits them up). Change them in Raw content."
+            )
+        };
+        let mut same: Vec<Run> = Self::runs(&text, &toks)
+            .into_iter()
+            .filter(|r| collapsed(&r.plain) == want)
+            .collect();
+        if same.len() != of || nth >= of {
+            return Err(not_here());
+        }
+        let run = same.swap_remove(nth);
+        let map = align(old, &run.plain).ok_or_else(not_here)?;
+        let (a, b, with) = changed(old, new);
+        let (ra, rb) = (map[a], map[b]);
+        let with = xml::escape_text(&with.replace(['\n', '\r'], " "));
+        if ra == rb && with.is_empty() {
+            return Ok(());
+        }
+        let edits = if ra < rb {
+            run.edits((ra, rb), &with)
+        } else {
+            run.insert(ra, &with)
+        }
+        .ok_or_else(|| {
+            "That place is inside a character written as a code (&…;). Change it in Raw content."
+                .to_string()
+        })?;
+        let new = xml::splice(&text, edits);
+        xml::check(&new)?;
+        self.set_file(path, new.into_bytes());
+        Ok(())
     }
 
     /// Replaces every match in chapter text (never in markup). Returns how many were replaced.

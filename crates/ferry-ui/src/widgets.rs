@@ -241,26 +241,37 @@ pub fn split_button(
     on_menu: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let (label, menu_label): (SharedString, SharedString) = (label.into(), menu_label.into());
+    // Urgent, the whole button is one accent-filled control (as a primary button is), the
+    // chevron set off by a faint line in the text's colour, and each half darkens under the
+    // mouse; otherwise it's an outlined control like the others.
+    let fill = |d: gpui::Stateful<gpui::Div>| {
+        if urgent {
+            d.bg(t.accent)
+                .hover(|s| s.bg(t.accent_hover))
+                .active(|s| s.bg(t.accent_pressed))
+        } else {
+            d.hover(|s| s.bg(t.hover_strong))
+                .active(|s| s.bg(t.line_strong))
+        }
+    };
+    let ink = if urgent { t.on_accent } else { t.muted };
+    let mut divider = t.on_accent;
+    divider.a = 0.35;
     group_box(t)
         .when(urgent, |d| d.border_color(t.accent))
         .child(
-            segment((id, 0usize).into(), true, false, t)
+            fill(segment((id, 0usize).into(), true, false, t))
                 .w(px(size::CTL_SM - 2.))
-                .when(urgent, |d| d.bg(t.accent))
-                .child(icon(i, if urgent { t.on_accent } else { t.muted }))
+                .child(icon(i, ink))
                 .tooltip(move |_, cx| Tip::view(label.clone(), cx))
-                .when(!urgent, |d| d.hover(|s| s.bg(t.hover_strong)))
-                .active(|s| s.opacity(0.8))
                 .on_click(on_click),
         )
         .child(
-            segment((id, 1usize).into(), false, true, t)
+            fill(segment((id, 1usize).into(), false, true, t))
                 .w(px(16.))
-                .when(urgent, |d| d.border_color(t.accent))
-                .child(sized_icon(Icon::Down, 10., t.muted))
+                .when(urgent, |d| d.border_color(divider))
+                .child(sized_icon(Icon::Down, 10., ink))
                 .tooltip(move |_, cx| Tip::view(menu_label.clone(), cx))
-                .hover(|s| s.bg(t.hover_strong))
-                .active(|s| s.bg(t.line_strong))
                 .on_click(on_menu),
         )
 }

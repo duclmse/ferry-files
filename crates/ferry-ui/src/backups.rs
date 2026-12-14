@@ -44,7 +44,7 @@ fn match_place(
 }
 
 pub enum BackupsEvent {
-    /// Show this folder of the computer's (the backups folder) in a pane.
+    /// Show this folder of the computer's (Ferry's own, which holds the backups) in a pane.
     Show(String),
     /// A backup went back to this folder on `src`: panes showing it list it again.
     Restored { src: String, dir: String },
@@ -320,7 +320,9 @@ impl Render for BackupsView {
         let t = theme(cx);
         let n = self.shown.len();
         let total: u64 = self.all.iter().map(|b| b.size).sum();
-        let dir = ferry_core::platform::app_path(&ferry_core::device::backup_dir());
+        // Ferry's own folder, where backups/ sits beside its history, scripts and settings.
+        let backups = ferry_core::device::backup_dir();
+        let dir = ferry_core::platform::app_path(backups.parent().unwrap_or(&backups));
         div()
             .size_full()
             .flex()
@@ -345,7 +347,7 @@ impl Render for BackupsView {
                     .child(icon_button(
                         "backups-show",
                         Icon::Folder,
-                        "Show the folder",
+                        "Show Ferry's folder (backups are in it)",
                         true,
                         t,
                         cx.listener(move |_, _, _, cx| cx.emit(BackupsEvent::Show(dir.clone()))),

@@ -457,6 +457,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Saves soon after one another keep the backup of what was there before the first; a
+    /// delete is backed up anyway, and so is the first replace of a new file by that name.
+    #[test]
+    fn saves_in_quick_succession_keep_one_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::platform::app_path(dir.path());
+        let dev = Device::new(Box::new(super::Local));
+        let f = format!("{root}/book.epub");
+        dev.write(&f, b"original", None, true).unwrap();
+        let first = dev.write(&f, b"one", None, false).unwrap().backup.unwrap();
+        let second = dev.write(&f, b"two", None, false).unwrap().backup.unwrap();
+        assert_eq!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"original");
+        let gone = dev.remove(&f).unwrap().unwrap();
+        assert_ne!(gone, first);
+        assert_eq!(std::fs::read(&gone).unwrap(), b"two");
+        dev.write(&f, b"new", None, true).unwrap();
+        let again = dev
+            .write(&f, b"newer", None, false)
+            .unwrap()
+            .backup
+            .unwrap();
+        assert_eq!(std::fs::read(&again).unwrap(), b"new");
+        for b in [first, gone, again] {
+            std::fs::remove_file(b).unwrap();
+        }
+    }
+
     /// The listing made many items at a time (macOS) says what a `stat` of each says: names,
     /// kinds, sizes, times and the hidden mark, links followed and broken ones left out.
     #[cfg(target_os = "macos")]

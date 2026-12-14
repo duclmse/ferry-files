@@ -50,7 +50,7 @@ impl BookView {
 
     /// Finds once typing has paused, so a long book isn't scanned on every key. (The scan itself
     /// runs here, as the book isn't `Send`.) A newer key, or a search now, cancels this one.
-    fn search_soon(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search_soon(&mut self, cx: &mut Context<Self>) {
         self.find_gen += 1;
         let gen = self.find_gen;
         cx.spawn(async move |this, cx| {
@@ -104,6 +104,7 @@ impl BookView {
         self.hits_shown = super::HITS_SHOWN;
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             self.marker = None;
+            self.mark_source(None, cx);
             cx.notify();
             return;
         };
@@ -153,6 +154,7 @@ impl BookView {
                             .collect();
                         this.skipped = found.skipped;
                         this.marker = marker_for(q);
+                        this.mark_source(None, cx);
                         if say {
                             this.note = Some((format!("{} found.", found.total), false));
                         }
@@ -190,6 +192,18 @@ impl BookView {
         let Some(i) = self.chapters.iter().position(|c| c.path == path) else {
             return;
         };
+        if self.mode == Mode::Source {
+            if i != self.at {
+                self.show(i, cx);
+            }
+            if self.at == i {
+                self.mark_source(Some(k), cx);
+                if let Some((ed, _)) = &self.editor {
+                    window.focus(&gpui::Focusable::focus_handle(ed.read(cx), cx));
+                }
+            }
+            return;
+        }
         self.set_mode(Mode::Read, cx);
         if self.mode != Mode::Read {
             return;
@@ -204,6 +218,69 @@ impl BookView {
         self.show(i, cx);
         if self.at == i {
             self.land = Land::Mark(k);
+        }
+    }
+
+    /// Marks the matches in Raw content, as Find lists them, going to the `go`th (`usize::MAX`:
+    /// the last); with nothing
+    /// to find, the marks go.
+    pub(super) fn mark_source(&mut self, go: Option<usize>, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) else {
+            return;
+        };
+        let found = match self.query(cx) {
+            Some((q, _)) => Book::match_places(&q, &ed.read(cx).current_text()).unwrap_or_default(),
+            None => vec![],
+        };
+        ed.update(cx, |ed, cx| ed.mark_places(found, go, cx));
+    }
+
+    /// ⌘G in Raw content: the next match in the chapter's XHTML, else the first in the next
+    /// chapter with one (going round), as on the reading page.
+    pub(super) fn step_source(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) else {
+            return;
+        };
+        if self.hits.is_empty() {
+            return;
+        }
+        // Marked again from the text as it is, as an edit drops the marks.
+        let found = match self.query(cx) {
+            Some((q, _)) => Book::match_places(&q, &ed.read(cx).current_text()).unwrap_or_default(),
+            None => return,
+        };
+        let n = found.len();
+        let went = ed.update(cx, |ed, cx| {
+            ed.mark_places(found, None, cx);
+            ed.step_places(dir > 0, cx)
+        });
+        if went {
+            return;
+        }
+        let with: Vec<usize> = self
+            .chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.hits.iter().any(|h| h.path == c.path))
+            .map(|(i, _)| i)
+            .collect();
+        let next = if dir > 0 {
+            with.iter().find(|&&i| i > self.at).or(with.first())
+        } else {
+            with.iter().rev().find(|&&i| i < self.at).or(with.last())
+        };
+        let Some(&i) = next else {
+            return;
+        };
+        if i != self.at {
+            self.show(i, cx);
+            if self.at != i {
+                return;
+            }
+            self.mark_source(Some(if dir > 0 { 0 } else { usize::MAX }), cx);
+        } else if n > 0 {
+            // Round to this chapter's first (or last) again.
+            self.mark_source(Some(if dir > 0 { 0 } else { usize::MAX }), cx);
         }
     }
 
@@ -224,6 +301,7 @@ impl BookView {
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             return;
         };
+        self.typing_state.forget(Some(path));
         let r = book.borrow_mut().replace_nth(&q, path, k);
         self.note = Some(match r {
             Ok(true) => {
@@ -266,6 +344,7 @@ impl BookView {
         let (Some(book), Some((q, _))) = (self.book.clone(), self.query(cx)) else {
             return;
         };
+        self.typing_state.forget(None);
         let r = book.borrow_mut().replace_all(&q);
         self.note = Some(match r {
             Ok(n) => (format!("Replaced {n}. Save the book to write it."), false),

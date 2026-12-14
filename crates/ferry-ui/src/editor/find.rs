@@ -529,6 +529,48 @@ impl Editor {
         true
     }
 
+    /// Marks matches found outside the editor (byte ranges in its text, as Find in a book finds
+    /// them), going to the `go`th (`usize::MAX`: the last). Its own find widget's matches come first: while that's open,
+    /// these aren't shown. An edit drops them, as their places are out of date.
+    pub fn mark_places(
+        &mut self,
+        found: Vec<(usize, usize)>,
+        go: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.is_some() {
+            return;
+        }
+        self.hits = Self::places(&self.text(), found);
+        let last = self.hits.len().saturating_sub(1);
+        let h = go.and_then(|k| {
+            self.hits
+                .get(if k == usize::MAX { last } else { k })
+                .copied()
+        });
+        self.go_to_hit(h, cx);
+        cx.notify();
+    }
+
+    /// Goes to the next (or previous) match marked, after (before) the selection; false when
+    /// there's none that way, without going round.
+    pub fn step_places(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let next = if forward {
+            let after = self.cursor;
+            self.hits.iter().find(|(a, _)| *a >= after).copied()
+        } else {
+            let before = self.selection().map_or(self.cursor, |(a, _)| a);
+            self.hits.iter().rev().find(|(a, _)| *a < before).copied()
+        };
+        self.go_to_hit(next, cx);
+        next.is_some()
+    }
+
+    /// The text as it is now, edits included.
+    pub fn current_text(&self) -> String {
+        self.text()
+    }
+
     pub(super) fn next_hit(&mut self, cx: &mut Context<Self>) {
         if self.wait_for_hits(true, cx) {
             return;

@@ -852,6 +852,12 @@ impl Device {
         reason: &str,
         copy: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
+        let key = (self.place(), self.ident.clone(), path.to_string());
+        if reason == "replaced" {
+            if let Some(kept) = recent_backup(&key) {
+                return Ok(kept);
+            }
+        }
         let dir = backup_dir();
         std::fs::create_dir_all(&dir)
             .map_err(|e| DevError::Msg(format!("Can't create {}: {e}", dir.display())))?;
@@ -877,7 +883,41 @@ impl Device {
             ident: self.ident.clone(),
         };
         let _ = line.append(&dir);
+        note_backup(key, reason == "replaced", &dest);
         Ok(dest)
+    }
+}
+
+/// Which file a backup was of: where it is (`Device::place`), which device (`ident`), its path.
+type BackupKey = (String, Option<String>, String);
+
+/// The last "replaced" backup of each file, and when it was made: a file saved again within
+/// local history's merge window keeps that one (what was there before the saves began) rather
+/// than gaining a copy of every save in between, as saving a book every few seconds would.
+static RECENT: Mutex<Vec<(BackupKey, std::time::Instant, PathBuf)>> = Mutex::new(Vec::new());
+
+fn merge_window() -> std::time::Duration {
+    let secs = crate::local_history::Limits::default().merge;
+    std::time::Duration::from_secs(u64::try_from(secs).unwrap_or(0))
+}
+
+fn recent_backup(key: &BackupKey) -> Option<PathBuf> {
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let window = merge_window();
+    recent.retain(|(_, at, file)| at.elapsed() < window && file.is_file());
+    recent
+        .iter()
+        .find(|(k, _, _)| k == key)
+        .map(|(_, _, file)| file.clone())
+}
+
+/// Remembers `file` as `key`'s backup when it was replaced; any other backup (a delete) ends
+/// the window, so a new file by that name is backed up when it's first replaced.
+fn note_backup(key: BackupKey, replaced: bool, file: &Path) {
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    recent.retain(|(k, _, _)| *k != key);
+    if replaced {
+        recent.push((key, std::time::Instant::now(), file.to_path_buf()));
     }
 }
 

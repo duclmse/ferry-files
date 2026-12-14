@@ -261,6 +261,175 @@ impl BookView {
         ))
     }
 
+    /// The chapter chooser's list: every chapter, indented as the contents nest it, this one
+    /// marked.
+    pub(super) fn chapter_menu_view(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let at = self.chapter_menu?;
+        let rows = self.chapters.iter().enumerate().map(|(i, c)| {
+            let here = i == self.at;
+            let label = if c.label.is_empty() {
+                ferry_core::device::basename(&c.path).to_string()
+            } else {
+                c.label.clone()
+            };
+            div()
+                .id(("book-chapter", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pl(px(8. + 14. * c.depth.saturating_sub(1).min(4) as f32))
+                .h(px(crate::theme::size::CTL_MD))
+                .rounded(crate::theme::size::r8())
+                .text_color(if here { t.accent } else { t.text })
+                .when(here, |d| d.bg(t.hover))
+                .hover(|s| s.bg(t.hover_strong))
+                .active(|s| s.bg(t.line_strong))
+                .child(
+                    div()
+                        .w(px(24.))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(t.subtle)
+                        .child(format!("{}", i + 1)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.chapter_menu = None;
+                    this.show(i, cx);
+                    cx.notify();
+                }))
+        });
+        let menu = crate::widgets::menu_box(t)
+            .id("book-chapter-menu")
+            .occlude()
+            .w(px(320.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .children(rows)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.chapter_menu = None;
+                cx.notify();
+            }));
+        Some(gpui::deferred(
+            gpui::anchored().position(at).snap_to_window().child(menu),
+        ))
+    }
+
+    /// The matches listed, under a heading for each chapter (its name and how many it has).
+    /// A match's Replace shows over its row's end under the mouse, so the words keep the
+    /// row's width.
+    fn hit_rows(&self, open: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let t = theme(cx);
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for h in &self.hits {
+            *counts.entry(h.path.as_str()).or_default() += 1;
+        }
+        let mut rows = vec![];
+        let mut last: Option<&str> = None;
+        for (i, h) in self.hits.iter().take(self.hits_shown).enumerate() {
+            if last != Some(h.path.as_str()) {
+                last = Some(h.path.as_str());
+                let (path, n) = (h.path.clone(), counts.get(h.path.as_str()).copied());
+                rows.push(
+                    div()
+                        .id(("book-hit-chapter", i))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_1()
+                        .pt_2()
+                        .pb_1()
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.muted)
+                        .child(div().flex_1().min_w_0().truncate().child(h.label.clone()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .rounded(crate::theme::size::r8())
+                                .bg(t.hover)
+                                .child(format!("{}", n.unwrap_or(0))),
+                        )
+                        .tooltip(|_, cx| {
+                            crate::widgets::Tip::view("Go to its first match".into(), cx)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_hit(&path, 0, window, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+            let (path, k) = (h.path.clone(), h.k);
+            let here = path.clone();
+            let group: SharedString = format!("book-hit-{i}").into();
+            rows.push(
+                div()
+                    .id(("book-hit", i))
+                    .group(group.clone())
+                    .relative()
+                    .pl_3()
+                    .pr_1()
+                    .py_1()
+                    .rounded(crate::theme::size::r4())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.hover))
+                    .child(div().truncate().child(
+                        gpui::StyledText::new(h.snippet.clone()).with_highlights([(
+                            h.at.clone(),
+                            gpui::HighlightStyle {
+                                font_weight: Some(gpui::FontWeight::BOLD),
+                                color: Some(t.accent.into()),
+                                ..Default::default()
+                            },
+                        )]),
+                    ))
+                    // This match alone, with what's in Replace with.
+                    .when(open, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .pl_1()
+                                .pr_0p5()
+                                .flex()
+                                .items_center()
+                                .rounded_r(crate::theme::size::r4())
+                                .bg(t.hover)
+                                .invisible()
+                                .group_hover(group, |s| s.visible())
+                                .child(icon_button(
+                                    ("book-hit-replace", i),
+                                    Icon::Replace,
+                                    "Replace this one",
+                                    true,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.replace_hit(&here, k, cx)
+                                    }),
+                                )),
+                        )
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_hit(&path, k, window, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
     /// Find and replace in the whole book, for the side panel's Find tab.
     pub(super) fn find_view(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
@@ -289,7 +458,8 @@ impl BookView {
         } else {
             vec![f.clone()]
         };
-        // The chevron before Find shows or hides Replace with, as in the code editor.
+        // The chevron before Find shows or hides Replace with, as in the code editor; it's as
+        // tall as the boxes beside it, one or both.
         let toggle = div()
             .id("book-toggle-replace")
             .flex()
@@ -297,7 +467,6 @@ impl BookView {
             .items_center()
             .justify_center()
             .w(px(18.))
-            .h(px(crate::theme::size::CTL_SM))
             .rounded(crate::theme::size::r4())
             .child(crate::widgets::sized_icon(
                 if open { Icon::Down } else { Icon::Right },
@@ -309,6 +478,53 @@ impl BookView {
                 crate::widgets::Tip::view(if open { "Hide replace" } else { "Replace" }.into(), cx)
             })
             .on_click(cx.listener(|this, _, window, cx| this.toggle_replace(window, cx)));
+        let find_row = crate::widgets::field_box(f, window, cx)
+            .flex_1()
+            .min_w_0()
+            .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
+                o.case = !o.case
+            }))
+            .child(opt(
+                "book-word",
+                "ab",
+                "Match whole word",
+                o.word,
+                |o, _| o.word = !o.word,
+            ))
+            .child(opt(
+                "book-regex",
+                ".*",
+                "Use regular expression",
+                o.regex,
+                |o, _| o.regex = !o.regex,
+            ));
+        let replace_row = open.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .items_center()
+                .child(
+                    crate::widgets::field_box(r, window, cx)
+                        .flex_1()
+                        .min_w_0()
+                        .child(opt(
+                            "book-keep",
+                            "AB",
+                            "Preserve case: Foo becomes Bar, FOO becomes BAR",
+                            self.keep_case,
+                            |_, k| *k = !*k,
+                        )),
+                )
+                .child(icon_button(
+                    "book-replace",
+                    Icon::ReplaceAll,
+                    "Replace all",
+                    !self.hits.is_empty(),
+                    t,
+                    cx.listener(|this, _, _, cx| this.ask_replace_all(cx)),
+                ))
+        });
         crate::text_field::tab_between(div(), fields)
             .size_full()
             .flex()
@@ -317,67 +533,19 @@ impl BookView {
             .pt_2()
             .pb_3()
             .gap_2()
+            // Not centred: the chevron stretches down beside both rows.
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(toggle)
-                    .child(
-                crate::widgets::search_box(f, false, window, cx)
-                    .flex_1()
-                    .min_w_0()
-                            .child(opt("book-case", "Aa", "Match case", o.case, |o, _| {
-                                o.case = !o.case
-                            }))
-                            .child(opt(
-                                "book-word",
-                                "ab",
-                                "Match whole word",
-                                o.word,
-                                |o, _| o.word = !o.word,
-                            ))
-                            .child(opt(
-                                "book-regex",
-                                ".*",
-                                "Use regular expression",
-                                o.regex,
-                                |o, _| o.regex = !o.regex,
-                            )),
-                    ),
+                div().flex().flex_row().gap_1().child(toggle).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(find_row)
+                        .children(replace_row),
+                ),
             )
-            .when(open, |d| {
-                d.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_1()
-                    .items_center()
-                    // Under the find box, past the chevron.
-                    .pl(px(22.))
-                    .child(
-                        crate::widgets::field_box(r, window, cx)
-                            .flex_1()
-                            .min_w_0()
-                            .child(opt(
-                                "book-keep",
-                                "AB",
-                                "Preserve case: Foo becomes Bar, FOO becomes BAR",
-                                self.keep_case,
-                                |_, k| *k = !*k,
-                            )),
-                    )
-                    .child(icon_button(
-                        "book-replace",
-                        Icon::ReplaceAll,
-                        "Replace all",
-                        !self.hits.is_empty(),
-                        t,
-                        cx.listener(|this, _, _, cx| this.ask_replace_all(cx)),
-                    )),
-                )
-            })
             .when(self.confirm_all, |d| {
                 let (what, with) = self
                     .query(cx)
@@ -424,7 +592,7 @@ impl BookView {
             })
             .when(!self.hits.is_empty(), |d| {
                 d.child(div().text_xs().text_color(t.muted).child(
-                    "Click a match to read it there. ⌘G and ⇧⌘G go to the next and previous one.",
+                    "Click a match to go to it. ⌘G and ⇧⌘G go to the next and previous one.",
                 ))
             })
             .child(
@@ -434,63 +602,7 @@ impl BookView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .children(self.hits.iter().take(self.hits_shown).enumerate().map(
-                        |(i, h)| {
-                            let (path, k) = (h.path.clone(), h.k);
-                            let here = path.clone();
-                            div()
-                                .id(("book-hit", i))
-                                .px_1()
-                                .py_1()
-                                .border_b_1()
-                                .border_color(t.line)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(t.hover))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(t.muted)
-                                        .child(h.label.clone()),
-                                )
-                                .child(div().truncate().child(
-                                    gpui::StyledText::new(h.snippet.clone())
-                                        .with_highlights([(
-                                            h.at.clone(),
-                                            gpui::HighlightStyle {
-                                                font_weight: Some(gpui::FontWeight::BOLD),
-                                                color: Some(t.accent.into()),
-                                                ..Default::default()
-                                            },
-                                        )]),
-                                )),
-                                )
-                                // This match alone, with what's in Replace with.
-                                .when(open, |d| {
-                                    d.child(icon_button(
-                                        ("book-hit-replace", i),
-                                        Icon::Replace,
-                                        "Replace",
-                                        true,
-                                        t,
-                                        cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.replace_hit(&here, k, cx)
-                                        }),
-                                    ))
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_hit(&path, k, window, cx)
-                                }))
-                        },
-                    ))
+                    .children(self.hit_rows(open, cx))
                     .when(self.hits.len() > self.hits_shown, |d| {
                         d.child(div().py_2().child(word_button(
                             "book-hits-more",

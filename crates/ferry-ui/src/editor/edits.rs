@@ -40,6 +40,9 @@ impl Editor {
             // The text changed: a jump to a match asked for was for the old text.
             self.want_hit = None;
             self.find_soon(cx);
+        } else {
+            // Marked from outside (`mark_places`), for the text as it was.
+            self.hits.clear();
         }
         self.recolour(cx);
         cx.notify();

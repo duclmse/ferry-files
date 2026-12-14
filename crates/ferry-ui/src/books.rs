@@ -35,6 +35,7 @@ mod reading;
 mod save;
 mod select;
 mod text;
+mod typing;
 pub use library::{LibraryEvent, LibraryView};
 pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
 pub use reading::bind_keys;
@@ -117,6 +118,9 @@ pub struct BookView {
     /// The Save button's menu, open at that point, and where the button is.
     save_menu: Option<gpui::Point<gpui::Pixels>>,
     save_spot: crate::widgets::Spot,
+    /// The chapter chooser's list, open at that point, and where its button is.
+    chapter_menu: Option<gpui::Point<gpui::Pixels>>,
+    chapter_spot: crate::widgets::Spot,
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
     row: Option<ContentsRow>,
@@ -184,6 +188,8 @@ pub struct BookView {
     sel: Option<select::Sel>,
     selecting: bool,
     spots: select::Spots,
+    /// Typing on the reading page (`typing.rs`).
+    typing_state: typing::Typing,
     /// Check the book as soon as it's open (Check the book, in the files' menu).
     check_first: bool,
 }
@@ -241,6 +247,8 @@ impl BookView {
             side: true,
             save_menu: None,
             save_spot: Default::default(),
+            chapter_menu: None,
+            chapter_spot: Default::default(),
             toc: vec![],
             row: None,
             toc_menu: None,
@@ -285,6 +293,7 @@ impl BookView {
             sel: None,
             selecting: false,
             spots: Rc::default(),
+            typing_state: Default::default(),
             check_first: false,
         }
     }
@@ -450,6 +459,8 @@ impl BookView {
                 return;
             }
         };
+        // Edited as XHTML, the chapter's typing can't be taken back on the page.
+        self.typing_state.forget(Some(&ch.path));
         let dev = self.dev.clone();
         let path = ch.path.clone();
         let ed = cx.new(|cx| {
@@ -477,6 +488,7 @@ impl BookView {
             }
         });
         self.editor = Some((ed, sub));
+        self.mark_source(None, cx);
     }
 
     fn set_mode(&mut self, m: Mode, cx: &mut Context<Self>) {
@@ -639,18 +651,65 @@ impl Render for BookView {
                             ))
                         },
                     )
-                    .child(div().truncate().child(format!(
+                    .child(div().min_w_0().truncate().child(format!(
                         "{}{}",
                         self.name,
                         if dirty { " (changed)" } else { "" }
                     )))
                     .child(div().flex_1())
                     .when(!self.chapters.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(t.muted).child(format!(
-                            "{} of {}",
-                            self.at + 1,
-                            self.chapters.len()
-                        )))
+                        d.child(
+                            div()
+                                .relative()
+                                .min_w_0()
+                                .max_w(px(360.))
+                                .child(
+                                    div()
+                                        .id("book-chapter-choose")
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
+                                        .h(px(crate::theme::size::CTL_SM))
+                                        .px_2()
+                                        .rounded(crate::theme::size::r8())
+                                        .text_xs()
+                                        .text_color(t.muted)
+                                        .when(self.chapter_menu.is_some(), |d| d.bg(t.hover_strong))
+                                        .hover(|s| s.bg(t.hover_strong))
+                                        .child(
+                                            crate::widgets::sized_icon(Icon::Down, 10., t.muted)
+                                                .flex_none(),
+                                        )
+                                        .child(div().min_w_0().truncate().child({
+                                            let n = self.chapters.len();
+                                            match self.chapters.get(self.at) {
+                                                Some(c) if !c.label.is_empty() => {
+                                                    format!("{} of {n}: {}", self.at + 1, c.label)
+                                                }
+                                                _ => format!("{} of {n}", self.at + 1),
+                                            }
+                                        }))
+                                        .tooltip(|_, cx| {
+                                            crate::widgets::Tip::view("Go to a chapter".into(), cx)
+                                        })
+                                        .on_click(cx.listener(
+                                            |this, ev: &gpui::ClickEvent, _, cx| {
+                                                this.chapter_menu = match this.chapter_menu {
+                                                    Some(_) => None,
+                                                    None => Some(crate::widgets::under(
+                                                        &this.chapter_spot,
+                                                        ev.position(),
+                                                    )),
+                                                };
+                                                cx.notify();
+                                            },
+                                        )),
+                                )
+                                .child(crate::widgets::track(&self.chapter_spot)),
+                        )
                     })
                     .child(crate::widgets::prev_next_stacked(
                         "book-chapters",
@@ -661,20 +720,6 @@ impl Render for BookView {
                         cx.listener(|this, _, _, cx| this.go(-1, cx)),
                         cx.listener(|this, _, _, cx| this.go(1, cx)),
                     ))
-                    .when(
-                        reading && self.marker.is_some() && !self.hits.is_empty(),
-                        |d| {
-                            d.child(crate::widgets::prev_next_stacked(
-                                "book-matches",
-                                (Icon::Up, Icon::Down),
-                                ("Previous match (⇧⌘G)", "Next match (⌘G)"),
-                                (true, true),
-                                t,
-                                cx.listener(|this, _, _, cx| this.step_mark(-1, cx)),
-                                cx.listener(|this, _, _, cx| this.step_mark(1, cx)),
-                            ))
-                        },
-                    )
                     .when(reading, |d| {
                         let reset = cx.listener(|this, _, _, cx| this.text_size(0., cx));
                         d.child(crate::widgets::zoom_control(
@@ -803,6 +848,7 @@ impl Render for BookView {
                     .child(div().flex_1().min_w_0().h_full().child(body)),
             )
             .children(self.save_menu_view(t, cx))
+            .children(self.chapter_menu_view(t, cx))
             // Notices are at the bottom.
             .when_some(self.note.clone(), |d, (w, bad)| {
                 d.child(

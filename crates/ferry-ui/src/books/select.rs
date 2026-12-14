@@ -1,6 +1,7 @@
 //! Selecting the reading page's text with the mouse, as in the book's preview: dragging over
 //! paragraphs (and headings) selects from one place to another, ⌘C copies it, ⌘A selects the
-//! whole chapter. Pictures aren't selected.
+//! whole chapter. Pictures aren't selected. A click without a drag leaves a caret there, for
+//! typing.
 
 use super::{BookView, PICTURE};
 use gpui::{Bounds, ClipboardItem, Context, Pixels, Point, SharedString};
@@ -127,9 +128,7 @@ impl BookView {
         if !std::mem::take(&mut self.selecting) {
             return;
         }
-        if self.sel.is_some_and(|s| s.is_empty()) {
-            self.sel = None;
-        }
+        // An empty selection is the caret, for typing (`typing.rs`).
         cx.notify();
     }
 
