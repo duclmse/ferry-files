@@ -139,9 +139,15 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), AppError> {
     let mut tmp_name = name.to_os_string();
     tmp_name.push(".tmp");
     let tmp = to.with_file_name(tmp_name);
-    let copied = std::fs::copy(from, &tmp)
-        .and_then(|_| std::fs::File::open(&tmp)?.sync_all())
-        .and_then(|()| std::fs::rename(&tmp, to));
+    // Synced through the handle that wrote it: Windows refuses to flush one opened for reading.
+    let copy = || {
+        let mut out = std::fs::File::create(&tmp)?;
+        std::io::copy(&mut std::fs::File::open(from)?, &mut out)?;
+        out.sync_all()?;
+        drop(out);
+        std::fs::rename(&tmp, to)
+    };
+    let copied = copy();
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&tmp);
         return Err(AppError::Io(e));

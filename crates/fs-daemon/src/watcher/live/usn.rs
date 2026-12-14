@@ -699,7 +699,9 @@ mod tests {
         let (got, _) = run(&records, &[(1, "/w"), (30, "/w/new")]);
         assert_eq!(
             got.last(),
-            Some(&ev(IndexEvent::Modified(PathBuf::from("/w/new").join("f"))))
+            Some(&ev(IndexEvent::Modified(
+                PathBuf::from("/w").join("new").join("f")
+            )))
         );
     }
 
@@ -719,8 +721,12 @@ mod tests {
             lookups, 2,
             "the root, then only the folder below the rename"
         );
-        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/b/kept")))));
-        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/c/s/moved")))));
+        assert!(got.contains(&ev(IndexEvent::Modified(
+            PathBuf::from("/w").join("b").join("kept")
+        ))));
+        assert!(got.contains(&ev(IndexEvent::Modified(
+            PathBuf::from("/w/c/s").join("moved")
+        ))));
     }
 
     #[test]
@@ -757,6 +763,6 @@ mod tests {
         );
         t.flush(&mut batch);
         let got: Vec<String> = batch.take().iter().map(|e| format!("{e:?}")).collect();
-        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/m/s/f")))));
+        assert!(got.contains(&ev(IndexEvent::Modified(PathBuf::from("/w/m/s").join("f")))));
     }
 }

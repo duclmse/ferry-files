@@ -107,7 +107,7 @@ fn dragging_over_a_chapter_selects_its_text_to_copy(cx: &mut TestAppContext) {
         picked.starts_with("The Heading\nSome"),
         "selected {picked:?}"
     );
-    cx.simulate_keystrokes("cmd-c");
+    cx.simulate_keystrokes("secondary-c");
     let copied = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some(picked.as_str()));
 }
