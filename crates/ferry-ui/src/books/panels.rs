@@ -298,7 +298,12 @@ impl BookView {
                         .text_color(t.subtle)
                         .child(format!("{}", i + 1)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                // The whole name, which the row may cut short.
+                .tooltip({
+                    let label: gpui::SharedString = label.into();
+                    move |_, cx| crate::widgets::Tip::view(label.clone(), cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.chapter_menu = None;
                     this.show(i, cx);

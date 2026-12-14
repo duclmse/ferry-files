@@ -766,8 +766,19 @@ impl Render for BookView {
                                                 _ => format!("{}/{n}", self.at + 1),
                                             }
                                         }))
-                                        .tooltip(|_, cx| {
-                                            crate::widgets::Tip::view("Go to a chapter".into(), cx)
+                                        .tooltip({
+                                            // The whole name, which the button may cut short.
+                                            let tip: gpui::SharedString = match self
+                                                .chapters
+                                                .get(self.at)
+                                                .filter(|c| !c.label.is_empty())
+                                            {
+                                                Some(c) => {
+                                                    format!("Go to a chapter: {}", c.label).into()
+                                                }
+                                                None => "Go to a chapter".into(),
+                                            };
+                                            move |_, cx| crate::widgets::Tip::view(tip.clone(), cx)
                                         })
                                         .on_click(cx.listener(
                                             |this, ev: &gpui::ClickEvent, _, cx| {
