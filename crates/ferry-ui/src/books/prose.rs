@@ -77,6 +77,24 @@ impl ProseLayout {
             gpui::size(px(1.5), l.line_height),
         ))
     }
+
+    /// The line byte `i` is on (as `caret_at` draws it), its bytes, and how many lines there are.
+    pub fn line_of(&self, i: usize) -> Option<(usize, Range<usize>, usize)> {
+        let laid = self.0.borrow();
+        let l = laid.as_ref()?;
+        let k = l.starts.partition_point(|&s| s <= i).saturating_sub(1);
+        let line = l.lines.get(k)?;
+        Some((k, l.starts[k]..l.starts[k] + line.len, l.lines.len()))
+    }
+
+    /// The place on line `k` closest to `x` on the screen; the last line for `k` past the end.
+    pub fn index_on_line(&self, k: usize, x: Pixels) -> Option<usize> {
+        let laid = self.0.borrow();
+        let l = laid.as_ref()?;
+        let b = l.bounds?;
+        let k = k.min(l.lines.len().checked_sub(1)?);
+        Some(l.starts[k] + l.lines[k].closest_index_for_x(x - b.left()))
+    }
 }
 
 /// `text` as a paragraph: a line break starts a new line, as in `StyledText`; tabs and carriage

@@ -23,6 +23,8 @@ pub(super) struct Typing {
     marked: Option<Range<usize>>,
     undo: Vec<(String, String)>,
     last: Option<(usize, Instant)>,
+    /// Where ↑ and ↓ keep the caret across lines: the x it started from.
+    column: Option<Pixels>,
 }
 
 impl Typing {
@@ -43,6 +45,7 @@ impl Typing {
     pub fn reset(&mut self) {
         self.marked = None;
         self.last = None;
+        self.column = None;
     }
 }
 
@@ -53,6 +56,29 @@ fn collapsed(s: &str) -> String {
 
 fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
+}
+
+/// A move of the caret, `true` being back (or up).
+#[derive(Clone, Copy)]
+pub(super) enum Move {
+    /// To the start or end of the line it's on (as wrapped).
+    LineEnd(bool),
+    /// A line up or down, keeping across from where it was.
+    Line(bool),
+    Word(bool),
+    /// To the start or end of its paragraph, or the one before or after at an edge.
+    Paragraph(bool),
+    /// To the chapter's first words or its last.
+    Chapter(bool),
+}
+
+impl Move {
+    fn back(self) -> bool {
+        match self {
+            Move::LineEnd(b) | Move::Line(b) | Move::Word(b) | Move::Paragraph(b) => b,
+            Move::Chapter(b) => b,
+        }
+    }
 }
 
 /// The place before `at` (a character back), or after it.
@@ -156,6 +182,7 @@ impl BookView {
             None => (start + with.len()..start + with.len(), None),
         };
         self.typing_state.marked = marked;
+        self.typing_state.column = None;
         self.sel = Some(Sel {
             anchor: (b, sel.start),
             focus: (b, sel.end),
@@ -204,38 +231,150 @@ impl BookView {
         let Some(s) = self.sel else {
             return;
         };
-        self.typing_state.marked = None;
         let to = if !s.is_empty() {
-            let (a, f) = (s.anchor, s.focus);
-            if back == (a <= f) {
-                a
-            } else {
-                f
-            }
+            self.edge(back)
         } else {
             let (b, i) = s.focus;
-            let words = self.text.get(b).map_or("", |t| t.1.as_ref());
-            let j = step(words, i.min(words.len()), back);
+            let j = step(self.words(b), i.min(self.words(b).len()), back);
             if j != i {
                 (b, j)
             } else {
-                // Past the edge: the next block of words that way.
-                let next = if back {
-                    (0..b).rev().find(|&k| self.text[k].0 != PICTURE)
-                } else {
-                    (b + 1..self.text.len()).find(|&k| self.text[k].0 != PICTURE)
-                };
-                match next {
-                    Some(k) => (k, if back { self.text[k].1.len() } else { 0 }),
-                    None => (b, i),
-                }
+                self.over_edge(b, back).unwrap_or((b, i))
             }
         };
+        self.caret_to(to, None, cx);
+    }
+
+    /// The other keys that move the caret: to a line's ends, a line up or down, by words, by
+    /// paragraphs and to the chapter's ends. From a selection, they start at its edge that way.
+    pub(super) fn move_by(&mut self, m: Move, cx: &mut Context<Self>) {
+        if self.sel.is_none() {
+            return;
+        }
+        let (b, i) = self.edge(m.back());
+        let len = self.words(b).len();
+        let i = i.min(len);
+        let mut column = None;
+        let to = match m {
+            Move::LineEnd(back) => {
+                let r = self.line_of(b, i).map_or(0..len, |(_, r, _)| r);
+                (b, if back { r.start } else { r.end })
+            }
+            Move::Line(up) => {
+                let layout = self.spots.borrow().get(&b).map(|s| s.1.clone());
+                let x = self
+                    .typing_state
+                    .column
+                    .or_else(|| Some(layout.as_ref()?.caret_at(i)?.left()));
+                column = x;
+                let here = layout.as_ref().zip(x).and_then(|(l, x)| {
+                    let (k, _, n) = l.line_of(i)?;
+                    let k = if up { k.checked_sub(1)? } else { k + 1 };
+                    (k < n).then(|| l.index_on_line(k, x)).flatten()
+                });
+                match here {
+                    Some(j) => (b, j),
+                    None => match self.next_text(b, up) {
+                        Some(k) => {
+                            let line = if up { usize::MAX } else { 0 };
+                            let j = self
+                                .spots
+                                .borrow()
+                                .get(&k)
+                                .zip(x)
+                                .and_then(|(s, x)| s.1.index_on_line(line, x));
+                            (k, j.unwrap_or(if up { self.words(k).len() } else { 0 }))
+                        }
+                        // On the first line or the last, it goes to that end.
+                        None => (b, if up { 0 } else { len }),
+                    },
+                }
+            }
+            Move::Word(back) => {
+                let j = crate::text_field::word_edge(self.words(b), i, !back);
+                if j != i {
+                    (b, j)
+                } else {
+                    self.over_edge(b, back).unwrap_or((b, i))
+                }
+            }
+            Move::Paragraph(back) => {
+                if back && i > 0 {
+                    (b, 0)
+                } else if !back && i < len {
+                    (b, len)
+                } else {
+                    match self.next_text(b, back) {
+                        Some(k) => (k, if back { 0 } else { self.words(k).len() }),
+                        None => (b, i),
+                    }
+                }
+            }
+            Move::Chapter(back) => {
+                let k = if back {
+                    (0..self.text.len()).find(|&k| self.text[k].0 != PICTURE)
+                } else {
+                    (0..self.text.len())
+                        .rev()
+                        .find(|&k| self.text[k].0 != PICTURE)
+                };
+                k.map_or((b, i), |k| (k, if back { 0 } else { self.words(k).len() }))
+            }
+        };
+        self.caret_to(to, column, cx);
+    }
+
+    /// The caret at `to`, in view; `column` kept for the next ↑ or ↓.
+    fn caret_to(&mut self, to: (usize, usize), column: Option<Pixels>, cx: &mut Context<Self>) {
+        let from = self.sel.map(|s| s.focus.0);
+        self.typing_state.marked = None;
+        self.typing_state.column = column;
         self.sel = Some(Sel {
             anchor: to,
             focus: to,
         });
+        if from != Some(to.0) {
+            self.list.scroll_to_reveal_item(to.0);
+        }
         cx.notify();
+    }
+
+    /// A block's words ("" for a picture or none).
+    fn words(&self, b: usize) -> &str {
+        self.text.get(b).map_or("", |t| t.1.as_ref())
+    }
+
+    /// The selection's edge that way (`back`: the one nearer the start), or the caret.
+    fn edge(&self, back: bool) -> (usize, usize) {
+        let Some(s) = self.sel else {
+            return (0, 0);
+        };
+        let (a, f) = (s.anchor, s.focus);
+        if back == (a <= f) {
+            a
+        } else {
+            f
+        }
+    }
+
+    /// The next block of words before or after block `b`, past any pictures.
+    fn next_text(&self, b: usize, back: bool) -> Option<usize> {
+        if back {
+            (0..b).rev().find(|&k| self.text[k].0 != PICTURE)
+        } else {
+            (b + 1..self.text.len()).find(|&k| self.text[k].0 != PICTURE)
+        }
+    }
+
+    /// Past the edge of block `b`: the near end of the next block of words that way.
+    fn over_edge(&self, b: usize, back: bool) -> Option<(usize, usize)> {
+        let k = self.next_text(b, back)?;
+        Some((k, if back { self.words(k).len() } else { 0 }))
+    }
+
+    /// The line (as last drawn) byte `i` of block `b` is on.
+    fn line_of(&self, b: usize, i: usize) -> Option<(usize, Range<usize>, usize)> {
+        self.spots.borrow().get(&b)?.1.line_of(i)
     }
 
     pub(super) fn cut(&mut self, cx: &mut Context<Self>) {

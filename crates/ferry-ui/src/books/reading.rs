@@ -1,8 +1,10 @@
 //! The reading page: quiet colours of its own, in light or dark with the app, and scrolling on past
 //! the end of a chapter (or back before its start) into the next (or previous) one. ← and → turn
 //! the chapter too; Page Down and Space scroll a page, and turn at the end. A click leaves a caret
-//! for typing (`typing.rs`): then ← and → move it, and Space is typed.
+//! for typing (`typing.rs`), drawn in the accent colour: then the arrows (with ⌘ or ⌥ on a Mac,
+//! Ctrl elsewhere), Home and End move it, and Space is typed.
 
+use super::typing::Move;
 use super::{picture_block, resplice, BookView, Land, PICTURE, TEXT_KEY, TEXT_PX};
 use gpui::{
     div, list, prelude::*, px, rgb, Context, Pixels, Rgba, ScrollWheelEvent, SharedString, Window,
@@ -23,6 +25,16 @@ gpui::actions!(
         DeleteForward,
         CaretLeft,
         CaretRight,
+        CaretLineStart,
+        CaretLineEnd,
+        CaretUp,
+        CaretDown,
+        CaretWordLeft,
+        CaretWordRight,
+        CaretParagraphUp,
+        CaretParagraphDown,
+        CaretTop,
+        CaretBottom,
         CutText,
         PasteText,
         UndoTyping,
@@ -38,7 +50,7 @@ gpui::actions!(
 pub(super) const BOOK: &str = "Book";
 
 const CONTEXT: &str = "BookRead";
-/// The reading page with a caret in it: ← and → move it, and Space is typed.
+/// The reading page with a caret in it: the arrows, Home and End move it, and Space is typed.
 const TYPING: &str = "BookType";
 
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -69,6 +81,34 @@ pub fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("left", CaretLeft, at),
         gpui::KeyBinding::new("right", CaretRight, at),
         gpui::KeyBinding::new("escape", StopTyping, at),
+        gpui::KeyBinding::new("home", CaretLineStart, at),
+        gpui::KeyBinding::new("end", CaretLineEnd, at),
+        gpui::KeyBinding::new("up", CaretUp, at),
+        gpui::KeyBinding::new("down", CaretDown, at),
+        gpui::KeyBinding::new("ctrl-left", CaretWordLeft, at),
+        gpui::KeyBinding::new("ctrl-right", CaretWordRight, at),
+        gpui::KeyBinding::new("ctrl-home", CaretTop, at),
+        gpui::KeyBinding::new("ctrl-end", CaretBottom, at),
+    ]);
+    // A Mac's, as in its text views: ⌘ to the line's ends (↑ and ↓: the chapter's), ⌥ by words
+    // and paragraphs, and Ctrl-A and Ctrl-E. Elsewhere Ctrl-↑ and Ctrl-↓ go by paragraphs.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        gpui::KeyBinding::new("cmd-left", CaretLineStart, at),
+        gpui::KeyBinding::new("cmd-right", CaretLineEnd, at),
+        gpui::KeyBinding::new("ctrl-a", CaretLineStart, at),
+        gpui::KeyBinding::new("ctrl-e", CaretLineEnd, at),
+        gpui::KeyBinding::new("alt-left", CaretWordLeft, at),
+        gpui::KeyBinding::new("alt-right", CaretWordRight, at),
+        gpui::KeyBinding::new("alt-up", CaretParagraphUp, at),
+        gpui::KeyBinding::new("alt-down", CaretParagraphDown, at),
+        gpui::KeyBinding::new("cmd-up", CaretTop, at),
+        gpui::KeyBinding::new("cmd-down", CaretBottom, at),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        gpui::KeyBinding::new("ctrl-up", CaretParagraphUp, at),
+        gpui::KeyBinding::new("ctrl-down", CaretParagraphDown, at),
     ]);
     let at = Some(BOOK);
     cx.bind_keys([
@@ -386,7 +426,7 @@ impl BookView {
             }),
             ..Default::default()
         };
-        let (focus, fg) = (self.read_focus.clone(), p.fg);
+        let (focus, caret_color) = (self.read_focus.clone(), crate::theme::theme(cx).accent);
         let input = typing.then(|| {
             let (focus, view) = (focus.clone(), view.clone());
             // Takes the keyboard's text (and the input method's) while there's a caret.
@@ -414,6 +454,36 @@ impl BookView {
             .on_action(cx.listener(|this, _: &DeleteForward, _, cx| this.delete_char(false, cx)))
             .on_action(cx.listener(|this, _: &CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &CaretRight, _, cx| this.move_caret(false, cx)))
+            .on_action(
+                cx.listener(|this, _: &CaretLineStart, _, cx| {
+                    this.move_by(Move::LineEnd(true), cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &CaretLineEnd, _, cx| this.move_by(Move::LineEnd(false), cx)),
+            )
+            .on_action(cx.listener(|this, _: &CaretUp, _, cx| this.move_by(Move::Line(true), cx)))
+            .on_action(
+                cx.listener(|this, _: &CaretDown, _, cx| this.move_by(Move::Line(false), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CaretWordLeft, _, cx| this.move_by(Move::Word(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CaretWordRight, _, cx| this.move_by(Move::Word(false), cx)),
+            )
+            .on_action(cx.listener(|this, _: &CaretParagraphUp, _, cx| {
+                this.move_by(Move::Paragraph(true), cx)
+            }))
+            .on_action(cx.listener(|this, _: &CaretParagraphDown, _, cx| {
+                this.move_by(Move::Paragraph(false), cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &CaretTop, _, cx| this.move_by(Move::Chapter(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CaretBottom, _, cx| this.move_by(Move::Chapter(false), cx)),
+            )
             .on_action(cx.listener(|this, _: &CutText, _, cx| this.cut(cx)))
             .on_action(cx.listener(|this, _: &PasteText, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &UndoTyping, _, cx| this.undo_typing(cx)))
@@ -535,7 +605,10 @@ impl BookView {
                                                                 c.size.height + out * 2.,
                                                                 window.scale_factor(),
                                                             );
-                                                            window.paint_quad(gpui::fill(c, fg));
+                                                            window.paint_quad(gpui::fill(
+                                                                c,
+                                                                caret_color,
+                                                            ));
                                                         }
                                                     },
                                                 )

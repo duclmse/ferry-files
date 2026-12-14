@@ -664,7 +664,7 @@ struct Line {
 
 /// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
 /// signs next to it, then past the letters, digits and underscores of the word after them.
-fn word_edge(text: &str, at: usize, forward: bool) -> usize {
+pub(crate) fn word_edge(text: &str, at: usize, forward: bool) -> usize {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut at = at.min(text.len());
     for word in [false, true] {
