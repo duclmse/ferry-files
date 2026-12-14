@@ -487,14 +487,7 @@ impl TextField {
     }
 
     fn utf8_at(&self, at: usize) -> usize {
-        let mut n = 0;
-        for (i, c) in self.content.char_indices() {
-            if n >= at {
-                return i;
-            }
-            n += c.len_utf16();
-        }
-        self.content.len()
+        byte_of_utf16(&self.content, at)
     }
 
     fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
@@ -575,11 +568,7 @@ impl EntityInputHandler for TextField {
             .unwrap_or(self.selected.clone());
         self.content.replace_range(r.clone(), text);
         self.marked = (!text.is_empty()).then(|| r.start..r.start + text.len());
-        self.selected = new_selected
-            .as_ref()
-            .map(|n| self.range_from_utf16(n))
-            .map(|n| r.start + n.start..r.start + n.end)
-            .unwrap_or_else(|| r.start + text.len()..r.start + text.len());
+        self.selected = composing_selection(r.start, text, new_selected);
         cx.emit(FieldEvent::Changed(self.content.clone()));
         cx.notify();
     }
@@ -978,9 +967,41 @@ impl Element for Line {
     }
 }
 
+/// The byte of `text` that is `at` UTF-16 units in, on a character's start.
+fn byte_of_utf16(text: &str, at: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in text.char_indices() {
+        if n >= at {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    text.len()
+}
+
+/// The selection while an input method composes `text` at byte `start`: it gives its caret
+/// in UTF-16 units of `text` alone, not of the whole field.
+fn composing_selection(start: usize, text: &str, sel: Option<Range<usize>>) -> Range<usize> {
+    match sel {
+        Some(s) => start + byte_of_utf16(text, s.start)..start + byte_of_utf16(text, s.end),
+        None => start + text.len()..start + text.len(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_composed_caret_counts_within_what_is_composed() {
+        // Telex turns "tu" + "w" into "tư": the input method marks "ư" at byte 1 with its
+        // caret after it, at UTF-16 unit 1 of "ư", which is byte 3 of "tư", not 2.
+        assert_eq!(composing_selection(1, "ư", Some(1..1)), 3..3);
+        assert_eq!(composing_selection(1, "ư", None), 3..3);
+        assert_eq!(composing_selection(4, "日本", Some(0..2)), 4..10);
+        assert_eq!(composing_selection(0, "a😀b", Some(3..3)), 5..5);
+        assert_eq!(composing_selection(2, "ab", Some(9..9)), 4..4);
+    }
 
     #[test]
     fn a_caret_is_on_whole_pixels_and_as_wide_everywhere() {
