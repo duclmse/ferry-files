@@ -721,6 +721,29 @@ fn renames_a_heading_that_reads_as_the_entry() {
 }
 
 #[test]
+fn a_renamed_heading_keeps_no_empty_tags() {
+    let mut b = sample();
+    let ch = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<h1><a id="top"></a>Chapter <b>One</b> <i><span>the</span> start</i><img src="x.png" alt=""/></h1>
+<h2>Part <em>Two<!-- note --></em></h2>
+</body></html>"#;
+    b.set_file("OEBPS/text/ch2.xhtml", ch.as_bytes().to_vec());
+    let p = "OEBPS/text/ch2.xhtml";
+    assert!(b
+        .rename_heading(p, "Chapter One the start", "Chapter 1")
+        .unwrap());
+    assert!(b.rename_heading(p, "Part Two", "Part 2").unwrap());
+    let t = b.text(p).unwrap();
+    assert!(
+        t.contains(r#"<h1><a id="top"></a>Chapter 1  <img src="x.png" alt=""/></h1>"#),
+        "{t}"
+    );
+    // A comment inside keeps its tag.
+    assert!(t.contains("<h2>Part 2 <em><!-- note --></em></h2>"), "{t}");
+    xml::check(&t).unwrap();
+}
+
+#[test]
 fn words_typed_on_the_page_are_spliced_into_their_text() {
     let mut b = sample();
     let c1 = "OEBPS/text/ch 1.xhtml";

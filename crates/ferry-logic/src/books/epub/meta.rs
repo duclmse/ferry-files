@@ -376,7 +376,8 @@ impl Book {
     /// Gives the first heading (h1 to h6) in chapter `path` whose words are `old` the words
     /// `new`, as a chapter renamed in the contents keeps its heading the same. The heading's
     /// first piece of text gets the new words and its other text goes, so the tags inside it (a
-    /// link's target, a span) keep their bytes. Ok(false) when no heading there reads `old`.
+    /// link's target, a span) keep their bytes; a tag left around no words goes too. Ok(false)
+    /// when no heading there reads `old`.
     pub fn rename_heading(&mut self, path: &str, old: &str, new: &str) -> Result<bool> {
         let (old, new) = (squash(old), squash(new));
         if old.is_empty() || new.is_empty() || old == new {
@@ -394,26 +395,49 @@ impl Book {
             let inside = &toks[k + 1..c];
             (squash(&xml::inner_text(&s, inside)) == old
                 && !inside.iter().any(|t| t.kind == Kind::CData))
-            .then_some(inside)
+            .then_some((k, c))
         });
-        let Some(inside) = heading else {
+        let Some((k, c)) = heading else {
             return Ok(false);
         };
+        let words = |i: usize| {
+            toks[i].kind == Kind::Text && !s[toks[i].start..toks[i].end].trim().is_empty()
+        };
+        let Some(first) = (k + 1..c).find(|&i| words(i)) else {
+            return Ok(false);
+        };
+        // A tag around words that all go (the <b> of "Chapter <b>One</b>") goes with them, rather
+        // than stay empty; one around no words (an anchor), or with a picture or a comment in
+        // it, stays.
+        let emptied = |a: usize, e: usize| {
+            (a + 1..e).any(words)
+                && (a + 1..e).all(|i| {
+                    i != first && matches!(toks[i].kind, Kind::Open | Kind::Close | Kind::Text)
+                })
+        };
         let mut edits = vec![];
-        for t in inside.iter().filter(|t| t.kind == Kind::Text) {
-            let text = &s[t.start..t.end];
-            let lead = text.len() - text.trim_start().len();
-            let words = text.trim();
-            if words.is_empty() {
-                continue;
+        let mut i = k + 1;
+        while i < c {
+            let t = &toks[i];
+            if t.kind == Kind::Open {
+                if let Some(e) = xml::matching_close(&toks, i).filter(|&e| e < c && emptied(i, e)) {
+                    edits.push((t.start, toks[e].end, String::new()));
+                    i = e + 1;
+                    continue;
+                }
             }
-            let (a, b) = (t.start + lead, t.start + lead + words.len());
-            let put = if edits.is_empty() {
-                xml::escape_text(&new)
-            } else {
-                String::new()
-            };
-            edits.push((a, b, put));
+            if words(i) {
+                let text = &s[t.start..t.end];
+                let lead = text.len() - text.trim_start().len();
+                let (a, b) = (t.start + lead, t.start + lead + text.trim().len());
+                let put = if i == first {
+                    xml::escape_text(&new)
+                } else {
+                    String::new()
+                };
+                edits.push((a, b, put));
+            }
+            i += 1;
         }
         let text = xml::splice(&s, edits);
         xml::check(&text).map_err(|e| {
