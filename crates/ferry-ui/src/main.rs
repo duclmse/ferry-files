@@ -54,8 +54,6 @@ actions!(ferry, [Quit]);
 fn main() {
     // Run by ssh to ask for a saved password (an SFTP connection's): it prints it and exits.
     ferry_core::servers::secrets::askpass();
-    // Before anything reads the backups: they move out of the cache folder once.
-    ferry_core::migrate::run();
     // `ferry-ui [folder]`: opens that folder of the computer, else the home folder.
     let start = std::env::args_os()
         .nth(1)

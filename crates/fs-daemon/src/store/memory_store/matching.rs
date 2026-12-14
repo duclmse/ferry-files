@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use super::state::{EntryRef, IndexState, NO_PARENT};
-use super::{CmpOp, DupeKind, MetaFilters, RecordView, SqlCondition};
+use super::{CmpOp, Condition, DupeKind, MetaFilters, RecordView};
 use crate::store::parent_text;
 
 // ---------------------------------------------------------------------------
@@ -21,7 +21,7 @@ pub(super) fn dupe_text<'a>(e: &EntryRef<'a>, kind: DupeKind) -> &'a str {
     }
 }
 
-/// What a numeric dupe compares, ordered as SQLite's `ORDER BY` on that
+/// What a numeric dupe compares, ordered as a sort on that
 /// column. An `i64`, not a wider type: the sort buffer holds one per entry,
 /// and an `i128` key made each slot 48 bytes, 1.4 GB at peak for 10M.
 pub(super) fn dupe_number(e: &EntryRef<'_>, kind: DupeKind) -> i64 {
@@ -84,7 +84,7 @@ fn utf8_len(lead: u8) -> usize {
 
 /// Wildcard match without recursion or allocation; backtracks only to the
 /// latest `many`, so a pattern with several of them stays O(text * pattern).
-/// `one` matches a whole UTF-8 character, as in SQLite.
+/// `one` matches a whole UTF-8 character.
 fn wild_match(text: &[u8], pattern: &[u8], many: u8, one: u8, fold_case: bool) -> bool {
     let same = |a: u8, b: u8| a == b || (fold_case && a.eq_ignore_ascii_case(&b));
     let (mut t, mut p) = (0, 0);
@@ -164,7 +164,7 @@ fn sub_cow<'a>(c: &Cow<'a, [u8]>, range: std::ops::Range<usize>) -> Cow<'a, [u8]
     }
 }
 
-/// A SQLite `LIKE ... ESCAPE '\'` pattern, classified once per query rather
+/// A `LIKE` pattern (`\` escapes), classified once per query rather
 /// than per entry. Case-insensitive for ASCII; `%` = any sequence, `_` = any
 /// character, and `\` makes the next character literal.
 pub(super) enum Like<'a> {
@@ -228,7 +228,7 @@ impl<'a> GlobShape<'a> {
     }
 }
 
-/// A SQLite `GLOB` pattern, classified once per query rather than per entry.
+/// A `GLOB` pattern, classified once per query rather than per entry.
 /// Case-sensitive; `*` = any sequence, `?` = any character.
 pub(super) enum Glob<'a> {
     Prefix(&'a [u8]),
@@ -259,7 +259,7 @@ impl<'a> Glob<'a> {
     }
 }
 
-/// [`Glob`] ignoring ASCII case, like SQLite's `LOWER(x) GLOB LOWER(y)`.
+/// [`Glob`] ignoring ASCII case.
 pub(super) struct GlobNoCase<'a>(GlobShape<'a>);
 
 impl<'a> GlobNoCase<'a> {
@@ -281,17 +281,17 @@ impl<'a> GlobNoCase<'a> {
     }
 }
 
-/// SQLite LIKE semantics for a single comparison.
+/// `LIKE` for a single comparison.
 pub(super) fn like_match(text: &str, pattern: &str) -> bool {
     Like::new(pattern).matches(text)
 }
 
-/// SQLite GLOB semantics for a single comparison.
+/// `GLOB` for a single comparison.
 pub(super) fn glob_match(text: &str, pattern: &str) -> bool {
     Glob::new(pattern).matches(text)
 }
 
-/// SQLite `LOWER(x) GLOB LOWER(y)` semantics for a single comparison.
+/// `GLOB` ignoring ASCII case, for a single comparison.
 pub(super) fn glob_nocase_match(text: &str, pattern: &str) -> bool {
     GlobNoCase::new(pattern).matches(text)
 }
@@ -305,7 +305,7 @@ fn split(pattern: &[u8], many: u8, one: u8) -> Vec<&[u8]> {
 }
 
 /// A query's conditions with their text patterns prepared, for scans that
-/// test every entry. Anything else defers to [`SqlCondition::matches`].
+/// test every entry. Anything else defers to [`Condition::matches`].
 pub(super) enum Compiled<'a> {
     NameLike(Like<'a>),
     NameGlob(Glob<'a>),
@@ -320,10 +320,10 @@ pub(super) enum Compiled<'a> {
     ExtIds(Vec<u32>),
     Or(Vec<Vec<Compiled<'a>>>),
     Not(Vec<Compiled<'a>>),
-    Other(&'a SqlCondition),
+    Other(&'a Condition),
 }
 
-pub(super) fn compile<'a>(conds: &'a [SqlCondition], state: &IndexState) -> Vec<Compiled<'a>> {
+pub(super) fn compile<'a>(conds: &'a [Condition], state: &IndexState) -> Vec<Compiled<'a>> {
     compile_with(conds, state, &mut 0)
 }
 
@@ -336,33 +336,33 @@ pub(super) fn never(conds: &[Compiled<'_>]) -> bool {
 }
 
 fn compile_with<'a>(
-    conds: &'a [SqlCondition],
+    conds: &'a [Condition],
     state: &IndexState,
     slots: &mut usize,
 ) -> Vec<Compiled<'a>> {
     conds
         .iter()
         .map(|c| match c {
-            SqlCondition::NameLike(p) => Compiled::NameLike(Like::new(p)),
-            SqlCondition::NameGlob(p) => Compiled::NameGlob(Glob::new(p)),
-            SqlCondition::NameGlobNoCase(p) => Compiled::NameGlobNoCase(GlobNoCase::new(p)),
-            SqlCondition::PathLike(p) => {
+            Condition::NameLike(p) => Compiled::NameLike(Like::new(p)),
+            Condition::NameGlob(p) => Compiled::NameGlob(Glob::new(p)),
+            Condition::NameGlobNoCase(p) => Compiled::NameGlobNoCase(GlobNoCase::new(p)),
+            Condition::PathLike(p) => {
                 *slots += 1;
                 Compiled::PathLike(Like::new(p), *slots - 1)
             }
-            SqlCondition::ParentPath(dir) => Compiled::Under(dir),
-            SqlCondition::ParentIs(dir) => Compiled::ParentIs(dir),
-            SqlCondition::DepthOp(op, d) => Compiled::Depth(*op, *d),
-            SqlCondition::ExtIn(exts) => {
+            Condition::ParentPath(dir) => Compiled::Under(dir),
+            Condition::ParentIs(dir) => Compiled::ParentIs(dir),
+            Condition::DepthOp(op, d) => Compiled::Depth(*op, *d),
+            Condition::ExtIn(exts) => {
                 Compiled::ExtIds(exts.iter().filter_map(|x| state.ext_id(x)).collect())
             }
-            SqlCondition::Or(branches) => Compiled::Or(
+            Condition::Or(branches) => Compiled::Or(
                 branches
                     .iter()
                     .map(|b| compile_with(b, state, slots))
                     .collect(),
             ),
-            SqlCondition::Not(inner) => Compiled::Not(compile_with(inner, state, slots)),
+            Condition::Not(inner) => Compiled::Not(compile_with(inner, state, slots)),
             other => Compiled::Other(other),
         })
         .collect()
@@ -429,6 +429,14 @@ pub(super) struct PathMemo {
     /// Kept apart from `parent` because this answer needs no path built.
     tested_parent: u32,
     parent_matches: bool,
+    /// Per `PathLike` slot: what is known of folders already seen.
+    folders: Vec<Folders>,
+    /// The last folder `path_contains` asked about and its slot: siblings
+    /// are adjacent.
+    last_folder: (u32, usize),
+    last_known: Known,
+    chain: Vec<u32>,
+    joined: Vec<u8>,
 }
 
 fn separators(s: &str) -> usize {
@@ -445,6 +453,11 @@ impl PathMemo {
             verdicts: Vec::new(),
             tested_parent: NO_PARENT,
             parent_matches: false,
+            folders: Vec::new(),
+            last_folder: (NO_PARENT, 0),
+            last_known: Known::default(),
+            chain: Vec::new(),
+            joined: Vec::new(),
         }
     }
 
@@ -500,7 +513,43 @@ impl PathMemo {
         self.parent_depth + separators(e.tail())
     }
 
+    /// Whether `e`'s path contains `needle`, from its tail and what is
+    /// known of its folder, so no path is built. Building each new folder's
+    /// path cost ~150 ns an entry, and made a `path:` term that matches
+    /// nothing the costliest search under load.
+    fn path_contains(&mut self, e: &EntryRef<'_>, needle: &[u8], slot: usize) -> bool {
+        let tail = e.tail().as_bytes();
+        let Some(parent) = e.parent_entry() else {
+            return contains_ignore_case(tail, needle);
+        };
+        if slot >= self.folders.len() {
+            self.folders.resize_with(slot + 1, Folders::default);
+        }
+        let folders = &mut self.folders[slot];
+        if self.last_folder != (parent.index(), slot) {
+            self.last_folder = (parent.index(), slot);
+            self.last_known = folders.learn(parent, needle, &mut self.chain, &mut self.joined);
+        }
+        let known = self.last_known;
+        if known.hit {
+            return true;
+        }
+        // A needle with no separator or `!` cannot reach back past the one
+        // a tail starts with, so the tail alone is read.
+        let apart = |b: &u8| matches!(b, b'/' | b'\\' | b'!');
+        if tail.first().is_some_and(apart) && !needle.iter().any(apart) {
+            return contains_ignore_case(tail, needle);
+        }
+        self.joined.clear();
+        self.joined.extend_from_slice(folders.end(known));
+        self.joined.extend_from_slice(tail);
+        contains_ignore_case(&self.joined, needle)
+    }
+
     fn path_matches(&mut self, e: &EntryRef<'_>, like: &Like<'_>, slot: usize) -> bool {
+        if let Like::Contains(needle) = like {
+            return self.path_contains(e, needle, slot);
+        }
         let parent = e.parent_index();
         if parent == NO_PARENT {
             // The tail is the whole path, and there is no directory to share.
@@ -530,36 +579,103 @@ impl PathMemo {
     }
 }
 
+/// Whether a folder's path contains the needle, and where its last
+/// `needle.len() - 1` bytes are kept: a match reaching into a child's tail
+/// starts there.
+#[derive(Clone, Copy, Default)]
+struct Known {
+    hit: bool,
+    end: u32,
+    len: u32,
+}
+
+/// Folders' answers for one needle; their last bytes share one buffer, as
+/// a scan meets thousands of folders.
+#[derive(Default)]
+struct Folders {
+    known: hashbrown::HashMap<u32, Known>,
+    ends: Vec<u8>,
+}
+
+impl Folders {
+    fn end(&self, k: Known) -> &[u8] {
+        let start = k.end as usize;
+        self.ends
+            .get(start..start + k.len as usize)
+            .unwrap_or_default()
+    }
+
+    /// `folder`'s answer, worked out with those of the folders above it
+    /// not yet known. `chain` and `joined` are scratch space.
+    fn learn(
+        &mut self,
+        folder: EntryRef<'_>,
+        needle: &[u8],
+        chain: &mut Vec<u32>,
+        joined: &mut Vec<u8>,
+    ) -> Known {
+        if let Some(&k) = self.known.get(&folder.index()) {
+            return k;
+        }
+        chain.clear();
+        chain.push(folder.index());
+        let mut at = folder;
+        let mut above = Known::default();
+        while let Some(p) = at.parent_entry() {
+            if let Some(&k) = self.known.get(&p.index()) {
+                above = k;
+                break;
+            }
+            chain.push(p.index());
+            at = p;
+        }
+        joined.clear();
+        joined.extend_from_slice(self.end(above));
+        let mut hit = above.hit;
+        for &i in chain.iter().rev() {
+            joined.extend_from_slice(folder.view(i).tail().as_bytes());
+            hit = hit || contains_ignore_case(joined, needle);
+            let keep = if hit { 0 } else { needle.len() - 1 };
+            joined.drain(..joined.len().saturating_sub(keep));
+            above = Known {
+                hit,
+                end: self.ends.len() as u32,
+                len: joined.len() as u32,
+            };
+            self.ends.extend_from_slice(joined);
+            self.known.insert(i, above);
+        }
+        above
+    }
+}
+
 // ---------------------------------------------------------------------------
 
-impl SqlCondition {
+impl Condition {
     /// Evaluate this condition against an in-memory record.
-    /// Mirrors the SQLite semantics of [`SqlCondition::to_sql`].
     pub fn matches<R: RecordView + ?Sized>(&self, r: &R) -> bool {
         match self {
-            SqlCondition::NameLike(p) => like_match(r.name(), p),
-            SqlCondition::NameGlob(p) => glob_match(r.name(), p),
-            SqlCondition::NameGlobNoCase(p) => glob_nocase_match(r.name(), p),
-            SqlCondition::PathLike(p) => r.with_path(|path| like_match(path, p)),
-            SqlCondition::IsDir(v) => r.is_dir() == *v,
-            SqlCondition::MtimeRange(a, b) => r.mtime() >= *a && r.mtime() <= *b,
-            SqlCondition::CtimeRange(a, b) => r.ctime() >= *a && r.ctime() <= *b,
-            SqlCondition::SizeRange(a, b) => r.size_bytes() >= *a && r.size_bytes() <= *b,
-            SqlCondition::SizeOp(op, v) => cmp_op_u64(*op, r.size_bytes(), *v),
-            SqlCondition::ExtIn(exts) => r.extension().is_some_and(|e| exts.iter().any(|x| x == e)),
-            SqlCondition::ExtOrNone(ext) => r.extension().is_none_or(|e| e == ext),
-            SqlCondition::ParentPath(p) => r.path_is_under(p),
-            SqlCondition::ParentIs(dir) => {
-                r.with_path(|p| parent_text(p).eq_ignore_ascii_case(dir))
-            }
-            SqlCondition::NameLenOp(op, n) => cmp_op_usize(*op, r.name().chars().count(), *n),
-            SqlCondition::DepthOp(op, d) => cmp_op_usize(*op, r.path_depth(), *d),
-            SqlCondition::IsArchiveEntry => r.is_archive_entry(),
-            SqlCondition::ArchiveOf(ap) => r.with_archive_path(|a| a == Some(ap.as_str())),
-            SqlCondition::AttribAll(mask) => r.attrib_bitmask() & mask == *mask,
-            SqlCondition::AttribAny(mask) => r.attrib_bitmask() & mask != 0,
-            SqlCondition::Or(branches) => branches.iter().any(|b| b.iter().all(|c| c.matches(r))),
-            SqlCondition::Not(conds) => !conds.iter().all(|c| c.matches(r)),
+            Condition::NameLike(p) => like_match(r.name(), p),
+            Condition::NameGlob(p) => glob_match(r.name(), p),
+            Condition::NameGlobNoCase(p) => glob_nocase_match(r.name(), p),
+            Condition::PathLike(p) => r.with_path(|path| like_match(path, p)),
+            Condition::IsDir(v) => r.is_dir() == *v,
+            Condition::MtimeRange(a, b) => r.mtime() >= *a && r.mtime() <= *b,
+            Condition::CtimeRange(a, b) => r.ctime() >= *a && r.ctime() <= *b,
+            Condition::SizeRange(a, b) => r.size_bytes() >= *a && r.size_bytes() <= *b,
+            Condition::SizeOp(op, v) => cmp_op_u64(*op, r.size_bytes(), *v),
+            Condition::ExtIn(exts) => r.extension().is_some_and(|e| exts.iter().any(|x| x == e)),
+            Condition::ExtOrNone(ext) => r.extension().is_none_or(|e| e == ext),
+            Condition::ParentPath(p) => r.path_is_under(p),
+            Condition::ParentIs(dir) => r.with_path(|p| parent_text(p).eq_ignore_ascii_case(dir)),
+            Condition::NameLenOp(op, n) => cmp_op_usize(*op, r.name().chars().count(), *n),
+            Condition::DepthOp(op, d) => cmp_op_usize(*op, r.path_depth(), *d),
+            Condition::IsArchiveEntry => r.is_archive_entry(),
+            Condition::ArchiveOf(ap) => r.with_archive_path(|a| a == Some(ap.as_str())),
+            Condition::AttribAll(mask) => r.attrib_bitmask() & mask == *mask,
+            Condition::AttribAny(mask) => r.attrib_bitmask() & mask != 0,
+            Condition::Or(branches) => branches.iter().any(|b| b.iter().all(|c| c.matches(r))),
+            Condition::Not(conds) => !conds.iter().all(|c| c.matches(r)),
         }
     }
 }

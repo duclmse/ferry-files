@@ -37,7 +37,7 @@ enum Command {
         /// Filter by extension(s). Repeat or comma-separate: --ext rs,toml
         #[arg(short = 'e', long = "ext", value_delimiter = ',')]
         ext: Vec<String>,
-        /// Filter by path prefix (e.g. --path C:/projects)
+        /// Only what is inside this folder (e.g. --path C:/projects)
         #[arg(long)]
         path: Option<String>,
         /// Filter by parent directory name or path
@@ -309,6 +309,17 @@ async fn main() {
 // IPC client helpers
 // ---------------------------------------------------------------------------
 
+/// `--path`'s clause: `under:` reads only the folder's own entries. A
+/// separator before the closing quote would escape it, and fsd adds one; a
+/// root needs no clause, and a name with a quote stays a `path:` term.
+fn folder_clause(dir: &str) -> Option<String> {
+    if dir.contains('"') {
+        return Some(format!("path:{dir}"));
+    }
+    let dir = dir.trim_end_matches(['/', '\\']);
+    (!dir.is_empty()).then(|| format!("under:\"{dir}\""))
+}
+
 async fn ipc_client_for(config_path: Option<std::path::PathBuf>) -> anyhow::Result<IpcClient> {
     let ipc_path = config::ipc_path(config_path.as_deref())?;
     IpcClient::connect(&ipc_path)
@@ -351,7 +362,7 @@ async fn run_search(
         clauses.push(format!("ext:{}", opts.ext.join(";")));
     }
     if let Some(p) = opts.path {
-        clauses.push(format!("path:{p}"));
+        clauses.extend(folder_clause(&p));
     }
     if let Some(p) = opts.parent {
         clauses.push(format!("parent:{p}"));
@@ -1022,6 +1033,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_folder_is_sent_as_under_without_its_last_separator() {
+        assert_eq!(
+            folder_clause("/home/me/").as_deref(),
+            Some(r#"under:"/home/me""#)
+        );
+        assert_eq!(
+            folder_clause(r"C:\Program Files\").as_deref(),
+            Some(r#"under:"C:\Program Files""#)
+        );
+        assert_eq!(folder_clause("/a b").as_deref(), Some(r#"under:"/a b""#));
+        assert_eq!(folder_clause("/"), None);
+        assert_eq!(folder_clause(r#"/a"b"#).as_deref(), Some(r#"path:/a"b"#));
+    }
+
+    #[test]
     fn memory_lines_show_each_part_per_file_and_the_rest() {
         use fs_protocol::ipc_protocol::{MemoryPart, MemoryReport};
         let m = MemoryReport {
@@ -1072,7 +1098,7 @@ mod tests {
             data_dir: "/c/index".into(),
             log_dir: "/c/logs".into(),
             ipc_path: "/tmp/fs.sock".into(),
-            store_mode: "auto".into(),
+            store_mode: "memory".into(),
             started_secs: 1_000,
             system_service: false,
             extensions: vec![],

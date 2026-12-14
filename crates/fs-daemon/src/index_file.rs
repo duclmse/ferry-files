@@ -19,9 +19,9 @@ use std::path::{Path, PathBuf};
 use fs_protocol::ipc_client::IpcClient;
 use fs_protocol::ipc_protocol::{IpcRequest, IpcResponse};
 
-use crate::config::{Config, StoreMode};
+use crate::config::Config;
 use crate::error::AppError;
-use crate::store::memory_store::{snapshot_path, MemoryStore, SNAPSHOT};
+use crate::store::memory_store::{MemoryStore, SNAPSHOT};
 
 /// What `export` did.
 #[derive(Debug)]
@@ -42,14 +42,9 @@ pub struct Imported {
     pub previous: Option<PathBuf>,
 }
 
-/// The data folder's index file, if `cfg` uses the memory store.
+/// The data folder's index file.
 fn index_file(cfg: &Config) -> Result<PathBuf, AppError> {
-    match cfg.store.mode.resolve(&cfg.data_dir) {
-        StoreMode::Sqlite => Err(AppError::Config(
-            "this config keeps its index in SQLite (store.mode), which has no index file".into(),
-        )),
-        _ => Ok(snapshot_path(&cfg.data_dir)),
-    }
+    Ok(cfg.data_dir.join(SNAPSHOT))
 }
 
 /// Copies the index of `cfg`'s data folder to `to`, after asking its daemon,
@@ -95,7 +90,7 @@ async fn save_now(cfg: &Config) -> Result<(), String> {
     match client.request(IpcRequest::SaveIndex).await {
         Ok(IpcResponse::IndexSaved { .. }) => Ok(()),
         Ok(IpcResponse::Error { message, .. }) => Err(message),
-        Ok(_) => Err("it does not know how to save its index now (an older fsd)".into()),
+        Ok(_) => Err("it answered something other than the save".into()),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -118,8 +113,6 @@ pub fn import(cfg: &Config, from: &Path) -> Result<Imported, AppError> {
         ))
     })?;
     std::fs::create_dir_all(&cfg.data_dir).map_err(AppError::Io)?;
-    // `file` may be an `index.bin` from before that could not be renamed:
-    // it is kept aside all the same, and the import takes the current name.
     let previous = if file.exists() {
         let kept = cfg.data_dir.join(format!("{SNAPSHOT}.before-import"));
         std::fs::rename(&file, &kept).map_err(AppError::Io)?;
@@ -127,7 +120,6 @@ pub fn import(cfg: &Config, from: &Path) -> Result<Imported, AppError> {
     } else {
         None
     };
-    let file = cfg.data_dir.join(SNAPSHOT);
     if let Err(e) = copy_whole(from, &file) {
         // Put the previous one back rather than leave none.
         if let Some(kept) = &previous {

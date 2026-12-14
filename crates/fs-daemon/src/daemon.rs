@@ -104,7 +104,7 @@ mod win_guard {
 
 // Maximum concurrent filesystem-event processing tasks.
 // Beyond this, new events wait for a running task to finish rather than
-// spawning unboundedly. Keeps memory and SQLite-pool contention bounded
+// spawning unboundedly. Keeps memory and store-lock contention bounded
 // under inotify/FSEvents bursts (e.g. large `git checkout`).
 
 // How long shutdown waits for a running crawl to wind down. The walk quits at
@@ -205,9 +205,9 @@ pub async fn run_with_options(
     }
 
     // ── 4-5. Stores ────────────────────────────────────────────────────────
-    let sqlite = Arc::new(FileStore::from_config(&cfg)?);
+    let store = Arc::new(FileStore::from_config(&cfg)?);
     {
-        let store = Arc::clone(&sqlite);
+        let store = Arc::clone(&store);
         tokio::task::spawn_blocking(move || store.warm_search());
     }
     let t_tantivy = std::time::Instant::now();
@@ -218,7 +218,7 @@ pub async fn run_with_options(
     );
     let metrics = IndexMetrics::new();
     // A warm start does not crawl, so the time comes from the last one.
-    if let Some(t) = sqlite
+    if let Some(t) = store
         .get_meta("last_crawl_time")
         .ok()
         .flatten()
@@ -245,7 +245,7 @@ pub async fn run_with_options(
             let reg =
                 Arc::new(ArchiveRegistry::new(zidx_dir.clone(), cache_size).with_dzx_dir(dzx_dir));
             // Warm the registry from existing .zidx files without a full re-crawl.
-            if let Ok(zip_paths) = sqlite.list_archive_paths() {
+            if let Ok(zip_paths) = store.list_archive_paths() {
                 for zip_str in zip_paths {
                     let zip_path = std::path::PathBuf::from(&zip_str);
                     let zidx_path = zidx_path_for(&zidx_dir, &zip_path);
@@ -271,7 +271,7 @@ pub async fn run_with_options(
 
     // ── 7. Crawl-in-progress guard ─────────────────────────────────────────
     // Prevents two concurrent full crawls (initial + API-triggered reindex)
-    // from fighting over the SQLite write connection.
+    // from fighting over the store's write lock.
     let crawl_active = Arc::new(AtomicBool::new(false));
 
     // ── 8. Reindex watch channel ───────────────────────────────────────────
@@ -330,17 +330,16 @@ pub async fn run_with_options(
     }
 
     // ── 11b. Periodic memory-store snapshot ────────────────────────────────
-    if matches!(*sqlite, FileStore::Memory(_)) {
-        let store_c = Arc::clone(&sqlite);
-        let cfg_c = Arc::clone(&shared_cfg);
-        let crawl_c = Arc::clone(&crawl_active);
-        let shutdown_c = shutdown.clone();
-        tokio::spawn(keep_snapshot_fresh(store_c, cfg_c, crawl_c, shutdown_c));
-    }
+    tokio::spawn(keep_snapshot_fresh(
+        Arc::clone(&store),
+        Arc::clone(&shared_cfg),
+        Arc::clone(&crawl_active),
+        shutdown.clone(),
+    ));
 
     // ── 11c. Everything file lists ─────────────────────────────────────────
     tokio::spawn(keep_file_lists(
-        Arc::clone(&sqlite),
+        Arc::clone(&store),
         Arc::clone(&metrics),
         Arc::clone(&shared_cfg),
         Arc::clone(&crawl_active),
@@ -349,7 +348,7 @@ pub async fn run_with_options(
 
     // ── 11d. File and folder counts for stats ──────────────────────────────
     tokio::spawn(keep_counts(
-        Arc::clone(&sqlite),
+        Arc::clone(&store),
         Arc::clone(&metrics),
         Arc::clone(&crawl_active),
         shutdown.clone(),
@@ -361,7 +360,7 @@ pub async fn run_with_options(
     // ── 11e. Tidying the index, when asked and on a timer ─────────────────
     let tidier = crate::indexer::tidy::Tidier::new(
         Arc::clone(&shared_cfg),
-        Arc::clone(&sqlite),
+        Arc::clone(&store),
         Arc::clone(&tantivy),
         Arc::clone(&metrics),
         Arc::clone(&crawl_active),
@@ -377,7 +376,7 @@ pub async fn run_with_options(
     let catchup_tx = ev_tx.clone();
     let crawler = Crawler {
         active: Arc::clone(&crawl_active),
-        sqlite: Arc::clone(&sqlite),
+        store: Arc::clone(&store),
         tantivy: Arc::clone(&tantivy),
         metrics: Arc::clone(&metrics),
         registry: Arc::clone(&archive_registry),
@@ -412,7 +411,7 @@ pub async fn run_with_options(
         let ipc = servers::Switch::new(
             servers::Ipc(crate::api::ipc_server::IpcShared {
                 cfg: Arc::clone(&shared_cfg),
-                sqlite: Arc::clone(&sqlite),
+                store: Arc::clone(&store),
                 tantivy: Arc::clone(&tantivy),
                 metrics: Arc::clone(&metrics),
                 reindex_tx: reindex_tx.clone(),
@@ -444,7 +443,7 @@ pub async fn run_with_options(
             (s.max_per_archive, s.rate_per_client, s.burst_per_client)
         };
         let app_state = AppState {
-            sqlite: Arc::clone(&sqlite),
+            store: Arc::clone(&store),
             tantivy: Arc::clone(&tantivy),
             config: Arc::clone(&shared_cfg),
             metrics: Arc::clone(&metrics),
@@ -472,7 +471,7 @@ pub async fn run_with_options(
     {
         let grpc = servers::Switch::new(
             servers::Grpc(FileSearchService {
-                sqlite: Arc::clone(&sqlite),
+                store: Arc::clone(&store),
                 tantivy: Arc::clone(&tantivy),
                 config: Arc::clone(&shared_cfg),
                 metrics: Arc::clone(&metrics),
@@ -499,7 +498,7 @@ pub async fn run_with_options(
     // while the daemon was down comes from the OS change log or a timestamp
     // scan (journal.rs), root by root.
     {
-        let needs_crawl = sqlite
+        let needs_crawl = store
             .get_meta("last_crawl_time")
             .map(|v| v.is_none())
             .unwrap_or(true); // on error assume uncrawled
@@ -514,7 +513,7 @@ pub async fn run_with_options(
             if !root.is_dir() {
                 metrics.set_root(&path, crate::indexer::crawler::RootState::Offline, None);
             } else if !needs_crawl {
-                let entries = crate::indexer::crawler::last_entries(&sqlite, &path);
+                let entries = crate::indexer::crawler::last_entries(&store, &path);
                 metrics.set_root(
                     &path,
                     crate::indexer::crawler::RootState::Ready,
@@ -523,7 +522,7 @@ pub async fn run_with_options(
             }
         }
         let crawl_active = Arc::clone(&crawl_active);
-        let sqlite = Arc::clone(&sqlite);
+        let store = Arc::clone(&store);
         let cfg = Arc::clone(&shared_cfg);
         let crawler = crawler.clone();
         let shutdown = shutdown.clone();
@@ -538,7 +537,7 @@ pub async fn run_with_options(
                     crawler.spawn(Some(crawl), shutdown.clone());
                 }
             }
-            keep_journal_position(sqlite, cfg, crawl_active, shutdown).await;
+            keep_journal_position(store, cfg, crawl_active, shutdown).await;
         });
     }
 
@@ -564,7 +563,7 @@ pub async fn run_with_options(
                 process_events(
                     batch,
                     Arc::clone(&shared_cfg),
-                    Arc::clone(&sqlite),
+                    Arc::clone(&store),
                     Arc::clone(&tantivy),
                     Arc::clone(&metrics),
                     Arc::clone(&archive_registry),
@@ -601,7 +600,7 @@ pub async fn run_with_options(
         let drained = process_events(
             pending,
             Arc::clone(&shared_cfg),
-            Arc::clone(&sqlite),
+            Arc::clone(&store),
             Arc::clone(&tantivy),
             Arc::clone(&metrics),
             Arc::clone(&archive_registry),
@@ -629,10 +628,10 @@ pub async fn run_with_options(
     tracing::info!("final tantivy commit…");
     let _ = tantivy.commit();
 
-    // Flush in-memory store snapshot on clean shutdown (no-op for SQLite).
+    // Save the store's snapshot on a clean shutdown.
     {
         let data_dir = shared_cfg.read().await.data_dir.clone();
-        if let Err(e) = sqlite.flush_to_disk(&data_dir) {
+        if let Err(e) = store.flush_to_disk(&data_dir) {
             tracing::warn!("store flush error: {e}");
         }
     }

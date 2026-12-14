@@ -26,7 +26,7 @@
 //!
 //! Assumptions:
 //!   - Average file density: ~500 000 files per TB (mixed media + docs)
-//!   - SQLite WAL insert rate: ~120 000 rows/s (batched, in-memory WAL)
+//!   - Store insert rate: well above the stat rate (memory store, batched)
 //!   - Filesystem stat rate: ~50 000 files/s (NVMe), ~5 000 files/s (HDD)
 //!   - ZidxBuilder for a 1 GB archive (10 000 entries): ~30 ms
 //!   - `crawl_threads` / `content_threads` at default (CPU count / 2)
@@ -39,7 +39,7 @@
 //!   |      10 TB |  5 000 000 |       ~100 s |    ~1 000 s |
 //!
 //! The bottleneck on HDD is directory enumeration (random I/O); on NVMe it is
-//! SQLite commit frequency and Tantivy segment merging.  Tuning:
+//! Tantivy segment merging.  Tuning:
 //!   - Increase `commit_interval_secs` to 30+ for large initial crawls.
 //!   - Set `content_threads = 0` to skip content indexing during the first pass.
 //!   - Use `--release` build; debug builds are 5–10× slower for tree operations.

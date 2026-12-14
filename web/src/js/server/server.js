@@ -9,7 +9,7 @@ export const base = () => (state.serverUrl || "").replace(/\/$/, "");
 
 let _asking = null;
 
-/** Asks fsd's /health, once per address, what it can do: put in the Trash and take back out. */
+/** Asks fsd's /health, once per address, whether it answers and how it takes a sign-in. */
 export function detectServer(force = false) {
   if (force) _asking = null;
   _asking ??= (async () => {
@@ -18,13 +18,10 @@ export function detectServer(force = false) {
       const res = await fetch(`${base()}/health`, { signal: AbortSignal.timeout(3000) });
       body = res.ok ? await res.json() : null;
     } catch {}
-    // An fsd before the Trash ignores `trash=true` and deletes for good: offered only when it says so.
-    state.fsdTrash = body?.trash === true;
-    state.fsdRestore = body?.restore === true;
-    // How fsd takes a sign-in (null from an fsd before it, or none answering), and whether it answered.
+    // How fsd takes a sign-in (null when none answered), and whether it answered.
     state.fsdSignIn = body?.sign_in ?? null;
     state.fsdUp = body !== null;
-    debug("[fetch] server asked", { url: state.serverUrl, trash: state.fsdTrash, restore: state.fsdRestore });
+    debug("[fetch] server asked", { url: state.serverUrl, up: state.fsdUp });
   })();
   return _asking;
 }

@@ -1,7 +1,7 @@
 //! Full-crawl reconciliation over 1M rows.
 //!
-//! Setup writes 1,000,000 synthetic rows for one watch root into an on-disk
-//! SQLite store, as a first crawl would. Each iteration is a later crawl
+//! Setup writes 1,000,000 synthetic rows for one watch root into the
+//! store, as a first crawl would. Each iteration is a later crawl
 //! that finds all but 1% of them again: a new generation, every surviving
 //! row re-upserted in 10,000-row batches, then the stale sweep. The skipped
 //! 1% shifts every iteration, so each sweep deletes ~10,000 rows and each
@@ -9,7 +9,7 @@
 //!
 //! Peak resident memory for the whole run is printed at the end on Unix;
 //! reconciliation must not grow with the row count, since stale rows are
-//! found in SQL rather than by listing paths in memory.
+//! found by their generation rather than by listing paths.
 //!
 //!   cargo bench -p fs-daemon --bench reconcile
 
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{criterion_group, Criterion};
 
-use fs_daemon::store::{sqlite_store::SqliteStore, FileRecord};
+use fs_daemon::store::{memory_store::MemoryStore, FileRecord, FileStore};
 
 const ROWS: usize = 1_000_000;
 const BATCH: usize = 10_000;
@@ -45,7 +45,7 @@ fn record(i: usize) -> FileRecord {
     }
 }
 
-fn crawl(store: &SqliteStore, skip: Option<usize>) -> usize {
+fn crawl(store: &FileStore, skip: Option<usize>) -> usize {
     let generation = store.begin_crawl_generation().expect("generation");
     let mut batch = Vec::with_capacity(BATCH);
     for i in (0..ROWS).filter(|i| skip != Some(i % 100)) {
@@ -67,7 +67,7 @@ fn crawl(store: &SqliteStore, skip: Option<usize>) -> usize {
 
 fn bench_reconcile(c: &mut Criterion) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let store = SqliteStore::new(&dir.path().join("files.db")).expect("store");
+    let store = FileStore::new(MemoryStore::new(dir.path()).expect("store"));
     crawl(&store, None);
 
     let round = AtomicUsize::new(0);

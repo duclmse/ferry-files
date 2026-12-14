@@ -57,7 +57,7 @@ pub struct ServerStop(pub tokio_util::sync::CancellationToken);
 
 #[derive(Clone)]
 pub struct AppState {
-    pub sqlite: Arc<FileStore>,
+    pub store: Arc<FileStore>,
     pub tantivy: Arc<TantivyStore>,
     pub config: Arc<RwLock<Config>>,
     pub metrics: Arc<IndexMetrics>,
@@ -109,11 +109,6 @@ pub struct StatsApiResponse {
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
-    /// `/fs/delete?trash=true` moves to the Trash. An fsd before it ignores the parameter and
-    /// deletes for good, so a client asks here first.
-    trash: bool,
-    /// `POST /fs/restore?path=` puts back what `trash=true` moved from there.
-    restore: bool,
     /// How a client signs in, so a page can ask before anything else.
     sign_in: SignIn,
 }
@@ -395,7 +390,7 @@ async fn search_handler(
 
     let mode = eval_strategy_mode(&plan.strategy);
 
-    match evaluator::execute_plan(plan, state.sqlite, state.tantivy, state.config).await {
+    match evaluator::execute_plan(plan, state.store, state.tantivy, state.config).await {
         Ok(result) => {
             let hits = result.hits.iter().map(file_record_to_hit).collect();
             Json(SearchApiResponse {
@@ -745,8 +740,6 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
     let (required, token, password) = s.sign_in();
     Json(HealthResponse {
         status: "ok",
-        trash: true,
-        restore: true,
         sign_in: SignIn {
             required,
             token,
@@ -824,7 +817,7 @@ async fn file_handler(
         _ => return api_error(StatusCode::BAD_REQUEST, "missing 'path' parameter").into_response(),
     };
 
-    match state.sqlite.get_by_path(&path) {
+    match state.store.get_by_path(&path) {
         Ok(Some(r)) => Json(file_record_to_hit(&r)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "path not in index").into_response(),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -847,7 +840,7 @@ async fn open_handler(
     Json(body): Json<OpenBody>,
 ) -> impl IntoResponse {
     // Verify path exists in index.
-    match state.sqlite.get_by_path(&body.path) {
+    match state.store.get_by_path(&body.path) {
         Ok(None) => return api_error(StatusCode::BAD_REQUEST, "path not in index").into_response(),
         Err(e) => {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
@@ -896,8 +889,8 @@ fn file_record_to_hit(r: &FileRecord) -> SearchHit {
 
 fn eval_strategy_mode(strategy: &evaluator::EvalStrategy) -> &'static str {
     match strategy {
-        evaluator::EvalStrategy::SqliteOnly => "exact",
-        evaluator::EvalStrategy::TantivyThenSqlite => "content",
+        evaluator::EvalStrategy::IndexOnly => "exact",
+        evaluator::EvalStrategy::ContentThenIndex => "content",
         evaluator::EvalStrategy::DupeSearch(_) => "dupes",
         evaluator::EvalStrategy::FuzzyFilter(_) => "fuzzy",
     }
@@ -1076,9 +1069,9 @@ mod tests {
 
     #[test]
     fn eval_strategy_mode_all_variants() {
-        assert_eq!(eval_strategy_mode(&EvalStrategy::SqliteOnly), "exact");
+        assert_eq!(eval_strategy_mode(&EvalStrategy::IndexOnly), "exact");
         assert_eq!(
-            eval_strategy_mode(&EvalStrategy::TantivyThenSqlite),
+            eval_strategy_mode(&EvalStrategy::ContentThenIndex),
             "content"
         );
         assert_eq!(

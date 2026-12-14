@@ -188,7 +188,6 @@ fn now_secs() -> u64 {
 mod tests {
     use super::*;
     use crate::store::memory_store::MemoryStore;
-    use crate::store::sqlite_store::SqliteStore;
     use crate::store::FileRecord;
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
@@ -238,10 +237,7 @@ mod tests {
         let cfg = crate::config::from_text(&text, &top.join("config.toml")).unwrap();
         let mem = data.join("mem");
         std::fs::create_dir_all(&mem).unwrap();
-        let stores = [
-            FileStore::Sqlite(Arc::new(SqliteStore::new(&data.join("t.db")).unwrap())),
-            FileStore::Memory(Arc::new(MemoryStore::new(&mem).unwrap())),
-        ];
+        let stores = [FileStore::new(MemoryStore::new(&mem).unwrap())];
         for store in stores {
             let tantivy = TantivyStore::new(Path::new(":memory:")).unwrap();
             let paths: Vec<(PathBuf, bool)> = vec![

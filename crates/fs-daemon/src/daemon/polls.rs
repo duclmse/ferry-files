@@ -90,7 +90,7 @@ pub(super) async fn poll_root(
         }
     };
     let (store, scan_root, start) = (
-        Arc::clone(&c.sqlite),
+        Arc::clone(&c.store),
         root.to_path_buf(),
         std::time::Instant::now(),
     );

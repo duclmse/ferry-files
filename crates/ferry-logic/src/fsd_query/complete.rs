@@ -73,6 +73,7 @@ const PARAMS: &[(&str, &str, Values)] = &[
     ("file:", "files only", NONE),
     ("folder:", "folders only", NONE),
     ("parent:", "in this folder, not its subfolders", NONE),
+    ("under:", "in this folder or its subfolders", NONE),
     ("path:", "match the whole path, not only the name", NONE),
     (
         "content:",

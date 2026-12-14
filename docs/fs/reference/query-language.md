@@ -51,7 +51,7 @@ search, from the user's own environment rather than that of the account fsd runs
 as (`fs_protocol::query_paths`): `~` at the start of a path is the home folder,
 and environment variables are written as the system writes them, `%NAME%` on
 Windows and `$NAME` or `${NAME}` elsewhere. Only paths are touched: the value of
-`parent:` (`dir:`, `infolder:`, `nosubfolders:`) and `archiveof:`, and a term
+`parent:` (`dir:`, `infolder:`, `nosubfolders:`), `under:` and `archiveof:`, and a term
 containing `/` or `\`, so `parent:~/Documents`, `~/src/*.rs` and
 `%APPDATA%\Code` work, while `~notes`, `$HOME` alone, `regex:` patterns and
 `content:` text stay as typed. Variables that aren't set stay as typed too. A
@@ -114,6 +114,7 @@ functions instead (`dir:` is then `parent:`), and a single letter with a value
 | ------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | `ext:<list>`       |                                      | Extension, semicolon-delimited: `ext:jpg;png;gif`                                                                           |
 | `parent:<path>`    | `infolder:`, `nosubfolders:`, `dir:` | Files in exactly this folder, not its subfolders. Ignores ASCII case, so `parent:c:\windows` finds `C:\Windows\notepad.exe` |
+| `under:<path>`     |                                      | Everything inside this folder and its subfolders, not the folder itself: a path prefix ending in a separator, ignoring ASCII case. An fsd addition |
 | `child:<name>`     |                                      | Folders containing a child with this name                                                                                   |
 | `startwith:<text>` | `startswith:`                        | Filename starts with text (ignores case unless `case:`)                                                                     |
 | `endwith:<text>`   | `endswith:`                          | Filename ends with text (ignores case unless `case:`)                                                                       |

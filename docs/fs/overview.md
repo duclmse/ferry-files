@@ -18,9 +18,8 @@ crate.
 
 ## Design
 
-- **Stores.** The memory store (default) keeps packed entries with parent pointers and a shared
-  name buffer, saved as `index.fsid`. SQLite (`store.mode = "sqlite"`) uses less memory and
-  slower scans; `auto` keeps an older `index.db` that has no `index.fsid` beside it. Tantivy
+- **Stores.** The memory store keeps packed entries with parent pointers and a shared
+  name buffer, saved as `index.fsid`. Tantivy
   holds file contents for content search. See [index-fsid-format.md](reference/index-fsid-format.md).
 - **Queries.** Everything's syntax, parsed by a hand-written recursive-descent parser
   (`query/parser`) and run by `query/evaluator`. `fuzzy:` (nucleo) and `dupe:` are fs's own

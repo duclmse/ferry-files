@@ -393,7 +393,7 @@ fn read_encrypted<R: Read + std::io::Seek>(
 
 // ---------------------------------------------------------------------------
 
-/// Convert an `ArchiveEntry` into a `FileRecord` for SQLite storage.
+/// Convert an `ArchiveEntry` into a `FileRecord` for the store.
 pub fn archive_entry_to_record(entry: &ArchiveEntry) -> FileRecord {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

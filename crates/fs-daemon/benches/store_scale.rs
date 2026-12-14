@@ -1,8 +1,8 @@
-//! Both stores at a given size, one store and one phase per process, so each
-//! process's peak memory is that phase's alone.
+//! The store at a given size, one phase per process, so each process's peak
+//! memory is that phase's alone.
 //!
-//!   build: writes N synthetic entries through the crawl's write path (bulk
-//!          load for SQLite) and saves them, as a first crawl does.
+//!   build: writes N synthetic entries through the crawl's write path and
+//!          saves them, as a first crawl does.
 //!   open:  opens what `build` left, as a restart does, then times queries
 //!          through the full query path.
 //!
@@ -13,9 +13,9 @@
 //! Build once, then run the binary directly so the OS can report its peak
 //! memory (macOS `/usr/bin/time -l`, Linux `/usr/bin/time -v`):
 //!   cargo bench -p fs-daemon --bench store_scale --no-run
-//!   <binary> build memory 10000000 <dir> [names.txt]
-//!   <binary> open  memory 10000000 <dir> [one query]
-//! `<dir>` must be empty for `build`; use one per store. With `names.txt`,
+//!   <binary> build 10000000 <dir> [names.txt]
+//!   <binary> open  10000000 <dir> [one query]
+//! `<dir>` must be empty for `build`. With `names.txt`,
 //! files take real names from that list in turn instead of synthetic ones.
 //!
 //! `trigram synth <entries> | file <names.txt>  [block] [bits/key] [terms..]`
@@ -29,7 +29,6 @@ use tokio::sync::RwLock;
 
 use fs_daemon::config::Config;
 use fs_daemon::store::memory_store::MemoryStore;
-use fs_daemon::store::sqlite_store::SqliteStore;
 use fs_daemon::store::{tantivy_store::TantivyStore, FileRecord, FileStore};
 
 const FILES_PER_DIR: usize = 40;
@@ -149,14 +148,8 @@ impl RealNames {
     }
 }
 
-fn open(kind: &str, dir: &Path) -> FileStore {
-    match kind {
-        "memory" => FileStore::Memory(Arc::new(MemoryStore::new(dir).expect("memory store"))),
-        "sqlite" => FileStore::Sqlite(Arc::new(
-            SqliteStore::new(&dir.join("index.db")).expect("sqlite store"),
-        )),
-        other => panic!("store must be memory or sqlite, not {other}"),
-    }
+fn open(dir: &Path) -> FileStore {
+    FileStore::new(MemoryStore::new(dir).expect("memory store"))
 }
 
 /// Resident set in MiB, from `ps`; `None` where there is none.
@@ -185,11 +178,10 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-fn build(kind: &str, entries: usize, dir: &Path, names: Option<&str>) {
+fn build(entries: usize, dir: &Path, names: Option<&str>) {
     let mut real = names.map(RealNames::load);
-    let store = open(kind, dir);
+    let store = open(dir);
     let start = Instant::now();
-    let bulk = store.begin_bulk_load().expect("bulk load");
     let generation = store.begin_crawl_generation().expect("generation");
     let mut folder = String::new();
     let mut batch = Vec::with_capacity(BATCH);
@@ -206,9 +198,6 @@ fn build(kind: &str, entries: usize, dir: &Path, names: Option<&str>) {
     }
     store.batch_upsert_crawl(&batch, generation).expect("write");
     let written = start.elapsed();
-    if bulk {
-        store.end_bulk_load().expect("rebuild indexes");
-    }
     store
         .remove_stale_for_root(ROOT, generation)
         .expect("stale");
@@ -218,7 +207,7 @@ fn build(kind: &str, entries: usize, dir: &Path, names: Option<&str>) {
     store.flush_to_disk(dir).expect("save");
     let saved = save.elapsed();
     println!(
-        "build {kind} {entries}: write {:.1}s, indexes {:.1}s, save {:.2}s",
+        "build {entries}: write {:.1}s, sweep {:.1}s, save {:.2}s",
         written.as_secs_f64(),
         (built - written).as_secs_f64(),
         saved.as_secs_f64()
@@ -239,14 +228,14 @@ fn config(dir: &Path) -> Arc<RwLock<Config>> {
     Arc::new(RwLock::new(toml::from_str(&toml).expect("valid config")))
 }
 
-fn query(kind: &str, entries: usize, dir: &Path, only: Option<&str>) {
+fn query(entries: usize, dir: &Path, only: Option<&str>) {
     report_rss("before open");
     let start = Instant::now();
-    let store = Arc::new(open(kind, dir));
+    let store = Arc::new(open(dir));
     let opened = start.elapsed();
     let (files, dirs) = store.entry_counts().expect("counts");
     println!(
-        "open {kind}: {:.2}s, {} entries",
+        "open: {:.2}s, {} entries",
         opened.as_secs_f64(),
         files + dirs
     );
@@ -291,9 +280,7 @@ fn query(kind: &str, entries: usize, dir: &Path, only: Option<&str>) {
         );
     }
     report_rss("after queries");
-    if let Some(summary) = store.heap_summary() {
-        println!("heap: {summary}");
-    }
+    println!("heap: {}", store.heap_summary());
 }
 
 fn main() {
@@ -306,12 +293,12 @@ fn main() {
         trigram::run(&args[1..]);
         return;
     }
-    let [phase, kind, entries, dir, only @ ..] = &args[..] else {
+    let [phase, entries, dir, only @ ..] = &args[..] else {
         if args.is_empty() {
-            println!("store_scale: give build|open memory|sqlite <entries> <dir> [query]; skipped");
+            println!("store_scale: give build|open <entries> <dir> [query]; skipped");
             return;
         }
-        panic!("usage: store_scale build|open memory|sqlite <entries> <dir> [query]");
+        panic!("usage: store_scale build|open <entries> <dir> [query]");
     };
     let entries: usize = entries
         .replace('_', "")
@@ -320,8 +307,8 @@ fn main() {
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).expect("dir");
     match phase.as_str() {
-        "build" => build(kind, entries, &dir, only.first().map(String::as_str)),
-        "open" => query(kind, entries, &dir, only.first().map(String::as_str)),
+        "build" => build(entries, &dir, only.first().map(String::as_str)),
+        "open" => query(entries, &dir, only.first().map(String::as_str)),
         other => panic!("phase must be build or open, not {other}"),
     }
 }

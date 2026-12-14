@@ -1,5 +1,5 @@
 #[cfg(test)]
-use crate::store::{CmpOp, SqlCondition};
+use crate::store::{CmpOp, Condition};
 
 mod execute;
 mod plan;

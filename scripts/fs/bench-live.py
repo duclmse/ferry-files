@@ -50,7 +50,9 @@ fwd = lambda p: p.replace("\\", "/")
 
 class Daemon:
     def __init__(self, backend):
-        self.work = tempfile.mkdtemp(prefix=f"fs-live-{backend}-")
+        # Resolved, as fsd resolves its watch paths (macOS's /var is
+        # /private/var): a parent: query names the folder as fsd lists it.
+        self.work = os.path.realpath(tempfile.mkdtemp(prefix=f"fs-live-{backend}-"))
         self.root = os.path.join(self.work, "root")
         os.makedirs(self.root)
         cfg = os.path.join(self.work, "config.toml")
@@ -58,9 +60,6 @@ class Daemon:
             f.write(f'''watch_paths = ["{fwd(self.root)}"]
 data_dir = "{fwd(os.path.join(self.work, "data"))}"
 log_dir = "{fwd(os.path.join(self.work, "logs"))}"
-
-[store]
-mode = "memory"
 
 [watcher]
 backend = "{backend}"
@@ -80,6 +79,7 @@ rest_port = {args.port}
 grpc_port = {args.port + 1}
 grpc_enabled = false
 ipc_enabled = false
+auth_mode = "writes"
 ''')
         self.log = os.path.join(self.work, "fsd.err.log")
         self.err = open(self.log, "w")

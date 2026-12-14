@@ -81,7 +81,14 @@ fn word_end(s: &str) -> usize {
 }
 
 /// The functions whose value is a path.
-const PATH_FUNCTIONS: &[&str] = &["parent", "dir", "infolder", "nosubfolders", "archiveof"];
+const PATH_FUNCTIONS: &[&str] = &[
+    "parent",
+    "dir",
+    "infolder",
+    "nosubfolders",
+    "under",
+    "archiveof",
+];
 
 /// fsd's modifiers, which may sit before a term or have it attached (`path:~/src`).
 const MODIFIERS: &[&str] = &[

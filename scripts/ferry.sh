@@ -115,8 +115,8 @@ build_fsd() {
 fsd_stale() {
   local built="$1" features="$2"
   [ -x "$built" ] || return 0
-  # Built with other features (libs/fsd/features says which; none: ipc alone, as before).
-  [ "$(cat "$libs/fsd/features" 2>/dev/null || echo ipc)" = "$features" ] || return 0
+  # Built with other features (libs/fsd/features says which; none means unknown).
+  [ "$(cat "$libs/fsd/features" 2>/dev/null)" = "$features" ] || return 0
   [ -n "$(find "$root/crates/fs-daemon" "$root/crates/fs-common" "$root/crates/fs-protocol" \
     "$root/Cargo.lock" -newer "$built" -type f -print -quit)" ]
 }
@@ -952,8 +952,7 @@ show_page() {
   fi
   url="$(url_of)"
   if ! wait_for "$url" "$pid"; then
-    echo "fsd doesn't answer at $url: is the port in use? (fsd's log says) An fsd older than" >&2
-    echo "its REST switch needs a restart." >&2
+    echo "fsd doesn't answer at $url: is the port in use? (fsd's log says)" >&2
     return 1
   fi
   check_page

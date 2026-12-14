@@ -274,9 +274,6 @@ mod tests {
         );
         let notes = crate::device::BackupNote::read_all(&dir);
         assert_eq!(notes["a"].ident.as_deref(), Some("SERIAL"));
-        // Noted when the computer was "mac": it's "pc" now.
-        std::fs::write(dir.join("index.tsv"), "a\tmac\t/a\treplaced\n").unwrap();
-        assert_eq!(crate::device::BackupNote::read_all(&dir)["a"].place, "pc");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

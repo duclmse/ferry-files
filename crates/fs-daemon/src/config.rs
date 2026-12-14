@@ -197,52 +197,9 @@ impl Default for FileListsConfig {
     }
 }
 
-/// Which backend persists the file-metadata index.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum StoreMode {
-    /// The memory store, unless the data dir holds only a SQLite index from
-    /// before this was the default; that one stays, so an upgrade does not
-    /// re-crawl.
-    #[default]
-    Auto,
-    /// SQLite WAL database: least resident memory, slower scans (substring,
-    /// `parent:`, `depth:`, `dupe:`), about 12x the disk.
-    Sqlite,
-    /// Packed entries with parent pointers and a shared name buffer, saved
-    /// to `index.fsid` on shutdown and periodically; single-writer only.
-    Memory,
-}
-
-impl StoreMode {
-    /// `Auto` resolved against what `data_dir` already holds.
-    pub fn resolve(self, data_dir: &Path) -> StoreMode {
-        match self {
-            StoreMode::Auto
-                if data_dir.join("index.db").exists()
-                    && !data_dir.join("index.fsid").exists()
-                    && !data_dir.join("index.bin").exists() =>
-            {
-                StoreMode::Sqlite
-            }
-            StoreMode::Auto => StoreMode::Memory,
-            mode => mode,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct StoreConfig {
-    #[serde(default)]
-    pub mode: StoreMode,
-    /// Optional SQLite secondary indexes (sqlite mode only). Each one speeds
-    /// up queries on its column and costs disk space and crawl/write time;
-    /// the parent and archive indexes are always kept. Changing the list
-    /// takes effect on restart: missing indexes are built, unlisted ones
-    /// dropped.
-    #[serde(default = "default_sqlite_indexes")]
-    pub indexes: Vec<SqliteIndex>,
-    /// Memory mode: seconds between saves of `index.fsid` while files are
+    /// Seconds between saves of `index.fsid` while files are
     /// changing, so a crash costs at most this much catch-up rather than a
     /// full crawl. 0 saves only on clean shutdown.
     #[serde(default = "default_snapshot_interval")]
@@ -262,36 +219,10 @@ fn default_snapshot_interval() -> u64 {
 impl Default for StoreConfig {
     fn default() -> Self {
         Self {
-            mode: StoreMode::default(),
-            indexes: default_sqlite_indexes(),
             snapshot_interval_secs: default_snapshot_interval(),
             tidy_interval_hours: 0,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SqliteIndex {
-    Name,
-    Extension,
-    Mtime,
-    Size,
-    Attrib,
-}
-
-impl SqliteIndex {
-    pub const ALL: [SqliteIndex; 5] = [
-        Self::Name,
-        Self::Extension,
-        Self::Mtime,
-        Self::Size,
-        Self::Attrib,
-    ];
-}
-
-fn default_sqlite_indexes() -> Vec<SqliteIndex> {
-    SqliteIndex::ALL.to_vec()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -361,7 +292,7 @@ pub struct ApiConfig {
     /// BLAKE3 hex digest of the bearer token. Unset disables the routes that
     /// change files. Only a digest is kept because `/fs/read` can serve this
     /// file back to anyone who reaches the API.
-    #[serde(default, alias = "rest_file_token_hash")]
+    #[serde(default)]
     pub auth_token_hash: Option<String>,
 
     #[serde(default = "default_grpc_port")]
@@ -1090,25 +1021,6 @@ log_dir     = "{dir}/logs"
     }
 
     #[test]
-    fn store_indexes_default_to_all_and_reject_unknown_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = minimal_config_toml(dir.path());
-        let cfg = load(write_config(&base).path()).unwrap();
-        assert_eq!(cfg.store.indexes, SqliteIndex::ALL);
-        let cfg =
-            load(write_config(&format!("{base}[store]\nmode = \"sqlite\"\n")).path()).unwrap();
-        assert_eq!(cfg.store.indexes, SqliteIndex::ALL);
-        let some = format!("{base}[store]\nindexes = [\"name\", \"mtime\"]\n");
-        let cfg = load(write_config(&some).path()).unwrap();
-        assert_eq!(cfg.store.indexes, [SqliteIndex::Name, SqliteIndex::Mtime]);
-        let bad = format!("{base}[store]\nindexes = [\"path\"]\n");
-        assert!(matches!(
-            load(write_config(&bad).path()),
-            Err(AppError::Config(_))
-        ));
-    }
-
-    #[test]
     fn no_watch_paths_watches_nothing() {
         let f = write_config("data_dir = \"/tmp\"\nlog_dir = \"/tmp\"");
         let cfg = load(f.path()).unwrap();
@@ -1135,10 +1047,10 @@ log_dir     = "{dir}/logs"
     }
 
     #[test]
-    fn auth_defaults_to_all_and_accepts_the_old_hash_key() {
+    fn auth_defaults_to_all() {
         let dir = tempfile::tempdir().unwrap();
         let base = minimal_config_toml(dir.path());
-        let f = write_config(&format!("{base}\n[api]\nrest_file_token_hash = \"ab\""));
+        let f = write_config(&format!("{base}\n[api]\nauth_token_hash = \"ab\""));
         let cfg = load(f.path()).unwrap();
         assert_eq!(cfg.api.auth_mode, AuthMode::All);
         assert_eq!(cfg.api.auth_token_hash.as_deref(), Some("ab"));
@@ -1301,21 +1213,6 @@ log_dir     = "{dir}/logs"
             PathBuf::from(r"\\?\Volume{1234}\x")
         );
         assert_eq!(w("/already/plain"), PathBuf::from("/already/plain"));
-    }
-
-    #[test]
-    fn auto_store_keeps_an_existing_sqlite_index_and_is_memory_otherwise() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        assert_eq!(StoreMode::Auto.resolve(d), StoreMode::Memory);
-        std::fs::write(d.join("index.db"), b"").unwrap();
-        assert_eq!(StoreMode::Auto.resolve(d), StoreMode::Sqlite);
-        assert_eq!(StoreMode::Memory.resolve(d), StoreMode::Memory);
-        std::fs::write(d.join("index.fsid"), b"").unwrap();
-        assert_eq!(StoreMode::Auto.resolve(d), StoreMode::Memory);
-        assert_eq!(StoreMode::Sqlite.resolve(d), StoreMode::Sqlite);
-        let cfg: StoreConfig = toml::from_str("").unwrap();
-        assert_eq!(cfg.mode, StoreMode::Auto);
     }
 
     #[test]

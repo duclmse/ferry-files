@@ -76,8 +76,7 @@ pub const ADB_INSTALL: &str = if cfg!(target_os = "macos") {
 /// Where backups of replaced and deleted files go: with the app's data rather than its cache,
 /// since a cache may be cleared by the system (and Time Machine skips macOS's): Application
 /// Support on macOS, `~/.local/share` (`$XDG_DATA_HOME`) on Linux, `%LOCALAPPDATA%` on Windows
-/// (not the roaming folder, which a domain account copies to every PC it signs in on). Ferry
-/// once kept them in `~/Library/Caches` on macOS: `migrate` moves them.
+/// (not the roaming folder, which a domain account copies to every PC it signs in on).
 pub fn backup_dir() -> PathBuf {
     // The tests' replaced and deleted scratch files are backed up too: in a folder of their
     // own, not among the user's backups (which Settings > Files and Restore list).

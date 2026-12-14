@@ -359,7 +359,7 @@ pub(super) async fn search_archive(
     plan.limit = Some(params.limit.unwrap_or(default_limit));
     plan.offset = params.offset.unwrap_or(0);
 
-    match evaluator::execute_plan(plan, state.sqlite, state.tantivy, state.config).await {
+    match evaluator::execute_plan(plan, state.store, state.tantivy, state.config).await {
         Ok(result) => {
             use crate::api::rest::SearchApiResponse;
             let hits = result

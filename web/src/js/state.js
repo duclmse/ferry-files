@@ -15,13 +15,9 @@ export const state = {
   // fsd's bearer token, for what changes files (and for all of it, when fsd's auth_mode is "all").
   token: load("token", ""),
   showHidden: load("showHidden", false),
-  // Whether fsd moves to the Trash (`/health`'s `trash`), found with the server.
-  fsdTrash: false,
   // How fsd takes a sign-in, from its /health (`sign-in.js`), and whether it answered.
   fsdSignIn: null,
   fsdUp: false,
-  // Whether it puts back what it moved there (`/health`'s `restore`).
-  fsdRestore: false,
   view: load("view", "list"),
   debounceTimer: null,
   ctxTarget: null,

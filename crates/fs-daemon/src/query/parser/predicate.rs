@@ -45,6 +45,7 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
             Function::Ext(exts)
         }
         "parent" | "dir" | "infolder" | "nosubfolders" => Function::Parent(val.to_owned()),
+        "under" => Function::Path(folder_prefix(val)?),
         "content" | "utf8content" | "ansicontent" => Function::Content(val.to_owned()),
         "root" if val.is_empty() => Function::Depth(CmpOp::Eq, 1),
         // Documented for Everything compatibility but not backed by the index;
@@ -123,6 +124,29 @@ pub(super) fn build_predicate(kw: &str, val: &str, mods: Modifiers) -> Result<Ex
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
+
+/// `under:`'s folder as the path prefix of what is inside it: with its
+/// separator, so `under:/a/b` leaves out `/a/bc`.
+fn folder_prefix(dir: &str) -> Result<String> {
+    if dir.is_empty() {
+        return Err(AppError::Query(
+            "`under:` needs a folder (`under:/home/me`)".into(),
+        ));
+    }
+    // A Windows folder (`C:`, `C:/x`, `\\\\server\\share`) is stored with
+    // backslashes alone.
+    if dir.contains('\\') || dir.as_bytes().get(1) == Some(&b':') {
+        let dir = dir.replace('/', "\\");
+        return Ok(match dir.ends_with('\\') {
+            true => dir,
+            false => format!("{dir}\\"),
+        });
+    }
+    Ok(match dir.ends_with('/') {
+        true => dir.to_owned(),
+        false => format!("{dir}/"),
+    })
+}
 
 /// `sort:name`, `sort:size-asc`, `sort:dm-descending`. With no direction,
 /// names run A to Z and sizes and dates largest and newest first.

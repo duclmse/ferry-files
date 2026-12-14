@@ -23,7 +23,7 @@ building and testing from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
   - [9.5 Change notifications](#95-change-notifications)
 - [10. Files inside ZIPs, and the archive service](#10-files-inside-zips-and-the-archive-service)
 - [11. Everything file lists](#11-everything-file-lists)
-- [12. The index: stores, restarts and catch-up](#12-the-index-stores-restarts-and-catch-up)
+- [12. The index: restarts and catch-up](#12-the-index-restarts-and-catch-up)
 - [13. Extensions](#13-extensions)
   - [13.1 Loading](#131-loading)
   - [13.2 sftpd](#132-sftpd)
@@ -103,7 +103,7 @@ examples for each platform.
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | top level                    | `watch_paths`, `data_dir`, `log_dir`, `extensions_dir`                                          |
 | `[[watch]]`                  | one watch path with its own mode, poll interval, content and exclusions (section 4)             |
-| `[store]`                    | memory or SQLite store, SQLite indexes, snapshot interval                                       |
+| `[store]`                    | how often the index is saved while files change                                                 |
 | `[exclusions]`               | path globs to skip, hidden files, content size cap, network content                             |
 | `[content.extension_limits]` | which extensions get full-text indexing, and how many bytes                                     |
 | `[archive_index]`            | indexing the files inside ZIPs                                                                  |
@@ -131,7 +131,7 @@ through fsd instead:
 
 - **Keys** are dotted: `search.default_limit`, `content.extension_limits."*"`. A
   value is TOML (`200`, `true`, `"text"`, `["zip"]`); other text is taken as a
-  string, so `fs config set store.mode memory` works. `get` with a key the file
+  string, so `fs config set watcher.backend notify` works. `get` with a key the file
   doesn't set shows the default.
 - **Checked first.** A change that doesn't parse or validate changes nothing.
   Otherwise fsd writes the file in place, keeping its comments, layout and
@@ -139,8 +139,8 @@ through fsd instead:
 - **What applies when.** Most settings apply at once: an added watch path is
   crawled and then watched, a removed one is no longer watched. These apply when
   fsd restarts, and a change lists them under `restart` until they match what
-  fsd started with again: `data_dir`, `log_dir`, `store.mode`, `store.indexes`,
-  `[archive_service]` and `[watcher]`. The API servers follow their own
+  fsd started with again: `data_dir`, `log_dir`, `[archive_service]` and
+  `[watcher]`. The API servers follow their own
   settings at once: `api.rest_enabled`, `grpc_enabled` and `ipc_enabled` turn
   one on or off, and a new port, bind, `ipc_path` or `rest_cors_origins` moves
   it. A port or path it can't listen on is listed under `problems`, and fsd runs
@@ -275,7 +275,7 @@ fs [--config <file>] <command>       # --config defaults to ./config.toml
 | `-l, --limit <n>` (100), `--offset <n>`         | paging                                                     |
 | `--json`                                        | JSON output instead of paths                               |
 | `-e, --ext rs,toml`                             | `ext:`                                                     |
-| `--path <prefix>`                               | path prefix                                                |
+| `--path <folder>`                               | inside this folder (`under:`)                              |
 | `--parent <dir>`                                | `parent:`                                                  |
 | `--size <expr>`                                 | `size:` (`>1mb`, `<=500kb`, `large`)                       |
 | `--modified <date>`, `--created <date>`         | `dm:`, `dc:`                                               |
@@ -320,6 +320,7 @@ reference is [reference/query-language.md](reference/query-language.md).
 | `size:>10mb`, `size:1kb..500kb`, `size:large`      | sizes                                                            |
 | `dm:today`, `dm:2024`, `dc:>=lastweek`             | dates modified and created (local time)                          |
 | `parent:C:\Windows`                                | directly in that folder, not in its subfolders                   |
+| `under:~/src`                                      | in that folder or any folder below it                            |
 | `parent:~/Documents`, `%APPDATA%\Code\*.json`      | home folder and environment variables in paths (`fs`, Ferry)     |
 | `path:src`, `case:Foo`, `wfn:`, `ww:`              | modifiers                                                        |
 | `file:`, `folder:`                                 | files only, folders only                                         |
@@ -346,7 +347,7 @@ fsd [--config <file>] <command>      # --config defaults to ./config.toml
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `daemon [--service]`                   | Runs the daemon in the foreground. The service manager passes `--service` for a system service                            |
 | `stop [--wait <secs>]`                 | Stops the daemon that uses this config's data folder, cleanly: it saves its index first. Exit code 3 when none is running |
-| `export-index <file>`                  | Copies the index to a file, to keep or use elsewhere. A running fsd saves it first. Memory store only                     |
+| `export-index <file>`                  | Copies the index to a file, to keep or use elsewhere. A running fsd saves it first.                                       |
 | `import-index <file>`                  | Replaces the index with one `export-index` wrote; fsd must be stopped. The old one is kept as `index.fsid.before-import`  |
 | `validate-config`                      | Checks the config, including each extension's section, and prints every problem                                           |
 | `generate-token`                       | Prints a new bearer token, and the digest to put in `api.auth_token_hash`                                                 |
@@ -486,7 +487,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `PUT /config`, `POST /config/reload`                      | Replaces the file with the body, or applies it after a hand edit (token)         |
 | `GET /metrics`                                            | Archive scheduler metrics, Prometheus text                                       |
 | `GET /events?kinds=`                                      | What changes, as server-sent events (section 9.5)                                |
-| `GET /health`                                             | `{"status": "ok", "trash": true, "restore": true}`, never needs a token. `trash`: `/fs/delete` has `trash=true`; `restore`: `/fs/restore` exists |
+| `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
 | `GET /fs/zip?path=`                                      | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
@@ -675,17 +676,11 @@ poll_secs = 30
 `fs search <query> --limit <n> --efu out.efu` writes one. Everything can open it
 (File > Open File List) or include it in its own index.
 
-## 12. The index: stores, restarts and catch-up
+## 12. The index: restarts and catch-up
 
-**Stores** (`store.mode`):
-
-| Store                         | On disk                                | Best at                                                |
-| ----------------------------- | -------------------------------------- | ------------------------------------------------------ |
-| memory (default via `"auto"`) | `data_dir/index.fsid`, ~19 B per entry | substring, `parent:`, `dupe:` searches; less disk      |
-| `sqlite`                      | `data_dir/index.db`, ~800 B per entry  | less process memory; cheapest indexed lookups (`ext:`) |
-
-`"auto"` keeps an existing SQLite index rather than crawling again. Full text is
-in a Tantivy index under `data_dir` with either store. Measured numbers are in
+**The index** is kept in memory and saved as `data_dir/index.fsid` (~19 B per entry), every
+`store.snapshot_interval_secs` while files change and on a clean stop. Full text is in a
+Tantivy index under `data_dir`. Measured numbers are in
 [BENCHMARKS.md](BENCHMARKS.md).
 
 **Restarts.** fsd stores a position in the OS change log and replays it on the
@@ -724,8 +719,7 @@ Windows; elsewhere every root is crawled in turn.
 - `search.max_fuzzy_candidates` caps how many entries `fuzzy:` scores; lower it if fuzzy
   searches are slow.
 - `regex:`, `startwith:`, `endwith:`, `ww:`, and `|` or `!` over them are checked on every
-  entry as the memory store reads it. With the SQLite store, and for `child:` with either, they
-  are checked after entries are fetched, in growing batches until a page is full, up to
+  entry as the store reads it. For `child:` they are checked after entries are fetched, in growing batches until a page is full, up to
   `search.max_filter_candidates`. Lower it if such searches are slow; results may then be short
   when matches are rare.
 
@@ -838,7 +832,6 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 | `setup`               | `build`: release build of fsd and fs. The PowerShell version also builds the sftpd extension; pass `-p <crate>` to the shell version. An fsd running from `target/release` is stopped first and started again with its config after (`-NoRestart` / `FS_NO_RESTART=1` leaves it stopped). `install`: the binaries and a config, optionally as a service; `-Uninstall` / `--uninstall` reverses it. `clean`: interactive disk cleanup for a dev machine (not specific to fs) |
 | `fsd`                 | `run`, `start`, `stop` or `restart` fsd. `run` keeps it in the foreground; `start` starts it only if it isn't running (section 2); `stop` stops the service, or each background fsd through `fsd stop` (SIGTERM on Unix), and `-Force` / `FS_FORCE=1` kills one that doesn't stop                                                                                                                                                                                           |
 | `config.default.toml` | Every config field at its default                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `db`                  | Inspects an fs SQLite database through `sqlite3`                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `bench`               | Benchmarks: `crawl` (the default) and `query`, crawl throughput and query latency; `live`, live-change latency per watcher backend (`bench-live.py`, with Python). The PowerShell version also has `windows`, the Windows end-to-end benchmark; `drives`, indexing whole drives; and `everything`, the same as `windows` against voidtools Everything                                                                                                                       |
 | `worktree`            | Git worktree helpers for development                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 

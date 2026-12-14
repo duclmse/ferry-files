@@ -4,11 +4,10 @@ use crate::error::{AppError, Result};
 use crate::query::ast::{DateExpr, Expr, Function, Modifiers, Predicate, PredicateKind, RangeExpr};
 use crate::query::date::resolve_date_constant;
 use crate::query::glob::{
-    glob_to_like, glob_to_like_nocase, glob_to_sqlite, has_wildcards, like_escape,
-    like_escape_nocase,
+    glob_pattern, glob_to_like, glob_to_like_nocase, has_wildcards, like_escape, like_escape_nocase,
 };
 use crate::query::macros::expand_type_macro;
-use crate::store::{CmpOp, SqlCondition};
+use crate::store::{CmpOp, Condition};
 
 use super::postfilter::build_regex;
 use super::types::{Branch, EvalStrategy, PostFilter, QueryPlan};
@@ -25,7 +24,7 @@ pub fn plan(expr: &Expr, default_mods: &Modifiers) -> Result<QueryPlan> {
         limit: None,
         sort: None,
         offset: 0,
-        strategy: EvalStrategy::SqliteOnly,
+        strategy: EvalStrategy::IndexOnly,
     };
     walk(expr, default_mods, &mut p)?;
     Ok(p)
@@ -45,8 +44,8 @@ fn walk(expr: &Expr, inherited: &Modifiers, p: &mut QueryPlan) -> Result<()> {
                 p.limit = p.limit.or(sp.limit);
                 p.sort = p.sort.or(sp.sort);
                 // Flatten `a | b | c` into one OR instead of nesting.
-                match <[SqlCondition; 1]>::try_from(sp.sql_conditions) {
-                    Ok([SqlCondition::Or(inner)]) if sp.post_filters.is_empty() => {
+                match <[Condition; 1]>::try_from(sp.sql_conditions) {
+                    Ok([Condition::Or(inner)]) if sp.post_filters.is_empty() => {
                         branches.extend(inner.into_iter().map(|sql| Branch {
                             sql,
                             post: Vec::new(),
@@ -64,7 +63,7 @@ fn walk(expr: &Expr, inherited: &Modifiers, p: &mut QueryPlan) -> Result<()> {
             }
             // Each branch's SQL alone is a superset of the branch, so the OR of
             // them is a superset of the whole OR; post-filters then make it exact.
-            p.sql_conditions.push(SqlCondition::Or(
+            p.sql_conditions.push(Condition::Or(
                 branches.iter().map(|b| b.sql.clone()).collect(),
             ));
             if branches.iter().any(|b| !b.post.is_empty()) {
@@ -77,7 +76,7 @@ fn walk(expr: &Expr, inherited: &Modifiers, p: &mut QueryPlan) -> Result<()> {
             p.limit = p.limit.or(np.limit);
             p.sort = p.sort.or(np.sort);
             if np.post_filters.is_empty() {
-                p.sql_conditions.push(SqlCondition::Not(np.sql_conditions));
+                p.sql_conditions.push(Condition::Not(np.sql_conditions));
             } else {
                 // NOT of a superset is a subset, so SQL cannot narrow here.
                 p.post_filters.push(PostFilter::Not(Branch {
@@ -102,7 +101,7 @@ fn sub_plan(expr: &Expr, inherited: &Modifiers) -> Result<QueryPlan> {
         limit: None,
         sort: None,
         offset: 0,
-        strategy: EvalStrategy::SqliteOnly,
+        strategy: EvalStrategy::IndexOnly,
     };
     walk(expr, inherited, &mut p)?;
     Ok(p)
@@ -111,7 +110,7 @@ fn sub_plan(expr: &Expr, inherited: &Modifiers) -> Result<QueryPlan> {
 /// `content:`, `fuzzy:` and `dupe:` pick a whole-query execution strategy, so
 /// they cannot be combined per-branch; rejecting beats silently AND-ing them.
 fn require_plain(sp: &QueryPlan, op: &str) -> Result<()> {
-    if matches!(sp.strategy, EvalStrategy::SqliteOnly) && sp.tantivy_query.is_none() {
+    if matches!(sp.strategy, EvalStrategy::IndexOnly) && sp.tantivy_query.is_none() {
         Ok(())
     } else {
         Err(AppError::Query(format!(
@@ -121,19 +120,19 @@ fn require_plain(sp: &QueryPlan, op: &str) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Predicate → SqlConditions
+// Predicate → Conditions
 // ---------------------------------------------------------------------------
 
 fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Result<()> {
     // Global modifier flags
     if mods.files_only == Some(true) {
-        p.sql_conditions.push(SqlCondition::IsDir(false));
+        p.sql_conditions.push(Condition::IsDir(false));
     }
     if mods.folders_only == Some(true) {
-        p.sql_conditions.push(SqlCondition::IsDir(true));
+        p.sql_conditions.push(Condition::IsDir(true));
     }
     match mods.archive_only {
-        Some(true) => p.sql_conditions.push(SqlCondition::IsArchiveEntry),
+        Some(true) => p.sql_conditions.push(Condition::IsArchiveEntry),
         Some(false) => {
             // archive_path IS NULL - not directly representable; use post-filter
             p.post_filters.push(PostFilter::ArchiveExclude);
@@ -163,13 +162,13 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
                 let (like, widened) =
                     like_pattern(s, case_sensitive, glob_to_like, glob_to_like_nocase);
                 let recheck = case_sensitive || widened;
-                // SQLite's GLOB reads `[` as a character class, and its LOWER()
-                // folds ASCII only, so those names go through LIKE as well.
+                // GLOB reads `[` as a character class, and its case folding
+                // is ASCII only, so those names go through LIKE as well.
                 if match_path || widened || s.contains('[') {
                     p.sql_conditions.push(if match_path {
-                        SqlCondition::PathLike(like)
+                        Condition::PathLike(like)
                     } else {
-                        SqlCondition::NameLike(like)
+                        Condition::NameLike(like)
                     });
                     if recheck {
                         p.post_filters.push(PostFilter::Glob {
@@ -180,12 +179,12 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
                     }
                 } else {
                     p.sql_conditions.push(if case_sensitive {
-                        SqlCondition::NameGlob(glob_to_sqlite(s, true))
+                        Condition::NameGlob(glob_pattern(s, true))
                     } else {
-                        SqlCondition::NameGlobNoCase(glob_to_sqlite(s, true))
+                        Condition::NameGlobNoCase(glob_pattern(s, true))
                     });
                     if let Some(ext) = glob_extension(s) {
-                        p.sql_conditions.push(SqlCondition::ExtOrNone(ext));
+                        p.sql_conditions.push(Condition::ExtOrNone(ext));
                     }
                 }
             } else {
@@ -198,9 +197,9 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
                     format!("%{literal}%")
                 };
                 if match_path {
-                    p.sql_conditions.push(SqlCondition::PathLike(pattern));
+                    p.sql_conditions.push(Condition::PathLike(pattern));
                 } else {
-                    p.sql_conditions.push(SqlCondition::NameLike(pattern));
+                    p.sql_conditions.push(Condition::NameLike(pattern));
                 }
                 if case_sensitive || widened {
                     p.post_filters.push(PostFilter::Literal {
@@ -228,7 +227,7 @@ fn emit_predicate(pred: &Predicate, mods: &Modifiers, p: &mut QueryPlan) -> Resu
 
         PredicateKind::TypeMacro(tm) => {
             let exts = expand_type_macro(*tm);
-            p.sql_conditions.push(SqlCondition::ExtIn(exts));
+            p.sql_conditions.push(Condition::ExtIn(exts));
         }
 
         PredicateKind::Function(func) => {
@@ -248,41 +247,40 @@ fn emit_function(
     match func {
         Function::DateModified(de) => {
             let (lo, hi) = date_expr_to_range(de, now);
-            p.sql_conditions.push(SqlCondition::MtimeRange(lo, hi));
+            p.sql_conditions.push(Condition::MtimeRange(lo, hi));
         }
         Function::DateCreated(de) => {
             let (lo, hi) = date_expr_to_range(de, now);
-            p.sql_conditions.push(SqlCondition::CtimeRange(lo, hi));
+            p.sql_conditions.push(Condition::CtimeRange(lo, hi));
         }
         Function::DateAccessed(de) => {
             // No `atime` column - approximate with mtime
             let (lo, hi) = date_expr_to_range(de, now);
-            p.sql_conditions.push(SqlCondition::MtimeRange(lo, hi));
+            p.sql_conditions.push(Condition::MtimeRange(lo, hi));
         }
         Function::Size(range) => match range {
-            RangeExpr::Eq(v) => p.sql_conditions.push(SqlCondition::SizeOp(CmpOp::Eq, *v)),
-            RangeExpr::Lt(v) => p.sql_conditions.push(SqlCondition::SizeOp(CmpOp::Lt, *v)),
-            RangeExpr::Lte(v) => p.sql_conditions.push(SqlCondition::SizeOp(CmpOp::Lte, *v)),
-            RangeExpr::Gt(v) => p.sql_conditions.push(SqlCondition::SizeOp(CmpOp::Gt, *v)),
-            RangeExpr::Gte(v) => p.sql_conditions.push(SqlCondition::SizeOp(CmpOp::Gte, *v)),
-            RangeExpr::Between(a, b) => p.sql_conditions.push(SqlCondition::SizeRange(*a, *b)),
+            RangeExpr::Eq(v) => p.sql_conditions.push(Condition::SizeOp(CmpOp::Eq, *v)),
+            RangeExpr::Lt(v) => p.sql_conditions.push(Condition::SizeOp(CmpOp::Lt, *v)),
+            RangeExpr::Lte(v) => p.sql_conditions.push(Condition::SizeOp(CmpOp::Lte, *v)),
+            RangeExpr::Gt(v) => p.sql_conditions.push(Condition::SizeOp(CmpOp::Gt, *v)),
+            RangeExpr::Gte(v) => p.sql_conditions.push(Condition::SizeOp(CmpOp::Gte, *v)),
+            RangeExpr::Between(a, b) => p.sql_conditions.push(Condition::SizeRange(*a, *b)),
         },
         Function::Ext(exts) => {
-            p.sql_conditions.push(SqlCondition::ExtIn(exts.clone()));
+            p.sql_conditions.push(Condition::ExtIn(exts.clone()));
         }
         Function::Path(path) => {
             p.sql_conditions
-                .push(SqlCondition::PathLike(format!("{}%", like_escape(path))));
+                .push(Condition::PathLike(format!("{}%", like_escape(path))));
         }
         Function::Parent(path) => {
             // `C:\` names the directory that `C:\Windows` stores as its parent, `C:`.
             let dir = path.trim_end_matches(['/', '\\']);
-            p.sql_conditions
-                .push(SqlCondition::ParentIs(dir.to_owned()));
+            p.sql_conditions.push(Condition::ParentIs(dir.to_owned()));
         }
         Function::Content(text) => {
             p.tantivy_query = Some(text.clone());
-            p.strategy = EvalStrategy::TantivyThenSqlite;
+            p.strategy = EvalStrategy::ContentThenIndex;
         }
         Function::Dupe(kind) => {
             p.strategy = EvalStrategy::DupeSearch(*kind);
@@ -294,13 +292,13 @@ fn emit_function(
             p.sort = Some(*sort);
         }
         Function::Len(op, n) => {
-            p.sql_conditions.push(SqlCondition::NameLenOp(*op, *n));
+            p.sql_conditions.push(Condition::NameLenOp(*op, *n));
         }
         Function::Depth(op, n) => {
-            p.sql_conditions.push(SqlCondition::DepthOp(*op, *n));
+            p.sql_conditions.push(Condition::DepthOp(*op, *n));
         }
         Function::Attrib(mask) => {
-            p.sql_conditions.push(SqlCondition::AttribAll(*mask));
+            p.sql_conditions.push(Condition::AttribAll(*mask));
         }
         Function::Child(name) => {
             p.post_filters.push(PostFilter::Child(name.clone()));
@@ -310,7 +308,7 @@ fn emit_function(
             let (literal, widened) =
                 like_pattern(s, case_sensitive, like_escape, like_escape_nocase);
             p.sql_conditions
-                .push(SqlCondition::NameLike(format!("{literal}%")));
+                .push(Condition::NameLike(format!("{literal}%")));
             if case_sensitive || widened {
                 p.post_filters.push(PostFilter::StartWith {
                     text: s.clone(),
@@ -323,7 +321,7 @@ fn emit_function(
             let (literal, widened) =
                 like_pattern(s, case_sensitive, like_escape, like_escape_nocase);
             p.sql_conditions
-                .push(SqlCondition::NameLike(format!("%{literal}")));
+                .push(Condition::NameLike(format!("%{literal}")));
             if case_sensitive || widened {
                 p.post_filters.push(PostFilter::EndWith {
                     text: s.clone(),
@@ -332,14 +330,14 @@ fn emit_function(
             }
         }
         Function::ArchiveOf(path) if has_wildcards(path) => {
-            p.sql_conditions.push(SqlCondition::IsArchiveEntry);
+            p.sql_conditions.push(Condition::IsArchiveEntry);
             p.post_filters.push(PostFilter::ArchiveGlob {
                 pattern: path.clone(),
                 case_sensitive: mods.case_sensitive == Some(true),
             });
         }
         Function::ArchiveOf(path) => {
-            p.sql_conditions.push(SqlCondition::ArchiveOf(path.clone()));
+            p.sql_conditions.push(Condition::ArchiveOf(path.clone()));
         }
     }
     Ok(())

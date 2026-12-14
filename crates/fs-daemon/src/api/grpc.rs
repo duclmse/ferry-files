@@ -35,7 +35,7 @@ use proto::{
 
 #[derive(Clone)]
 pub struct FileSearchService {
-    pub sqlite: Arc<FileStore>,
+    pub store: Arc<FileStore>,
     pub tantivy: Arc<TantivyStore>,
     pub config: Arc<RwLock<Config>>,
     pub metrics: Arc<IndexMetrics>,
@@ -166,7 +166,7 @@ impl FileSearch for FileSearchService {
         _request: Request<StatsRequest>,
     ) -> Result<Response<StatsResponse>, Status> {
         let total_files = self
-            .sqlite
+            .store
             .total_files()
             .map_err(|e| Status::internal(e.to_string()))?;
         let m = &self.metrics;
@@ -380,7 +380,7 @@ impl FileSearchService {
 
         let result = evaluator::execute_plan(
             plan,
-            Arc::clone(&self.sqlite),
+            Arc::clone(&self.store),
             Arc::clone(&self.tantivy),
             Arc::clone(&self.config),
         )

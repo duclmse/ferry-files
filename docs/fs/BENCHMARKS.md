@@ -6,6 +6,9 @@ them are from `1c734c7` plus the optimizations listed in
 [Findings](#findings), and have not moved by more than noise since. How to rerun everything is in
 [DEVELOPMENT.md §8](DEVELOPMENT.md#8-benchmarks).
 
+The SQLite store these tables compare against has since been removed; its
+columns are kept as the record of why the memory store became the only one.
+
 **Machine:** Intel i7-10700K (8C/16T), 32 GB RAM, Windows 11 Pro 26100, index
 and tree both on `C:` (NTFS). Not elevated, so catch-up used the timestamp scan
 and the crawl used the directory walk (no USN journal, no file table). Each
@@ -84,6 +87,71 @@ search returns the expected count; "stale" is what was still indexed after
   folder. `native` (64 KiB buffer) reported the overflow, its recovery scan
   took 0.4 s, and the index was right 0.6 s after resume. `usn` needed no
   recovery: the journal still held every delete, read 0.6 s after resume.
+
+## macOS: memory store against SQLite, and live changes
+
+An M1 Pro (8 cores, 16 GB), macOS 27.2, release fsd, watching `/System/Library`
+(456,895 entries) with each store in turn, on an APFS volume 98% full. Query
+times are the median of 15 over `/search`; load is 8 clients for 15 s.
+
+| Stage                              |           memory |                                     SQLite |
+| ---------------------------------- | ---------------: | -----------------------------------------: |
+| Crawl                              |  3.9 s (20 s CPU) | 4.7 s, 5.6 s with its index rebuild (23 s CPU) |
+| Memory after the crawl             |            79 MB |                                     204 MB |
+| On disk                            | 4.5 MB `index.fsid` |                       318 MB `index.db` |
+| Searches under load                | 719/s, p99 69 ms |                         163/s, p99 343 ms |
+| Restart until healthy / caught up  |  0.08 s / 0.32 s |                            0.03 s / 0.28 s |
+| Memory while restarting (peak)     |            62 MB |                                      27 MB |
+| `*.zzq`, `zzqx` (no match)         |  0.5 ms, 0.3 ms |                             18 ms, 6.5 ms |
+| `readme`, `sort:name readme`       |  2.3 ms, 2.5 ms |                             7.2 ms, 69 ms |
+| `path:` and `fuzzy:` scans         |     19–26 ms |                                  39–131 ms |
+| `depth:99`                         |            16 ms |                                     241 ms |
+| `dupe:`, `sizedupe:`               |     13 ms, 4.7 ms |                              538 ms, 400 ms |
+| `dm:today`, `parent:`, `ext:a\|ext:b` |  1.9, 1.9, 1.1 ms |                         0.2, 0.4, 0.4 ms |
+
+SQLite wins only the lookups its indexes answer outright (`dm:`, `parent:`, an
+OR of extensions), by about a millisecond, and a smaller restart. The crawl
+itself is close to the walk: `find /System/Library` alone took 2.9 s.
+
+Later changes, measured back to back on the same machine and day, the code
+before them built from `77d5e3ba` (a debug Ferry used about a core
+throughout, so these are not comparable with the table above):
+
+- A `path:` contains term reads each entry's tail against what is already
+  known of its folder (whether its path matched, and its last bytes, where a
+  match could cross into the tail), instead of building each folder's path.
+- `parent:`, `under:` and a `path:` prefix read the folder's own entries
+  when they are under an eighth of the index, instead of scanning every
+  entry.
+- A scan's own thread scans its blocks, and pool workers join only when
+  idle. A round handed to the pool used to queue behind the blocks other
+  queries had split there.
+
+| Stage                                   |          Before |              After |
+| --------------------------------------- | --------------: | -----------------: |
+| Searches under load                     | 596–716/s, p99 75–88 ms | 1,710–1,745/s, p99 23 ms |
+| `path: zzqx` under load (p99)           |       95–113 ms |              30–32 ms |
+| `readme` under load (p99)               |        59–64 ms |              16–18 ms |
+| `path: zzqx`                            |           18 ms |             6.3–7.0 ms |
+| `path:/System/Library/zzqx`             |           26 ms |             9.3–9.7 ms |
+| `parent:/System/Library/Frameworks`     |          1.9 ms |             0.3 ms |
+| Ferry's folder filter, one framework    | 26 ms (a `path:` contains) | 0.4 ms (`under:`) |
+
+The scheduling alone, with the new matching on both sides: 8–10% more
+searches a second and `readme`'s p99 from 31 to 20 ms, while the quickest
+queries' p99 rose from about 7 to 11 ms, as each query's own thread now
+competes with the pool for the 8 cores. `cargo bench --bench memory_search`
+on both: `path: zzqx` 9.3 → 7.1 ms, `parent:` 3.4–3.5 → 0.7 ms, `path:/zzqx`
+(a contains with a separator) unchanged at 12.4–12.7 ms.
+
+`bench-live.py --backends notify` (macOS has only `notify`), 40 folders × 1,000
+files: one new file is searchable in 532 ms (the 500 ms window), 40,000 files
+in one folder in 3.5 s, their deletion one by one in 4.2 s, the folder rename
+in 0.8 s. FSEvents dropped events once in the run; the recovery replayed its
+history (80,048 changes in 4.0 s). Before the replay started 30 s before the
+loss (`MARK_MARGIN_SECS`), it started at the newest event id when the last
+batch arrived, past changes notify's stream hadn't delivered yet: 9,486
+deleted files stayed indexed.
 
 ## All of C:, in CI
 
@@ -166,8 +234,9 @@ runs: `C:\Windows` holds nothing that matches the default
 
 ## Memory store at 2M entries (criterion)
 
-`cargo bench -p fs-daemon --bench memory_search` on `29e870f` (the memory
-store has not changed since); median of 15 samples. The bench process peaked
+`cargo bench -p fs-daemon --bench memory_search` on `29e870f`; median of 15
+samples. `path:` and `parent:` have changed since (see the macOS section
+above). The bench process peaked
 at 455 MB working set on `7c162af`; not remeasured.
 
 | Query                                  |             Median |

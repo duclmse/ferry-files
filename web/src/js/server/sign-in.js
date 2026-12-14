@@ -83,7 +83,6 @@ async function check() {
     return;
   }
   const ways = state.fsdSignIn;
-  // An fsd from before sign-ins: it can't take one.
   if (!ways) return _done?.();
   if (!ways.token && !ways.password) {
     if (!ways.required) return _done?.();

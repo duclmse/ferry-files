@@ -23,14 +23,7 @@ use crate::config::{self, Config};
 use crate::extensions::Extensions;
 
 /// Settings fsd reads once, at startup.
-const AT_STARTUP: &[&str] = &[
-    "data_dir",
-    "log_dir",
-    "store.mode",
-    "store.indexes",
-    "archive_service",
-    "watcher",
-];
+const AT_STARTUP: &[&str] = &["data_dir", "log_dir", "archive_service", "watcher"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {

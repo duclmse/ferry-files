@@ -44,12 +44,6 @@ pub(super) async fn keep_journal_position(
         .await
         .unwrap_or_default()
     };
-    let store_c = Arc::clone(&store);
-    if let Err(e) =
-        tokio::task::spawn_blocking(move || watcher::journal::split_shared(&store_c)).await
-    {
-        tracing::warn!("splitting the stored change-log position: {e}");
-    }
     let mut pending = capture(cfg.read().await.watch_paths.clone()).await;
     loop {
         let wait = if crawl_active.load(Ordering::Acquire) {
@@ -100,7 +94,7 @@ pub(super) async fn catch_up_roots(
             return roots;
         }
     };
-    let store = Arc::clone(&c.sqlite);
+    let store = Arc::clone(&c.store);
     let start = std::time::Instant::now();
     let plan = tokio::task::spawn_blocking(move || {
         let skip = |p: &std::path::Path, hidden: bool| excl.should_exclude(p, hidden);
@@ -255,9 +249,8 @@ pub(super) async fn log_peak_memory(shutdown: CancellationToken) {
     }
 }
 
-/// Loads `[file_lists]` and keeps them current, following config changes. It
-/// waits for the first crawl: with the store still empty, SQLite crawls
-/// with its indexes dropped, and rows from a list would make it keep them.
+/// Loads `[file_lists]` and keeps them current, following config changes,
+/// once the first crawl has finished.
 /// Keeps the stats' file and folder counts true to the store: once at start,
 /// then after watcher events. Counting is a pass over every entry, so it runs
 /// at most every `EVERY` and not while a crawl keeps its own tally.

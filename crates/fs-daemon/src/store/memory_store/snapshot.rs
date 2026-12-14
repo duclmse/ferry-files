@@ -1,4 +1,4 @@
-//! Streaming encode and decode of the `index.fsid` v3 and v4 bodies.
+//! Streaming encode and decode of the `index.fsid` body (zstd-compressed in the file).
 //!
 //! The body is the postcard encoding of [`Snapshot`]. Decoding it with
 //! `postcard::from_bytes` needed the whole file in memory next to the decoded
@@ -60,9 +60,8 @@ struct Tail {
 /// Longest postcard encoding of one `WireEntry`: five 64-bit varints (10 bytes),
 /// seven 32-bit varints (5 bytes) and one byte, rounded up.
 const MAX_ENTRY: usize = 96;
-/// Shortest encoding of one v3 `EntryV3` (one byte per field; `WireEntry` has
-/// one field more); bounds the entry count a corrupt header can make us
-/// reserve.
+/// Below the shortest encoding of one `WireEntry` (a byte per field); bounds
+/// the entry count a corrupt header can make us reserve.
 const MIN_ENTRY: usize = 12;
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -160,7 +159,7 @@ impl<W: Write> Write for Counting<W> {
 /// A snapshot of packed entries, with the values too wide for them by entry.
 pub(super) type Packed = (Snapshot<Entry>, Vec<(u32, Wide)>);
 
-/// Reads a v4 or v5 body of exactly `len` bytes, packing each entry as it
+/// Reads a body of exactly `len` bytes, packing each entry as it
 /// comes, so the wider stored entries are never all in memory. Also returns
 /// the values entries are too narrow for, by entry.
 pub(super) fn read_packed(r: impl Read, len: u64) -> io::Result<Packed> {

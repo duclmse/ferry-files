@@ -32,7 +32,7 @@ pub(super) async fn follow_watch_paths(
             Arc::clone(&crawler.cfg),
             roots.to_vec(),
             tx.clone(),
-            Arc::clone(&crawler.sqlite),
+            Arc::clone(&crawler.store),
             reindex.clone(),
             stop.clone(),
         );
@@ -152,7 +152,7 @@ pub(super) async fn follow_watch_paths(
             let again = catch_up_roots(&crawler, back.clone(), &tx).await;
             for root in back.iter().filter(|r| !again.contains(r)) {
                 let path = root.to_string_lossy();
-                let entries = crate::indexer::crawler::last_entries(&crawler.sqlite, &path);
+                let entries = crate::indexer::crawler::last_entries(&crawler.store, &path);
                 crawler
                     .metrics
                     .set_root(&path, RootState::Ready, Some(entries));
@@ -207,24 +207,24 @@ pub(super) fn forget_roots(c: &Crawler, gone: &[PathBuf], kept: &[PathBuf]) -> V
         }
         let start = std::time::Instant::now();
         let path = root.to_string_lossy();
-        let removed = c.sqlite.remove_directory(&path).unwrap_or_else(|e| {
+        let removed = c.store.remove_directory(&path).unwrap_or_else(|e| {
             tracing::warn!("forget {path}: {e}");
             0
         });
-        if let Err(e) = c.sqlite.remove_file(&path) {
+        if let Err(e) = c.store.remove_file(&path) {
             tracing::warn!("forget {path}: {e}");
         }
         if let Err(e) = c.tantivy.remove_under(&path) {
             tracing::warn!("forget {path} (full text): {e}");
         }
         c.registry.unregister_under(root);
-        crate::indexer::crawler::forget_root_meta(&c.sqlite, &path);
+        crate::indexer::crawler::forget_root_meta(&c.store, &path);
         tracing::info!(
             "forgot {path}: {removed} entries ({:.1}s)",
             start.elapsed().as_secs_f64()
         );
         again.extend(kept.iter().filter(|k| k.starts_with(root)).cloned());
     }
-    c.metrics.recount(&c.sqlite);
+    c.metrics.recount(&c.store);
     again
 }

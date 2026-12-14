@@ -1099,7 +1099,7 @@ fn make_test_state() -> AppState {
         IndexerConfig, MacroConfig, SearchConfig, StoreConfig,
     };
     use crate::indexer::crawler::IndexMetrics;
-    use crate::store::{sqlite_store::SqliteStore, tantivy_store::TantivyStore, FileStore};
+    use crate::store::{tantivy_store::TantivyStore, FileStore};
     use std::sync::Arc;
 
     let tmp = tempfile::TempDir::new().unwrap();
@@ -1131,9 +1131,7 @@ fn make_test_state() -> AppState {
     let config = Arc::new(tokio::sync::RwLock::new(config));
 
     AppState {
-        sqlite: Arc::new(FileStore::Sqlite(Arc::new(
-            SqliteStore::new(std::path::Path::new(":memory:")).unwrap(),
-        ))),
+        store: Arc::new(FileStore::empty()),
         tantivy: Arc::new(TantivyStore::new(&tantivy_dir).unwrap()),
         config: Arc::clone(&config),
         metrics: IndexMetrics::new(),
@@ -1450,9 +1448,7 @@ async fn web_dir_pages_are_served_beside_the_api_and_follow_the_config() {
     // The API keeps its routes and its token.
     let health = get("/health").await.2;
     assert!(health.contains("ok"));
-    // The page offers the Trash only when fsd says it has it.
-    assert!(health.contains(r#""trash":true"#), "{health}");
-    assert!(health.contains(r#""restore":true"#), "{health}");
+    assert!(health.contains(r#""sign_in""#), "{health}");
     assert_eq!(get("/config").await.0, StatusCode::UNAUTHORIZED);
     // Another folder is followed at once.
     let other = tempfile::tempdir().unwrap();

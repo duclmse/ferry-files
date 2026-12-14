@@ -182,7 +182,6 @@ impl SettingsView {
                 "Kept in",
                 match m.store.as_str() {
                     "memory" => "memory".to_string(),
-                    "sqlite" => "an SQLite database on disk".to_string(),
                     s => s.to_string(),
                 },
             );
@@ -765,16 +764,14 @@ impl SettingsView {
                         .items_start()
                         .gap_2()
                         .child(div().flex_1().text_xs().text_color(t.muted).child(h))
-                        .when(!st.outdated, |d| {
-                            d.child(word_button(
-                                "fsd-allow",
-                                Some(Icon::Lock),
-                                "Open Full Disk Access",
-                                false,
-                                t,
-                                cx.listener(|this, _, _, cx| this.allow_fsd(cx)),
-                            ))
-                        }),
+                        .child(word_button(
+                            "fsd-allow",
+                            Some(Icon::Lock),
+                            "Open Full Disk Access",
+                            false,
+                            t,
+                            cx.listener(|this, _, _, cx| this.allow_fsd(cx)),
+                        )),
                 )
             })
             .when(self.search.busy, |d| {
@@ -1168,13 +1165,6 @@ fn mac_hint(st: &svc::FsdStatus) -> Option<&'static str> {
     if !cfg!(target_os = "macos") || !st.ours {
         return None;
     }
-    if st.outdated {
-        return Some(
-            "This service was installed by an older Ferry Files: it runs fsd where it was built, \
-             an older one that may read Desktop, Downloads and the Music library, so macOS asks \
-             about them, and again after each build. Install Ferry Service again to update it.",
-        );
-    }
     // Whether fsd sees them is its answer: no hint before it comes.
     (st.state != "asking" && st.sees_protected != Some(true)).then_some(
         "Ferry Service stays out of Desktop, Documents, Downloads, other apps' data and the Photos and \
@@ -1200,7 +1190,6 @@ mod tests {
             entries: 0,
             sees_protected: Some(false),
             problem: None,
-            outdated: false,
             daemon: None,
             warnings: vec![],
             logs: None,
@@ -1210,12 +1199,6 @@ mod tests {
             mac_hint(&s).is_some_and(|h| h.contains("Full Disk Access")),
             on_mac
         );
-        s.outdated = true;
-        assert_eq!(
-            mac_hint(&s).is_some_and(|h| h.contains("Install Ferry Service again")),
-            on_mac
-        );
-        s.outdated = false;
         s.sees_protected = Some(true);
         assert!(mac_hint(&s).is_none());
         // Nothing while fsd hasn't answered.

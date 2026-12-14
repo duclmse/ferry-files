@@ -297,11 +297,7 @@ impl BackupNote {
                 let mut c = l.split('\t');
                 let n = BackupNote {
                     file: c.next()?.into(),
-                    // The computer was "mac" before it was "pc".
-                    place: match c.next()? {
-                        "mac" => "pc".into(),
-                        p => p.into(),
-                    },
+                    place: c.next()?.into(),
                     path: c.next()?.into(),
                     reason: c.next()?.into(),
                     ident: c.next().filter(|s| !s.is_empty()).map(Into::into),

@@ -4,7 +4,6 @@
 #
 # Usage:
 #   scripts/fs/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
-#                       [--store sqlite|memory|auto]
 #   scripts/fs/bench.sh query DATA_DIR [ITERATIONS]
 #   scripts/fs/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
 #
@@ -12,12 +11,9 @@
 # initial full crawl via GET /stats, and reports throughput. TARGET_DIR
 # defaults to crates/, the fs crates' sources. --with-content turns on full-text content
 # extraction for common source extensions; by default it's off, which
-# isolates pure filesystem-crawl throughput (stat + SQLite upsert only).
+# isolates pure filesystem-crawl throughput (stat + store upsert only).
 # Archive-inner-file indexing is always off, so results are comparable across
 # runs regardless of how many archives happen to live under TARGET_DIR.
-#
-# --store defaults to sqlite, as scripts/fs/bench.ps1's -Store does, not the
-# daemon's default (auto, the memory store), so the two time the same store.
 #
 # --keep-db leaves the scratch config/data/logs directory in place instead of
 # deleting it on exit (its path is printed at the end). --data-dir DIR uses a
@@ -86,18 +82,9 @@ bench_crawl() {
     WITH_CONTENT=0
     KEEP_DB=0
     DATA_DIR_ARG=""
-    STORE=sqlite
     while [ $# -gt 0 ]; do
         case "$1" in
             --with-content) WITH_CONTENT=1 ;;
-            --store)
-                shift
-                STORE="${1:?--store requires sqlite, memory or auto}"
-                case "$STORE" in
-                    sqlite|memory|auto) ;;
-                    *) echo "--store: sqlite, memory or auto, not $STORE" >&2; exit 1 ;;
-                esac
-                ;;
             --keep-db)      KEEP_DB=1 ;;
             --data-dir)
                 shift
@@ -146,14 +133,12 @@ log_dir     = "$WORKDIR/logs"
 [archive_index]
 enabled = false
 
-[store]
-mode = "$STORE"
-
 [api]
 rest_port    = $REST_PORT
 grpc_port    = $GRPC_PORT
 grpc_enabled = false
 ipc_enabled  = false
+auth_mode    = "writes"
 $CONTENT_TOML
 EOF
 
@@ -165,7 +150,6 @@ EOF
 
     echo "==> Target:  $TARGET_DIR"
     echo "==> Content: $([ "$WITH_CONTENT" -eq 1 ] && echo enabled || echo disabled)"
-    echo "==> Store:   $STORE"
     echo "==> Starting daemon"
 
     START_EPOCH=$(date +%s)

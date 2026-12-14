@@ -15,7 +15,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::query::glob::like_escape;
-use crate::store::SqlCondition;
+use crate::store::Condition;
 
 /// Folders whose contents are hidden, each but for some folders inside it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -77,25 +77,25 @@ impl Hidden {
     /// The same rule as [`Hidden::shows`] in SQL, added to a query's
     /// conditions so that the store leaves the rows out and pages stay
     /// whole.
-    pub fn conditions(&self) -> Vec<SqlCondition> {
+    pub fn conditions(&self) -> Vec<Condition> {
         self.rules
             .iter()
             .map(|r| {
-                let mut hide = vec![SqlCondition::ParentPath(r.dir.clone())];
+                let mut hide = vec![Condition::ParentPath(r.dir.clone())];
                 if !r.keep.is_empty() {
                     let kept = r
                         .keep
                         .iter()
                         .flat_map(|k| {
                             [
-                                vec![SqlCondition::ParentPath(k.clone())],
-                                vec![SqlCondition::PathLike(like_escape(k))],
+                                vec![Condition::ParentPath(k.clone())],
+                                vec![Condition::PathLike(like_escape(k))],
                             ]
                         })
                         .collect();
-                    hide.push(SqlCondition::Not(vec![SqlCondition::Or(kept)]));
+                    hide.push(Condition::Not(vec![Condition::Or(kept)]));
                 }
-                SqlCondition::Not(hide)
+                Condition::Not(hide)
             })
             .collect()
     }
@@ -135,7 +135,7 @@ fn separator(dir: &str) -> char {
     }
 }
 
-/// ASCII case is ignored, as SQLite's LIKE does, so both agree.
+/// ASCII case is ignored, as the store's `LIKE` does, so both agree.
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
@@ -434,15 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sql_conditions_hide_the_same_rows_in_both_stores() {
-        use crate::store::{memory_store::MemoryStore, sqlite_store::SqliteStore, FileStore};
-        use std::sync::Arc;
-        let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        check_store(&FileStore::Sqlite(Arc::new(s)));
-        let dir = tempfile::TempDir::new().unwrap();
-        check_store(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+    fn the_conditions_hide_the_rows_in_the_store() {
+        check_store(&crate::store::FileStore::empty());
     }
 }

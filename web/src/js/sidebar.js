@@ -12,19 +12,6 @@ const _bookmarks = load("bookmarks", []); // { id, label, query, path }[]
 let _sectionsCollapsed = load("sbSections", { places: false, recents: false, bookmarks: false });
 let _persistOpenState = load("sidebarPersist", false);
 
-// ── One-time migration: pinned folders used to live in a separate "pins" list —
-// fold any leftovers into bookmarks so nothing gets lost.
-const _legacyPins = load("pins", null);
-if (_legacyPins?.length) {
-  for (const p of _legacyPins) {
-    if (!_bookmarks.some((b) => b.path === p.path)) {
-      _bookmarks.push({ id: p.id, label: p.label, query: "", path: p.path });
-    }
-  }
-  persist("bookmarks", _bookmarks);
-  persist("pins", []);
-}
-
 // ── DOM refs (assigned in initSidebar)
 let _recentsBody = null;
 let _bookmarksBody = null;

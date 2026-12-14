@@ -31,11 +31,11 @@ pub(super) async fn follow_skip_list(
             Ok(now) if applied.as_ref().is_none_or(|(a, _)| !Arc::ptr_eq(a, &now)) => {
                 let before = match &applied {
                     Some((_, l)) => Some(l.clone()),
-                    None => saved(&crawler.sqlite),
+                    None => saved(&crawler.store),
                 };
                 if before.as_ref() != Some(&list) {
                     follow(&crawler, &tx, before, &list, &now, roots).await;
-                    keep(&crawler.sqlite, &list);
+                    keep(&crawler.store, &list);
                 }
                 applied = Some((now, list));
             }
@@ -73,22 +73,20 @@ async fn follow(
         }
         None => None,
     };
-    let (excl, sqlite, tantivy) = (
+    let (excl, store, tantivy) = (
         Arc::clone(now),
-        Arc::clone(&crawler.sqlite),
+        Arc::clone(&crawler.store),
         Arc::clone(&crawler.tantivy),
     );
     let started = std::time::Instant::now();
     let done = tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
         let removed = if sweep {
-            crate::indexer::crawler::sweep_skipped(&excl, &sqlite, &tantivy)?
+            crate::indexer::crawler::sweep_skipped(&excl, &store, &tantivy)?
         } else {
             0
         };
         let back = match let_in {
-            Some(before) => {
-                crate::indexer::crawler::newly_allowed(&before, &excl, &sqlite, &roots)?
-            }
+            Some(before) => crate::indexer::crawler::newly_allowed(&before, &excl, &store, &roots)?,
             None => Vec::new(),
         };
         Ok((removed, back))

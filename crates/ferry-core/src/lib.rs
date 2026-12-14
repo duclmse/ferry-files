@@ -22,7 +22,6 @@ pub mod import;
 pub mod inside;
 pub mod local;
 pub mod local_history;
-pub mod migrate;
 pub mod platform;
 pub mod preview;
 pub mod rename;

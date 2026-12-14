@@ -1,11 +1,11 @@
-/// Convert an Everything-style wildcard pattern to a SQLite GLOB pattern.
+/// Convert an Everything-style wildcard pattern to the store's GLOB pattern.
 ///
-/// Everything uses `*` (zero or more chars) and `?` (one char) - identical
-/// to SQLite GLOB, so no character translation is needed.
+/// Everything uses `*` (zero or more chars) and `?` (one char), as GLOB
+/// does, so no character translation is needed.
 ///
 /// `whole_filename = false` wraps with `*...*` so that the pattern matches
 /// anywhere within the filename (substring search).
-pub fn glob_to_sqlite(pattern: &str, whole_filename: bool) -> String {
+pub fn glob_pattern(pattern: &str, whole_filename: bool) -> String {
     if whole_filename || (pattern.starts_with('*') && pattern.ends_with('*')) {
         pattern.to_owned()
     } else if pattern.starts_with('*') {
@@ -48,8 +48,7 @@ pub fn fold_case(s: &str) -> String {
     s.chars().map(fold_char).collect()
 }
 
-/// SQLite's `LIKE` (and the memory store, which mirrors it) folds ASCII
-/// only, so a non-ASCII letter with another case would match just itself.
+/// The store's `LIKE` folds ASCII only, so a non-ASCII letter with another case would match just itself.
 fn has_other_case(c: char) -> bool {
     !c.is_ascii() && (c.to_lowercase().ne([c]) || c.to_uppercase().ne([c]))
 }
@@ -175,17 +174,17 @@ mod tests {
 
     #[test]
     fn whole_filename_unchanged() {
-        assert_eq!(glob_to_sqlite("*.rs", true), "*.rs");
+        assert_eq!(glob_pattern("*.rs", true), "*.rs");
     }
 
     #[test]
     fn substring_wrapped() {
-        assert_eq!(glob_to_sqlite("config", false), "*config*");
+        assert_eq!(glob_pattern("config", false), "*config*");
     }
 
     #[test]
     fn already_starred() {
-        assert_eq!(glob_to_sqlite("*config*", false), "*config*");
+        assert_eq!(glob_pattern("*config*", false), "*config*");
     }
 
     #[test]

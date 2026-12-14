@@ -93,7 +93,7 @@ fn make_test_app_state(dir: &TempDir, registry: Arc<ArchiveRegistry>) -> AppStat
         IndexerConfig, MacroConfig, SearchConfig, StoreConfig,
     };
     use crate::indexer::crawler::IndexMetrics;
-    use crate::store::{sqlite_store::SqliteStore, tantivy_store::TantivyStore, FileStore};
+    use crate::store::{tantivy_store::TantivyStore, FileStore};
 
     let tantivy_dir = dir.path().join("tantivy");
     std::fs::create_dir_all(&tantivy_dir).unwrap();
@@ -124,9 +124,7 @@ fn make_test_app_state(dir: &TempDir, registry: Arc<ArchiveRegistry>) -> AppStat
     let config = Arc::new(tokio::sync::RwLock::new(config));
 
     AppState {
-        sqlite: Arc::new(FileStore::Sqlite(Arc::new(
-            SqliteStore::new(std::path::Path::new(":memory:")).unwrap(),
-        ))),
+        store: Arc::new(FileStore::empty()),
         tantivy: Arc::new(TantivyStore::new(&tantivy_dir).unwrap()),
         config: Arc::clone(&config),
         metrics: IndexMetrics::new(),

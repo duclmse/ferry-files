@@ -10,7 +10,7 @@ use super::dzx_sidecars::build_dzx_sidecars;
 use super::metrics::IndexMetrics;
 
 // ---------------------------------------------------------------------------
-// crawl_archive - wraps all inner upserts in a single SQLite transaction
+// crawl_archive - writes all inner entries in one batch
 // ---------------------------------------------------------------------------
 
 /// Sidecar-index build config, grouped to keep `crawl_archive_sync`'s

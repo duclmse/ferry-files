@@ -70,18 +70,16 @@ page opens straight away.
 
 `files/ops.js` changes files through fsd's `/fs/*` routes with the token from Settings (`Authorization:
 Bearer`): new folder, rename (a move), copy and move (`?stream=true`, read as server-sent events for the
-progress strip, in bytes when fsd sends them; the folder is chosen in a picker that browses `/fs/read`), Trash (`/fs/delete?trash=true`,
-offered only when `/health` says `trash: true`, since an older fsd would delete for good; what can't go
+progress strip, in bytes when fsd sends them; the folder is chosen in a picker that browses `/fs/read`), Trash (`/fs/delete?trash=true`; what can't go
 there may be deleted for good once asked), delete, upload (`PUT /fs/write` through XMLHttpRequest for its byte progress, or drop files on the list).
 Delete is the Trash, Shift+Delete for good. After a move to the Trash an undo bar shows for 10 s (and
-Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item, offered when `/health` says `restore: true`.
+Ctrl/Cmd+Z works): `POST /fs/restore?path=` for each item.
 fsd's move, copy and write refuse a destination that's taken (409) unless sent `replace=true`, which the
 page never sends. Each first asks `HEAD /fs/read` there (`taken`) and asks once before replacing what's
 there (`askReplace`): what's replaced goes to the
-Trash just before its replacement arrives (with no Trash it's deleted for good, as the question says),
+Trash just before its replacement arrives,
 and a folder can't be replaced by what's in it. Something that appears there after the look is
-refused by fsd, and `progress.js` says so (`arrived`); an older fsd, which replaces, is kept safe by the
-look alone. A rename only of case steps through a passing name. Questions and names are asked in the
+refused by fsd, and `progress.js` says so (`arrived`). A rename only of case steps through a passing name. Questions and names are asked in the
 page (`ui/dialog.js`), never with `window.prompt` or `confirm`.
 Rename many (`files/rename-many.js`) names the items with Ferry's own rule (`renamePlan`, ferry-logic's
 `rename::plan`), shown before anything is renamed, and renames them in an order where none takes a name

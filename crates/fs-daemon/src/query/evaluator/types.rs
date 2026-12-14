@@ -1,6 +1,6 @@
 use regex::Regex;
 
-use crate::store::{DupeKind, FileRecord, Sort, SqlCondition};
+use crate::store::{Condition, DupeKind, FileRecord, Sort};
 
 // ---------------------------------------------------------------------------
 // Public result type
@@ -20,7 +20,7 @@ pub struct QueryResult {
 
 #[derive(Debug)]
 pub struct QueryPlan {
-    pub sql_conditions: Vec<SqlCondition>,
+    pub sql_conditions: Vec<Condition>,
     pub tantivy_query: Option<String>,
     pub post_filters: Vec<PostFilter>,
     pub limit: Option<usize>,
@@ -31,8 +31,8 @@ pub struct QueryPlan {
 
 #[derive(Debug, Clone)]
 pub enum EvalStrategy {
-    SqliteOnly,
-    TantivyThenSqlite,
+    IndexOnly,
+    ContentThenIndex,
     DupeSearch(DupeKind),
     FuzzyFilter(String),
 }
@@ -83,6 +83,6 @@ pub enum PostFilter {
 /// conditions and all of its post-filters match.
 #[derive(Debug)]
 pub struct Branch {
-    pub sql: Vec<SqlCondition>,
+    pub sql: Vec<Condition>,
     pub post: Vec<PostFilter>,
 }

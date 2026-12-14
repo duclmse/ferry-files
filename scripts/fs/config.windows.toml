@@ -10,7 +10,7 @@ watch_paths = [
     "E:/projects",
 ]
 
-# Directory for SQLite metadata store and Tantivy full-text index.
+# Directory for the file index (index.fsid) and the Tantivy full-text index.
 # Created automatically on first run. Must be writable.
 data_dir = "/var/lib/fs"
 
@@ -20,17 +20,7 @@ log_dir = "/var/log/fs"
 # ── Store ─────────────────────────────────────────────────────────────────────
 
 [store]
-# "auto" (default), "memory" or "sqlite". auto is the memory store, unless
-# data_dir holds only an index.db from before it was the default. Over all of
-# C: the memory store answered substring, parent: and dupe: searches 3-10x
-# faster than SQLite and used 78 MB on disk against 933 MB; SQLite keeps less
-# in process memory. See docs/fs/BENCHMARKS.md.
-mode = "auto"
-# Optional SQLite indexes (sqlite mode). Each one makes queries on its column
-# fast and slows every write.
-# Changes apply on restart: missing indexes are built, unlisted ones dropped.
-indexes = ["name", "extension", "mtime", "size", "attrib"]
-# Memory mode: seconds between index.fsid saves while files change, so a crash
+# Seconds between index.fsid saves while files change, so a crash
 # does not cost a full crawl. 0 saves only on clean shutdown.
 snapshot_interval_secs = 300
 
@@ -38,12 +28,63 @@ snapshot_interval_secs = 300
 
 [exclusions]
 # Glob patterns applied to full paths. Matched files/directories are skipped.
+# The list Ferry's Settings > Search starts with: what nobody looks for by name.
 path_patterns = [
+    # Version control, the system's caches and the Trash
     "**/.git/**",
+    "**/.hg/**",
+    "**/.svn/**",
+    "**/.DS_Store",
+    "**/.Trash/**",
+    "**/Library/Caches/**",
+    "**/AppData/Local/Temp/**",
+    # Rust, Maven, sbt
+    "**/target/**",
+    # JavaScript and TypeScript
     "**/node_modules/**",
+    "**/.next/**",
+    "**/.nuxt/**",
+    "**/.svelte-kit/**",
+    "**/.parcel-cache/**",
+    "**/.turbo/**",
+    # Python
     "**/__pycache__/**",
+    "**/.venv/**",
+    "**/.tox/**",
+    "**/.mypy_cache/**",
+    "**/.pytest_cache/**",
+    "**/.ruff_cache/**",
+    # Gradle, Android, Flutter, CMake and others
+    "**/build/**",
+    "**/.gradle/**",
+    "**/.dart_tool/**",
+    "**/CMakeFiles/**",
+    # .NET
+    "**/obj/**",
+    # Swift and Xcode
+    "**/.build/**",
+    "**/DerivedData/**",
+    # Elixir, Haskell, Zig
+    "**/_build/**",
+    "**/.stack-work/**",
+    "**/dist-newstyle/**",
+    "**/.zig-cache/**",
+    "**/zig-out/**",
+    # Terraform
+    "**/.terraform/**",
     "**/*.pyc",
-    "**/target/**",        # Rust build artefacts
+    # Toolchains and package stores
+    "**/.rustup/toolchains/**",
+    "**/.cargo/registry/**",
+    "**/.pub-cache/**",
+    "**/.dartServer/**",
+    "**/.bun/install/**",
+    "**/.pnpm-store/**",
+    "**/.vscode/extensions/**",
+    "**/Library/pnpm/**",
+    "**/AppData/Local/pnpm/**",
+    "**/Library/Android/sdk/**",
+    "**/AppData/Local/Android/Sdk/**",
 ]
 
 # Skip dot-files and dot-directories (e.g. .ssh, .config).
@@ -140,7 +181,7 @@ max_limit = 10000
 # Minimum nucleo similarity score for fuzzy: queries (0.0–1.0).
 fuzzy_threshold = 0.7
 
-# Max candidate rows loaded from SQLite before scoring with nucleo.
+# Max candidate entries read from the index before scoring with nucleo.
 # Lower this if fuzzy searches are slow on very large indices.
 max_fuzzy_candidates = 50000
 

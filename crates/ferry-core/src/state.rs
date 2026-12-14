@@ -53,8 +53,7 @@ impl AppState {
     /// The files to work on: "pc" for the computer's own, or a connected device's id.
     pub fn source(&self, src: Option<&str>) -> Result<Arc<Device>, String> {
         match src {
-            // "mac" is the computer's old name, which scripts may still use.
-            Some("pc" | "mac") => Ok(self.pc.clone()),
+            Some("pc") => Ok(self.pc.clone()),
             Some(id) => self
                 .devs()
                 .get(id)

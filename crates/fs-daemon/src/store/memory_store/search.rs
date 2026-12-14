@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
@@ -7,10 +8,10 @@ use super::matching::{
 };
 use super::name_filter::{Need, FILTER_BLOCK};
 use super::sort::sort_numbers;
-use super::state::{EntryRef, IndexState};
+use super::state::{EntryRef, IndexState, Reach};
 use super::{
-    DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MemoryStore, MetaFilters, RecordView, RowKeep,
-    Sort, SqlCondition,
+    Condition, DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MemoryStore, MetaFilters, RecordView,
+    RowKeep, Sort,
 };
 use crate::error::Result;
 
@@ -51,36 +52,144 @@ pub(super) fn scan_in_blocks(
     scan: impl Fn(std::ops::Range<usize>) -> Vec<u32> + Sync,
 ) -> Vec<u32> {
     let block = |first: usize| scan(first..(first + SCAN_BLOCK).min(total));
-    let pool = scan_pool();
-    let max_blocks = pool.map_or(1, |p| p.current_num_threads() * 4);
+    let max_blocks = scan_pool().map_or(1, |p| p.current_num_threads() * 4);
     let mut hits: Vec<u32> = Vec::new();
     let mut next = 0;
     let mut blocks = 1;
     while next < total && hits.len() < limit {
         let starts: Vec<usize> = (next..total).step_by(SCAN_BLOCK).take(blocks).collect();
         next += blocks * SCAN_BLOCK;
-        let found: Vec<Vec<u32>> = match pool {
-            Some(pool) if starts.len() > 1 => {
-                pool.install(|| starts.par_iter().map(|&s| block(s)).collect())
-            }
-            _ => starts.iter().map(|&s| block(s)).collect(),
-        };
-        hits.extend(found.into_iter().flatten());
+        hits.extend(scan_round(&starts, &block).into_iter().flatten());
         blocks = (blocks * 2).min(max_blocks);
     }
     hits.truncate(limit);
     hits
 }
 
+/// Scan pool workers no scan has borrowed.
+fn idle_workers() -> &'static AtomicUsize {
+    static IDLE: OnceLock<AtomicUsize> = OnceLock::new();
+    IDLE.get_or_init(|| AtomicUsize::new(scan_pool().map_or(0, |p| p.current_num_threads())))
+}
+
+/// Up to `want` idle workers, taken from the count.
+fn borrow_workers(want: usize) -> usize {
+    let idle = idle_workers();
+    let mut n = idle.load(Ordering::Acquire);
+    loop {
+        let taken = n.min(want);
+        match idle.compare_exchange_weak(n, n - taken, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return taken,
+            Err(now) => n = now,
+        }
+    }
+}
+
+/// Gives a borrowed worker back when its helper ends, panicking or not.
+struct Borrowed;
+
+impl Drop for Borrowed {
+    fn drop(&mut self) {
+        idle_workers().fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Runs `block` on each of `starts`, results in the same order. The calling
+/// thread scans too, and pool workers join only if idle. Handing a round to
+/// the pool queued it behind every block other queries had split there
+/// first, so under load a 2 ms query waited out other queries' full scans
+/// (p99 69 ms with 8 clients). Now a busy pool only means fewer hands.
+fn scan_round(starts: &[usize], block: &(impl Fn(usize) -> Vec<u32> + Sync)) -> Vec<Vec<u32>> {
+    let found: Vec<OnceLock<Vec<u32>>> = starts.iter().map(|_| OnceLock::new()).collect();
+    let cursor = AtomicUsize::new(0);
+    let work = || loop {
+        let k = cursor.fetch_add(1, Ordering::Relaxed);
+        let Some(&first) = starts.get(k) else { break };
+        let _ = found[k].set(block(first));
+    };
+    let helpers = match scan_pool() {
+        Some(pool) if starts.len() > 1 => {
+            let n = borrow_workers(starts.len() - 1);
+            (n > 0).then_some((pool, n))
+        }
+        _ => None,
+    };
+    match helpers {
+        Some((pool, n)) => pool.in_place_scope(|scope| {
+            for _ in 0..n {
+                let borrowed = Borrowed;
+                let work = &work;
+                scope.spawn(move |_| {
+                    let _back = borrowed;
+                    work();
+                });
+            }
+            work();
+        }),
+        None => work(),
+    }
+    found
+        .into_iter()
+        .map(|f| f.into_inner().unwrap_or_default())
+        .collect()
+}
+
+/// Above this share of the index (1/8), a folder's subtree is read as part
+/// of a scan of every entry: following its links visits entries out of
+/// memory order.
+const SUBTREE_SHARE: usize = 8;
+
+/// The only entries `conds` can match when one of them confines the query
+/// to a folder (`parent:`, a `path:` prefix, a hidden home folder's
+/// `ParentPath`), in entry order; `None` for a scan of every entry.
+fn scope(conds: &[Condition], state: &IndexState) -> Option<Vec<u32>> {
+    let cap = state.slots() / SUBTREE_SHARE;
+    let folder = |c: &Condition| -> Option<(String, Reach)> {
+        let (dir, reach) = match c {
+            Condition::ParentIs(dir) => (dir.clone(), Reach::Children),
+            Condition::ParentPath(dir) => (dir.clone(), Reach::Descendants),
+            Condition::PathLike(p) => {
+                let Like::Prefix(literal) = Like::new(p) else {
+                    return None;
+                };
+                let literal = std::str::from_utf8(&literal).ok()?;
+                // What follows the last separator only starts a name.
+                let cut = literal.rfind(['/', '\\'])?;
+                (literal[..cut].to_owned(), Reach::Descendants)
+            }
+            _ => return None,
+        };
+        // Archive members hang off their archive's entry, not a folder's.
+        (!dir.is_empty() && !dir.contains('!')).then_some((dir, reach))
+    };
+    conds
+        .iter()
+        .filter_map(folder)
+        .find_map(|(dir, reach)| state.subtree(&dir, reach, cap))
+}
+
 /// The first `limit` matching entry numbers, in entry order. `need` is what
 /// `pred` requires of a name, if anything, so blocks that cannot meet it are
-/// not read.
+/// not read. With `within`, only those entries are read.
 fn matching_entries(
     state: &IndexState,
+    within: Option<&[u32]>,
     limit: usize,
     need: Option<&Need>,
     pred: impl Fn(&EntryRef<'_>, &mut PathMemo) -> bool + Sync,
 ) -> Vec<u32> {
+    if let Some(within) = within {
+        return scan_in_blocks(within.len(), limit, |range| {
+            let mut memo = PathMemo::new();
+            within[range]
+                .iter()
+                .map(|&i| state.view(i))
+                .filter(|e| pred(e, &mut memo))
+                .take(limit)
+                .map(|e| e.index())
+                .collect()
+        });
+    }
     scan_in_blocks(state.slots(), limit, |range| {
         let mut memo = PathMemo::new();
         let mut hits = Vec::new();
@@ -115,12 +224,18 @@ const DIRECT_SORT_MAX: usize = 4096;
 /// reach the bound within the first blocks, so the scan costs them little.
 fn sorted_entries(
     state: &IndexState,
+    within: Option<&[u32]>,
     sort: Sort,
     limit: usize,
     need: Option<&Need>,
     pred: impl Fn(&EntryRef<'_>, &mut PathMemo) -> bool + Sync,
 ) -> Vec<u32> {
-    let mut few = matching_entries(state, DIRECT_SORT_MAX + 1, need, &pred);
+    let bound = match within {
+        // Every match is in hand, so the order is walked for them alone.
+        Some(_) => usize::MAX,
+        None => DIRECT_SORT_MAX + 1,
+    };
+    let mut few = matching_entries(state, within, bound, need, &pred);
     if few.len() <= DIRECT_SORT_MAX {
         sort_numbers(state, sort.key, &mut few);
         if sort.descending {
@@ -130,6 +245,23 @@ fn sorted_entries(
         return few;
     }
     let order = state.sorted_order(sort.key);
+    if within.is_some() {
+        let mut hit = vec![false; state.slots()];
+        for &i in &few {
+            hit[i as usize] = true;
+        }
+        let walk = |o: &mut dyn Iterator<Item = &u32>| -> Vec<u32> {
+            o.copied()
+                .filter(|&i| hit[i as usize])
+                .take(limit)
+                .collect()
+        };
+        return if sort.descending {
+            walk(&mut order.iter().rev())
+        } else {
+            walk(&mut order.iter())
+        };
+    }
     let at = |p: usize| {
         if sort.descending {
             order[order.len() - 1 - p]
@@ -190,7 +322,7 @@ impl MemoryStore {
         pred: impl Fn(&EntryRef<'_>, &mut PathMemo) -> bool + Sync,
     ) -> Vec<FileRecord> {
         let state = self.read_state();
-        matching_entries(&state, limit, need, pred)
+        matching_entries(&state, None, limit, need, pred)
             .into_iter()
             .map(|i| state.view(i).to_record())
             .collect()
@@ -206,8 +338,7 @@ impl MemoryStore {
         Ok(found)
     }
 
-    /// Mirror of `SqliteStore::children_of`: direct (non-recursive) real-file
-    /// children of `parent_path`.
+    /// The direct (non-recursive) real-file children of `parent_path`.
     pub fn children_of(&self, parent_path: &str) -> Result<Vec<String>> {
         let state = self.read_state();
         Ok(state
@@ -254,7 +385,7 @@ impl MemoryStore {
         Ok(self.collect_where(limit, None, |e, _| meta_filter_matches(e, filters)))
     }
 
-    /// Mirror of `SqliteStore::search_name`: `name LIKE pattern` + optional meta-filters.
+    /// Entries whose name matches the `LIKE` pattern `name` and `filters`.
     pub fn search_name(
         &self,
         name: &str,
@@ -268,7 +399,7 @@ impl MemoryStore {
         }))
     }
 
-    /// Mirror of `SqliteStore::search_extension`: exact extension match + optional meta-filters.
+    /// Entries with exactly the extension `ext` that match `filters`.
     pub fn search_extension(
         &self,
         ext: &str,
@@ -280,7 +411,7 @@ impl MemoryStore {
         }))
     }
 
-    /// Mirror of `SqliteStore::paths_under`: all paths recursively under `dir`.
+    /// All paths recursively under `dir`.
     pub fn paths_under(&self, dir: &str) -> Result<Vec<String>> {
         let state = self.read_state();
         Ok(state
@@ -361,20 +492,21 @@ impl MemoryStore {
             .collect()
     }
 
-    pub fn search_conditions(
-        &self,
-        conds: &[SqlCondition],
-        limit: usize,
-    ) -> Result<Vec<FileRecord>> {
+    pub fn search_conditions(&self, conds: &[Condition], limit: usize) -> Result<Vec<FileRecord>> {
         let state = self.read_state();
         let compiled = compile(conds, &state);
         if never(&compiled) {
             return Ok(Vec::new());
         }
         let need = Need::of(&compiled);
-        Ok(matching_entries(&state, limit, need.as_ref(), |e, memo| {
-            all_match(&compiled, e, memo)
-        })
+        let within = scope(conds, &state);
+        Ok(matching_entries(
+            &state,
+            within.as_deref(),
+            limit,
+            need.as_ref(),
+            |e, memo| all_match(&compiled, e, memo),
+        )
         .into_iter()
         .map(|i| state.view(i).to_record())
         .collect())
@@ -382,7 +514,7 @@ impl MemoryStore {
 
     pub fn search_sorted(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         sort: Sort,
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
@@ -392,14 +524,18 @@ impl MemoryStore {
             return Ok(Vec::new());
         }
         let need = Need::of(&compiled);
-        Ok(
-            sorted_entries(&state, sort, limit, need.as_ref(), |e, memo| {
-                all_match(&compiled, e, memo)
-            })
-            .into_iter()
-            .map(|i| state.view(i).to_record())
-            .collect(),
+        let within = scope(conds, &state);
+        Ok(sorted_entries(
+            &state,
+            within.as_deref(),
+            sort,
+            limit,
+            need.as_ref(),
+            |e, memo| all_match(&compiled, e, memo),
         )
+        .into_iter()
+        .map(|i| state.view(i).to_record())
+        .collect())
     }
 
     /// `search_conditions` or `search_sorted` with `keep` checked on each
@@ -407,7 +543,7 @@ impl MemoryStore {
     /// only a first batch.
     pub fn search_where(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         sort: Option<Sort>,
         limit: usize,
         keep: &RowKeep<'_>,
@@ -421,9 +557,11 @@ impl MemoryStore {
         let pred = |e: &EntryRef<'_>, memo: &mut PathMemo| {
             all_match(&compiled, e, memo) && keep(&e.to_record())
         };
+        let within = scope(conds, &state);
+        let within = within.as_deref();
         let hits = match sort {
-            Some(sort) => sorted_entries(&state, sort, limit, need.as_ref(), pred),
-            None => matching_entries(&state, limit, need.as_ref(), pred),
+            Some(sort) => sorted_entries(&state, within, sort, limit, need.as_ref(), pred),
+            None => matching_entries(&state, within, limit, need.as_ref(), pred),
         };
         Ok(hits
             .into_iter()
@@ -435,7 +573,7 @@ impl MemoryStore {
     /// out.
     pub fn fuzzy_search(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         cap: usize,
         keep: &FuzzyKeep<'_>,
         rank: &FuzzyRank<'_>,
@@ -446,8 +584,9 @@ impl MemoryStore {
             return Ok(Vec::new());
         }
         let need = Need::of(&compiled);
+        let within = scope(conds, &state);
         let candidates: Vec<EntryRef<'_>> =
-            matching_entries(&state, cap, need.as_ref(), |e, memo| {
+            matching_entries(&state, within.as_deref(), cap, need.as_ref(), |e, memo| {
                 keep(e.name_str()) && all_match(&compiled, e, memo)
             })
             .into_iter()
@@ -463,7 +602,7 @@ impl MemoryStore {
     pub fn search_by_paths(
         &self,
         paths: &[String],
-        conds: &[SqlCondition],
+        conds: &[Condition],
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
         let state = self.read_state();
@@ -487,7 +626,7 @@ impl MemoryStore {
     pub fn find_dupes(
         &self,
         kind: DupeKind,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
         let state = self.read_state();

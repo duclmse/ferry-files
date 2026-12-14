@@ -51,17 +51,10 @@ pub(super) fn file() -> PathBuf {
 }
 
 pub(super) fn load_from(at: &Path) -> Vec<Place> {
-    let mut all: Vec<Place> = std::fs::read(at)
+    std::fs::read(at)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    // The computer's PDFs were kept as "mac" before it was "pc".
-    for p in &mut all {
-        if let Some(rest) = p.key.strip_prefix("mac\n") {
-            p.key = format!("pc\n{rest}");
-        }
-    }
-    all
+        .unwrap_or_default()
 }
 
 /// Where the PDF `key` was left, if it was.

@@ -31,7 +31,7 @@ use fsmeta::{build_file_record, is_hidden_name, record_from_mft, unix_now};
 // ---------------------------------------------------------------------------
 
 struct SideWork {
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
@@ -48,7 +48,7 @@ struct SideWork {
 
 #[derive(Clone)]
 struct Stores {
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
@@ -64,7 +64,7 @@ impl SideWork {
                 .then(|| dir.clone().unwrap_or_else(|| cfg.data_dir.join(default)))
         };
         Self {
-            sqlite: Arc::clone(&stores.sqlite),
+            store: Arc::clone(&stores.store),
             tantivy: Arc::clone(&stores.tantivy),
             metrics: Arc::clone(&stores.metrics),
             registry: Arc::clone(&stores.registry),
@@ -117,7 +117,7 @@ impl SideWork {
             if let Err(e) = crawl_archive_sync(
                 path,
                 &crawler,
-                self.sqlite.as_ref(),
+                self.store.as_ref(),
                 &self.tantivy,
                 &self.metrics,
                 SidecarConfig {
@@ -273,7 +273,7 @@ fn crawl_from_mft(
 
 pub async fn full_crawl(
     config: Arc<RwLock<Config>>,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
@@ -282,7 +282,7 @@ pub async fn full_crawl(
     crawl_roots(
         config,
         Scope::default(),
-        sqlite,
+        store,
         tantivy,
         metrics,
         registry,
@@ -308,7 +308,7 @@ pub struct Scope {
 pub async fn crawl_roots(
     config: Arc<RwLock<Config>>,
     scope: Scope,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
@@ -329,7 +329,7 @@ pub async fn crawl_roots(
     // watch_root it was found under and this generation. After each root
     // finishes, rows with an older generation are stale and deleted in SQL -
     // no full path list is materialised in Rust memory.
-    let generation = sqlite.begin_crawl_generation()?;
+    let generation = store.begin_crawl_generation()?;
     // Counted up from zero while the crawl runs, as its progress. A crawl of
     // some roots counts on from what the others hold.
     if whole {
@@ -338,12 +338,12 @@ pub async fn crawl_roots(
     }
 
     let stores = Stores {
-        sqlite: Arc::clone(&sqlite),
+        store: Arc::clone(&store),
         tantivy: Arc::clone(&tantivy),
         metrics: Arc::clone(&metrics),
         registry: Arc::clone(&registry),
     };
-    let sqlite_w = Arc::clone(&sqlite);
+    let store_w = Arc::clone(&store);
     let metrics_w = Arc::clone(&metrics);
     let excl_w = Arc::clone(&exclusions);
     let shutdown_w = shutdown.clone();
@@ -401,7 +401,7 @@ pub async fn crawl_roots(
                 // Dedicated writer thread batches upserts in groups of 500
                 // inside a single BEGIN/COMMIT, reducing write transactions to ⌈N/500⌉.
                 // Metrics are incremented here (not in the walker) so that
-                // `total_files` reflects rows actually committed to SQLite - tests
+                // `total_files` reflects rows actually written to the store - tests
                 // and the REST /stats endpoint use it as a crawl-completion signal.
                 // Benchmarked (scripts/fs/bench.sh) against a 615k-file / 88k-dir tree:
                 // 500 -> ~40s, 4000 -> ~21s, 10000 -> ~18s, 25000+ -> ~16s (plateau,
@@ -413,7 +413,7 @@ pub async fn crawl_roots(
                 // for them to refill it (crawl 52-57 s -> 42-45 s on 2.4M files).
                 let (tx, rx) = mpsc::sync_channel::<(FileRecord, String)>(4 * BATCH_SIZE);
                 let writer_thread = {
-                    let sqlite_b = Arc::clone(&sqlite_w);
+                    let store_b = Arc::clone(&store_w);
                     let metrics_b = Arc::clone(&metrics_w);
                     let gen = generation;
                     std::thread::spawn(move || {
@@ -423,7 +423,7 @@ pub async fn crawl_roots(
                         // One add per counter per batch, not per row.
                         let mut write = |buf: &mut Vec<(FileRecord, String)>| {
                             let t = std::time::Instant::now();
-                            if let Err(e) = sqlite_b.batch_upsert_crawl(buf, gen) {
+                            if let Err(e) = store_b.batch_upsert_crawl(buf, gen) {
                                 tracing::warn!("batch_upsert_crawl error: {e}");
                             } else {
                                 let dirs = buf.iter().filter(|(r, _)| r.is_dir).count() as u64;
@@ -460,7 +460,7 @@ pub async fn crawl_roots(
                 let side_workers =
                     spawn_side_workers(content_threads, &side_work, side_rx, &shutdown_w);
 
-                let previous = last_entries(&sqlite_w, &watch_root);
+                let previous = last_entries(&store_w, &watch_root);
                 let try_mft = match use_mft {
                     MftMode::On => true,
                     MftMode::Off => false,
@@ -474,7 +474,7 @@ pub async fn crawl_roots(
                     && crawl_from_mft(
                         watch_path,
                         &mut mft_cache,
-                        &sqlite_w,
+                        &store_w,
                         &excl,
                         &tx,
                         &root_str,
@@ -564,7 +564,7 @@ pub async fn crawl_roots(
                     break;
                 }
                 for k in kept.iter() {
-                    match sqlite_w.retag_under(&k.to_string_lossy(), &watch_root, generation) {
+                    match store_w.retag_under(&k.to_string_lossy(), generation) {
                         Ok(n) => {
                             tracing::info!("{}: {n} entries kept, not walked", k.display());
                             entries = entries.map(|e| e + n as u64);
@@ -573,11 +573,11 @@ pub async fn crawl_roots(
                     }
                 }
                 if let Some(entries) = entries {
-                    let _ = sqlite_w.set_meta(&entries_key(&watch_root), &entries.to_string());
+                    let _ = store_w.set_meta(&entries_key(&watch_root), &entries.to_string());
                 }
 
                 // Remove stale rows for this watch root in SQL - no Rust Vec of paths.
-                let removed = sqlite_w.remove_stale_for_root(&watch_root, generation)?;
+                let removed = store_w.remove_stale_for_root(&watch_root, generation)?;
                 if removed > 0 {
                     tracing::info!("reconcile: removed {removed} stale entries under {watch_root}");
                 }
@@ -625,12 +625,12 @@ pub async fn crawl_roots(
         if let Err(e) = tantivy.reload_reader() {
             tracing::error!("tantivy reload: {e}");
         }
-        let _ = sqlite.set_meta("last_crawl_time", &now.to_string());
-        let total = sqlite.total_files().unwrap_or(0);
-        let _ = sqlite.set_meta("total_files", &total.to_string());
+        let _ = store.set_meta("last_crawl_time", &now.to_string());
+        let total = store.total_files().unwrap_or(0);
+        let _ = store.set_meta("total_files", &total.to_string());
         // The walk's tally counts entries it saw, not what the index holds
         // after stale rows went.
-        metrics.recount(&sqlite);
+        metrics.recount(&store);
         // Last, so a client that waits for it reads the final counts.
         metrics.last_crawl_secs.store(now as u64, Ordering::Relaxed);
     })
@@ -690,8 +690,8 @@ pub fn mark_swept<'a>(parents: impl IntoIterator<Item = &'a str>) {
 
 /// Removes `path` and, for a folder, everything indexed under it: a folder
 /// moved out of the tree is reported alone, and its contents went with it.
-pub(crate) fn remove_path(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
-    let dir = match sqlite.remove_tree(path) {
+pub(crate) fn remove_path(store: &FileStore, tantivy: &TantivyStore, path: &str) {
+    let dir = match store.remove_tree(path) {
         Ok(Some((_, dir))) => dir,
         Ok(None) => false,
         Err(e) => {
@@ -717,7 +717,7 @@ fn log_if_slow(start: std::time::Instant, what: &str, path: &str) {
     }
 }
 
-fn parent_indexed(cfg: &Config, sqlite: &FileStore, batch: &FileBatch, path: &Path) -> bool {
+fn parent_indexed(cfg: &Config, store: &FileStore, batch: &FileBatch, path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
@@ -725,7 +725,7 @@ fn parent_indexed(cfg: &Config, sqlite: &FileStore, batch: &FileBatch, path: &Pa
         return true;
     }
     let parent = parent.to_string_lossy();
-    batch.has(&parent) || indexed_dir(sqlite, &parent)
+    batch.has(&parent) || indexed_dir(store, &parent)
 }
 
 /// Removes the entries `excl` skips, and what is under them, from both
@@ -735,24 +735,24 @@ fn parent_indexed(cfg: &Config, sqlite: &FileStore, batch: &FileBatch, path: &Pa
 /// dropped as skipped too.
 pub fn sweep_skipped(
     excl: &ExclusionEngine,
-    sqlite: &FileStore,
+    store: &FileStore,
     tantivy: &TantivyStore,
 ) -> Result<usize> {
-    let top = sqlite.topmost_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
+    let top = store.topmost_where(&|p, hidden, _| excl.skips(Path::new(p), hidden))?;
     if top.is_empty() {
         return Ok(0);
     }
     // A ZIP's entries are rows of their own, outside its folder's subtree.
-    if sqlite.total_archive_entries()? > 0 {
+    if store.total_archive_entries()? > 0 {
         let gone: std::collections::HashSet<&Path> = top.iter().map(Path::new).collect();
-        for zip in sqlite.list_archive_paths()? {
+        for zip in store.list_archive_paths()? {
             if Path::new(&zip).ancestors().any(|a| gone.contains(a)) {
-                remove_archive(sqlite, tantivy, &zip);
+                remove_archive(store, tantivy, &zip);
             }
         }
     }
     for p in &top {
-        remove_path(sqlite, tantivy, p);
+        remove_path(store, tantivy, p);
     }
     Ok(top.len())
 }
@@ -764,11 +764,11 @@ pub fn sweep_skipped(
 pub fn newly_allowed(
     before: &ExclusionEngine,
     now: &ExclusionEngine,
-    sqlite: &FileStore,
+    store: &FileStore,
     roots: &[PathBuf],
 ) -> Result<Vec<PathBuf>> {
     use rayon::prelude::*;
-    let mut dirs: Vec<PathBuf> = sqlite
+    let mut dirs: Vec<PathBuf> = store
         .paths_where(&|_, _, dir| dir)?
         .into_iter()
         .map(PathBuf::from)
@@ -796,8 +796,8 @@ pub fn newly_allowed(
 
 /// Whether `path` is indexed as a folder: one row lookup, where asking for
 /// the subtree of every deleted or renamed file cost a query each.
-fn indexed_dir(sqlite: &FileStore, path: &str) -> bool {
-    matches!(sqlite.get_by_path(path), Ok(Some(r)) if r.is_dir)
+fn indexed_dir(store: &FileStore, path: &str) -> bool {
+    matches!(store.get_by_path(path), Ok(Some(r)) if r.is_dir)
 }
 
 /// Created, modified and deleted events, applied in order: plain files are
@@ -830,12 +830,12 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) -> 
         batch.spent.stat += stat.elapsed();
         let Some(meta) = meta else {
             let lookup = std::time::Instant::now();
-            let was_dir = indexed_dir(&stores.sqlite, &path_str);
+            let was_dir = indexed_dir(&stores.store, &path_str);
             batch.spent.lookup += lookup.elapsed();
             if was_dir {
                 batch.flush(cfg, stores);
                 let start = std::time::Instant::now();
-                remove_path(&stores.sqlite, &stores.tantivy, &path_str);
+                remove_path(&stores.store, &stores.tantivy, &path_str);
                 log_if_slow(start, "removed folder", &path_str);
                 batch.spent.folders_removed += 1;
                 batch.spent.remove += start.elapsed();
@@ -852,8 +852,8 @@ fn apply_file_events(events: Vec<IndexEvent>, cfg: &Config, stores: &Stores) -> 
         let lookup = std::time::Instant::now();
         let unseen = meta.is_dir()
             && !batch.has(&record.path)
-            && matches!(stores.sqlite.get_by_path(&record.path), Ok(None))
-            && parent_indexed(cfg, &stores.sqlite, &batch, &path);
+            && matches!(stores.store.get_by_path(&record.path), Ok(None))
+            && parent_indexed(cfg, &stores.store, &batch, &path);
         batch.spent.lookup += lookup.elapsed();
         if unseen {
             match ExclusionEngine::shared(cfg) {
@@ -1028,7 +1028,7 @@ impl FileBatch {
         }
         let start = std::time::Instant::now();
         self.spent.rows += upserts.len() + removes.len();
-        let applied = stores.sqlite.apply_changes(&upserts, &removes);
+        let applied = stores.store.apply_changes(&upserts, &removes);
         for path in removes.iter().filter(|_| applied.is_ok()) {
             if let Err(e) = stores.tantivy.remove(path) {
                 tracing::warn!("tantivy remove: {e}");
@@ -1072,7 +1072,7 @@ impl FileBatch {
             .filter(|parent| sweep_due(parent))
             .collect();
         // One pass over the index for every folder, not one each.
-        let Ok(all) = stores.sqlite.children_of_many(&due) else {
+        let Ok(all) = stores.store.children_of_many(&due) else {
             return;
         };
         for (parent, children) in all {
@@ -1096,7 +1096,7 @@ impl FileBatch {
                 // A vanished child may be a folder; dropping only its row
                 // would orphan its contents, which catch-up never finds again.
                 if std::fs::symlink_metadata(&child).is_err() {
-                    remove_path(&stores.sqlite, &stores.tantivy, &child);
+                    remove_path(&stores.store, &stores.tantivy, &child);
                     self.spent.gone += 1;
                 }
             }
@@ -1111,14 +1111,14 @@ impl FileBatch {
 pub async fn process_events(
     events: Vec<IndexEvent>,
     config: Arc<RwLock<Config>>,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
 ) {
     let cfg = Arc::new(config.read().await.clone());
     let stores = Stores {
-        sqlite,
+        store,
         tantivy,
         metrics,
         registry,
@@ -1153,7 +1153,7 @@ pub async fn process_events(
         process_event(
             event,
             Arc::clone(&config),
-            Arc::clone(&stores.sqlite),
+            Arc::clone(&stores.store),
             Arc::clone(&stores.tantivy),
             Arc::clone(&stores.metrics),
             Arc::clone(&stores.registry),
@@ -1255,8 +1255,8 @@ async fn flush_run(run: &mut Vec<IndexEvent>, cfg: &Arc<Config>, stores: &Stores
 }
 
 /// Removes an archive's row and its entries, from both stores.
-pub(crate) fn remove_archive(sqlite: &FileStore, tantivy: &TantivyStore, path: &str) {
-    let inner = sqlite.paths_in_archive(path).unwrap_or_default();
+pub(crate) fn remove_archive(store: &FileStore, tantivy: &TantivyStore, path: &str) {
+    let inner = store.paths_in_archive(path).unwrap_or_default();
     for p in inner
         .iter()
         .map(String::as_str)
@@ -1266,10 +1266,10 @@ pub(crate) fn remove_archive(sqlite: &FileStore, tantivy: &TantivyStore, path: &
             tracing::warn!("tantivy remove: {e}");
         }
     }
-    if let Err(e) = sqlite.remove_archive_entries(path) {
+    if let Err(e) = store.remove_archive_entries(path) {
         tracing::warn!("remove entries of {path}: {e}");
     }
-    if let Err(e) = sqlite.remove_file(path) {
+    if let Err(e) = store.remove_file(path) {
         tracing::warn!("remove {path}: {e}");
     }
 }
@@ -1299,7 +1299,7 @@ fn records_under(dir: &Path, excl: &Arc<ExclusionEngine>) -> Vec<FileRecord> {
 pub async fn process_event(
     event: IndexEvent,
     config: Arc<RwLock<Config>>,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     registry: Arc<ArchiveRegistry>,
@@ -1309,7 +1309,7 @@ pub async fn process_event(
     match event {
         event @ (IndexEvent::Created(_) | IndexEvent::Modified(_) | IndexEvent::Deleted(_)) => {
             let stores = Stores {
-                sqlite,
+                store,
                 tantivy,
                 metrics,
                 registry,
@@ -1321,7 +1321,7 @@ pub async fn process_event(
 
         IndexEvent::Renamed { from, to } => {
             let stores = Stores {
-                sqlite: Arc::clone(&sqlite),
+                store: Arc::clone(&store),
                 tantivy: Arc::clone(&tantivy),
                 metrics: Arc::clone(&metrics),
                 registry: Arc::clone(&registry),
@@ -1332,17 +1332,17 @@ pub async fn process_event(
                 let from_str = from.to_string_lossy().into_owned();
                 // Full-text documents are keyed by path, so everything under
                 // the old name goes, archive entries included.
-                let old = if indexed_dir(&sqlite, &from_str) {
-                    sqlite.paths_under(&from_str).unwrap_or_default()
+                let old = if indexed_dir(&store, &from_str) {
+                    store.paths_under(&from_str).unwrap_or_default()
                 } else {
                     Vec::new()
                 };
                 for path in old.iter().chain(std::iter::once(&from_str)) {
                     let _ = tantivy.remove(path);
                 }
-                let _ = sqlite.remove_archive_entries(&from_str);
-                let _ = sqlite.remove_file(&from_str);
-                let _ = sqlite.remove_directory(&from_str);
+                let _ = store.remove_archive_entries(&from_str);
+                let _ = store.remove_file(&from_str);
+                let _ = store.remove_directory(&from_str);
                 registry.unregister(&from);
 
                 let Ok(meta) = std::fs::metadata(&to) else {
@@ -1362,7 +1362,7 @@ pub async fn process_event(
                         Err(e) => tracing::warn!("rename: exclusions: {e}"),
                     }
                 }
-                if let Err(e) = sqlite.upsert_files(&moved) {
+                if let Err(e) = store.upsert_files(&moved) {
                     tracing::warn!("rename upsert under {}: {e}", to.display());
                     return;
                 }
@@ -1377,7 +1377,7 @@ pub async fn process_event(
 
         IndexEvent::ArchiveModified(path) => {
             let stores = Stores {
-                sqlite: Arc::clone(&sqlite),
+                store: Arc::clone(&store),
                 tantivy: Arc::clone(&tantivy),
                 metrics: Arc::clone(&metrics),
                 registry: Arc::clone(&registry),
@@ -1389,12 +1389,12 @@ pub async fn process_event(
                 let Ok(meta) = std::fs::metadata(&path) else {
                     // FSEvents can report a deletion as a modification.
                     let path_str = path.to_string_lossy();
-                    remove_archive(&side_work.sqlite, &side_work.tantivy, &path_str);
+                    remove_archive(&side_work.store, &side_work.tantivy, &path_str);
                     side_work.registry.unregister(&path);
                     return;
                 };
                 let record = build_file_record(&path, &meta, is_hidden_name(&path), unix_now());
-                if let Err(e) = side_work.sqlite.upsert_file(&record) {
+                if let Err(e) = side_work.store.upsert_file(&record) {
                     tracing::warn!("ArchiveModified upsert: {e}");
                     return;
                 }
@@ -1402,7 +1402,7 @@ pub async fn process_event(
                 // Deleted while this ran: the delete's cleanup may have come
                 // before these rows, so they go now.
                 if !path.exists() {
-                    remove_archive(&side_work.sqlite, &side_work.tantivy, &record.path);
+                    remove_archive(&side_work.store, &side_work.tantivy, &record.path);
                 }
             });
             metrics.events_processed.fetch_add(1, Ordering::Relaxed);
@@ -1411,7 +1411,7 @@ pub async fn process_event(
         IndexEvent::ArchiveDeleted(path) => {
             registry.unregister(&path);
             let path_str = path.to_string_lossy().into_owned();
-            tokio::task::spawn_blocking(move || remove_archive(&sqlite, &tantivy, &path_str))
+            tokio::task::spawn_blocking(move || remove_archive(&store, &tantivy, &path_str))
                 .await
                 .ok();
             metrics.events_processed.fetch_add(1, Ordering::Relaxed);

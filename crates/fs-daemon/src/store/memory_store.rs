@@ -8,15 +8,14 @@
 //! restart reloads the index without rebuilding strings or re-crawling.
 //!
 //! This store is single-writer: all mutating methods take an exclusive lock.
-//! Use the SQLite store when you need concurrent writers.
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use super::{
-    CmpOp, DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MetaFilters, RecordView, RowKeep, Sort,
-    SortKey, SqlCondition,
+    CmpOp, Condition, DupeKind, FileRecord, FuzzyKeep, FuzzyRank, MetaFilters, RecordView, RowKeep,
+    Sort, SortKey,
 };
 
 mod crud;
@@ -29,7 +28,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub use crud::{snapshot_path, OLD_SNAPSHOT, SNAPSHOT};
+pub use crud::SNAPSHOT;
 use state::IndexState;
 pub use state::MemoryPart;
 

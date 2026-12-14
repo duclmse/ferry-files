@@ -315,24 +315,6 @@ impl Entry {
     }
 }
 
-/// The v3 snapshot entry: a whole path per entry in a shared arena. Only
-/// read, to upgrade old snapshots.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub(super) struct EntryV3 {
-    pub(super) path_off: u64,
-    pub(super) path_len: u32,
-    pub(super) name_off: u32,
-    pub(super) archive_len: u32,
-    pub(super) ext: u32,
-    pub(super) size: u64,
-    pub(super) mtime: i64,
-    pub(super) ctime: i64,
-    pub(super) indexed_at: i64,
-    pub(super) attrib: u32,
-    pub(super) flags: u8,
-    pub(super) generation: u32,
-}
-
 /// Fields that are rare, or that do not follow the crawler's path layout.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Extra {
@@ -440,6 +422,86 @@ fn growth(len: usize, capacity: usize, more: usize) -> Option<usize> {
     (len + more > capacity).then(|| more.max(len / 32).max(4096))
 }
 
+/// How much of a folder [`IndexState::subtree`] takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Reach {
+    Children,
+    Descendants,
+}
+
+fn eq_ignore_case(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// `path` is below `dir`, joined with '/' or '\', regardless of ASCII case.
+fn under_ignore_case(path: &str, dir: &str) -> bool {
+    let p = path.as_bytes();
+    p.len() > dir.len()
+        && p[..dir.len()].eq_ignore_ascii_case(dir.as_bytes())
+        && matches!(p[dir.len()], b'/' | b'\\')
+}
+
+struct SubtreeWalk<'a> {
+    st: &'a IndexState,
+    reach: Reach,
+    cap: usize,
+    seen: usize,
+    out: Vec<u32>,
+}
+
+impl SubtreeWalk<'_> {
+    fn take(&mut self, i: u32) -> Option<()> {
+        self.seen += 1;
+        if self.seen > self.cap {
+            return None;
+        }
+        if self.st.is_live(i) {
+            self.out.push(i);
+        }
+        Some(())
+    }
+
+    fn below(&mut self, i: u32) -> Option<()> {
+        let mut stack: Vec<u32> = self.st.linked(i).collect();
+        while let Some(c) = stack.pop() {
+            self.take(c)?;
+            stack.extend(self.st.linked(c));
+        }
+        Some(())
+    }
+
+    /// What `reach` takes of folder `d`: its archive members (`d!/name`)
+    /// extend it, and are not in it.
+    fn contents(&mut self, d: u32) -> Option<()> {
+        let st = self.st;
+        for c in st.linked(d).filter(|&c| st.tail_starts_folder(c)) {
+            self.take(c)?;
+            if self.reach == Reach::Descendants {
+                self.below(c)?;
+            }
+        }
+        Some(())
+    }
+
+    /// Follows `rest`, the folder's path past entry `i`'s, down from `i`.
+    /// Every child is compared, as two may differ only in case.
+    fn find(&mut self, i: u32, rest: &str) -> Option<()> {
+        let st = self.st;
+        for c in st.linked(i) {
+            let tail = tail_in(&st.tails, &st.entries[c as usize]);
+            if !tail.starts_with(['/', '\\']) {
+                continue;
+            }
+            if eq_ignore_case(tail, rest) {
+                self.contents(c)?;
+            } else if under_ignore_case(rest, tail) {
+                self.find(c, &rest[tail.len()..])?;
+            }
+        }
+        Some(())
+    }
+}
+
 /// Room kept free by `IndexState::trim`: a sixty-fourth, at least 4096.
 fn trim_spare(len: usize) -> usize {
     (len / 64).max(4096)
@@ -499,7 +561,7 @@ fn path_eq(entries: &[Entry], tails: &str, i: u32, path: &str) -> bool {
     }
 }
 
-/// [`path_eq`] with ASCII case ignored, as SQLite's `NOCASE` does. Bytes
+/// [`path_eq`] with ASCII case ignored. Bytes
 /// outside ASCII compare exactly, so a match never ends inside a character.
 fn path_eq_ignore_case(entries: &[Entry], tails: &str, i: u32, path: &str) -> bool {
     let mut rest = path.as_bytes();
@@ -735,6 +797,45 @@ impl IndexState {
         out
     }
 
+    /// The live entries in folder `dir` (`Reach::Children`) or anywhere under
+    /// it (`Reach::Descendants`), in entry order: all a scan for `parent:` or
+    /// a `path:` prefix needs to read. `dir` is matched regardless of ASCII
+    /// case, as those conditions are, so every folder spelled that way
+    /// counts. `None` once more than `cap` entries would be read, where a
+    /// scan of every entry in memory order is as quick.
+    pub(super) fn subtree(&self, dir: &str, reach: Reach, cap: usize) -> Option<Vec<u32>> {
+        let mut walk = SubtreeWalk {
+            st: self,
+            reach,
+            cap,
+            seen: 0,
+            out: Vec::new(),
+        };
+        for (folder, list) in &self.orphans {
+            let inside = match reach {
+                Reach::Children => eq_ignore_case(folder, dir),
+                Reach::Descendants => eq_ignore_case(folder, dir) || under_ignore_case(folder, dir),
+            };
+            for &o in list {
+                let path = tail_in(&self.tails, &self.entries[o as usize]);
+                if inside {
+                    walk.take(o)?;
+                    if reach == Reach::Descendants {
+                        walk.below(o)?;
+                    }
+                } else if eq_ignore_case(path, dir) {
+                    walk.contents(o)?;
+                } else if under_ignore_case(dir, path) {
+                    walk.find(o, &dir[path.len()..])?;
+                }
+            }
+        }
+        let mut out = walk.out;
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
     /// The live entries `take` takes, walking down from the top of every
     /// tree and not below one taken. Archive members are not offered.
     pub(super) fn topmost(&self, take: impl Fn(&EntryRef<'_>) -> bool) -> Vec<u32> {
@@ -763,6 +864,7 @@ impl IndexState {
         tail_in(&self.tails, &self.entries[c as usize]).starts_with(['/', '\\'])
     }
 
+    #[cfg(test)]
     pub(super) fn from_records(records: Vec<FileRecord>) -> Self {
         let mut st = Self::empty();
         st.entries.reserve(records.len());
@@ -1398,76 +1500,6 @@ impl IndexState {
         }
         Ok(index)
     }
-
-    /// Upgrades a v3 snapshot (one whole path per entry). Shorter paths go
-    /// first so parents exist before the entries that extend them.
-    pub(super) fn from_v3(s: Snapshot<EntryV3>, usn_checkpoint: u64) -> Result<Self, String> {
-        for e in &s.entries {
-            let start = e.path_off as usize;
-            let end = start + e.path_len as usize;
-            let ok = end <= s.arena.len()
-                && s.arena.is_char_boundary(start)
-                && s.arena.is_char_boundary(end)
-                && e.name_off <= e.path_len
-                && s.arena.is_char_boundary(start + e.name_off as usize)
-                && e.archive_len <= e.path_len
-                && s.arena.is_char_boundary(start + e.archive_len as usize)
-                && e.ext as usize <= s.exts.len();
-            if !ok {
-                return Err("entry out of bounds".into());
-            }
-        }
-        let mut extra: HashMap<u32, Extra> = s.extra.into_iter().collect();
-        let mut order: Vec<u32> = (0..s.entries.len() as u32).collect();
-        order.sort_by_key(|&i| s.entries[i as usize].path_len);
-        let mut st = Self::empty();
-        st.entries.reserve(s.entries.len());
-        for i in order {
-            let e = &s.entries[i as usize];
-            let x = if e.flags & F_EXTRA != 0 {
-                extra.remove(&i)
-            } else {
-                None
-            };
-            let x = x.unwrap_or_default();
-            let start = e.path_off as usize;
-            let path = &s.arena[start..start + e.path_len as usize];
-            let r = FileRecord {
-                id: x.id,
-                path: path.to_owned(),
-                name: x
-                    .name
-                    .unwrap_or_else(|| path[e.name_off as usize..].to_owned()),
-                extension: match e.ext {
-                    0 => None,
-                    id => Some(s.exts[id as usize - 1].clone()),
-                },
-                size_bytes: e.size,
-                mtime: e.mtime,
-                ctime: e.ctime,
-                is_dir: e.flags & F_DIR != 0,
-                is_hidden: e.flags & F_HIDDEN != 0,
-                is_symlink: e.flags & F_SYMLINK != 0,
-                attrib_bitmask: e.attrib,
-                content_indexed: e.flags & F_CONTENT != 0,
-                tantivy_id: x.tantivy_id,
-                indexed_at: e.indexed_at,
-                archive_path: match e.archive_len {
-                    0 => x.archive_path,
-                    n => Some(path[..n as usize].to_owned()),
-                },
-            };
-            if st.find(&r.path).is_some() {
-                return Err("duplicate path".into());
-            }
-            let j = st.upsert(&r);
-            st.set_generation(j, e.generation);
-        }
-        st.meta = s.meta.into_iter().collect();
-        st.crawl_gen = s.crawl_gen;
-        st.usn_checkpoint = usn_checkpoint;
-        Ok(st)
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1492,6 +1524,16 @@ impl<'a> EntryRef<'a> {
 
     pub(super) fn parent_index(&self) -> u32 {
         self.e.parent
+    }
+
+    /// Entry `i` of the same index.
+    pub(super) fn view(&self, i: u32) -> EntryRef<'a> {
+        self.st.view(i)
+    }
+
+    /// The entry this one extends, if any.
+    pub(super) fn parent_entry(&self) -> Option<EntryRef<'a>> {
+        (self.e.parent != NO_PARENT).then(|| self.st.view(self.e.parent))
     }
 
     /// The entry this one extends has the path `dir`, ignoring ASCII case;

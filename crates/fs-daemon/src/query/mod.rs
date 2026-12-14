@@ -19,12 +19,12 @@ pub use evaluator::{EvalStrategy, QueryResult};
 /// Parse and execute a raw query string against the store backends.
 pub async fn execute(
     raw_query: &str,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     config: Arc<RwLock<Config>>,
 ) -> Result<QueryResult> {
     let macros = config.read().await.macros.clone();
     let expr = parser::parse(raw_query, &macros)?;
     let plan = evaluator::plan(&expr, &ast::Modifiers::default())?;
-    evaluator::execute_plan(plan, sqlite, tantivy, config).await
+    evaluator::execute_plan(plan, store, tantivy, config).await
 }

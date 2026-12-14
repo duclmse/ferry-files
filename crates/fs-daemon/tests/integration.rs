@@ -6,7 +6,7 @@
 //! in parallel without port conflicts.
 //!
 //! A global semaphore (TEST_GATE) limits concurrent daemons to 1 so that the
-//! heavy per-daemon work (Tantivy writer, file-watcher threads, SQLite WAL,
+//! heavy per-daemon work (Tantivy writer, file-watcher threads, the store,
 //! REST + gRPC servers) does not overwhelm the machine when all tests fire at once.
 //!
 //! Run with:

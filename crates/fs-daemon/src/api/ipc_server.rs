@@ -50,7 +50,7 @@ pub struct About {
 #[derive(Clone)]
 pub struct IpcShared {
     pub cfg: Arc<RwLock<Config>>,
-    pub sqlite: Arc<FileStore>,
+    pub store: Arc<FileStore>,
     pub tantivy: Arc<TantivyStore>,
     pub metrics: Arc<IndexMetrics>,
     pub reindex_tx: watch::Sender<bool>,
@@ -66,7 +66,7 @@ impl IpcShared {
     fn conn(&self, peer: Peer, stop: &CancellationToken) -> ConnCtx {
         ConnCtx {
             cfg: Arc::clone(&self.cfg),
-            sqlite: Arc::clone(&self.sqlite),
+            store: Arc::clone(&self.store),
             tantivy: Arc::clone(&self.tantivy),
             metrics: Arc::clone(&self.metrics),
             reindex_tx: self.reindex_tx.clone(),
@@ -252,7 +252,7 @@ pub async fn run_ipc_server(
 
 struct ConnCtx {
     cfg: Arc<RwLock<Config>>,
-    sqlite: Arc<FileStore>,
+    store: Arc<FileStore>,
     tantivy: Arc<TantivyStore>,
     metrics: Arc<IndexMetrics>,
     reindex_tx: watch::Sender<bool>,
@@ -494,22 +494,19 @@ async fn dispatch(req: IpcRequest, request_id: u128, ctx: &ConnCtx) -> IpcEnvelo
 /// client can name: a shared daemon writes nowhere a user picks.
 async fn save_index_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
     let data_dir = ctx.cfg.read().await.data_dir.clone();
-    let store = Arc::clone(&ctx.sqlite);
-    let saved =
-        tokio::task::spawn_blocking(move || {
-            match store.as_ref() {
-        FileStore::Memory(m) => m
+    let store = Arc::clone(&ctx.store);
+    let saved = tokio::task::spawn_blocking(move || {
+        store
             .flush_to_disk(&data_dir)
-            .map(|()| (data_dir.join(crate::store::memory_store::SNAPSHOT), m.total_files()))
-            .map_err(|e| ("SAVE_FAILED", e.to_string())),
-        FileStore::Sqlite(_) => Err((
-            "UNSUPPORTED",
-            "this daemon keeps its index in SQLite (store.mode), which has no index file to save"
-                .to_string(),
-        )),
-    }
-        })
-        .await;
+            .map(|()| {
+                (
+                    data_dir.join(crate::store::memory_store::SNAPSHOT),
+                    store.0.total_files(),
+                )
+            })
+            .map_err(|e| ("SAVE_FAILED", e.to_string()))
+    })
+    .await;
     match saved {
         Ok(Ok((path, entries))) => IpcEnvelope::new(
             request_id,
@@ -525,7 +522,7 @@ async fn save_index_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
 
 async fn memory_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
     use fs_protocol::ipc_protocol::{MemoryPart, MemoryReport};
-    let (sqlite, tantivy) = (Arc::clone(&ctx.sqlite), Arc::clone(&ctx.tantivy));
+    let (store, tantivy) = (Arc::clone(&ctx.store), Arc::clone(&ctx.tantivy));
     // The store's parts are summed under its read lock: a crawl's writes
     // wait, so off the runtime's threads.
     let report = tokio::task::spawn_blocking(move || {
@@ -535,27 +532,19 @@ async fn memory_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
             peak_bytes,
             ..MemoryReport::default()
         };
-        match sqlite.as_ref() {
-            FileStore::Memory(m) => {
-                let (parts, live, dead, wide) = m.memory_report();
-                r.store = "memory".into();
-                r.entries = live as u64;
-                r.dead_entries = dead as u64;
-                r.wide_entries = wide as u64;
-                r.parts = parts
-                    .into_iter()
-                    .map(|p| MemoryPart {
-                        name: p.name.to_owned(),
-                        used_bytes: p.used as u64,
-                        held_bytes: p.held as u64,
-                    })
-                    .collect();
-            }
-            FileStore::Sqlite(_) => {
-                r.store = "sqlite".into();
-                r.entries = sqlite.total_files().map_or(0, |n| n as u64);
-            }
-        }
+        let (parts, live, dead, wide) = store.0.memory_report();
+        r.store = "memory".into();
+        r.entries = live as u64;
+        r.dead_entries = dead as u64;
+        r.wide_entries = wide as u64;
+        r.parts = parts
+            .into_iter()
+            .map(|p| MemoryPart {
+                name: p.name.to_owned(),
+                used_bytes: p.used as u64,
+                held_bytes: p.held as u64,
+            })
+            .collect();
         if let Ok((docs, unseen, dirty)) = tantivy.memory_report() {
             r.fulltext_docs = docs;
             r.fulltext_unseen = unseen as u64;
@@ -571,13 +560,12 @@ async fn memory_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
 }
 
 async fn info_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
-    let (data_dir, log_dir, ipc_path, store_mode) = {
+    let (data_dir, log_dir, ipc_path) = {
         let cfg = ctx.cfg.read().await;
         (
             cfg.data_dir.clone(),
             cfg.log_dir.clone(),
             cfg.api.ipc_path.clone(),
-            format!("{:?}", cfg.store.mode).to_lowercase(),
         )
     };
     let shown = |p: &std::path::Path| p.to_string_lossy().into_owned();
@@ -589,7 +577,7 @@ async fn info_handler(request_id: u128, ctx: &ConnCtx) -> IpcEnvelope {
         data_dir: shown(&data_dir),
         log_dir: shown(&log_dir),
         ipc_path: shown(&ipc_path),
-        store_mode,
+        store_mode: "memory".into(),
         started_secs: ctx.about.started_secs,
         system_service: ctx.shared,
         extensions: ctx.extensions.iter().map(|e| e.name().to_owned()).collect(),
@@ -817,7 +805,7 @@ async fn search_handler(
 
     match evaluator::execute_plan(
         plan,
-        Arc::clone(&ctx.sqlite),
+        Arc::clone(&ctx.store),
         Arc::clone(&ctx.tantivy),
         Arc::clone(&ctx.cfg),
     )
@@ -866,7 +854,7 @@ fn reindex_handler(request_id: u128, full: bool, ctx: &ConnCtx) -> IpcEnvelope {
 }
 
 async fn open_handler(request_id: u128, path: String, ctx: &ConnCtx) -> IpcEnvelope {
-    match ctx.sqlite.get_by_path(&path) {
+    match ctx.store.get_by_path(&path) {
         Ok(None) => return error_response(request_id, "NOT_FOUND", "path not in index"),
         Err(e) => return error_response(request_id, "STORE_ERROR", e.to_string()),
         Ok(Some(_)) => {}

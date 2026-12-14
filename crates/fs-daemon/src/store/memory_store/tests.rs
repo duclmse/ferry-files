@@ -1,4 +1,5 @@
 use super::matching::{glob_match, glob_nocase_match, like_match};
+use super::state::Reach;
 use super::*;
 use tempfile::TempDir;
 
@@ -63,7 +64,7 @@ fn search_conditions_name_like() {
     store.upsert_file(&sample("/a/foo.rs"));
     store.upsert_file(&sample("/a/bar.toml"));
     let results = store
-        .search_conditions(&[SqlCondition::NameLike("%foo%".into())], 100)
+        .search_conditions(&[Condition::NameLike("%foo%".into())], 100)
         .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].path, "/a/foo.rs");
@@ -177,7 +178,7 @@ fn ext_conditions_match_by_extension_number() {
     for r in [sample("/e/a.rs"), txt, none] {
         store.upsert_file(&r);
     }
-    let paths = |conds: &[SqlCondition]| -> Vec<String> {
+    let paths = |conds: &[Condition]| -> Vec<String> {
         let mut v: Vec<String> = store
             .search_conditions(conds, 100)
             .unwrap()
@@ -187,21 +188,21 @@ fn ext_conditions_match_by_extension_number() {
         v.sort();
         v
     };
-    let ext = |xs: &[&str]| SqlCondition::ExtIn(xs.iter().map(|x| x.to_string()).collect());
+    let ext = |xs: &[&str]| Condition::ExtIn(xs.iter().map(|x| x.to_string()).collect());
     assert_eq!(paths(&[ext(&["rs"])]), ["/e/a.rs"]);
     assert_eq!(paths(&[ext(&["zzq", "txt"])]), ["/e/notes.txt"]);
-    // Case matters, as in SQLite.
+    // Case matters.
     assert!(paths(&[ext(&["RS"])]).is_empty());
     assert!(paths(&[ext(&["zzq"])]).is_empty());
     assert_eq!(
-        paths(&[SqlCondition::Or(vec![
+        paths(&[Condition::Or(vec![
             vec![ext(&["zzq"])],
-            vec![SqlCondition::NameLike("Make%".into())],
+            vec![Condition::NameLike("Make%".into())],
         ])]),
         ["/e/Makefile"]
     );
     assert_eq!(
-        paths(&[SqlCondition::Not(vec![ext(&["zzq"])])]).len(),
+        paths(&[Condition::Not(vec![ext(&["zzq"])])]).len(),
         3,
         "an extension no entry has rules nothing out under not"
     );
@@ -323,7 +324,7 @@ fn trimming_keeps_a_little_room_and_every_entry() {
 }
 
 #[test]
-fn snapshot_v3_keeps_meta_generation_and_odd_records() {
+fn a_snapshot_keeps_meta_generation_and_odd_records() {
     let dir = TempDir::new().unwrap();
     let mut odd = sample("/a/odd.rs");
     odd.name = "renamed".into();
@@ -349,23 +350,6 @@ fn snapshot_v3_keeps_meta_generation_and_odd_records() {
     assert_eq!(gen, 2i64);
     store.batch_upsert_crawl(&[(sample("/w/x.rs"), "/w".into())], gen);
     assert_eq!(store.remove_stale_for_root("/w", gen), 0);
-}
-
-#[test]
-fn legacy_v2_snapshot_still_loads() {
-    let dir = TempDir::new().unwrap();
-    let body = postcard::to_allocvec(&vec![sample("/a/b.rs")]).unwrap();
-    let mut buf = Vec::new();
-    buf.extend_from_slice(b"FSID");
-    buf.extend_from_slice(&2u16.to_le_bytes());
-    buf.extend_from_slice(&9u64.to_le_bytes());
-    buf.extend_from_slice(&(body.len() as u64).to_le_bytes());
-    buf.extend_from_slice(&body);
-    std::fs::write(dir.path().join("index.bin"), buf).unwrap();
-    let store = MemoryStore::new(dir.path()).unwrap();
-    assert_same(store.get_by_path("/a/b.rs").unwrap(), &sample("/a/b.rs"));
-    assert_eq!(store.get_usn_checkpoint(), 9);
-    assert!(store.get_meta("last_crawl_time").is_none());
 }
 
 #[test]
@@ -442,7 +426,7 @@ fn many_removals_keep_index_consistent_and_compact() {
 }
 
 #[test]
-fn corrupt_v3_snapshot_is_rejected() {
+fn a_truncated_snapshot_is_rejected() {
     let dir = TempDir::new().unwrap();
     {
         let store = MemoryStore::new(dir.path()).unwrap();
@@ -463,7 +447,7 @@ fn fuzzy_search_materializes_ranked_winners_only() {
     for p in ["/a/main.rs", "/a/lib.rs", "/b/main.rs"] {
         store.upsert_file(&sample(p));
     }
-    let conds = [SqlCondition::ParentPath("/b".into())];
+    let conds = [Condition::ParentPath("/b".into())];
     let hits = store
         .fuzzy_search(&conds, 100, &|_| true, &|names: &[&str]| {
             names
@@ -512,7 +496,7 @@ fn removed_parent_keeps_children_resolvable_and_revives() {
         store.get_by_path("/w/src/a.rs").unwrap(),
         &sample("/w/src/a.rs"),
     );
-    let under = [SqlCondition::ParentPath("/w/src".into())];
+    let under = [Condition::ParentPath("/w/src".into())];
     assert_eq!(
         paths(store.search_conditions(&under, 10).unwrap()),
         ["/w/src/a.rs", "/w/src/b.rs"]
@@ -545,12 +529,12 @@ fn prefix_predicates_match_whole_components_only() {
     assert!(store.has_child("/ab", "y%").unwrap());
     assert!(!store.has_child("/a", "z%").unwrap());
     assert_eq!(store.children_of("").unwrap().len(), 2);
-    let depth = [SqlCondition::DepthOp(CmpOp::Eq, 3)];
+    let depth = [Condition::DepthOp(CmpOp::Eq, 3)];
     assert_eq!(
         paths(store.search_conditions(&depth, 10).unwrap()),
         ["/a/d/z.rs"]
     );
-    let like = [SqlCondition::PathLike("%b/y%".into())];
+    let like = [Condition::PathLike("%b/y%".into())];
     assert_eq!(
         paths(store.search_conditions(&like, 10).unwrap()),
         ["/ab/y.rs"]
@@ -637,7 +621,7 @@ fn archive_members_share_the_archive_entry() {
     for p in ["/a/x.zip!/top.rs", "/a/x.zip!/d/f.rs"] {
         assert_same(store.get_by_path(p).unwrap(), &member(p));
     }
-    let of = [SqlCondition::ArchiveOf("/a/x.zip".into())];
+    let of = [Condition::ArchiveOf("/a/x.zip".into())];
     assert_eq!(store.search_conditions(&of, 10).unwrap().len(), 3);
     assert_eq!(store.list_archive_paths().unwrap(), ["/a/x.zip"]);
     assert_eq!(store.children_of("/a").unwrap(), ["/a/x.zip"]);
@@ -681,76 +665,6 @@ fn compaction_keeps_ghost_ancestors_and_snapshot_round_trips() {
     check(&back);
     back.upsert_file(&dir("/r/7"));
     assert_eq!(back.children_of("/r/7").unwrap(), ["/r/7/f0.rs"]);
-}
-
-#[test]
-fn v3_snapshot_upgrades() {
-    use super::state::{EntryV3, Extra};
-    #[derive(serde::Serialize)]
-    struct V3<'a> {
-        arena: &'a str,
-        entries: Vec<EntryV3>,
-        exts: Vec<String>,
-        extra: Vec<(u32, Extra)>,
-        meta: Vec<(String, String)>,
-        crawl_gen: i64,
-    }
-    let entry = |off: u64, path: &str, name_off: u32, archive_len: u32, flags: u8| EntryV3 {
-        path_off: off,
-        path_len: path.len() as u32,
-        name_off,
-        archive_len,
-        ext: 1,
-        size: 1024,
-        mtime: 1_000_000,
-        ctime: 1_000_000,
-        indexed_at: 1_000_000,
-        attrib: 0,
-        flags,
-        generation: 3,
-    };
-    // Child before parent, as swap-remove could leave them.
-    let (child, parent, member) = ("/a/b/c.rs", "/a/b", "/a/b/c.rs!/m.rs");
-    let arena = format!("{child}{parent}{member}");
-    let snap = V3 {
-        arena: &arena,
-        entries: vec![
-            entry(0, child, 5, 0, 0),
-            entry(child.len() as u64, parent, 3, 0, 1),
-            entry(
-                (child.len() + parent.len()) as u64,
-                member,
-                11,
-                child.len() as u32,
-                0,
-            ),
-        ],
-        exts: vec!["rs".into()],
-        extra: vec![],
-        meta: vec![("last_crawl_time".into(), "5".into())],
-        crawl_gen: 3,
-    };
-    let body = postcard::to_allocvec(&snap).unwrap();
-    let mut buf = Vec::new();
-    buf.extend_from_slice(b"FSID");
-    buf.extend_from_slice(&3u16.to_le_bytes());
-    buf.extend_from_slice(&7u64.to_le_bytes());
-    buf.extend_from_slice(&(body.len() as u64).to_le_bytes());
-    buf.extend_from_slice(&body);
-    let dir_path = TempDir::new().unwrap();
-    std::fs::write(dir_path.path().join("index.bin"), buf).unwrap();
-
-    let store = MemoryStore::new(dir_path.path()).unwrap();
-    assert_eq!(store.get_usn_checkpoint(), 7);
-    assert_eq!(store.get_meta("last_crawl_time").as_deref(), Some("5"));
-    assert_same(store.get_by_path(child).unwrap(), &sample(child));
-    let mut m = sample(member);
-    m.archive_path = Some(child.into());
-    assert_same(store.get_by_path(member).unwrap(), &m);
-    let p = store.get_by_path(parent).unwrap().unwrap();
-    assert!(p.is_dir);
-    // Generations carried over: a crawl at generation 3 finds nothing stale.
-    assert_eq!(store.remove_stale_for_root("/a", 3), 0);
 }
 
 // The matchers these replaced, kept as the definition of correct behaviour.
@@ -858,7 +772,7 @@ fn parallel_scan_returns_the_first_matches_in_entry_order() {
         let word = if i % 7 == 0 { "needle" } else { "other" };
         store.upsert_file(&sample(&format!("/s/{word}{i}.txt")));
     }
-    let conds = [SqlCondition::NameLike("%needle%".into())];
+    let conds = [Condition::NameLike("%needle%".into())];
     for limit in [0, 1, 100, 20_000, usize::MAX] {
         let paths: Vec<String> = store
             .search_conditions(&conds, limit)
@@ -923,7 +837,7 @@ fn path_search_per_directory_agrees_with_matching_the_whole_path() {
             .cloned()
             .collect();
         let mut got: Vec<String> = store
-            .search_conditions(&[SqlCondition::PathLike(pattern.into())], 1000)
+            .search_conditions(&[Condition::PathLike(pattern.into())], 1000)
             .unwrap()
             .into_iter()
             .map(|r| r.path)
@@ -940,8 +854,8 @@ fn two_path_conditions_keep_separate_verdicts() {
     store.upsert_file(&sample("/keep"));
     store.upsert_file(&sample("/keep/a.txt"));
     let conds = [
-        SqlCondition::PathLike("%keep%".into()),
-        SqlCondition::Not(vec![SqlCondition::PathLike("%zzz%".into())]),
+        Condition::PathLike("%keep%".into()),
+        Condition::Not(vec![Condition::PathLike("%zzz%".into())]),
     ];
     let got = store.search_conditions(&conds, 10).unwrap();
     assert_eq!(got.len(), 2);
@@ -970,7 +884,7 @@ fn sorted_search_orders_and_filters() {
     for (p, s) in [("/b.rs", 5), ("/A.rs", 9), ("/c.txt", 100), ("/D.rs", 1)] {
         store.upsert_file(&sized(p, s));
     }
-    let rs = [SqlCondition::NameLike("%.rs".into())];
+    let rs = [Condition::NameLike("%.rs".into())];
     assert_eq!(
         names(store.search_sorted(&rs, BY_NAME, 10).unwrap()),
         ["A.rs", "b.rs", "D.rs"],
@@ -1089,11 +1003,11 @@ fn few_and_many_matches_sort_identically() {
     for i in 0..6000u64 {
         store.upsert_file(&sized(&format!("/f{i:04}"), i % 7));
     }
-    let top = |conds: &[SqlCondition], sort| names(store.search_sorted(conds, sort, 6000).unwrap());
+    let top = |conds: &[Condition], sort| names(store.search_sorted(conds, sort, 6000).unwrap());
     // Everything matches, so this comes from the order.
     let via_order = top(&[], BY_SIZE_DESC);
     // Under the bound, so these are sorted directly; ties must agree.
-    let few = [SqlCondition::NameLike("f00%".into())];
+    let few = [Condition::NameLike("f00%".into())];
     let direct = top(&few, BY_SIZE_DESC);
     assert_eq!(direct.len(), 100);
     let filtered: Vec<String> = via_order
@@ -1105,6 +1019,55 @@ fn few_and_many_matches_sort_identically() {
         names(store.search_sorted(&few, BY_NAME, 2).unwrap()),
         ["f0000", "f0001"]
     );
+}
+
+#[test]
+fn a_folder_with_many_matches_sorts_as_a_scan_does() {
+    let store = make_store();
+    for i in 0..6000u64 {
+        store.upsert_file(&sized(&format!("/big/f{i:04}"), i % 7));
+    }
+    for i in 0..50_000u64 {
+        store.upsert_file(&sized(&format!("/pad/g{i:05}"), i % 5));
+    }
+    assert!(store
+        .read_state()
+        .subtree("/big", Reach::Children, 56_000 / 8)
+        .is_some());
+    let within = [Condition::ParentIs("/big".into())];
+    let everything = names(store.search_sorted(&[], BY_SIZE_DESC, 56_000).unwrap());
+    let want: Vec<String> = everything
+        .into_iter()
+        .filter(|n| n.starts_with('f'))
+        .take(5000)
+        .collect();
+    assert_eq!(
+        names(store.search_sorted(&within, BY_SIZE_DESC, 5000).unwrap()),
+        want
+    );
+}
+
+#[test]
+fn path_contains_reaches_below_a_root_that_ends_in_a_separator() {
+    let store = make_store();
+    for p in ["/", "/usr", "/usr/lib", "/usr/lib/x.so", "/opt/y.txt"] {
+        store.upsert_file(&sample(p));
+    }
+    let found = |needle: &str| {
+        let mut got: Vec<String> = store
+            .search_conditions(&[Condition::PathLike(format!("%{needle}%"))], 100)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        got.sort();
+        got
+    };
+    assert_eq!(found("usr"), ["/usr", "/usr/lib", "/usr/lib/x.so"]);
+    assert_eq!(found("LIB"), ["/usr/lib", "/usr/lib/x.so"]);
+    assert_eq!(found("opt"), ["/opt/y.txt"]);
+    assert_eq!(found("x.so"), ["/usr/lib/x.so"]);
+    assert!(found("zzq").is_empty());
 }
 
 #[test]
@@ -1127,8 +1090,16 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
         r"C:\w\a.zip!/top.txt",
         "/u/a",
         "/u/a/b.txt",
+        // Told apart by case alone, as a case-sensitive disk can.
+        "/u/A",
+        "/u/A/c.txt",
+        "/u/ab.txt",
     ] {
         records.push(sample(p));
+    }
+    // Enough elsewhere that each folder is read on its own, not in a scan.
+    for i in 0..400 {
+        records.push(sample(&format!("/pad/f{i}.txt")));
     }
     for r in &records {
         store.upsert_file(r);
@@ -1138,46 +1109,84 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
     let live: Vec<&FileRecord> = records.iter().filter(|r| r.path != r"C:\w\gone").collect();
 
     let cases = [
-        vec![SqlCondition::ParentPath(r"C:\w".into())],
+        vec![Condition::ParentPath(r"C:\w".into())],
         vec![
-            SqlCondition::ParentPath(r"C:\w".into()),
-            SqlCondition::DepthOp(CmpOp::Eq, 2),
+            Condition::ParentPath(r"C:\w".into()),
+            Condition::DepthOp(CmpOp::Eq, 2),
         ],
-        vec![SqlCondition::ParentPath(r"C:\w\src".into())],
-        vec![SqlCondition::ParentPath("C:".into())],
-        vec![SqlCondition::ParentPath("/u".into())],
-        vec![SqlCondition::DepthOp(CmpOp::Eq, 3)],
-        vec![SqlCondition::DepthOp(CmpOp::Gte, 2)],
-        vec![SqlCondition::DepthOp(CmpOp::Lt, 2)],
-        vec![SqlCondition::ParentIs(r"C:\w".into())],
-        vec![SqlCondition::ParentIs(r"c:\W\SRC".into())],
-        vec![SqlCondition::ParentIs("C:".into())],
-        vec![SqlCondition::ParentIs(r"C:\w\gone".into())],
-        vec![SqlCondition::ParentIs(r"C:\w\late".into())],
-        vec![SqlCondition::ParentIs(r"C:\w\A.ZIP!".into())],
-        vec![SqlCondition::ParentIs("/U/a".into())],
-        vec![SqlCondition::ParentIs("".into())],
+        vec![Condition::ParentPath(r"C:\w\src".into())],
+        vec![Condition::ParentPath("C:".into())],
+        vec![Condition::ParentPath("/u".into())],
+        vec![Condition::DepthOp(CmpOp::Eq, 3)],
+        vec![Condition::DepthOp(CmpOp::Gte, 2)],
+        vec![Condition::DepthOp(CmpOp::Lt, 2)],
+        vec![Condition::ParentIs(r"C:\w".into())],
+        vec![Condition::ParentIs(r"c:\W\SRC".into())],
+        vec![Condition::ParentIs("C:".into())],
+        vec![Condition::ParentIs(r"C:\w\gone".into())],
+        vec![Condition::ParentIs(r"C:\w\late".into())],
+        vec![Condition::ParentIs(r"C:\w\A.ZIP!".into())],
+        vec![Condition::ParentIs("/U/a".into())],
+        vec![Condition::ParentIs("".into())],
+        vec![Condition::ParentIs("/u/a".into())],
+        vec![Condition::PathLike("/u/a%".into())],
+        vec![Condition::PathLike("/U/A/%".into())],
+        vec![Condition::PathLike(r"c:\\W\\%".into())],
+        vec![Condition::PathLike(r"C:\\w\\a.zip!%".into())],
+        // Contains, answered folder by folder; the ghost's name still counts.
+        vec![Condition::PathLike("%SRC%".into())],
+        vec![Condition::PathLike("%gone%".into())],
+        vec![Condition::PathLike("%late%".into())],
+        vec![Condition::PathLike("%zip%".into())],
+        vec![Condition::PathLike("%top%".into())],
+        vec![Condition::PathLike("%c:%".into())],
+        vec![Condition::PathLike("%a%".into())],
+        vec![Condition::PathLike("%zzq%".into())],
+        vec![
+            Condition::PathLike("%src%".into()),
+            Condition::PathLike("%deep%".into()),
+        ],
+        // With a separator or `!`, the whole path is read.
+        vec![Condition::PathLike("%u/a%".into())],
+        vec![Condition::PathLike("%zip!%".into())],
     ];
+    {
+        let state = store.read_state();
+        let reads = |dir: &str, reach| state.subtree(dir, reach, 100).map(|v| v.len());
+        assert_eq!(reads("/u/a", Reach::Children), Some(2));
+        assert_eq!(reads("/u", Reach::Descendants), Some(5));
+        assert_eq!(reads(r"c:\w\SRC", Reach::Descendants), Some(3));
+        assert_eq!(reads(r"C:\w\late", Reach::Children), Some(1));
+        assert_eq!(reads("/pad", Reach::Children), None);
+    }
     for conds in cases {
         let mut got: Vec<String> = store
-            .search_conditions(&conds, 100)
+            .search_conditions(&conds, 1000)
             .unwrap()
             .into_iter()
             .map(|r| r.path)
             .collect();
         // The store's rule, unlike FileRecord's: '\\' separates too.
         let sep = |b: u8| b == b'/' || b == b'\\';
-        let holds = |path: &str, c: &SqlCondition| match c {
-            SqlCondition::ParentPath(dir) => {
+        let holds = |path: &str, c: &Condition| match c {
+            Condition::ParentPath(dir) => {
                 path.len() > dir.len()
                     && path.starts_with(dir.as_str())
                     && sep(path.as_bytes()[dir.len()])
             }
-            SqlCondition::ParentIs(dir) => {
+            Condition::ParentIs(dir) => {
                 let cut = path.rfind(['/', '\\']).unwrap();
                 path[..cut].eq_ignore_ascii_case(dir)
             }
-            SqlCondition::DepthOp(op, d) => {
+            Condition::PathLike(p) if p.starts_with('%') => {
+                let p = p.trim_matches('%').to_ascii_lowercase();
+                path.to_ascii_lowercase().contains(&p)
+            }
+            Condition::PathLike(p) => {
+                let p = p.trim_end_matches('%').replace(r"\\", r"\");
+                path.len() >= p.len() && path[..p.len()].eq_ignore_ascii_case(&p)
+            }
+            Condition::DepthOp(op, d) => {
                 let n = path.bytes().filter(|&b| sep(b)).count();
                 match op {
                     CmpOp::Eq => n == *d,
@@ -1196,16 +1205,17 @@ fn parent_and_depth_scans_agree_with_the_per_record_check() {
         got.sort();
         want.sort();
         assert_eq!(got, want, "{conds:?}");
+        let sorted = store.search_sorted(&conds, BY_NAME, 1000).unwrap();
+        assert_eq!(sorted.len(), want.len(), "{conds:?}");
     }
 }
 
 #[test]
-fn a_v4_snapshot_from_before_compression_still_loads() {
+fn a_snapshot_of_another_version_is_refused() {
     let dir = TempDir::new().unwrap();
     let store = make_store();
     store.upsert_file(&sample("/a/b.rs"));
-    store.set_usn_checkpoint(42);
-    // The v4 layout: magic, version, checkpoint, data_len, plain body.
+    // Version 4: the same body, not compressed, and no raw_len.
     let mut body = Vec::new();
     super::snapshot::write(&mut body, &store.read_state().to_snapshot()).unwrap();
     let mut file = b"FSID".to_vec();
@@ -1213,22 +1223,11 @@ fn a_v4_snapshot_from_before_compression_still_loads() {
     file.extend_from_slice(&42u64.to_le_bytes());
     file.extend_from_slice(&(body.len() as u64).to_le_bytes());
     file.extend_from_slice(&body);
-    std::fs::write(dir.path().join("index.bin"), file).unwrap();
-
-    let loaded = MemoryStore::new(dir.path()).unwrap();
-    assert!(loaded.get_by_path("/a/b.rs").unwrap().is_some());
-    assert_eq!(loaded.get_usn_checkpoint(), 42);
-    // Saved again, it is v5 and still loads.
-    loaded.flush_to_disk(dir.path()).unwrap();
-    let saved = std::fs::read(dir.path().join("index.fsid")).unwrap();
-    assert!(
-        !dir.path().join("index.bin").exists(),
-        "an index.bin from before is renamed"
-    );
-    assert_eq!(u16::from_le_bytes([saved[4], saved[5]]), 5);
-    let again = MemoryStore::new(dir.path()).unwrap();
-    assert!(again.get_by_path("/a/b.rs").unwrap().is_some());
-    assert_eq!(again.get_usn_checkpoint(), 42);
+    let path = dir.path().join("index.fsid");
+    std::fs::write(&path, file).unwrap();
+    let err = MemoryStore::check_snapshot(&path).unwrap_err().to_string();
+    assert!(err.contains("unsupported index version 4"), "{err}");
+    assert_eq!(MemoryStore::new(dir.path()).unwrap().total_files(), 0);
 }
 
 #[test]
@@ -1371,31 +1370,31 @@ impl Rng {
 }
 
 /// Every kind of name condition, from `text`, as the scan sees them.
-fn name_conditions(rng: &mut Rng, text: &str) -> Vec<Vec<SqlCondition>> {
+fn name_conditions(rng: &mut Rng, text: &str) -> Vec<Vec<Condition>> {
     let mid = text.len() / 2;
     let (a, b) = text.split_at(mid);
     let other = rng.word(LATER, 5);
     vec![
-        vec![SqlCondition::NameLike(format!("%{text}%"))],
-        vec![SqlCondition::NameLike(format!("{text}%"))],
-        vec![SqlCondition::NameLike(format!("%{a}_{b}%"))],
-        vec![SqlCondition::NameLike(format!("%{}%", text.to_uppercase()))],
-        vec![SqlCondition::NameGlob(format!("*{text}*"))],
-        vec![SqlCondition::NameGlob(format!("{a}*{b}?"))],
-        vec![SqlCondition::NameGlobNoCase(format!(
+        vec![Condition::NameLike(format!("%{text}%"))],
+        vec![Condition::NameLike(format!("{text}%"))],
+        vec![Condition::NameLike(format!("%{a}_{b}%"))],
+        vec![Condition::NameLike(format!("%{}%", text.to_uppercase()))],
+        vec![Condition::NameGlob(format!("*{text}*"))],
+        vec![Condition::NameGlob(format!("{a}*{b}?"))],
+        vec![Condition::NameGlobNoCase(format!(
             "*{}*",
             text.to_uppercase()
         ))],
-        vec![SqlCondition::NameGlobNoCase(format!("*{a}?{b}"))],
-        vec![SqlCondition::Or(vec![
-            vec![SqlCondition::NameLike(format!("%{text}%"))],
-            vec![SqlCondition::NameLike(format!("%{other}%"))],
+        vec![Condition::NameGlobNoCase(format!("*{a}?{b}"))],
+        vec![Condition::Or(vec![
+            vec![Condition::NameLike(format!("%{text}%"))],
+            vec![Condition::NameLike(format!("%{other}%"))],
         ])],
-        vec![SqlCondition::Or(vec![
-            vec![SqlCondition::NameLike(format!("%{text}%"))],
-            vec![SqlCondition::SizeOp(CmpOp::Gt, 5)],
+        vec![Condition::Or(vec![
+            vec![Condition::NameLike(format!("%{text}%"))],
+            vec![Condition::SizeOp(CmpOp::Gt, 5)],
         ])],
-        vec![SqlCondition::Not(vec![SqlCondition::NameLike(format!(
+        vec![Condition::Not(vec![Condition::NameLike(format!(
             "%{text}%"
         ))])],
     ]
@@ -1481,7 +1480,7 @@ fn name_filters_never_drop_a_match_across_changes() {
     store.upsert_file(&ghost);
     live.push(ghost.clone());
     let found = store
-        .search_conditions(&[SqlCondition::NameLike("%jkJwvjk%".into())], 10)
+        .search_conditions(&[Condition::NameLike("%jkJwvjk%".into())], 10)
         .unwrap();
     assert_eq!(paths(found), std::slice::from_ref(&ghost.path));
     removed[1].name = rng.word(LATER, 8);
@@ -1511,7 +1510,7 @@ fn a_name_search_reads_only_blocks_that_may_hold_the_term() {
         store.upsert_file(&sample(&format!("/s/{word}{i}.txt")));
     }
     let state = store.read_state();
-    let conds = [SqlCondition::NameLike("%ZEBRA%".into())];
+    let conds = [Condition::NameLike("%ZEBRA%".into())];
     let need = name_filter::Need::of(&matching::compile(&conds, &state)).unwrap();
     let blocks = state.slots().div_ceil(name_filter::FILTER_BLOCK);
     let read: Vec<usize> = (0..blocks)

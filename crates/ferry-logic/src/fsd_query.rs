@@ -155,6 +155,7 @@ const FUNCTIONS: &[&str] = &[
     "parent",
     "infolder",
     "nosubfolders",
+    "under",
     "dir",
     "child",
     "startwith",

@@ -204,8 +204,8 @@ async fn a_reload_applies_a_hand_edit_and_reloads_every_extension() {
 
 #[test]
 fn values_are_toml_or_else_strings() {
-    let out = edited("", set("store.mode", "memory")).unwrap();
-    assert_eq!(out, "[store]\nmode = \"memory\"\n");
+    let out = edited("", set("watcher.backend", "notify")).unwrap();
+    assert_eq!(out, "[watcher]\nbackend = \"notify\"\n");
     let out = edited("", set("data_dir", r"C:\fs data")).unwrap();
     let back: toml::Table = toml::from_str(&out).unwrap();
     assert_eq!(back["data_dir"].as_str(), Some(r"C:\fs data"), "{out}");

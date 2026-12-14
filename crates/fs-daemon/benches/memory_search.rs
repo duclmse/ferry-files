@@ -103,7 +103,7 @@ fn bench_queries(c: &mut Criterion) {
     let memory = MemoryStore::new(tmp.path()).expect("memory store");
     populate(&memory);
     let memory_handle = Arc::new(memory);
-    let store = Arc::new(FileStore::Memory(Arc::clone(&memory_handle)));
+    let store = Arc::new(FileStore(Arc::clone(&memory_handle)));
     let tantivy = Arc::new(TantivyStore::new(&tmp.path().join("t")).expect("tantivy"));
     let cfg = config(tmp.path());
 
@@ -157,7 +157,7 @@ fn bench_api(
     cfg: &Arc<RwLock<Config>>,
 ) {
     let state = AppState {
-        sqlite: Arc::clone(store),
+        store: Arc::clone(store),
         tantivy: Arc::clone(tantivy),
         config: Arc::clone(cfg),
         metrics: IndexMetrics::new(),
@@ -225,7 +225,7 @@ fn bench_ipc(
         tokio::spawn(fs_daemon::api::ipc_server::run_ipc_server(
             fs_daemon::api::ipc_server::IpcShared {
                 cfg: Arc::clone(cfg),
-                sqlite: Arc::clone(store),
+                store: Arc::clone(store),
                 tantivy: Arc::clone(tantivy),
                 metrics: IndexMetrics::new(),
                 reindex_tx: tokio::sync::watch::channel(false).0,

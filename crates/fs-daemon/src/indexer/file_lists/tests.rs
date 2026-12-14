@@ -1,19 +1,14 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use super::*;
 use crate::store::memory_store::MemoryStore;
-use crate::store::sqlite_store::SqliteStore;
 
 const HEADER: &str = "Filename,Size,Date Modified,Date Created,Attributes\r\n";
 // 2024-01-01T00:00:00Z as FILETIME.
 const JAN_2024: &str = "133485408000000000";
 
-fn stores(data: &Path) -> Vec<FileStore> {
-    vec![
-        FileStore::Memory(Arc::new(MemoryStore::new(data).unwrap())),
-        FileStore::Sqlite(Arc::new(SqliteStore::new(&data.join("index.db")).unwrap())),
-    ]
+fn store(data: &Path) -> FileStore {
+    FileStore::new(MemoryStore::new(data).unwrap())
 }
 
 fn write_list(path: &Path, rows: &[&str]) {
@@ -50,9 +45,9 @@ fn setup() -> Setup {
 
 #[test]
 fn a_list_becomes_searchable_entries() {
-    for kind in 0..2 {
+    {
         let s = setup();
-        let store = stores(&s.data).remove(kind);
+        let store = store(&s.data);
         write_list(
             &s.list,
             &[
@@ -65,11 +60,7 @@ fn a_list_becomes_searchable_entries() {
         let roots = [PathBuf::from(r"C:\Watched")];
         let report = sync(&store, std::slice::from_ref(&s.list), &roots, &s.data).unwrap();
         let loaded = &report.loaded[0];
-        assert_eq!(
-            (loaded.entries, loaded.under_watch_paths),
-            (3, 1),
-            "kind {kind}"
-        );
+        assert_eq!((loaded.entries, loaded.under_watch_paths), (3, 1));
 
         let dir = store.get_by_path(r"D:\Photos").unwrap().unwrap();
         assert!(dir.is_dir);
@@ -80,11 +71,7 @@ fn a_list_becomes_searchable_entries() {
         assert_eq!(photo.size_bytes, 2048);
         assert_eq!(photo.extension.as_deref(), Some("jpg"));
         assert!(photo.is_hidden, "attribute 2 is hidden");
-        assert_eq!(
-            photo.attrib_bitmask,
-            attrib::ARCHIVE | attrib::HIDDEN,
-            "kind {kind}"
-        );
+        assert_eq!(photo.attrib_bitmask, attrib::ARCHIVE | attrib::HIDDEN);
         assert_eq!(photo.ctime, 0);
         let dotfile = store.get_by_path(r"D:\Photos\.thumbs").unwrap().unwrap();
         assert!(dotfile.is_hidden);
@@ -102,9 +89,9 @@ fn a_list_becomes_searchable_entries() {
 
 #[test]
 fn a_changed_list_replaces_its_entries() {
-    for kind in 0..2 {
+    {
         let s = setup();
-        let store = stores(&s.data).remove(kind);
+        let store = store(&s.data);
         write_list(&s.list, &[r#""/disk/a",1,,,32"#, r#""/disk/b",1,,,32"#]);
         write_list(&s.other, &[r#""/disk/b",1,,,32"#]);
         let lists = [s.list.clone(), s.other.clone()];
@@ -117,7 +104,7 @@ fn a_changed_list_replaces_its_entries() {
             report.loaded[0].removed, 1,
             "a goes; b is the other list's too"
         );
-        assert!(!has(&store, "/disk/a"), "kind {kind}");
+        assert!(!has(&store, "/disk/a"));
         assert!(has(&store, "/disk/b"));
         assert!(has(&store, "/disk/c"));
     }
@@ -125,9 +112,9 @@ fn a_changed_list_replaces_its_entries() {
 
 #[test]
 fn a_list_dropped_from_the_config_takes_its_entries() {
-    for kind in 0..2 {
+    {
         let s = setup();
-        let store = stores(&s.data).remove(kind);
+        let store = store(&s.data);
         write_list(&s.list, &[r#""/disk/a",1,,,32"#, r#""/w/real",1,,,32"#]);
         sync(&store, std::slice::from_ref(&s.list), &[], &s.data).unwrap();
         assert!(has(&store, "/w/real"));
@@ -135,7 +122,7 @@ fn a_list_dropped_from_the_config_takes_its_entries() {
         // /w is now a watch path, so /w/real is the crawl's and stays.
         let report = sync(&store, &[], &[PathBuf::from("/w")], &s.data).unwrap();
         assert_eq!(report.dropped, [(s.list.clone(), 1)]);
-        assert!(!has(&store, "/disk/a"), "kind {kind}");
+        assert!(!has(&store, "/disk/a"));
         assert!(has(&store, "/w/real"));
         assert_eq!(
             std::fs::read_dir(s.data.join(DIR)).unwrap().count(),
@@ -147,15 +134,15 @@ fn a_list_dropped_from_the_config_takes_its_entries() {
 
 #[test]
 fn a_missing_list_keeps_its_entries() {
-    for kind in 0..2 {
+    {
         let s = setup();
-        let store = stores(&s.data).remove(kind);
+        let store = store(&s.data);
         write_list(&s.list, &[r#""/disk/a",1,,,32"#]);
         sync(&store, std::slice::from_ref(&s.list), &[], &s.data).unwrap();
         std::fs::remove_file(&s.list).unwrap();
         let report = sync(&store, std::slice::from_ref(&s.list), &[], &s.data).unwrap();
         assert_eq!(report.unreadable.len(), 1);
-        assert!(has(&store, "/disk/a"), "kind {kind}");
+        assert!(has(&store, "/disk/a"));
     }
 }
 
@@ -163,12 +150,12 @@ fn a_missing_list_keeps_its_entries() {
 fn memory_store_entries_survive_a_restart() {
     let s = setup();
     {
-        let store = FileStore::Memory(Arc::new(MemoryStore::new(&s.data).unwrap()));
+        let store = FileStore::new(MemoryStore::new(&s.data).unwrap());
         write_list(&s.list, &[r#""/disk/a",1,,,32"#]);
         sync(&store, std::slice::from_ref(&s.list), &[], &s.data).unwrap();
     }
     // No clean shutdown in between: the sync saved the store itself.
-    let store = FileStore::Memory(Arc::new(MemoryStore::new(&s.data).unwrap()));
+    let store = FileStore::new(MemoryStore::new(&s.data).unwrap());
     assert!(has(&store, "/disk/a"));
     let report = sync(&store, std::slice::from_ref(&s.list), &[], &s.data).unwrap();
     assert!(report.loaded.is_empty());

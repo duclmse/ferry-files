@@ -15,7 +15,7 @@ an unprivileged user.
 | Area | State |
 | ---- | ----- |
 | `fsd` daemon, `fs` client, query engine | Everything-compatible syntax incl. `dupe:<property>`; `*.ext` answered from the extension index, sorted or not |
-| Stores | `store.mode = "auto"` (default) is the memory store, kept as `index.fsid`; SQLite on request, or when only an old `index.db` exists |
+| Store | In memory, kept as `index.fsid` |
 | Archive service (`.zidx`, `.dzx`, scheduler, SIMD inflate) | Done; formats in [archive-formats.md](reference/archive-formats.md) |
 | Restart catch-up | FSEvents (macOS), USN journal (Windows), timestamp scan (Linux, Windows fallback) |
 | NTFS file table crawl (`indexer.use_mft`) | `auto` (default) uses it for whole-drive roots, the walk elsewhere; slower than the walk for a small root |

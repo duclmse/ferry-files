@@ -136,9 +136,9 @@ function Build-Fsd([string]$features, [bool]$rebuild = $false) {
     $script:FsdBuilt = $false
     $stale = $rebuild -or -not (Test-Path $built)
     if (-not $stale) {
-        # Built with other features (libs\fsd\features says which; none: ipc alone, as before).
+        # Built with other features (libs\fsd\features says which; none means unknown).
         $stamp = Join-Path $libs 'fsd\features'
-        $had = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { 'ipc' }
+        $had = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { '' }
         $stale = $had -ne $features
     }
     if (-not $stale) {
@@ -675,7 +675,7 @@ function Show-Page([bool]$open = $true) {
     }
     $url = Get-Url
     if (-not (Wait-For $url)) {
-        Write-Warning "fsd doesn't answer at ${url}: is the port in use? (fsd's log says) An fsd older than its REST switch needs a restart."
+        Write-Warning "fsd doesn't answer at ${url}: is the port in use? (fsd's log says)"
         return $false
     }
     Test-Page $url

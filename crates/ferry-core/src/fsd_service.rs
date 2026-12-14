@@ -29,8 +29,6 @@ pub struct FsdStatus {
     pub sees_protected: Option<bool>,
     /// Why fsd's answer couldn't be read.
     pub problem: Option<String>,
-    /// On macOS, Ferry's service runs fsd from somewhere other than its own copy (`outdated`).
-    pub outdated: bool,
     /// The fsd answering, when it says.
     pub daemon: Option<FsdDaemon>,
     /// What looks wrong with Ferry's service, in plain words: another fsd answering in its
@@ -63,7 +61,7 @@ pub struct FsdMemory {
     /// bytes; 0 when the system doesn't tell.
     pub process_bytes: u64,
     pub peak_bytes: u64,
-    /// "memory" or "sqlite": the store that answers.
+    /// The store that answers: "memory".
     pub store: String,
     /// Files and folders indexed, and removed ones still holding room until it's compacted.
     pub entries: u64,
@@ -302,12 +300,7 @@ const USUAL_SKIP: &[&str] = &[
     "**/zig-out/**",
     // Terraform
     "**/.terraform/**",
-];
-
-/// Toolchains and package stores: thousands of files each, kept by tools, changed by updates.
-/// Added to `USUAL_SKIP` later, so a settings file from before has them added
-/// (`upgrade_config`).
-const TOOL_SKIP: &[&str] = &[
+    // Toolchains and package stores: thousands of files each, kept by tools, changed by updates.
     "**/.rustup/toolchains/**",
     "**/.cargo/registry/**",
     "**/.pub-cache/**",
@@ -336,86 +329,13 @@ const MAC_SKIP: &[&str] = &[
     "/private/var/folders/**",
 ];
 
-/// What fsd leaves out unless told otherwise, on this system (`USUAL_SKIP` and `TOOL_SKIP`, and
-/// `MAC_SKIP` on a Mac).
+/// What fsd leaves out unless told otherwise, on this system (`USUAL_SKIP`, and `MAC_SKIP` on a
+/// Mac).
 fn usual_skip() -> Vec<&'static str> {
-    let mut skip = [USUAL_SKIP, TOOL_SKIP].concat();
+    let mut skip = USUAL_SKIP.to_vec();
     #[cfg(target_os = "macos")]
     skip.extend_from_slice(MAC_SKIP);
     skip
-}
-
-/// Beside Ferry's settings file for fsd: the patterns Ferry has put in it, one a line, so one
-/// the user took out isn't put back. A file written before there was one had `USUAL_SKIP`.
-const OFFERED: &str = "skip-offered.txt";
-
-/// The usual patterns Ferry hasn't offered yet (`offered`), added to the exclusions in `text`
-/// where they aren't already; `None` when there are none to add. The rest of the file stays.
-fn with_new_skips(text: &str, offered: &[String]) -> Result<Option<(String, Vec<String>)>, String> {
-    let have = settings_in(text)?.skip;
-    let added: Vec<String> = usual_skip()
-        .into_iter()
-        .filter(|p| !offered.iter().any(|o| o == p) && !have.iter().any(|h| h == p))
-        .map(str::to_owned)
-        .collect();
-    if added.is_empty() {
-        return Ok(None);
-    }
-    let mut doc = parse(text)?;
-    let ex = &mut doc["exclusions"];
-    if ex.is_none() {
-        *ex = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    if !ex.is_table_like() {
-        return Err("Ferry Service's settings file has exclusions as something other than a table. Fix it in the file.".into());
-    }
-    let skip: Vec<String> = have.into_iter().chain(added.iter().cloned()).collect();
-    ex["path_patterns"] = toml_edit::value(listed(&skip));
-    Ok(Some((doc.to_string(), added)))
-}
-
-/// Brings Ferry's settings file for fsd up to the usual patterns of this version: ones added
-/// since it was written go in (`with_new_skips`), and a running Ferry Service follows them.
-/// Nothing happens without a file, which Install writes whole, or with an fsd service of
-/// someone else's. Returns the patterns added.
-fn upgrade_config() -> Result<Vec<String>, String> {
-    let config = config_path();
-    let Ok(text) = std::fs::read_to_string(&config) else {
-        return Ok(Vec::new());
-    };
-    if registered().is_some_and(|r| !ours(&r)) {
-        return Ok(Vec::new());
-    }
-    let record = fsd_dir().join(OFFERED);
-    let offered: Vec<String> = match std::fs::read_to_string(&record) {
-        Ok(t) => t.lines().map(str::to_owned).collect(),
-        Err(_) => USUAL_SKIP.iter().map(|p| p.to_string()).collect(),
-    };
-    let added = match with_new_skips(&text, &offered)? {
-        Some((text, added)) => {
-            store(&text)?;
-            let note = apply();
-            eprintln!(
-                "fsd settings: added {} usual exclusions. {note}",
-                added.len()
-            );
-            added
-        }
-        None => Vec::new(),
-    };
-    note_offered();
-    Ok(added)
-}
-
-/// Records every usual pattern as offered (`OFFERED`).
-fn note_offered() {
-    let text: String = usual_skip().iter().map(|p| format!("{p}\n")).collect();
-    let record = fsd_dir().join(OFFERED);
-    if std::fs::read_to_string(&record).ok().as_deref() != Some(text.as_str()) {
-        if let Err(e) = std::fs::write(&record, text) {
-            eprintln!("Can't write {}: {e}", record.display());
-        }
-    }
 }
 
 /// Ferry's settings for fsd: `roots` (`usual_roots`), by name only (no file contents until Settings >
@@ -1018,9 +938,6 @@ fn is_ferrys_config(config: &str) -> bool {
 
 /// fsd's settings from Ferry's file for it, or the ones Install would write.
 pub fn settings() -> Result<FsdShown, String> {
-    if let Err(e) = upgrade_config() {
-        eprintln!("Can't add the usual exclusions to fsd's settings: {e}");
-    }
     Ok(FsdShown {
         settings: settings_in(&config_now()?)?,
         usual: usual_skip(),
@@ -1063,7 +980,6 @@ pub fn status_here() -> FsdStatus {
         .as_ref()
         .filter(|r| cfg!(target_os = "macos") && ours(r))
         .and_then(|r| service_program(&r.text));
-    let outdated = running.as_deref().is_some_and(outdated);
     #[cfg_attr(not(feature = "fsd"), allow(unused_mut))]
     let mut s = FsdStatus {
         exe: running.or_else(fsd_exe).map(|e| app_path(&e)),
@@ -1079,7 +995,6 @@ pub fn status_here() -> FsdStatus {
         entries: 0,
         sees_protected: None,
         problem: None,
-        outdated,
         daemon: None,
         warnings: vec![],
         logs: None,
@@ -1158,13 +1073,7 @@ pub fn install() -> Result<FsdStatus, String> {
         }
         let exe = crate::platform::lasting_exe(&exe)?;
         let config = config_path();
-        let fresh = !config.exists();
         write_config(&config)?;
-        if fresh {
-            note_offered();
-        } else {
-            upgrade_config()?;
-        }
         let args = [
             "--config".to_string(),
             config.to_string_lossy().into_owned(),
@@ -1280,14 +1189,6 @@ pub fn allow() -> Result<Option<PathBuf>, String> {
         .or_else(fsd_exe))
 }
 
-/// Whether the program Ferry's service runs isn't Ferry's own copy of fsd (`lasting_exe`): the
-/// service was installed before Ferry kept one, so it runs fsd where it's built or updated, with
-/// whatever that build was, and macOS asks about folders again after each build. Installing again
-/// moves it to the copy.
-fn outdated(program: &Path) -> bool {
-    program != fsd_dir().join(bundled_name())
-}
-
 /// The program a launchd service runs: the first of its ProgramArguments.
 fn service_program(plist: &str) -> Option<PathBuf> {
     let args = &plist[plist.find("<key>ProgramArguments</key>")?..];
@@ -1383,24 +1284,6 @@ mod tests {
             "`launchctl bootstrap` failed: boom"
         );
         assert_eq!(plain("a: b".into()), "a: b");
-    }
-
-    #[test]
-    fn an_older_file_gets_the_patterns_added_since_and_keeps_its_own() {
-        let old = "watch_paths = [\"/w\"]\n\n# mine\n[exclusions]\npath_patterns = [\"**/.git/**\", \"**/mine/**\"]\n\n[api]\nrest_enabled = true\n";
-        let offered: Vec<String> = USUAL_SKIP.iter().map(|p| p.to_string()).collect();
-        let (text, added) = with_new_skips(old, &offered).unwrap().unwrap();
-        let skip = settings_in(&text).unwrap().skip;
-        // Usual ones taken out before stay out; the user's own stays.
-        assert!(!skip.iter().any(|p| p == "**/node_modules/**"));
-        assert_eq!(&skip[..2], ["**/.git/**", "**/mine/**"]);
-        assert!(added.iter().any(|p| p == "**/.rustup/toolchains/**"));
-        assert_eq!(skip[2..], added[..]);
-        assert!(text.contains("# mine") && text.contains("rest_enabled = true"));
-        // Once offered, nothing more, even with one taken out again.
-        let all: Vec<String> = usual_skip().iter().map(|p| p.to_string()).collect();
-        let fewer = text.replace("\"**/.cargo/registry/**\"", "\"**/other/**\"");
-        assert!(with_new_skips(&fewer, &all).unwrap().is_none());
     }
 
     // Unix paths: on Windows a full path starts with a drive.
@@ -1678,5 +1561,25 @@ mod tests {
         assert!(ours(&with(&format!("<string>{config}</string>"), true)));
         assert!(!ours(&with(&format!("<string>{config}</string>"), false)));
         assert!(!ours(&with("<string>/etc/fs/config.toml</string>", true)));
+    }
+
+    #[test]
+    fn fs_example_configs_leave_out_what_ferry_does() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let check = |file: &str, want: &[&str]| {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let have = settings_in(&text).unwrap().skip;
+            let missing: Vec<_> = want
+                .iter()
+                .filter(|p| !have.iter().any(|h| h == *p))
+                .collect();
+            assert!(missing.is_empty(), "{file} lacks {missing:?}");
+        };
+        let usual = USUAL_SKIP;
+        check("scripts/fs/config.macos.toml", usual);
+        check("scripts/fs/config.windows.toml", usual);
+        check("crates/fs-daemon/config.toml", usual);
+        #[cfg(target_os = "macos")]
+        check("scripts/fs/config.macos.toml", MAC_SKIP);
     }
 }

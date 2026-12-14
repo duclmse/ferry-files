@@ -14,9 +14,6 @@ pub enum AppError {
     #[error("Query error: {0}")]
     Query(String),
 
-    #[error("Database error: {0}")]
-    Database(#[from] rusqlite::Error),
-
     #[error("Tantivy error: {0}")]
     Tantivy(#[from] tantivy::TantivyError),
 

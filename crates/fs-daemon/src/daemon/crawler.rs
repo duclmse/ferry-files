@@ -10,7 +10,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct Crawler {
     pub(super) active: Arc<AtomicBool>,
-    pub(super) sqlite: Arc<FileStore>,
+    pub(super) store: Arc<FileStore>,
     pub(super) tantivy: Arc<TantivyStore>,
     pub(super) metrics: Arc<IndexMetrics>,
     pub(super) registry: Arc<ArchiveRegistry>,
@@ -47,7 +47,7 @@ pub(super) fn spawn_crawl(c: Crawler, scope: Scope, shutdown: CancellationToken)
     let roots = scope.roots.clone();
     let Crawler {
         active: ca,
-        sqlite,
+        store,
         tantivy,
         metrics,
         registry,
@@ -67,22 +67,17 @@ pub(super) fn spawn_crawl(c: Crawler, scope: Scope, shutdown: CancellationToken)
             ),
         };
         tracing::info!("{what} starting");
-        let store = Arc::clone(&sqlite);
-        // Bulk load drops the indexes, which only pays when most rows are new.
-        let whole = roots.is_none();
-        let bulk = tokio::task::spawn_blocking(move || -> crate::error::Result<bool> {
-            Ok(whole && store.begin_bulk_load()?)
-        })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()))
-        .unwrap_or_else(|e| {
-            tracing::warn!("bulk load setup failed, crawling with indexes: {e}");
-            false
-        });
-        let store = Arc::clone(&sqlite);
         let cancelled = shutdown.clone();
-        if let Err(e) = crawl_roots(cfg, scope, sqlite, tantivy, metrics, registry, shutdown).await
+        if let Err(e) = crawl_roots(
+            cfg,
+            scope,
+            Arc::clone(&store),
+            tantivy,
+            metrics,
+            registry,
+            shutdown,
+        )
+        .await
         {
             tracing::error!("{what} error: {e}");
         } else if cancelled.is_cancelled() {
@@ -98,18 +93,7 @@ pub(super) fn spawn_crawl(c: Crawler, scope: Scope, shutdown: CancellationToken)
             {
                 tracing::warn!("search warm-up panicked: {e}");
             }
-            if let Some(summary) = store.heap_summary() {
-                tracing::info!("memory store: {summary}");
-            }
-        }
-        // On shutdown, skip the rebuild: it can take tens of seconds, and
-        // SqliteStore::with_indexes recreates missing indexes on the next start.
-        if bulk && !cancelled.is_cancelled() {
-            match tokio::task::spawn_blocking(move || store.end_bulk_load()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::error!("bulk load index rebuild failed: {e}"),
-                Err(e) => tracing::error!("bulk load index rebuild panicked: {e}"),
-            }
+            tracing::info!("memory store: {}", store.heap_summary());
         }
         ca.store(false, Ordering::Release);
     });

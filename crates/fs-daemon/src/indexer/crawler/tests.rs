@@ -3,10 +3,10 @@ use std::path::Path;
 use tempfile::TempDir;
 
 fn make_store(dir: &TempDir) -> Arc<FileStore> {
-    use crate::store::sqlite_store::SqliteStore;
-    Arc::new(FileStore::Sqlite(Arc::new(
-        SqliteStore::new(&dir.path().join("test.db")).unwrap(),
-    )))
+    use crate::store::memory_store::MemoryStore;
+    let data = dir.path().join("store");
+    std::fs::create_dir_all(&data).unwrap();
+    Arc::new(FileStore::new(MemoryStore::new(&data).unwrap()))
 }
 
 fn make_tantivy(_dir: &TempDir) -> Arc<TantivyStore> {
@@ -107,9 +107,7 @@ async fn a_kept_folder_is_tagged_not_walked() {
     std::fs::create_dir(&data).unwrap();
     let stores = [
         make_store(&dir),
-        Arc::new(FileStore::Memory(Arc::new(
-            MemoryStore::new(&data).unwrap(),
-        ))),
+        Arc::new(FileStore::new(MemoryStore::new(&data).unwrap())),
     ];
     for store in stores {
         let crawl = |scope: Scope| {
@@ -258,7 +256,7 @@ async fn delete_event_removes_record() {
 
 fn stores(dir: &TempDir) -> Stores {
     Stores {
-        sqlite: make_store(dir),
+        store: make_store(dir),
         tantivy: make_tantivy(dir),
         metrics: Arc::new(IndexMetrics::default()),
         registry: Arc::new(ArchiveRegistry::disabled()),
@@ -287,8 +285,8 @@ async fn a_batch_keeps_each_paths_last_event() {
     apply_file_events(events, &cfg, &stores);
 
     let path = |p: &Path| p.to_string_lossy().into_owned();
-    assert!(stores.sqlite.get_by_path(&path(&kept)).unwrap().is_some());
-    assert!(stores.sqlite.get_by_path(&path(&gone)).unwrap().is_none());
+    assert!(stores.store.get_by_path(&path(&kept)).unwrap().is_some());
+    assert!(stores.store.get_by_path(&path(&gone)).unwrap().is_none());
     assert_eq!(stores.metrics.events_processed.load(Ordering::Relaxed), 4);
 }
 
@@ -304,7 +302,7 @@ async fn a_deleted_folder_takes_its_subtree_and_later_events_still_apply() {
     // Unseen folder: its contents come from a walk.
     apply_file_events(vec![IndexEvent::Created(folder.clone())], &cfg, &stores);
     let child = folder.join("a.txt").to_string_lossy().into_owned();
-    assert!(stores.sqlite.get_by_path(&child).unwrap().is_some());
+    assert!(stores.store.get_by_path(&child).unwrap().is_some());
 
     std::fs::remove_dir_all(&folder).unwrap();
     let other = watch.path().join("other.txt");
@@ -317,9 +315,9 @@ async fn a_deleted_folder_takes_its_subtree_and_later_events_still_apply() {
         &cfg,
         &stores,
     );
-    assert!(stores.sqlite.get_by_path(&child).unwrap().is_none());
+    assert!(stores.store.get_by_path(&child).unwrap().is_none());
     let other = other.to_string_lossy().into_owned();
-    assert!(stores.sqlite.get_by_path(&other).unwrap().is_some());
+    assert!(stores.store.get_by_path(&other).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -401,7 +399,7 @@ async fn an_unseen_folder_under_an_unindexed_parent_is_not_walked() {
     std::fs::write(deep.join("f.txt"), b"x").unwrap();
     apply_file_events(vec![IndexEvent::Created(deep.clone())], &cfg, &stores);
     let child = deep.join("f.txt").to_string_lossy().into_owned();
-    assert!(stores.sqlite.get_by_path(&child).unwrap().is_none());
+    assert!(stores.store.get_by_path(&child).unwrap().is_none());
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -480,9 +478,7 @@ async fn a_pattern_added_sweeps_what_it_now_skips() {
     std::fs::create_dir(&data).unwrap();
     let stores = [
         make_store(&dir),
-        Arc::new(FileStore::Memory(Arc::new(
-            MemoryStore::new(&data).unwrap(),
-        ))),
+        Arc::new(FileStore::new(MemoryStore::new(&data).unwrap())),
     ];
     for store in stores {
         let cfg = make_config(&root);
@@ -548,9 +544,7 @@ async fn a_pattern_dropped_lets_in_what_it_skipped() {
     std::fs::create_dir(&data).unwrap();
     let stores = [
         make_store(&dir),
-        Arc::new(FileStore::Memory(Arc::new(
-            MemoryStore::new(&data).unwrap(),
-        ))),
+        Arc::new(FileStore::new(MemoryStore::new(&data).unwrap())),
     ];
     for store in stores {
         let cfg = make_config(&root);

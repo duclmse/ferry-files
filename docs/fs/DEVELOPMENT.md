@@ -9,17 +9,10 @@ change follows: [`crates/CLAUDE.md`](../../crates/CLAUDE.md).
 | Need                                                                        | Why                                                  |
 | --------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Rust stable (1.94 or newer), with `clippy` and `rustfmt`                    | CI runs `cargo fmt --check` and `clippy -D warnings` |
-| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | bundled SQLite (`rusqlite`)                          |
+| A C/C++ compiler (MSVC on Windows, `build-essential` / Xcode CLT elsewhere) | zstd and BLAKE3's C parts                            |
 | `curl` (bash scripts), PowerShell 5.1+ (Windows scripts)                    | benchmark and helper scripts                         |
-| `sqlite3` on `PATH` (optional)                                              | `scripts/fs/db.sh` / `db.ps1`                        |
 
 No system `protoc` is needed: `fs-daemon/build.rs` uses a bundled one.
-
-`.cargo/config.toml` sets `LIBSQLITE3_FLAGS=-DSQLITE_DEFAULT_MEMSTATUS=0` for
-the bundled SQLite. With SQLite's default, every allocation takes one global
-mutex, and concurrent searches slowed each other down (see
-[BENCHMARKS.md](BENCHMARKS.md#findings)). Keep it when you change the `rusqlite`
-version.
 
 ## 2. Workspace map
 
@@ -79,7 +72,6 @@ Useful settings while developing:
 
 | Setting                                             | Effect                                                                  |
 | --------------------------------------------------- | ----------------------------------------------------------------------- |
-| `[store] mode = "memory"`                           | in-memory store + `index.fsid` snapshot instead of SQLite               |
 | `[archive_index] enabled = false`                   | skip ZIP inner files                                                    |
 | `[content.extension_limits]` empty                  | no full-text extraction; crawl measures metadata only                   |
 | `[api] grpc_enabled = false`, `ipc_enabled = false` | fewer ports to collide with                                             |
@@ -93,8 +85,7 @@ the folder named by `extensions_dir`, and add an `[extensions.<name>]` section.
 (`extensions/trust.rs`). Extensions talk JSON lines on stdout, so they must log
 to stderr only.
 
-Inspect an index database with `scripts/fs/db.sh stats` (read-only; safe beside
-a running daemon). Build or list `.zidx` sidecars with `fsd zidx build|ls`.
+Build or list `.zidx` sidecars with `fsd zidx build|ls`.
 
 ## 5. Tests
 
@@ -104,7 +95,8 @@ cargo test -p fs-daemon query::parser      # one module
 cargo test -p fs-daemon -- --nocapture     # see output
 ```
 
-- SQLite is never mocked: use `":memory:"` or a `tempfile::TempDir`.
+- The store is never mocked: use `FileStore::empty()` or a `MemoryStore` on a
+  `tempfile::TempDir`.
 - `crates/fs-daemon/tests/integration.rs` starts real stores and APIs.
 - Watcher tests are timing-sensitive (500 ms debounce in fsd). Wait for the
   event, don't sleep a fixed short time.
@@ -139,7 +131,6 @@ user.
 | sftpd `exec.rs` quoting                     | keep it shell-style: uploaders quote paths that way                                    |
 | a new `/fs/*` route that writes             | put it in the `mutating` router; call `ensure_unprotected`                             |
 | watcher event handling                      | keep subtree walk/remove for directory renames and moves                               |
-| SQLite writes                               | go through `SqliteStore::write_conn()`; never nest it                                  |
 | code on virtual paths (`a.zip!/x`)          | split on `!/` by hand, not with `std::path::Path`                                      |
 
 Code rules (enforced in review): no `unwrap()` outside tests and `const`; no
@@ -153,13 +144,11 @@ Code rules (enforced in review): no `unwrap()` outside tests and `const`; no
 ```sh
 cargo bench -p fs-daemon                         # all of them, slow
 cargo bench -p fs-daemon --bench memory_search   # 2M-entry memory store
-cargo bench -p fs-daemon --bench reconcile       # 1M-row SQLite re-crawl
-cargo bench -p fs-daemon --bench search -- --quick
+cargo bench -p fs-daemon --bench reconcile       # 1M-entry re-crawl
 ```
 
 | Bench                                         | Measures                                                                              |
 | --------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `search`                                      | SQLite-store query latency                                                            |
 | `memory_search`                               | memory-store queries, REST/IPC overhead, `index.fsid` save/load and size (2M entries) |
 | `reconcile`                                   | full re-crawl over 1M existing rows (peak RSS printed on Unix)                        |
 | `archive`, `archive_inflate`, `archive_range` | ZIP streaming, SIMD inflate, `.dzx` range reads                                       |
@@ -177,28 +166,26 @@ scripts/fs/bench.sh live [--backends notify,native]  # live-change latency (Pyth
 ```
 
 On Windows, `scripts\fs\bench.ps1 -KeepDb` and
-`scripts\fs\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1` builds a
-SQLite index unless you pass `-Store memory`: it hard-kills the daemon, so a
-kept memory index would be empty.
+`scripts\fs\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1`
+hard-kills the daemon, so a kept index holds only what its last
+`snapshot_interval_secs` save wrote.
 
 ```powershell
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
 # restart catch-up, all while sampling CPU, working set and private bytes;
-# ends with the size of every file in the data dir (index.db, index.fsid, tantivy).
-.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32 -Store sqlite
-.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32 -Store memory
+# ends with the size of every file in the data dir (index.fsid, tantivy).
+.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32
 .\scripts\fs\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
 
-Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`) per
-store, sampling CPU, working set and private bytes, then the idle memory and the
+Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`), sampling CPU, working set and private bytes, then the idle memory and the
 index on disk after a clean stop. Names only unless `-Content`, as Ferry sets
 fsd up. Elevated, NTFS drives are read from their file table
 (`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
 
 ```powershell
-.\scripts\fs\bench.ps1 drives                                # every fixed drive, memory store
-.\scripts\fs\bench.ps1 drives -Store memory,sqlite -Roots C:\,D:\
+.\scripts\fs\bench.ps1 drives                                # every fixed drive
+.\scripts\fs\bench.ps1 drives -Roots C:\,D:\
 ```
 
 Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`,
@@ -229,7 +216,6 @@ In `scripts/fs/`, each as `.sh` and `.ps1`:
 | `setup install`                       | the binaries, a config and a systemd, launchd or Windows service         |
 | `setup clean`                         | dev-machine disk cleanup (not repo-specific; read it before running)     |
 | `fsd run`, `start`, `stop`, `restart` | fsd in the foreground, or started and stopped (its service if installed) |
-| `db`                                  | read-only SQLite inspection: `tables`, `ddl`, `stats`, `query`, `watch`  |
 | `worktree`                            | sibling git worktrees under `../<repo>-worktrees/`                       |
 | `bench`                               | see section 8                                                            |
 

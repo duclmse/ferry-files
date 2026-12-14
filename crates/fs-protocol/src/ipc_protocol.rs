@@ -109,8 +109,7 @@ pub enum IpcRequest {
     Tidy,
     /// Saves the index to its file in the daemon's data folder now, so a
     /// copy of that file holds every change so far (`fsd export-index`).
-    /// Answered with `IndexSaved`; an error with a SQLite index, which has
-    /// no such file.
+    /// Answered with `IndexSaved`.
     SaveIndex,
 }
 
@@ -187,8 +186,7 @@ pub struct MemoryReport {
     /// The most of that the process has held since it started; 0 when the
     /// system does not tell.
     pub peak_bytes: u64,
-    /// `memory` or `sqlite`: the store that answers. The SQLite store's
-    /// pages are SQLite's, and not in `parts`.
+    /// The store that answers: always `memory` (once also `sqlite`).
     pub store: String,
     /// Files and folders indexed.
     pub entries: u64,
@@ -229,7 +227,7 @@ pub struct DaemonInfo {
     pub data_dir: String,
     pub log_dir: String,
     pub ipc_path: String,
-    /// `auto`, `memory` or `sqlite`, as configured.
+    /// The store: always `memory` (once also `sqlite`).
     pub store_mode: String,
     /// Unix time it started.
     pub started_secs: u64,

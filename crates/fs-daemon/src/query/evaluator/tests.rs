@@ -19,8 +19,8 @@ fn plain_term_produces_name_like() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::NameLike(_))));
-    assert!(matches!(p.strategy, EvalStrategy::SqliteOnly));
+        .any(|c| matches!(c, Condition::NameLike(_))));
+    assert!(matches!(p.strategy, EvalStrategy::IndexOnly));
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn wildcard_produces_glob() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::NameGlobNoCase(_))));
+        .any(|c| matches!(c, Condition::NameGlobNoCase(_))));
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn case_modifier_produces_case_sensitive_glob() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::NameGlob(_))));
+        .any(|c| matches!(c, Condition::NameGlob(_))));
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn ext_produces_ext_in() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::ExtIn(_))));
+        .any(|c| matches!(c, Condition::ExtIn(_))));
 }
 
 #[test]
@@ -56,14 +56,14 @@ fn size_large_produces_size_range() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::SizeRange(_, _))));
+        .any(|c| matches!(c, Condition::SizeRange(_, _))));
 }
 
 #[test]
 fn content_sets_tantivy_strategy() {
     let p = parse_plan("content:TODO");
     assert!(p.tantivy_query.is_some());
-    assert!(matches!(p.strategy, EvalStrategy::TantivyThenSqlite));
+    assert!(matches!(p.strategy, EvalStrategy::ContentThenIndex));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn archive_entry_only_condition() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::IsArchiveEntry)));
+        .any(|c| matches!(c, Condition::IsArchiveEntry)));
 }
 
 #[test]
@@ -108,14 +108,14 @@ fn archiveof_produces_condition() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::ArchiveOf(_))));
+        .any(|c| matches!(c, Condition::ArchiveOf(_))));
 }
 
 #[test]
 fn select_strategy_disk_below_threshold() {
     // Disk strategy when threshold = 0 (disabled)
     let p = parse_plan("*.rs");
-    assert!(matches!(p.strategy, EvalStrategy::SqliteOnly));
+    assert!(matches!(p.strategy, EvalStrategy::IndexOnly));
 }
 
 #[test]
@@ -124,8 +124,8 @@ fn dm_today_produces_mtime_range() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::MtimeRange(_, _))));
-    assert!(matches!(p.strategy, EvalStrategy::SqliteOnly));
+        .any(|c| matches!(c, Condition::MtimeRange(_, _))));
+    assert!(matches!(p.strategy, EvalStrategy::IndexOnly));
 }
 
 #[test]
@@ -134,19 +134,16 @@ fn size_gt_1mb_produces_size_op() {
     assert!(p
         .sql_conditions
         .iter()
-        .any(|c| matches!(c, SqlCondition::SizeOp(CmpOp::Gt, 1_048_576))));
+        .any(|c| matches!(c, Condition::SizeOp(CmpOp::Gt, 1_048_576))));
 }
 
 // ---------------------------------------------------------------------------
-// OR / NOT evaluated end-to-end against both store backends
+// OR / NOT evaluated end-to-end against the store
 // ---------------------------------------------------------------------------
 
 mod boolean {
     use super::*;
-    use crate::store::{
-        memory_store::MemoryStore, sqlite_store::SqliteStore, FileRecord, FileStore,
-    };
-    use std::sync::Arc;
+    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
 
     fn rec(path: &str, ext: Option<&str>, is_dir: bool) -> FileRecord {
         FileRecord {
@@ -212,18 +209,9 @@ mod boolean {
     }
 
     #[test]
-    fn sqlite_backend() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        check(&FileStore::Sqlite(Arc::new(s)));
-    }
-
-    #[test]
     fn memory_backend() {
         let dir = tempfile::TempDir::new().unwrap();
-        check(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+        check(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 
     fn fuzzy(store: &FileStore) {
@@ -250,7 +238,7 @@ mod boolean {
     }
 
     /// More non-matching names than the cap, before the match both in
-    /// insertion order and in name order, which is how SQLite reads them.
+    /// insertion order and in name order.
     fn fuzzy_past_the_cap(store: &FileStore) {
         for i in 0..300 {
             store
@@ -278,27 +266,13 @@ mod boolean {
     #[test]
     fn fuzzy_finds_a_match_past_the_candidate_cap() {
         let dir = tempfile::TempDir::new().unwrap();
-        fuzzy_past_the_cap(&FileStore::Sqlite(Arc::new(
-            SqliteStore::new(&dir.path().join("i.db")).unwrap(),
-        )));
-        fuzzy_past_the_cap(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
-    }
-
-    #[test]
-    fn fuzzy_sqlite_backend() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        fuzzy(&FileStore::Sqlite(Arc::new(s)));
+        fuzzy_past_the_cap(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 
     #[test]
     fn fuzzy_memory_backend() {
         let dir = tempfile::TempDir::new().unwrap();
-        fuzzy(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+        fuzzy(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 
     fn buried_matches(store: &FileStore) {
@@ -329,11 +303,8 @@ mod boolean {
 
         assert!(got(5, 0).len() >= 5, "grows until enough rows survive");
         assert_eq!(got(100, 0).len(), 10, "stops when the store runs out");
-        match store {
-            FileStore::Sqlite(_) => assert!(got(5, 500).is_empty(), "cap bounds the rows read"),
-            // The memory store checks the filter as it reads, past any cap.
-            FileStore::Memory(_) => assert_eq!(got(5, 500).len(), 5),
-        }
+        // The store checks the filter as it reads, past any cap.
+        assert_eq!(got(5, 500).len(), 5);
         // `child:` asks the store, so it is checked after the fetch.
         let p = parse_plan("!regex:skip_ child:x");
         assert!(super::super::execute::fetch_filtered(
@@ -349,25 +320,15 @@ mod boolean {
     }
 
     #[test]
-    fn filtered_fetch_grows_sqlite() {
-        let dir = tempfile::TempDir::new().unwrap();
-        buried_matches(&FileStore::Sqlite(Arc::new(
-            SqliteStore::new(&dir.path().join("i.db")).unwrap(),
-        )));
-    }
-
-    #[test]
     fn filtered_fetch_grows_memory() {
         let dir = tempfile::TempDir::new().unwrap();
-        buried_matches(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+        buried_matches(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 
     #[test]
     fn chained_or_is_flattened() {
         let p = parse_plan("a | b | c");
-        assert!(matches!(p.sql_conditions.as_slice(), [SqlCondition::Or(b)] if b.len() == 3));
+        assert!(matches!(p.sql_conditions.as_slice(), [Condition::Or(b)] if b.len() == 3));
     }
 
     #[test]
@@ -404,7 +365,7 @@ fn sort_is_parsed_with_per_key_default_directions() {
 fn like_syntax_in_terms_is_escaped() {
     let has = |q: &str, want: &str| {
         parse_plan(q).sql_conditions.iter().any(|c| match c {
-            SqlCondition::NameLike(p) | SqlCondition::PathLike(p) => p == want,
+            Condition::NameLike(p) | Condition::PathLike(p) => p == want,
             _ => false,
         })
     };
@@ -446,6 +407,29 @@ fn bare_and_attached_modifiers_parse() {
 }
 
 #[test]
+fn under_is_a_prefix_of_what_is_inside_the_folder() {
+    let conds = |q: &str| format!("{:?}", parse_plan(q).sql_conditions);
+    assert_eq!(conds("under:/a/b"), r#"[PathLike("/a/b/%")]"#);
+    assert_eq!(conds("under:/a/b/"), r#"[PathLike("/a/b/%")]"#);
+    // As Ferry sends a folder: quoted, without its separator.
+    assert_eq!(
+        conds(r#"under:"/my notes/x_1""#),
+        r#"[PathLike("/my notes/x\\_1/%")]"#
+    );
+    assert_eq!(conds(r#"under:"/a#1:b""#), r#"[PathLike("/a#1:b/%")]"#);
+    assert_eq!(
+        conds(r#"under:"C:\Program Files""#),
+        r#"[PathLike("C:\\\\Program Files\\\\%")]"#
+    );
+    assert_eq!(conds(r#"under:"C:""#), r#"[PathLike("C:\\\\%")]"#);
+    assert_eq!(
+        conds("under:C:/w/src"),
+        r#"[PathLike("C:\\\\w\\\\src\\\\%")]"#
+    );
+    assert!(parse("under:", &MacroConfig::default()).is_err());
+}
+
+#[test]
 fn nowildcards_matches_star_literally() {
     assert_eq!(
         format!("{:?}", parse_plan("nowildcards: a*b").sql_conditions),
@@ -472,10 +456,7 @@ fn modifier_before_quoted_phrase() {
 
 mod modifiers_end_to_end {
     use super::*;
-    use crate::store::{
-        memory_store::MemoryStore, sqlite_store::SqliteStore, FileRecord, FileStore,
-    };
-    use std::sync::Arc;
+    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
 
     fn rec(path: &str) -> FileRecord {
         FileRecord {
@@ -585,29 +566,20 @@ mod modifiers_end_to_end {
     }
 
     #[test]
-    fn sqlite_backend() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        check(&FileStore::Sqlite(Arc::new(s)));
-    }
-
-    #[test]
     fn memory_backend() {
         let dir = tempfile::TempDir::new().unwrap();
-        check(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+        check(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 }
 
 #[test]
 fn plain_extension_globs_are_narrowed_to_the_extension_index() {
-    use crate::store::SqlCondition;
+    use crate::store::Condition;
     let macros = MacroConfig::default();
     let ext_of = |q: &str| {
         let p = plan(&parse(q, &macros).unwrap(), &Modifiers::default()).unwrap();
         p.sql_conditions.iter().find_map(|c| match c {
-            SqlCondition::ExtOrNone(e) => Some(e.clone()),
+            Condition::ExtOrNone(e) => Some(e.clone()),
             _ => None,
         })
     };
@@ -629,10 +601,7 @@ fn plain_extension_globs_are_narrowed_to_the_extension_index() {
 
 mod functions_end_to_end {
     use super::*;
-    use crate::store::{
-        memory_store::MemoryStore, sqlite_store::SqliteStore, FileRecord, FileStore,
-    };
-    use std::sync::Arc;
+    use crate::store::{memory_store::MemoryStore, FileRecord, FileStore};
 
     fn rec(path: &str, is_dir: bool) -> FileRecord {
         let name: String = path.rsplit('/').next().unwrap_or(path).into();
@@ -732,18 +701,9 @@ mod functions_end_to_end {
     }
 
     #[test]
-    fn sqlite_backend() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        check(&FileStore::Sqlite(Arc::new(s)));
-    }
-
-    #[test]
     fn memory_backend() {
         let dir = tempfile::TempDir::new().unwrap();
-        check(&FileStore::Memory(Arc::new(
-            MemoryStore::new(dir.path()).unwrap(),
-        )));
+        check(&FileStore::new(MemoryStore::new(dir.path()).unwrap()));
     }
 
     #[test]
@@ -759,12 +719,8 @@ mod functions_end_to_end {
     #[test]
     fn archiveof_accepts_wildcards() {
         let dir = tempfile::TempDir::new().unwrap();
-        let s = SqliteStore::new(&dir.path().join("i.db")).unwrap();
-        let mem = MemoryStore::new(dir.path()).unwrap();
-        for store in [
-            FileStore::Sqlite(Arc::new(s)),
-            FileStore::Memory(Arc::new(mem)),
-        ] {
+        {
+            let store = FileStore::new(MemoryStore::new(dir.path()).unwrap());
             for (outer, inner) in [("/z/Backup.zip", "a.txt"), ("/z/other.zip", "b.txt")] {
                 let mut r = rec(&format!("{outer}!/{inner}"), false);
                 r.archive_path = Some(outer.into());
@@ -846,7 +802,7 @@ mod values {
 
     fn mtime(q: &str) -> (i64, i64) {
         match parse_plan(q).sql_conditions.as_slice() {
-            [SqlCondition::MtimeRange(lo, hi)] => (*lo, *hi),
+            [Condition::MtimeRange(lo, hi)] => (*lo, *hi),
             other => panic!("{q}: {other:?}"),
         }
     }

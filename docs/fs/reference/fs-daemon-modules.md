@@ -8,7 +8,7 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 
 1. Load and validate the config; start logging (JSON, daily files in `log_dir`).
 2. Refuse to run twice: a PID file on Unix, a named mutex on Windows.
-3. Open the stores (`store::FileStore::from_config`: memory or SQLite, plus
+3. Open the stores (`store::FileStore::from_config`, the memory store, plus
    Tantivy) and the archive registry.
 4. Start the background loops: extensions, the Tantivy commit loop, memory-store
    snapshots, file lists, stats counts, tidying (`daemon/upkeep.rs`).
@@ -41,7 +41,6 @@ has the details; `crates/fs-daemon/config.toml` documents every setting, and
 | `indexer/file_lists.rs`                           | Everything `.efu` file lists as searchable entries                                                                                                                                                |
 | `indexer/tidy.rs`                                 | Removes what the config no longer covers, then compacts                                                                                                                                           |
 | `store/memory_store`                              | Default store: packed entries, name filters, sort orders, `index.fsid` snapshots ([index-fsid-format.md](index-fsid-format.md))                                                                   |
-| `store/sqlite_store`                              | SQLite store (`store.mode = "sqlite"`): schema, bulk crawl load, search                                                                                                                           |
 | `store/tantivy_store.rs`                          | Full-text content index                                                                                                                                                                           |
 | `query/`                                          | Everything's syntax: `parser/` (lexer, grammar, modifiers, predicates), `evaluator/` (plan, execute, post-filters), dates, sizes, globs, macros, `dupe:` ([query-language.md](query-language.md)) |
 | `api/ipc_server.rs`                               | IPC: length-prefixed postcard frames (`fs_protocol::ipc_protocol`) over a Unix socket or named pipe                                                                                               |

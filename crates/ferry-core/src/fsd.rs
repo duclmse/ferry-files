@@ -337,7 +337,6 @@ async fn sees_inside(fsd: &mut Client, roots: &[String]) -> Result<bool, String>
             continue;
         };
         let inside = format!("{dir}{sep}");
-        // The term matches the path anywhere in a path, so look for one that starts with it.
         let (hits, _) = page(fsd, &scope, 0, 20).await?;
         if hits.iter().any(|h| starts_with(&h.path, &inside)) {
             return Ok(true);
@@ -575,11 +574,11 @@ fn covers(root: &str, dir: &str) -> bool {
     starts_with(dir, root) && (dir.len() == root.len() || dir[root.len()..].starts_with(sep))
 }
 
-/// The query term that keeps fsd's search under `dir` (the computer's path); fsd's results are
-/// checked against `dir` again anyway. None when it can't be written.
+/// The query term that keeps fsd's search under `dir` (the computer's path): `under:`, which
+/// fsd answers from that folder's entries alone. fsd's results are checked against `dir` again
+/// anyway. None when it can't be written.
 fn scope_term(dir: &str) -> Option<String> {
-    let sep = std::path::MAIN_SEPARATOR;
-    let dir = dir.trim_end_matches(sep);
+    let dir = dir.trim_end_matches(std::path::MAIN_SEPARATOR);
     if dir.is_empty() {
         // The top of the file system: everything fsd has.
         return Some(String::new());
@@ -587,18 +586,9 @@ fn scope_term(dir: &str) -> Option<String> {
     if dir.contains('"') {
         return None;
     }
-    let with_sep = format!("{dir}{sep}");
-    // A Windows path as one word ("C:\Users\me\") is a path prefix fsd looks up quickly. A word
-    // ends at a space or |<>, and `#..:` or `quot:` in it would be read as escapes.
-    let plain = cfg!(windows)
-        && !with_sep.contains(|c: char| c.is_whitespace() || "|<>#".contains(c))
-        && with_sep.matches(':').count() == 1;
-    // In quotes, a path anywhere in the path.
-    Some(if plain {
-        with_sep
-    } else {
-        format!("\"{with_sep}\"")
-    })
+    // Quoted, as a word ends at a space or |<>. fsd adds the separator: one before the closing
+    // quote would escape it.
+    Some(format!("under:\"{dir}\""))
 }
 
 /// fsd's answer to a search it can't read (a bad regex, a modifier without a value) as the
@@ -663,13 +653,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_scopes() {
-        assert_eq!(scope_term(r"C:\Users\me").unwrap(), r"C:\Users\me\");
-        assert_eq!(scope_term(r"C:\").unwrap(), r"C:\");
+        assert_eq!(
+            scope_term(r"C:\Users\me").unwrap(),
+            r#"under:"C:\Users\me""#
+        );
+        assert_eq!(scope_term(r"C:\").unwrap(), r#"under:"C:""#);
         assert_eq!(
             scope_term(r"C:\Program Files").unwrap(),
-            "\"C:\\Program Files\\\""
+            r#"under:"C:\Program Files""#
         );
-        assert_eq!(scope_term(r"C:\a#1:b").unwrap(), "\"C:\\a#1:b\\\"");
         assert!(covers(r"C:\Users", r"c:\users\me"));
         assert!(covers(r"C:\", r"C:\Users"));
         assert!(covers(r"C:\Users\", r"C:\Users"));
@@ -681,7 +673,9 @@ mod tests {
     #[test]
     fn unix_scopes() {
         assert_eq!(scope_term("/").unwrap(), "");
-        assert_eq!(scope_term("/home/me").unwrap(), "\"/home/me/\"");
+        assert_eq!(scope_term("/home/me").unwrap(), r#"under:"/home/me""#);
+        assert_eq!(scope_term("/a b/c").unwrap(), r#"under:"/a b/c""#);
+        assert_eq!(scope_term("/a\"b"), None);
         assert!(covers("/home", "/home/me"));
         assert!(!covers("/home/me", "/home"));
     }

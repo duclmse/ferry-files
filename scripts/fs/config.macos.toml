@@ -40,16 +40,7 @@ log_dir = "/Users/<you>/Library/Logs/fs"
 # ── Store ─────────────────────────────────────────────────────────────────────
 
 [store]
-# "auto" (default), "memory" or "sqlite". auto is the memory store, unless
-# data_dir holds only an index.db from before it was the default. The memory
-# store answers substring, parent: and dupe: searches several times faster
-# and is a fraction of the size on disk; SQLite keeps less in process memory.
-# docs/fs/BENCHMARKS.md has the numbers.
-mode = "auto"
-# Optional SQLite indexes (sqlite mode only). Each one makes queries on its
-# column fast and slows every write.
-indexes = ["name", "extension", "mtime", "size", "attrib"]
-# Memory mode: seconds between index.fsid saves while files change, so a crash
+# Seconds between index.fsid saves while files change, so a crash
 # does not cost a full crawl. 0 saves only on clean shutdown.
 snapshot_interval_secs = 300
 
@@ -57,15 +48,72 @@ snapshot_interval_secs = 300
 
 [exclusions]
 # Glob patterns applied to full paths. Matched files/directories are skipped.
+# The list Ferry's Settings > Search starts with: what nobody looks for by name.
 path_patterns = [
+    # Version control, the system's caches and the Trash
     "**/.git/**",
-    "**/node_modules/**",
-    "**/__pycache__/**",
-    "**/*.pyc",
-    "**/target/**",           # Rust build artefacts
-    "**/.DS_Store",           # Finder metadata, one per folder
-    "**/Library/Caches/**",   # rewritten constantly; noise in results and events
+    "**/.hg/**",
+    "**/.svn/**",
+    "**/.DS_Store",
     "**/.Trash/**",
+    "**/Library/Caches/**",
+    "**/AppData/Local/Temp/**",
+    # Rust, Maven, sbt
+    "**/target/**",
+    # JavaScript and TypeScript
+    "**/node_modules/**",
+    "**/.next/**",
+    "**/.nuxt/**",
+    "**/.svelte-kit/**",
+    "**/.parcel-cache/**",
+    "**/.turbo/**",
+    # Python
+    "**/__pycache__/**",
+    "**/.venv/**",
+    "**/.tox/**",
+    "**/.mypy_cache/**",
+    "**/.pytest_cache/**",
+    "**/.ruff_cache/**",
+    # Gradle, Android, Flutter, CMake and others
+    "**/build/**",
+    "**/.gradle/**",
+    "**/.dart_tool/**",
+    "**/CMakeFiles/**",
+    # .NET
+    "**/obj/**",
+    # Swift and Xcode
+    "**/.build/**",
+    "**/DerivedData/**",
+    # Elixir, Haskell, Zig
+    "**/_build/**",
+    "**/.stack-work/**",
+    "**/dist-newstyle/**",
+    "**/.zig-cache/**",
+    "**/zig-out/**",
+    # Terraform
+    "**/.terraform/**",
+    "**/*.pyc",
+    # Toolchains and package stores
+    "**/.rustup/toolchains/**",
+    "**/.cargo/registry/**",
+    "**/.pub-cache/**",
+    "**/.dartServer/**",
+    "**/.bun/install/**",
+    "**/.pnpm-store/**",
+    "**/.vscode/extensions/**",
+    "**/Library/pnpm/**",
+    "**/AppData/Local/pnpm/**",
+    "**/Library/Android/sdk/**",
+    "**/AppData/Local/Android/Sdk/**",
+    # The system's own files and developer tools, which a watch path of "/" reaches
+    "/System/Library/**",
+    "/System/iOSSupport/**",
+    "/System/Volumes/Preboot/**",
+    "/Library/Developer/**",
+    "/Applications/Xcode*.app/**",
+    "/opt/homebrew/**",
+    "/usr/local/**",
+    "/private/var/folders/**",
 ]
 
 # Skip dot-files and dot-directories (e.g. .ssh, .config).

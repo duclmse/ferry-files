@@ -19,7 +19,6 @@
 #
 # Usage:
 #   scripts\fs\bench.ps1 crawl [-TargetDir <path>] [-WithContent] [-KeepDb] [-DataDir <path>]
-#                       [-Store sqlite|memory|auto]
 #   scripts\fs\bench.ps1 query <DataDir> [Iterations]
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
@@ -30,12 +29,10 @@
 # Archive-inner-file indexing is always off, so results are comparable across
 # runs regardless of how many archives happen to live under TargetDir.
 #
-# -Store defaults to sqlite, not the daemon's default (auto, the memory
-# store): the daemon is hard-killed below, and the memory store writes
-# index.fsid only on a clean stop, so a kept memory index would be empty.
-#
 # -KeepDb leaves the scratch config/data/logs directory in place instead of
-# deleting it on exit (its path is printed at the end). -DataDir <path> uses a
+# deleting it on exit (its path is printed at the end). The daemon is
+# hard-killed below and writes index.fsid only on a clean stop or every
+# [store] snapshot_interval_secs, so a kept index may be older than the crawl. -DataDir <path> uses a
 # specific directory instead of a fresh temp one (implies -KeepDb); reuse the
 # same path across runs to re-crawl on top of an existing index.
 #
@@ -58,9 +55,7 @@ param(
     [int]$Iterations = 20,
     [string]$TargetDir = "",
     [switch]$WithContent,
-    [switch]$KeepDb,
-    [ValidateSet("sqlite", "memory", "auto")]
-    [string]$Store = "sqlite"
+    [switch]$KeepDb
 )
 
 $ErrorActionPreference = "Stop"
@@ -122,9 +117,6 @@ watch_paths = ["$($TargetDir -replace '\\','/')"]
 data_dir    = "$($workDir -replace '\\','/')/data"
 log_dir     = "$($workDir -replace '\\','/')/logs"
 
-[store]
-mode = "$Store"
-
 [archive_index]
 enabled = false
 
@@ -133,6 +125,7 @@ rest_port    = $restPort
 grpc_port    = $grpcPort
 grpc_enabled = false
 ipc_enabled  = false
+auth_mode    = "writes"
 $contentToml
 "@ | Set-Content -Path $config -Encoding UTF8
 
@@ -340,7 +333,7 @@ if ($Mode -eq "query") {
 # while sampling the daemon's CPU time, working set and private bytes.
 #
 # Usage:
-#   scripts\fs\bench.ps1 windows [-TargetDir <path>] [-Store sqlite|memory]
+#   scripts\fs\bench.ps1 windows [-TargetDir <path>]
 #       [-DataDir <path>] [-OutDir <path>] [-RootStyle forward|backslash]
 #       [-Clients 8] [-LoadSeconds 20] [-IdleSeconds 15] [-Iterations 5]
 #       [-CrawlTimeout 3600] [-UseMft] [-NoContent]
@@ -384,8 +377,6 @@ if ($Mode -eq "query") {
 function Invoke-Windows {
 param(
     [string]$TargetDir = "",
-    [ValidateSet("sqlite", "memory")]
-    [string]$Store = "sqlite",
     [string]$DataDir = "",
     [string]$OutDir = "",
     [ValidateSet("forward", "backslash")]
@@ -829,9 +820,6 @@ watch_paths = [$(Format-Root $TargetDir), $(Format-Root $fixture)]
 data_dir    = "$($workDir -replace '\\','/')/data"
 log_dir     = "$($workDir -replace '\\','/')/logs"
 
-[store]
-mode = "$Store"
-
 [exclusions]
 # The work dir may sit under TargetDir (e.g. TargetDir = C:\); without these
 # the daemon would index its own database and log writes.
@@ -849,6 +837,7 @@ rest_port    = $restPort
 grpc_port    = $($restPort + 1)
 grpc_enabled = false
 ipc_enabled  = false
+auth_mode    = "writes"
 "@ | Set-Content -Path $config -Encoding UTF8
 
 & $bin --config $config validate-config
@@ -878,7 +867,6 @@ try {
     Say "CPU:          $($cpu.Name.Trim()) ($([Environment]::ProcessorCount) logical)"
     Say "RAM:          $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB"
     Say "Elevated:     $isAdmin $(if ($isAdmin) {'(USN replay expected)'} else {'(timestamp scan expected)'})"
-    Say "Store:        $Store"
     Say "File table:   $(if ($UseMft) {'requested (indexer.use_mft)'} else {'off'})"
     Say "Content:      $(if ($NoContent) {'off'} else {'indexed'})"
     Say "Roots:        $TargetDir, $fixture  [$RootStyle separators]"
@@ -1010,7 +998,7 @@ try {
     if ($heap2) { Say "Store heap:   $($heap2 -replace '^memory store: ', '') after loading index.fsid" }
     Say ("Timing:       /health {0:N2}s, decision logged {1:N2}s, all changes visible {2}" -f `
         $d2.Ready, $decisionAt, $(if ($allOk) { "{0:N2}s" -f $verifiedAt } else { "NEVER (timed out)" }))
-    $loadedAt = Find-LogTime $d2 '^memory store: loaded|^sqlite store opened'
+    $loadedAt = Find-LogTime $d2 '^memory store: loaded'
     $servingAt = Find-LogTime $d2 '^REST listening'
     if ($null -ne $servingAt) {
         Say ("Daemon log:   first line {0:N2}s, store loaded {1}, REST listening {2:N2}s after launch" -f `
@@ -1044,8 +1032,7 @@ try {
     $peak = ($samples | Measure-Object peak_ws_mb -Maximum).Maximum
     Say "Peak working set over the whole run: $peak MB"
 
-    # Measured after the clean stop, when the memory store has written
-    # index.fsid and SQLite has checkpointed its WAL.
+    # Measured after the clean stop, when the store has written index.fsid.
     Say ""
     Say "---- index on disk ----"
     $dataDir = Join-Path $workDir "data"
@@ -1116,13 +1103,12 @@ exit $exitCode
 # -------------------------------------------------------------- drives
 # How long fsd takes to index whole drives, and how much memory and CPU it uses doing it.
 #
-# One run per store: a cold crawl of every root into a fresh index, a short idle after it,
+# One run: a cold crawl of every root into a fresh index, a short idle after it,
 # then a clean stop (Ctrl+C) so the index on disk is complete. The daemon's CPU time, working
 # set and private bytes are sampled throughout.
 #
 # Usage (from PowerShell or Windows Terminal, not Git Bash: see the note on Ctrl+C below):
-#   scripts\fs\bench.ps1 drives                 # every fixed drive, memory store
-#   scripts\fs\bench.ps1 drives -Store memory,sqlite # both stores, one after the other
+#   scripts\fs\bench.ps1 drives                 # every fixed drive
 #   scripts\fs\bench.ps1 drives -Roots C:\,D:\       # only these drives (or any folders)
 #   scripts\fs\bench.ps1 drives -Enumeration walk    # never read the NTFS file table
 #   scripts\fs\bench.ps1 drives -Content             # also index text files' contents
@@ -1152,7 +1138,6 @@ exit $exitCode
 function Invoke-Drives {
 param(
     [string[]]$Roots = @(),
-    [string[]]$Store = @("memory"),
     [ValidateSet("auto", "table", "walk")]
     [string]$Enumeration = "auto",
     [switch]$Content,
@@ -1166,11 +1151,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 # "a,b" comes as one string through powershell -File: split it as a prompt would.
-$Store = @($Store | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $Roots = @($Roots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($s in $Store) {
-    if ($s -notin "memory", "sqlite") { throw "-Store takes memory, sqlite or both, not $s." }
-}
 Set-Location (Join-Path $PSScriptRoot "..\..")
 $repoRoot = (Get-Location).Path
 
@@ -1290,9 +1271,6 @@ watch_paths = [$(($Roots | ForEach-Object { Format-Root $_ }) -join ', ')]
 data_dir    = "$($work -replace '\\','/')/data"
 log_dir     = "$($work -replace '\\','/')/logs"
 
-[store]
-mode = "$store"
-
 [exclusions]
 # The work dir is under %TEMP%, inside a root when C: is one: without this the daemon would
 # index its own index and logs as it writes them.
@@ -1311,6 +1289,7 @@ rest_port    = $restPort
 grpc_port    = $($restPort + 1)
 grpc_enabled = false
 ipc_enabled  = false
+auth_mode    = "writes"
 "@ | Set-Content -Path $config -Encoding UTF8
     & $bin --config $config validate-config | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "fsd refused the config; see $config" }
@@ -1454,7 +1433,7 @@ try {
     }
     Say ""
 
-    foreach ($s in $Store) { $runRows.Add((Invoke-Run $s)) }
+    $runRows.Add((Invoke-Run "memory"))
 
     Say ""
     Say "---- crawl (CPU is of one core: 4.0 = four cores busy) ----"

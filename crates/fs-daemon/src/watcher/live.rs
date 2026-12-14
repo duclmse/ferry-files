@@ -154,13 +154,24 @@ type Marks = Arc<std::sync::Mutex<std::collections::VecDeque<(u64, u64)>>>;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MARKS_KEPT_SECS: u64 = 3600;
 
-/// The event id of the last mark taken at or before `since`, if any.
+/// How much older than a loss the mark replayed from is. A mark is
+/// FSEvents' newest id when a batch arrives, but under load notify's stream
+/// runs seconds behind it: replayed from a mark just before the loss, the
+/// history began after the changes lost (10,000 deletes stayed listed).
+/// Replaying more is safe, as `journal::plan` reads each path as it is now.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MARK_MARGIN_SECS: u64 = 30;
+
+/// The event id of the last mark taken [`MARK_MARGIN_SECS`] or more before
+/// `since`, else the first, taken as the watcher started.
 fn mark_before(marks: &Marks, since: u64) -> Option<u64> {
     let marks = marks.lock().ok()?;
+    let by = since.saturating_sub(MARK_MARGIN_SECS);
     marks
         .iter()
         .rev()
-        .find(|(secs, _)| *secs <= since)
+        .find(|(secs, _)| *secs <= by)
+        .or(marks.front())
         .map(|(_, id)| *id)
 }
 
@@ -394,16 +405,22 @@ fn start(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_loss_replays_from_the_mark_before_it() {
+    fn a_loss_replays_from_a_mark_well_before_it() {
         let marks = super::Marks::default();
         marks
             .lock()
             .unwrap()
             .extend([(100, 7), (110, 9), (120, 12)]);
-        assert_eq!(super::mark_before(&marks, 99), None);
-        assert_eq!(super::mark_before(&marks, 110), Some(9));
-        assert_eq!(super::mark_before(&marks, 119), Some(9));
+        let m = super::MARK_MARGIN_SECS;
+        assert_eq!(
+            super::mark_before(&marks, 105),
+            Some(7),
+            "the first, when none is old enough"
+        );
+        assert_eq!(super::mark_before(&marks, 110 + m), Some(9));
+        assert_eq!(super::mark_before(&marks, 119 + m), Some(9));
         assert_eq!(super::mark_before(&marks, 500), Some(12));
+        assert_eq!(super::mark_before(&super::Marks::default(), 500), None);
     }
 
     use super::*;

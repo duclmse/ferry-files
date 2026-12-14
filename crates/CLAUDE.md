@@ -12,7 +12,7 @@ one `Cargo.lock`, one `target/` at the root). `--workspace` and a plain
 `cargo build` take in Ferry's backend and database drivers too; Ferry's UI
 (`crates/ferry-ui`) is outside the workspace. The root `.cargo/config.toml` has
 aliases for the fs crates alone (`fs-build`, `fs-check`, `fs-test`, `fs-clippy`,
-`fs-doc`), and its `[env]` holds fs's `LIBSQLITE3_FLAGS`.
+`fs-doc`).
 
 ```sh
 # All fs crates
@@ -56,7 +56,7 @@ cargo test -p fs-common
 
 # Single module
 cargo test -p fs-daemon query::parser
-cargo test -p fs-daemon store::sqlite_store
+cargo test -p fs-daemon store::memory_store
 
 # With output (for debugging failing tests)
 cargo test -p fs-daemon -- --nocapture
@@ -87,8 +87,8 @@ constraints, workarounds, non-obvious invariants.
 **CPU-bound work goes in `spawn_blocking`.** Rayon walks, archive conversion,
 nucleo fuzzy scoring must not block the Tokio runtime.
 
-**No mocks for SQLite.** Tests use real SQLite with `":memory:"` or
-`tempfile::TempDir`.
+**No mocks for the store.** Tests use a real `MemoryStore`
+(`FileStore::empty()`, or one on a `tempfile::TempDir`).
 
 **Tantivy commits are batched.** Never call `commit()` in a loop; it flushes to
 disk. The commit loop in `daemon.rs` runs every `commit_interval_secs`. Its
@@ -123,8 +123,8 @@ daemon's PID file or mutex ensures.
 - Virtual ZIP paths use `!/` as separator (`archive.zip!/inner/file`). String
   operations that split paths must handle this separator - do not use
   `std::path::Path` on virtual paths.
-- Inner ZIP entries carry `archive_path` (`NULL` for real files); SQLite queries
-  that should leave them out filter `WHERE archive_path IS NULL`.
+- Inner ZIP entries carry `archive_path` (`None` for real files); searches
+  that should leave them out filter on it (`Condition::IsArchiveEntry`).
 - A system service (`daemon --service`: every Windows service, `--system` units
   elsewhere) opens its IPC socket or pipe to all local users, and `ipc_server`
   refuses requests that act as the daemon's account (`Open`, extension
@@ -148,8 +148,7 @@ daemon's PID file or mutex ensures.
   code that walks the roots sees them; look settings up with
   `Config::root_config` / `content_under` / `polled`. Polled roots get no
   watcher; `daemon::polls::Polls` scans them.
-- Change-log positions are per watch path (`journal::root_key`); an older fsd's
-  shared `journal_position` is split once (`split_shared`).
+- Change-log positions are per watch path (`journal::root_key`).
 - Extension executables must keep stdout for the protocol and log to stderr.
 - `fsd` runs whatever is in `extensions_dir`. `extensions/trust.rs` and
   `ensure_unprotected` in `api/fs/common.rs` guard it; new file-mutating routes
@@ -168,9 +167,6 @@ daemon's PID file or mutex ensures.
   variants at the end of an enum and keep `bytes_other_clients_rely_on` passing
   unless the version moves. fs-protocol's tokio stays at `net` and `io-util`:
   Ferry links it.
-- SQLite writes go through `SqliteStore::write_conn()`, a single connection;
-  reads use `get_conn()`. Never take `write_conn()` while holding it, and route
-  new write methods through it.
 - A directory rename, move-in or move-out arrives as one watcher event for the
   directory alone. `process_event` walks or removes the subtree; keep that when
   changing event handling. FSEvents may report a deletion as a modification of a
@@ -196,16 +192,19 @@ daemon's PID file or mutex ensures.
 - Watcher events are applied by one consumer in arrival order
   (`process_events`), in batches of `indexer.event_batch_size`; do not
   reintroduce concurrent per-event tasks, which reorder a path's events.
-- SQLite subtree predicates must stay index ranges (`UNDER_DIR_1`): `LIKE` is
-  case-insensitive here and scans the whole table.
 - Exclusions that apply to the index come from `ExclusionEngine::for_config` or
   `::shared(&cfg)`, which also keep fsd's own folders (`own_dirs`: data, logs,
   sidecars) out. `ExclusionEngine::new` has the patterns only.
 - Walkers come from `indexer::walk_builder`, which keeps git ignore rules out of
   the crawl.
-- The default store is the memory store (`store.mode = "auto"`). Every
-  `FileStore` method needs a memory arm, and memory store buffers grow by an
-  eighth (`state::growth`), not by doubling.
+- The store is the memory store (`store/memory_store`, saved as `index.fsid`);
+  there is no other. Its buffers grow by an eighth (`state::growth`), not by
+  doubling.
+- Memory store scans (`scan_in_blocks` in `memory_store/search.rs`) run on
+  the calling thread, with `scan_pool` workers joining only when idle; a scan
+  handed to the pool with `install` waits behind other queries' blocks. A
+  folder condition (`parent:`, `under:`, a `path:` prefix) reads that folder's
+  entries alone (`scope`, `IndexState::subtree`).
 - The memory store's name filters (`memory_store/name_filter.rs`) skip blocks
   during name scans. Anything that gives an entry a name, or revives a dead one,
   must call `NameFilters::changed` for it, as `upsert` does, or searches

@@ -4,7 +4,7 @@ use tokio::sync::RwLock;
 
 use crate::config::Config;
 use crate::error::{AppError, Result};
-use crate::store::{tantivy_store::TantivyStore, FileRecord, FileStore, Sort, SqlCondition};
+use crate::store::{tantivy_store::TantivyStore, Condition, FileRecord, FileStore, Sort};
 
 use super::postfilter::{apply_post_filters, asks_store, filter_match, fuzzy_rank, FuzzyPrefilter};
 use super::types::{EvalStrategy, PostFilter, QueryPlan, QueryResult};
@@ -31,7 +31,7 @@ pub async fn execute_plan(
 
     let mut post_filters = plan.post_filters;
     let records = match &plan.strategy {
-        EvalStrategy::SqliteOnly => {
+        EvalStrategy::IndexOnly => {
             let conds = plan.sql_conditions.clone();
             let want = limit + offset;
             let cap = cfg.search.max_filter_candidates;
@@ -44,7 +44,7 @@ pub async fn execute_plan(
             .map_err(|e| AppError::Query(e.to_string()))??
         }
 
-        EvalStrategy::TantivyThenSqlite => {
+        EvalStrategy::ContentThenIndex => {
             let query = plan.tantivy_query.clone().unwrap_or_default();
             // The page is cut from these below, so they run to its end.
             let want = limit + offset;
@@ -109,7 +109,7 @@ pub async fn execute_plan(
     // The other strategies pick their rows by relevance or grouping, so only
     // the rows they chose can be ordered.
     let mut filtered = filtered;
-    if let (Some(sort), false) = (sort, matches!(plan.strategy, EvalStrategy::SqliteOnly)) {
+    if let (Some(sort), false) = (sort, matches!(plan.strategy, EvalStrategy::IndexOnly)) {
         filtered.sort_by(|a, b| sort.compare(a, b));
     }
 
@@ -132,7 +132,7 @@ pub async fn execute_plan(
 /// large index), so fetching exactly `want` would return short pages.
 pub(super) fn fetch_filtered(
     store: &FileStore,
-    conds: &[SqlCondition],
+    conds: &[Condition],
     sort: Option<Sort>,
     filters: &[PostFilter],
     want: usize,
@@ -145,14 +145,12 @@ pub(super) fn fetch_filtered(
     if filters.is_empty() {
         return fetch_rows(want);
     }
-    // A store that checks the filters as it reads looks at every row, so a
-    // rare match past `cap` rows is still found. `child:` asks the store, so
-    // it can't run inside its read.
+    // Checking the filters as the store reads looks at every row, so a rare
+    // match past `cap` rows is still found. `child:` asks the store, so it
+    // can't run inside its read.
     if !filters.iter().any(asks_store) {
         let keep = |r: &FileRecord| filter_match(filters, r, store);
-        if let Some(rows) = store.search_where(conds, sort, want, &keep) {
-            return rows;
-        }
+        return store.search_where(conds, sort, want, &keep);
     }
     let cap = if cap == 0 { usize::MAX } else { cap.max(want) };
     let mut fetch = want.max(FIRST_FILTERED_FETCH).min(cap);

@@ -44,10 +44,9 @@ export async function newFolder(inFolder) {
   }, `Made "${name}"`);
 }
 
-// The page looks first and asks before replacing anything. What's replaced goes to the Trash first
-// (or, with no Trash, is deleted for good, as the question says), never written over: the page
-// never sends fsd's replace=true, so a name taken after it looked is refused (409), not replaced.
-// An older fsd, which replaced without asking, is kept safe by the look alone.
+// The page looks first and asks before replacing anything. What's replaced goes to the Trash first,
+// never written over: the page never sends fsd's replace=true, so a name taken after it looked is
+// refused (409), not replaced.
 
 /** Whether something is at `path` on fsd. */
 async function exists(path) {
@@ -90,14 +89,11 @@ async function askReplace(paths, folder) {
   const where = baseName(folder) || folder;
   const head =
     paths.length === 1 ? `There's already a ${shown} in ${where}.` : `${paths.length} of these are already in ${where}: ${shown}.`;
-  const fate = state.fsdTrash
-    ? `The one${paths.length === 1 ? "" : "s"} there now go${paths.length === 1 ? "es" : ""} to the Trash.`
-    : `This fsd has no Trash: the one${paths.length === 1 ? "" : "s"} there now ${paths.length === 1 ? "is" : "are"} deleted for good, which can't be undone.`;
+  const fate = `The one${paths.length === 1 ? "" : "s"} there now go${paths.length === 1 ? "es" : ""} to the Trash.`;
   const yes = await askYes(`Replace ${paths.length === 1 ? shown : `${paths.length} items`}?`, {
     text: `${head}\n${fate}`,
     ok: "Replace",
     cancel: "Don't replace",
-    danger: !state.fsdTrash,
   });
   return yes ? new Set(paths) : null;
 }
@@ -112,9 +108,8 @@ async function checkFirst(pairs, folder) {
   }
 }
 
-/** Takes what's at `path` out of the way of what replaces it: to the Trash, or for good without one. */
+/** Takes what's at `path` out of the way of what replaces it, to the Trash. */
 async function clearWay(path) {
-  if (!state.fsdTrash) return fsdJson(`/fs/delete?path=${q(path)}`, { method: "DELETE" });
   try {
     await fsdJson(`/fs/delete?path=${q(path)}&trash=true`, { method: "DELETE" });
   } catch (e) {
@@ -243,7 +238,6 @@ export async function transfer(items, move, dest = null) {
 /** Moves `items` to the Trash; those that can't go there (no Trash on that disk) may be deleted for good. */
 export function trash(items) {
   if (!items.length) return;
-  if (!state.fsdTrash) return remove(items, `This fsd has no Trash to move ${items.length === 1 ? "it" : "them"} to. `);
   run(async () => {
     const left = [];
     const went = [];
@@ -276,9 +270,8 @@ let undoTimer;
 
 function offerUndo(items) {
   if (!undoBar) return;
-  undoItems = state.fsdRestore ? items : null;
+  undoItems = items;
   id("undo-text").textContent = `Moved ${what(items)} to the Trash`;
-  id("undo-btn").style.display = undoItems ? "" : "none";
   undoBar.classList.add("open");
   clearTimeout(undoTimer);
   undoTimer = setTimeout(() => {

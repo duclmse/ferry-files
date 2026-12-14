@@ -36,9 +36,6 @@ chrono             = { workspace = true }
 uuid               = { workspace = true }
 bytes              = { workspace = true }
 clap               = { workspace = true }
-rusqlite           = { workspace = true }
-r2d2               = { workspace = true }
-r2d2_sqlite        = { workspace = true }
 fs-common          = { path = "../fs-common" }
 fs-protocol        = { path = "../fs-protocol" }
 
@@ -156,10 +153,6 @@ assert_fs  = "1"
 # The tests talk plain HTTP to a local daemon, so no TLS.
 reqwest    = { version = "0.13", default-features = false, features = ["json"] }
 criterion  = { version = "0.8", features = ["async_tokio"] }
-
-[[bench]]
-name    = "search"
-harness = false
 
 [[bench]]
 name    = "memory_search"

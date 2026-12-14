@@ -4,7 +4,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 pub mod memory_store;
-pub mod sqlite_store;
 pub mod tantivy_store;
 
 // ---------------------------------------------------------------------------
@@ -23,7 +22,7 @@ pub use fs_protocol::attrib::{
 // Core types
 // ---------------------------------------------------------------------------
 
-/// A record stored in the SQLite metadata store.
+/// An entry of the file index.
 /// `archive_path = None` → real filesystem file.
 /// `archive_path = Some(outer_zip)` → virtual inner-archive entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,9 +139,8 @@ pub struct SearchHit {
 // MetaFilters - dynamic WHERE clause builder
 // ---------------------------------------------------------------------------
 
-/// Optional filters applied on top of a primary query predicate.
-/// Each `Some` field appends an `AND` clause; params are accumulated
-/// separately to prevent SQL injection.
+/// Optional filters applied on top of a name or extension search; each
+/// `Some` field must also match.
 #[derive(Debug, Clone, Default)]
 pub struct MetaFilters {
     pub min_size: Option<u64>,
@@ -152,58 +150,6 @@ pub struct MetaFilters {
     pub is_dir: Option<bool>,
     pub extensions: Option<Vec<String>>,
     pub path_prefix: Option<String>,
-}
-
-impl MetaFilters {
-    /// Build a WHERE fragment and the corresponding bind values.
-    /// The returned string starts with `AND` if non-empty (or is empty string).
-    /// Caller appends it to a base `WHERE 1=1` or similar.
-    pub fn build_where(&self) -> (String, Vec<rusqlite::types::Value>) {
-        let mut clauses: Vec<String> = Vec::new();
-        let mut params: Vec<rusqlite::types::Value> = Vec::new();
-
-        if let Some(v) = self.min_size {
-            clauses.push("size_bytes >= ?".into());
-            params.push(rusqlite::types::Value::Integer(v as i64));
-        }
-        if let Some(v) = self.max_size {
-            clauses.push("size_bytes <= ?".into());
-            params.push(rusqlite::types::Value::Integer(v as i64));
-        }
-        if let Some(v) = self.after {
-            clauses.push("mtime >= ?".into());
-            params.push(rusqlite::types::Value::Integer(v));
-        }
-        if let Some(v) = self.before {
-            clauses.push("mtime <= ?".into());
-            params.push(rusqlite::types::Value::Integer(v));
-        }
-        if let Some(v) = self.is_dir {
-            clauses.push("is_dir = ?".into());
-            params.push(rusqlite::types::Value::Integer(i64::from(v)));
-        }
-        if let Some(exts) = &self.extensions {
-            if !exts.is_empty() {
-                let placeholders = exts.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-                clauses.push(format!("extension IN ({placeholders})"));
-                for e in exts {
-                    params.push(rusqlite::types::Value::Text(e.clone()));
-                }
-            }
-        }
-        if let Some(prefix) = &self.path_prefix {
-            // Windows paths continue with `\`, all others with `/`.
-            clauses.push("(path LIKE ? || '/%' OR path LIKE ? || '\\%')".into());
-            params.push(rusqlite::types::Value::Text(prefix.clone()));
-            params.push(rusqlite::types::Value::Text(prefix.clone()));
-        }
-
-        if clauses.is_empty() {
-            (String::new(), params)
-        } else {
-            (format!("AND {}", clauses.join(" AND ")), params)
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +169,7 @@ pub enum DupeKind {
 }
 
 // ---------------------------------------------------------------------------
-// CmpOp - comparison operators for numeric SqlConditions
+// CmpOp - comparison operators for numeric Conditions
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,21 +201,8 @@ pub struct Sort {
 }
 
 impl Sort {
-    /// `ORDER BY` terms. Ties fall to the id so paging is stable, and flip
-    /// with the direction as the memory store's do.
-    pub fn order_sql(self) -> &'static str {
-        match (self.key, self.descending) {
-            (SortKey::Name, false) => "name COLLATE NOCASE ASC, id ASC",
-            (SortKey::Name, true) => "name COLLATE NOCASE DESC, id DESC",
-            (SortKey::Size, false) => "size_bytes ASC, id ASC",
-            (SortKey::Size, true) => "size_bytes DESC, id DESC",
-            (SortKey::DateModified, false) => "mtime ASC, id ASC",
-            (SortKey::DateModified, true) => "mtime DESC, id DESC",
-            (SortKey::DateCreated, false) => "ctime ASC, id ASC",
-            (SortKey::DateCreated, true) => "ctime DESC, id DESC",
-        }
-    }
-
+    /// `a` against `b` by the key alone, in the direction asked; the store
+    /// breaks ties.
     pub fn compare(self, a: &FileRecord, b: &FileRecord) -> std::cmp::Ordering {
         let ascending = match self.key {
             SortKey::Name => cmp_name_nocase(&a.name, &b.name),
@@ -285,334 +218,140 @@ impl Sort {
     }
 }
 
-/// Name order for sorting: ASCII case folded, like SQLite's `NOCASE`.
+/// Name order for sorting: ASCII case folded.
 pub(crate) fn cmp_name_nocase(a: &str, b: &str) -> std::cmp::Ordering {
     a.bytes()
         .map(|c| c.to_ascii_lowercase())
         .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }
 
-impl CmpOp {
-    pub fn as_sql(&self) -> &'static str {
-        match self {
-            CmpOp::Lt => "<",
-            CmpOp::Lte => "<=",
-            CmpOp::Gt => ">",
-            CmpOp::Gte => ">=",
-            CmpOp::Eq => "=",
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
-// SqlCondition - typed SQL predicates (used by query evaluator, Phase 5)
+// Condition - what a search asks of an entry
 // ---------------------------------------------------------------------------
 
-/// A typed SQL predicate that can be passed to store methods.
-/// All variants are defined now to avoid breaking the store API in Phase 5.
+/// One test a search puts to each entry; a slice of them is an AND.
+/// Name and path patterns use `LIKE` syntax: `%` any run, `_` one
+/// character, `\` makes the next literal, ASCII case ignored.
 #[derive(Debug, Clone)]
-pub enum SqlCondition {
-    /// `name LIKE ? ESCAPE '\'`  (% wildcards must be pre-added by caller)
+pub enum Condition {
+    /// The name matches this `LIKE` pattern (the caller adds any `%`).
     NameLike(String),
-    /// `name GLOB ?`  (SQLite GLOB, case-sensitive)
+    /// The name matches this glob (`*`, `?`), case-sensitive.
     NameGlob(String),
-    /// `LOWER(name) GLOB LOWER(?)`  (GLOB ignoring ASCII case)
+    /// The name matches this glob, ASCII case ignored.
     NameGlobNoCase(String),
-    /// `path LIKE ? ESCAPE '\'`
+    /// The whole path matches this `LIKE` pattern.
     PathLike(String),
-    /// `is_dir = 1` or `is_dir = 0`
+    /// A folder, or not.
     IsDir(bool),
-    /// `mtime BETWEEN a AND b` (inclusive)
+    /// Modified within `a..=b`.
     MtimeRange(i64, i64),
-    /// `ctime BETWEEN a AND b` (inclusive)
+    /// Created within `a..=b`.
     CtimeRange(i64, i64),
-    /// `size_bytes BETWEEN a AND b` (inclusive)
+    /// Size within `a..=b`.
     SizeRange(u64, u64),
-    /// `size_bytes <op> value`
+    /// Size compared with the value.
     SizeOp(CmpOp, u64),
-    /// `extension IN (...)`
+    /// The extension is one of these.
     ExtIn(Vec<String>),
-    /// `extension = ? OR extension IS NULL`: exactly the rows a `*.ext` name
-    /// glob can match, since every writer stores the lowercased
-    /// `Path::extension` and folders and names like `.ext` have none.
-    /// Narrows such a glob to `idx_files_extension`.
+    /// This extension or none: exactly the entries a `*.ext` name glob can
+    /// match, since every writer stores the lowercased `Path::extension`
+    /// and folders and names like `.ext` have none.
     ExtOrNone(String),
-    /// `path LIKE ? ESCAPE '\'` with `<dir>/%` (all files under a directory)
+    /// Anywhere under this folder.
     ParentPath(String),
-    /// `parent = ? COLLATE NOCASE`: the direct children of a directory, with
-    /// ASCII case ignored as SQLite's `NOCASE` does. `idx_files_parent` is
-    /// built with that collation so this is an index lookup.
+    /// A direct child of this folder, ASCII case ignored.
     ParentIs(String),
-    /// `LENGTH(name) <op> value`, in characters
+    /// The name's length in characters compared with the value.
     NameLenOp(CmpOp, usize),
-    /// Depth relative to a root: `(LENGTH(path) - LENGTH(REPLACE(path, '/', ''))) <op> depth`
+    /// The number of separators in the path compared with the value.
     DepthOp(CmpOp, usize),
-    /// `archive_path IS NOT NULL` (inner-archive entries only)
+    /// An entry inside an archive.
     IsArchiveEntry,
-    /// `archive_path = ?` (all inner entries of a specific archive)
+    /// An entry inside this archive.
     ArchiveOf(String),
-    /// `attrib_bitmask & mask = mask` (all specified bits set)
+    /// Every one of these attribute bits set.
     AttribAll(u32),
-    /// `attrib_bitmask & mask != 0` (any of the specified bits set)
+    /// Any of these attribute bits set.
     AttribAny(u32),
     /// True when any branch matches; each branch is an AND of its conditions.
-    Or(Vec<Vec<SqlCondition>>),
+    Or(Vec<Vec<Condition>>),
     /// True when the AND of the conditions does not match.
-    Not(Vec<SqlCondition>),
-}
-
-fn conjunction_sql(conds: &[SqlCondition]) -> (String, Vec<rusqlite::types::Value>) {
-    if conds.is_empty() {
-        return ("1".into(), Vec::new());
-    }
-    let mut parts = Vec::with_capacity(conds.len());
-    let mut params = Vec::new();
-    for c in conds {
-        let (sql, p) = c.to_sql();
-        parts.push(sql);
-        params.extend(p);
-    }
-    (format!("({})", parts.join(" AND ")), params)
-}
-
-impl SqlCondition {
-    /// Render this condition to a SQL fragment and its bind values.
-    pub fn to_sql(&self) -> (String, Vec<rusqlite::types::Value>) {
-        use rusqlite::types::Value;
-        match self {
-            SqlCondition::NameLike(p) => (
-                "name LIKE ? ESCAPE '\\'".into(),
-                vec![Value::Text(p.clone())],
-            ),
-            SqlCondition::NameGlob(p) => ("name GLOB ?".into(), vec![Value::Text(p.clone())]),
-            SqlCondition::NameGlobNoCase(p) => (
-                "LOWER(name) GLOB LOWER(?)".into(),
-                vec![Value::Text(p.clone())],
-            ),
-            SqlCondition::PathLike(p) => (
-                "path LIKE ? ESCAPE '\\'".into(),
-                vec![Value::Text(p.clone())],
-            ),
-            SqlCondition::IsDir(v) => ("is_dir = ?".into(), vec![Value::Integer(i64::from(*v))]),
-            SqlCondition::MtimeRange(a, b) => (
-                "mtime BETWEEN ? AND ?".into(),
-                vec![Value::Integer(*a), Value::Integer(*b)],
-            ),
-            SqlCondition::CtimeRange(a, b) => (
-                "ctime BETWEEN ? AND ?".into(),
-                vec![Value::Integer(*a), Value::Integer(*b)],
-            ),
-            SqlCondition::SizeRange(a, b) => (
-                "size_bytes BETWEEN ? AND ?".into(),
-                vec![Value::Integer(*a as i64), Value::Integer(*b as i64)],
-            ),
-            SqlCondition::SizeOp(op, v) => (
-                format!("size_bytes {} ?", op.as_sql()),
-                vec![Value::Integer(*v as i64)],
-            ),
-            SqlCondition::ExtOrNone(ext) => (
-                "(extension = ? OR extension IS NULL)".into(),
-                vec![Value::Text(ext.clone())],
-            ),
-            SqlCondition::ExtIn(exts) => {
-                let ph = exts.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-                let vals = exts.iter().map(|e| Value::Text(e.clone())).collect();
-                (format!("extension IN ({ph})"), vals)
-            }
-            SqlCondition::ParentPath(p) => {
-                let dir = crate::query::glob::like_escape(p);
-                // Windows paths continue with `\` (escaped here), others with `/`.
-                (
-                    "(path LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\')".into(),
-                    vec![
-                        Value::Text(format!("{dir}/%")),
-                        Value::Text(format!("{dir}\\\\%")),
-                    ],
-                )
-            }
-            SqlCondition::ParentIs(dir) => (
-                "parent = ? COLLATE NOCASE".into(),
-                vec![Value::Text(dir.clone())],
-            ),
-            SqlCondition::NameLenOp(op, n) => (
-                format!("LENGTH(name) {} ?", op.as_sql()),
-                vec![Value::Integer(*n as i64)],
-            ),
-            SqlCondition::DepthOp(op, d) => (
-                format!(
-                    "(LENGTH(path) - LENGTH(REPLACE(REPLACE(path, '/', ''), '\\', ''))) {} ?",
-                    op.as_sql()
-                ),
-                vec![Value::Integer(*d as i64)],
-            ),
-            SqlCondition::IsArchiveEntry => ("archive_path IS NOT NULL".into(), vec![]),
-            SqlCondition::ArchiveOf(ap) => {
-                ("archive_path = ?".into(), vec![Value::Text(ap.clone())])
-            }
-            SqlCondition::AttribAll(mask) => {
-                (format!("(attrib_bitmask & {mask}) = {mask}"), vec![])
-            }
-            SqlCondition::AttribAny(mask) => (format!("(attrib_bitmask & {mask}) != 0"), vec![]),
-            SqlCondition::Or(branches) => {
-                if branches.is_empty() {
-                    return ("0".into(), Vec::new());
-                }
-                let mut parts = Vec::with_capacity(branches.len());
-                let mut params = Vec::new();
-                for b in branches {
-                    let (sql, p) = conjunction_sql(b);
-                    parts.push(sql);
-                    params.extend(p);
-                }
-                (format!("({})", parts.join(" OR ")), params)
-            }
-            SqlCondition::Not(conds) => {
-                // NULL columns (extension, archive_path) make the inner
-                // expression NULL, and a bare NOT NULL would drop those rows;
-                // `!ext:rs` must still return files without an extension.
-                let (sql, p) = conjunction_sql(conds);
-                (format!("NOT COALESCE({sql}, 0)"), p)
-            }
-        }
-    }
-}
-
-/// Build a complete AND clause from a slice of `SqlCondition`s.
-/// Returns `("")` if the slice is empty, else `" AND cond1 AND cond2 ..."`.
-pub fn build_conditions(conditions: &[SqlCondition]) -> (String, Vec<rusqlite::types::Value>) {
-    if conditions.is_empty() {
-        return (String::new(), Vec::new());
-    }
-    let mut parts = Vec::new();
-    let mut all_params = Vec::new();
-    for cond in conditions {
-        let (sql, params) = cond.to_sql();
-        parts.push(sql);
-        all_params.extend(params);
-    }
-    (format!(" AND {}", parts.join(" AND ")), all_params)
+    Not(Vec<Condition>),
 }
 
 // ---------------------------------------------------------------------------
-// FileStore - dispatch enum over concrete store backends
+// FileStore - the index the daemon shares
 // ---------------------------------------------------------------------------
 
 use crate::error::Result;
 use memory_store::MemoryStore;
-use sqlite_store::SqliteStore;
 
-/// Runtime-selectable metadata store. Replace `Arc<SqliteStore>` with
-/// `Arc<FileStore>` throughout the daemon to support both backends.
-pub enum FileStore {
-    Sqlite(Arc<SqliteStore>),
-    Memory(Arc<MemoryStore>),
-}
+/// The file index the daemon shares: the memory store, with the
+/// `Result`-returning calls the rest of the daemon makes.
+pub struct FileStore(pub Arc<MemoryStore>);
 
 impl FileStore {
-    /// Create a `FileStore` from config.
-    /// Makes room for a crawl that will add about this many new entries; a
-    /// no-op for SQLite.
-    pub fn reserve(&self, entries: usize, tail_bytes: usize) {
-        if let FileStore::Memory(m) = self {
-            m.reserve(entries, tail_bytes);
-        }
+    pub fn new(store: MemoryStore) -> Self {
+        Self(Arc::new(store))
     }
 
-    /// Gives back the memory store's room a crawl did not use; no-op for
-    /// SQLite.
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self::new(MemoryStore::empty())
+    }
+
+    pub fn from_config(cfg: &crate::config::Config) -> Result<Self> {
+        Ok(Self::new(MemoryStore::new(&cfg.data_dir)?))
+    }
+
+    /// Makes room for a crawl that will add about this many new entries.
+    pub fn reserve(&self, entries: usize, tail_bytes: usize) {
+        self.0.reserve(entries, tail_bytes);
+    }
+
+    /// Gives back the room a crawl did not use.
     pub fn trim(&self) {
-        if let FileStore::Memory(m) = self {
-            m.trim();
-        }
+        self.0.trim();
     }
 
     /// Prepares what the first searches would otherwise build themselves.
     pub fn warm_search(&self) {
-        match self {
-            FileStore::Sqlite(_) => {}
-            FileStore::Memory(m) => m.warm_name_filters(),
-        }
+        self.0.warm_name_filters();
     }
 
-    /// The memory store's heap use by part; `None` for SQLite.
-    pub fn heap_summary(&self) -> Option<String> {
-        match self {
-            FileStore::Sqlite(_) => None,
-            FileStore::Memory(m) => Some(m.heap_summary()),
-        }
-    }
-
-    pub fn from_config(cfg: &crate::config::Config) -> Result<Self> {
-        use crate::config::StoreMode;
-        let mode = cfg.store.mode.resolve(&cfg.data_dir);
-        tracing::info!("store mode: {mode:?} (configured {:?})", cfg.store.mode);
-        match mode {
-            StoreMode::Sqlite => Ok(FileStore::Sqlite(Arc::new(SqliteStore::with_indexes(
-                &cfg.data_dir.join("index.db"),
-                &cfg.store.indexes,
-            )?))),
-            StoreMode::Memory | StoreMode::Auto => Ok(FileStore::Memory(Arc::new(
-                MemoryStore::new(&cfg.data_dir)?,
-            ))),
-        }
+    /// Heap use by part, for the log.
+    pub fn heap_summary(&self) -> String {
+        self.0.heap_summary()
     }
 
     // ---- upsert / delete ---------------------------------------------------
 
-    pub fn upsert_file(&self, record: &FileRecord) -> Result<i64> {
-        match self {
-            FileStore::Sqlite(s) => s.upsert_file(record),
-            FileStore::Memory(m) => {
-                m.upsert_file(record);
-                Ok(0)
-            }
-        }
+    pub fn upsert_file(&self, record: &FileRecord) -> Result<()> {
+        self.0.upsert_file(record);
+        Ok(())
     }
 
     pub fn apply_changes(&self, upserts: &[FileRecord], removes: &[String]) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.apply_changes(upserts, removes),
-            FileStore::Memory(m) => {
-                for record in upserts {
-                    m.upsert_file(record);
-                }
-                for path in removes {
-                    m.remove_file(path);
-                }
-                Ok(())
-            }
+        for record in upserts {
+            self.0.upsert_file(record);
         }
+        for path in removes {
+            self.0.remove_file(path);
+        }
+        Ok(())
     }
 
     pub fn remove_file(&self, path: &str) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.remove_file(path),
-            FileStore::Memory(m) => {
-                m.remove_file(path);
-                Ok(())
-            }
-        }
+        self.0.remove_file(path);
+        Ok(())
     }
 
     /// Removes `path` and, for a folder, everything under it; returns how
     /// many entries went and whether `path` was a folder, or `None` if it was
     /// not indexed.
     pub fn remove_tree(&self, path: &str) -> Result<Option<(usize, bool)>> {
-        match self {
-            FileStore::Sqlite(s) => {
-                let Some(r) = s.get_by_path(path)? else {
-                    return Ok(None);
-                };
-                let under = if r.is_dir {
-                    s.remove_directory(path)?
-                } else {
-                    0
-                };
-                s.remove_file(path)?;
-                Ok(Some((under + 1, r.is_dir)))
-            }
-            FileStore::Memory(m) => Ok(m.remove_tree(path)),
-        }
+        Ok(self.0.remove_tree(path))
     }
 
     /// The topmost real files and folders `take` takes (given each path,
@@ -621,31 +360,13 @@ impl FileStore {
         &self,
         take: &(dyn Fn(&str, bool, bool) -> bool + Sync),
     ) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => {
-                let mut hits = s.paths_where(take)?;
-                hits.sort_unstable();
-                let mut top: Vec<String> = Vec::new();
-                for p in hits {
-                    if top.last().is_some_and(|d| is_under(&p, d)) {
-                        continue;
-                    }
-                    top.push(p);
-                }
-                Ok(top)
-            }
-            FileStore::Memory(m) => Ok(m.topmost_where(take)),
-        }
+        Ok(self.0.topmost_where(take))
     }
 
     pub fn remove_directory(&self, path: &str) -> Result<usize> {
-        match self {
-            FileStore::Sqlite(s) => s.remove_directory(path),
-            FileStore::Memory(m) => Ok(m.remove_directory(path)),
-        }
+        Ok(self.0.remove_directory(path))
     }
 
-    /// Upserts plain file rows in one transaction.
     pub fn upsert_files(&self, records: &[FileRecord]) -> Result<()> {
         self.upsert_archive_batch(records, None)
     }
@@ -655,36 +376,22 @@ impl FileStore {
         records: &[FileRecord],
         tag: Option<(&str, i64)>,
     ) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.upsert_archive_batch(records, tag),
-            FileStore::Memory(m) => {
-                m.upsert_archive_batch(records, tag);
-                Ok(())
-            }
-        }
+        self.0.upsert_archive_batch(records, tag);
+        Ok(())
     }
 
     pub fn paths_in_archive(&self, archive_path: &str) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.paths_in_archive(archive_path),
-            FileStore::Memory(m) => Ok(m.paths_in_archive(archive_path)),
-        }
+        Ok(self.0.paths_in_archive(archive_path))
     }
 
     pub fn remove_archive_entries(&self, archive_path: &str) -> Result<usize> {
-        match self {
-            FileStore::Sqlite(s) => s.remove_archive_entries(archive_path),
-            FileStore::Memory(m) => Ok(m.remove_archive_entries(archive_path)),
-        }
+        Ok(self.0.remove_archive_entries(archive_path))
     }
 
     // ---- crawl generation --------------------------------------------------
 
     pub fn begin_crawl_generation(&self) -> Result<i64> {
-        match self {
-            FileStore::Sqlite(s) => s.begin_crawl_generation(),
-            FileStore::Memory(m) => Ok(m.begin_crawl_generation()),
-        }
+        Ok(self.0.begin_crawl_generation())
     }
 
     pub fn batch_upsert_crawl(
@@ -692,97 +399,58 @@ impl FileStore {
         batch: &[(FileRecord, String)],
         generation: i64,
     ) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.batch_upsert_crawl(batch, generation),
-            FileStore::Memory(m) => {
-                m.batch_upsert_crawl(batch, generation);
-                Ok(())
-            }
-        }
+        self.0.batch_upsert_crawl(batch, generation);
+        Ok(())
     }
 
-    /// Marks `dir` and everything under it as seen by the crawl of
-    /// `watch_root` at `generation`, without reading the disk: for a folder
-    /// whose entries are known current, so the crawl's sweep keeps them.
-    pub fn retag_under(&self, dir: &str, watch_root: &str, generation: i64) -> Result<usize> {
-        match self {
-            FileStore::Sqlite(s) => s.retag_under(dir, watch_root, generation),
-            FileStore::Memory(m) => Ok(m.retag_under(dir, generation)),
-        }
+    /// Marks `dir` and everything under it as seen by the crawl at
+    /// `generation`, without reading the disk: for a folder whose entries
+    /// are known current, so the crawl's sweep keeps them.
+    pub fn retag_under(&self, dir: &str, generation: i64) -> Result<usize> {
+        Ok(self.0.retag_under(dir, generation))
     }
 
     pub fn remove_stale_for_root(&self, watch_root: &str, generation: i64) -> Result<usize> {
-        match self {
-            FileStore::Sqlite(s) => s.remove_stale_for_root(watch_root, generation),
-            FileStore::Memory(m) => Ok(m.remove_stale_for_root(watch_root, generation)),
-        }
+        Ok(self.0.remove_stale_for_root(watch_root, generation))
     }
 
     // ---- queries -----------------------------------------------------------
 
     pub fn get_by_path(&self, path: &str) -> Result<Option<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.get_by_path(path),
-            FileStore::Memory(m) => m.get_by_path(path),
-        }
+        self.0.get_by_path(path)
     }
 
     pub fn has_child(&self, parent_path: &str, name_pattern: &str) -> Result<bool> {
-        match self {
-            FileStore::Sqlite(s) => s.has_child(parent_path, name_pattern),
-            FileStore::Memory(m) => m.has_child(parent_path, name_pattern),
-        }
+        self.0.has_child(parent_path, name_pattern)
     }
 
     pub fn children_of(&self, parent_path: &str) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.children_of(parent_path),
-            FileStore::Memory(m) => m.children_of(parent_path),
-        }
+        self.0.children_of(parent_path)
     }
 
-    /// `children_of` for each of `dirs`; the memory store answers them all in
-    /// one pass over the index.
+    /// `children_of` for each of `dirs`, in one pass over the index.
     pub fn children_of_many(
         &self,
         dirs: &[String],
     ) -> Result<std::collections::HashMap<String, Vec<String>>> {
-        match self {
-            FileStore::Sqlite(s) => dirs
-                .iter()
-                .map(|d| Ok((d.clone(), s.children_of(d)?)))
-                .collect(),
-            FileStore::Memory(m) => Ok(m.children_of_many(dirs)),
-        }
+        Ok(self.0.children_of_many(dirs))
     }
 
     pub fn total_files(&self) -> Result<i64> {
-        match self {
-            FileStore::Sqlite(s) => s.total_files(),
-            FileStore::Memory(m) => Ok(m.total_files()),
-        }
+        Ok(self.0.total_files())
     }
 
     /// Real (not archive) `(files, folders)`. A full pass: not per request.
     pub fn entry_counts(&self) -> Result<(u64, u64)> {
-        match self {
-            FileStore::Sqlite(s) => s.entry_counts(),
-            FileStore::Memory(m) => Ok(m.entry_counts()),
-        }
+        Ok(self.0.entry_counts())
     }
 
     pub fn total_archive_entries(&self) -> Result<i64> {
-        match self {
-            FileStore::Sqlite(s) => s.total_archive_entries(),
-            FileStore::Memory(m) => Ok(m.total_archive_entries()),
-        }
+        Ok(self.0.total_archive_entries())
     }
 
     pub fn search_meta(&self, filters: &MetaFilters, limit: usize) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_meta(filters, limit),
-            FileStore::Memory(m) => m.search_meta(filters, limit),
-        }
+        self.0.search_meta(filters, limit)
     }
 
     pub fn search_name(
@@ -791,10 +459,7 @@ impl FileStore {
         filters: &MetaFilters,
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_name(name, filters, limit),
-            FileStore::Memory(m) => m.search_name(name, filters, limit),
-        }
+        self.0.search_name(name, filters, limit)
     }
 
     pub fn search_extension(
@@ -803,17 +468,11 @@ impl FileStore {
         filters: &MetaFilters,
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_extension(ext, filters, limit),
-            FileStore::Memory(m) => m.search_extension(ext, filters, limit),
-        }
+        self.0.search_extension(ext, filters, limit)
     }
 
     pub fn paths_under(&self, dir: &str) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.paths_under(dir),
-            FileStore::Memory(m) => m.paths_under(dir),
-        }
+        self.0.paths_under(dir)
     }
 
     /// Paths of real files and folders (archive entries left out) that
@@ -823,238 +482,122 @@ impl FileStore {
         &self,
         take: &(dyn Fn(&str, bool, bool) -> bool + Sync),
     ) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.paths_where(take),
-            FileStore::Memory(m) => Ok(m.paths_where(take)),
-        }
+        Ok(self.0.paths_where(take))
     }
 
-    pub fn search_conditions(
-        &self,
-        conds: &[SqlCondition],
-        limit: usize,
-    ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_conditions(conds, limit),
-            FileStore::Memory(m) => m.search_conditions(conds, limit),
-        }
+    pub fn search_conditions(&self, conds: &[Condition], limit: usize) -> Result<Vec<FileRecord>> {
+        self.0.search_conditions(conds, limit)
     }
 
     /// Like [`Self::search_conditions`], returning the first `limit` in `sort` order.
     pub fn search_sorted(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         sort: Sort,
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_sorted(conds, sort, limit),
-            FileStore::Memory(m) => m.search_sorted(conds, sort, limit),
-        }
+        self.0.search_sorted(conds, sort, limit)
     }
 
-    /// The first `limit` rows matching `conds` that `keep` passes, in `sort`
-    /// order if given, `keep` checked as the rows are read, so no row is
-    /// skipped for being past a fetch; `None` from a store that can't, which
-    /// fetches and filters instead. `keep` must not call the store.
+    /// The first `limit` entries matching `conds` that `keep` passes, in
+    /// `sort` order if given, `keep` checked as the entries are read, so no
+    /// entry is skipped for being past a fetch. `keep` must not call the
+    /// store.
     pub fn search_where(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         sort: Option<Sort>,
         limit: usize,
         keep: &RowKeep<'_>,
-    ) -> Option<Result<Vec<FileRecord>>> {
-        match self {
-            FileStore::Sqlite(_) => None,
-            FileStore::Memory(m) => Some(m.search_where(conds, sort, limit, keep)),
-        }
+    ) -> Result<Vec<FileRecord>> {
+        self.0.search_where(conds, sort, limit, keep)
     }
 
-    /// Fuzzy search: `rank` scores the names of up to `cap` rows matching
+    /// Fuzzy search: `rank` scores the names of up to `cap` entries matching
     /// `conds` that `keep` passes; only the winners are materialized as
     /// `FileRecord`s.
     pub fn fuzzy_search(
         &self,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         cap: usize,
         keep: &FuzzyKeep<'_>,
         rank: &FuzzyRank<'_>,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.fuzzy_search(conds, cap, keep, rank),
-            FileStore::Memory(m) => m.fuzzy_search(conds, cap, keep, rank),
-        }
+        self.0.fuzzy_search(conds, cap, keep, rank)
     }
 
     pub fn search_by_paths(
         &self,
         paths: &[String],
-        conds: &[SqlCondition],
+        conds: &[Condition],
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.search_by_paths(paths, conds, limit),
-            FileStore::Memory(m) => m.search_by_paths(paths, conds, limit),
-        }
+        self.0.search_by_paths(paths, conds, limit)
     }
 
     pub fn find_dupes(
         &self,
         kind: DupeKind,
-        conds: &[SqlCondition],
+        conds: &[Condition],
         limit: usize,
     ) -> Result<Vec<FileRecord>> {
-        match self {
-            FileStore::Sqlite(s) => s.find_dupes(kind, conds, limit),
-            FileStore::Memory(m) => m.find_dupes(kind, conds, limit),
-        }
+        self.0.find_dupes(kind, conds, limit)
     }
 
     /// The archives that inner entries name, whether the archive itself is
     /// in the index or not.
     pub fn archives_with_entries(&self) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.archives_with_entries(),
-            FileStore::Memory(m) => Ok(m.archives_with_entries()),
-        }
+        Ok(self.0.archives_with_entries())
     }
 
-    /// Drops every removed entry it can, not only past the memory store's
-    /// usual threshold, and gives back the room; returns how many went.
-    /// Nothing to do for SQLite, which reuses its pages itself.
+    /// Drops every removed entry it can, not only past the usual threshold,
+    /// and gives back the room; returns how many went.
     pub fn compact_now(&self) -> usize {
-        match self {
-            FileStore::Sqlite(_) => 0,
-            FileStore::Memory(m) => m.compact_now(),
-        }
+        self.0.compact_now()
     }
 
-    /// Drops the memory store's removed entries once they are worth it
+    /// Drops removed entries once they are worth it
     /// (`MemoryStore::compact_if_worth`); returns how many went.
     pub fn compact_if_worth(&self) -> usize {
-        match self {
-            FileStore::Sqlite(_) => 0,
-            FileStore::Memory(m) => m.compact_if_worth(),
-        }
+        self.0.compact_if_worth()
     }
 
     pub fn list_archive_paths(&self) -> Result<Vec<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.list_archive_paths(),
-            FileStore::Memory(m) => m.list_archive_paths(),
-        }
+        self.0.list_archive_paths()
     }
 
     // ---- metadata (key-value) ----------------------------------------------
 
     pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
-        match self {
-            FileStore::Sqlite(s) => s.get_meta(key),
-            FileStore::Memory(m) => Ok(m.get_meta(key)),
-        }
+        Ok(self.0.get_meta(key))
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.set_meta(key, value),
-            FileStore::Memory(m) => {
-                m.set_meta(key, value);
-                Ok(())
-            }
-        }
+        self.0.set_meta(key, value);
+        Ok(())
     }
 
     // ---- persistence -------------------------------------------------------
 
-    /// Write the in-memory index to disk. No-op for the SQLite backend.
-    /// Starts an initial-crawl bulk load (SQLite only, and only when the
-    /// index is empty). Returns whether `end_bulk_load` has work to do.
-    pub fn begin_bulk_load(&self) -> Result<bool> {
-        match self {
-            FileStore::Sqlite(s) => s.begin_bulk_load(),
-            FileStore::Memory(_) => Ok(false),
-        }
-    }
-
-    pub fn end_bulk_load(&self) -> Result<()> {
-        match self {
-            FileStore::Sqlite(s) => s.end_bulk_load(),
-            FileStore::Memory(_) => Ok(()),
-        }
-    }
-
     pub fn flush_to_disk(&self, data_dir: &Path) -> Result<()> {
-        match self {
-            FileStore::Sqlite(_) => Ok(()),
-            FileStore::Memory(m) => m.flush_to_disk(data_dir),
-        }
+        self.0.flush_to_disk(data_dir)
     }
 
-    /// Saves the memory store if an entry changed since its last save.
-    /// Returns whether it saved; SQLite is always consistent on disk.
+    /// Saves the index if an entry changed since its last save; returns
+    /// whether it saved.
     pub fn flush_if_changed(&self, data_dir: &Path) -> Result<bool> {
-        match self {
-            FileStore::Sqlite(_) => Ok(false),
-            FileStore::Memory(m) => m.flush_if_changed(data_dir),
-        }
+        self.0.flush_if_changed(data_dir)
     }
 
     // ---- USN/inotify checkpoint --------------------------------------------
 
-    /// Return the last recorded journal position (0 if never set or SQLite mode).
+    /// The last recorded journal position, 0 if never set.
     pub fn get_usn_checkpoint(&self) -> u64 {
-        match self {
-            FileStore::Sqlite(_) => 0,
-            FileStore::Memory(m) => m.get_usn_checkpoint(),
-        }
+        self.0.get_usn_checkpoint()
     }
 
-    /// Persist the journal position so dirty-shutdown recovery can replay deltas.
-    /// No-op for the SQLite backend (SQLite is always consistent on disk).
+    /// Keeps the journal position so dirty-shutdown recovery can replay deltas.
     pub fn set_usn_checkpoint(&self, checkpoint: u64) {
-        if let FileStore::Memory(m) = self {
-            m.set_usn_checkpoint(checkpoint);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn meta_filters_empty() {
-        let f = MetaFilters::default();
-        let (sql, params) = f.build_where();
-        assert!(sql.is_empty());
-        assert!(params.is_empty());
-    }
-
-    #[test]
-    fn meta_filters_min_size() {
-        let f = MetaFilters {
-            min_size: Some(100),
-            ..Default::default()
-        };
-        let (sql, params) = f.build_where();
-        assert!(sql.contains("size_bytes >="));
-        assert_eq!(params.len(), 1);
-    }
-
-    #[test]
-    fn sql_condition_ext_in() {
-        let cond = SqlCondition::ExtIn(vec!["rs".into(), "toml".into()]);
-        let (sql, params) = cond.to_sql();
-        assert!(sql.contains("extension IN"));
-        assert_eq!(params.len(), 2);
-    }
-
-    #[test]
-    fn build_conditions_empty() {
-        let (sql, params) = build_conditions(&[]);
-        assert!(sql.is_empty());
-        assert!(params.is_empty());
+        self.0.set_usn_checkpoint(checkpoint);
     }
 }
