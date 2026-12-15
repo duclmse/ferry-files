@@ -20,7 +20,7 @@ use axum::{
     extract::{ConnectInfo, Request, State},
     http::{
         header::{AUTHORIZATION, WWW_AUTHENTICATE},
-        HeaderValue, Method, StatusCode,
+        HeaderMap, HeaderValue, Method, StatusCode,
     },
     middleware::Next,
     response::{IntoResponse, Response},
@@ -316,15 +316,26 @@ fn limited_user_may(method: &Method, path: &str) -> bool {
             )
 }
 
+/// Whether a page's script, picture or player asks, rather than a person at an address or a
+/// program like curl. For those a browser answers a `Basic` challenge with a password box of its
+/// own, holding the request until it's closed, where fsd's page has its own sign-in.
 #[cfg(feature = "http")]
-fn deny_rest(s: &AuthSettings, denied: Denied) -> Response {
+fn asked_by_a_page(headers: &HeaderMap) -> bool {
+    headers.contains_key(crate::api::session::HEADER)
+        || headers
+            .get("sec-fetch-mode")
+            .is_some_and(|mode| mode != "navigate")
+}
+
+#[cfg(feature = "http")]
+fn deny_rest(s: &AuthSettings, by_page: bool, denied: Denied) -> Response {
     let status = denied.status();
     let body = ErrorResponse {
         error: denied.message(s),
     };
     let mut response = (status, Json(body)).into_response();
     if status == StatusCode::UNAUTHORIZED {
-        let challenge = if s.os_login {
+        let challenge = if s.os_login && !by_page {
             "Basic realm=\"fsd\", charset=\"UTF-8\""
         } else {
             "Bearer realm=\"fsd\""
@@ -346,6 +357,7 @@ pub async fn identify_caller(
     next: Next,
 ) -> Response {
     let s = AuthSettings::from(&state.config.read().await.api);
+    let by_page = asked_by_a_page(request.headers());
     // No connect info (a test serving the router itself): not this computer.
     let loopback = request
         .extensions()
@@ -375,10 +387,10 @@ pub async fn identify_caller(
     };
     let caller = match caller.and_then(|c| admitted(&s, c)) {
         Ok(c) => c,
-        Err(denied) => return deny_rest(&s, denied),
+        Err(denied) => return deny_rest(&s, by_page, denied),
     };
     if caller.limited() && !limited_user_may(request.method(), request.uri().path()) {
-        return deny_rest(&s, Denied::NotAdmin);
+        return deny_rest(&s, by_page, Denied::NotAdmin);
     }
     request.extensions_mut().insert(caller);
     next.run(request).await
@@ -393,6 +405,7 @@ pub async fn require_token(
     next: Next,
 ) -> Response {
     let s = AuthSettings::from(&state.config.read().await.api);
+    let by_page = asked_by_a_page(request.headers());
     let caller = match request.extensions().get::<Caller>() {
         Some(caller) => Ok(caller.clone()),
         // A router mounted without `identify_caller`: the token alone.
@@ -409,7 +422,7 @@ pub async fn require_token(
     };
     match caller.and_then(|c| may_change(&s, &c)) {
         Ok(()) => next.run(request).await,
-        Err(denied) => deny_rest(&s, denied),
+        Err(denied) => deny_rest(&s, by_page, denied),
     }
 }
 
@@ -665,7 +678,7 @@ mod tests {
     #[cfg(feature = "http")]
     #[test]
     fn a_refusal_asks_for_basic_only_when_signing_in_is_on() {
-        let on = deny_rest(&settings(AuthMode::All, true), Denied::Missing);
+        let on = deny_rest(&settings(AuthMode::All, true), false, Denied::Missing);
         assert_eq!(on.status(), StatusCode::UNAUTHORIZED);
         let challenge = |r: &Response| {
             r.headers()
@@ -674,11 +687,13 @@ mod tests {
                 .map(str::to_owned)
         };
         assert!(challenge(&on).is_some_and(|c| c.starts_with("Basic")));
-        let off = deny_rest(&settings(AuthMode::All, false), Denied::BadToken);
+        let off = deny_rest(&settings(AuthMode::All, false), false, Denied::BadToken);
         assert!(challenge(&off).is_some_and(|c| c.starts_with("Bearer")));
-        let refused = deny_rest(&settings(AuthMode::All, true), Denied::NotLoopback);
+        let refused = deny_rest(&settings(AuthMode::All, true), false, Denied::NotLoopback);
         assert_eq!(refused.status(), StatusCode::FORBIDDEN);
         assert!(challenge(&refused).is_none());
+        let by_page = deny_rest(&settings(AuthMode::All, true), true, Denied::Missing);
+        assert!(challenge(&by_page).is_some_and(|c| c.starts_with("Bearer")));
     }
 
     #[cfg(feature = "grpc")]
