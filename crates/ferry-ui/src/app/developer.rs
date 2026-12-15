@@ -153,7 +153,9 @@ impl Ferry {
             scripts_folded,
             false,
             icon_button(
-                "dev-scripts",
+                // Not SCRIPTS, the heading's id: the two would share a click, and the gear
+                // folded the section rather than opening Settings.
+                "dev-scripts-settings",
                 Icon::Settings,
                 "Script settings: the scripts folder, places and shortcuts",
                 true,

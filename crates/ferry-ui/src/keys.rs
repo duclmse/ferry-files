@@ -70,6 +70,10 @@ impl Command {
 /// Where the keys that type a letter work in a pane (`pane::KEYS_CONTEXT`).
 const TYPING: &str = "Pane && !TextField";
 
+/// Anywhere in the window but where keys type: a key bound there types instead.
+pub const NOT_TYPING: &str =
+    "Ferry && !TextField && !Editor && !Terminal && !PathField && !BookType";
+
 pub const COMMANDS: &[Command] = &[
     ce(
         "open",
@@ -291,7 +295,7 @@ pub const COMMANDS: &[Command] = &[
         "help",
         "Keyboard shortcuts",
         "ferry::ShowShortcuts",
-        "Ferry && !TextField",
+        NOT_TYPING,
         "?",
     ),
     c(
@@ -625,6 +629,28 @@ pub fn only_modifiers(k: &gpui::Keystroke) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn question_mark_types_wherever_there_is_typing() {
+        let keymap = gpui::Keymap::new(vec![gpui::KeyBinding::new(
+            "?",
+            crate::app::ShowShortcuts,
+            Some(super::NOT_TYPING),
+        )]);
+        let key = [gpui::Keystroke::parse("?").unwrap()];
+        let at = |path: &[&str]| {
+            let stack: Vec<gpui::KeyContext> = path
+                .iter()
+                .map(|c| gpui::KeyContext::parse(c).unwrap())
+                .collect();
+            !keymap.bindings_for_input(&key, &stack).0.is_empty()
+        };
+        assert!(at(&["Ferry", "Pane"]), "the file list shows the shortcuts");
+        assert!(at(&["Ferry", "Settings"]));
+        for typing in ["TextField", "Editor", "Terminal", "PathField", "BookType"] {
+            assert!(!at(&["Ferry", "Pane", typing]), "{typing} gets the ?");
+        }
+    }
+
     #[test]
     fn shifted_keys_have_the_twin_a_mac_reports() {
         use super::{twin_of, untwin};

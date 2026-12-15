@@ -133,11 +133,12 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("secondary-o", QuickOpen, c),
         KeyBinding::new("secondary-,", OpenSettings, c),
     ]);
-    // ? types itself into a field.
+    // ? types itself wherever there's typing: a field, the code editor, the terminal, the path
+    // and a book's page being written.
     cx.bind_keys([KeyBinding::new(
         "?",
         ShowShortcuts,
-        Some("Ferry && !TextField"),
+        Some(crate::keys::NOT_TYPING),
     )]);
 }
 

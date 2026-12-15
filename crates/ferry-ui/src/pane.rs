@@ -61,8 +61,8 @@ pub use self::words::{keys, trash_name, PROPERTIES, QUICK_LOOK};
 /// Most a search of the subfolders finds, and how long it looks.
 const SEARCH_MAX: usize = 1000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
-/// A tile in the thumbnail view, and the picture in it.
-const TILE_W: f32 = 120.0;
+/// A tile in the thumbnail view: its picture and the tile's padding either side.
+const TILE_W: f32 = 116.0;
 /// The most folders shown to the left in the column view (a path that deep is rare), and how
 /// wide each column is.
 const COLUMNS: usize = 64;
@@ -76,9 +76,12 @@ const COLUMN_W: f32 = 220.0;
 const ROW_INSET: f32 = 4.0;
 /// The room above and below a column's items, where a right-click opens its folder's menu.
 const COL_ROOM: f32 = 10.0;
-/// The picture, a name of up to two lines and a line of its kind and size.
-const TILE_H: f32 = 172.0;
+/// The picture, a name of up to two lines and a line of its kind and size (`TILE_LINE` each),
+/// and the tile's padding above and below.
+const TILE_H: f32 = 2.0 + PICTURE + 3.0 * TILE_LINE + 3.0;
 const PICTURE: f32 = 112.0;
+/// A line of a tile's words: closer than text's usual line height, so the tiles sit closer.
+const TILE_LINE: f32 = 15.0;
 
 /// How the files are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

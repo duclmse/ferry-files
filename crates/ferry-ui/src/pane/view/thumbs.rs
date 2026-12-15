@@ -491,6 +491,7 @@ impl Pane {
                     .w_full()
                     .px_0p5()
                     .text_xs()
+                    .line_height(px(TILE_LINE))
                     .text_center()
                     .child(div().truncate().child(line1))
                     .children(line2.map(|l| div().truncate().child(l))),
@@ -499,6 +500,7 @@ impl Pane {
                 div()
                     .w_full()
                     .text_xs()
+                    .line_height(px(TILE_LINE))
                     .text_center()
                     .text_color(t.subtle)
                     .truncate()
@@ -537,8 +539,11 @@ impl Pane {
 
 /// `name` as the tile's two lines: the first as much as fits in `width` (broken after a word
 /// when it can be), the rest for the second. A second line that doesn't fit is cut to what
-/// fits with an ellipsis, so neither line runs past the tile's edges.
+/// fits with an ellipsis, so neither line runs past the tile's edges. Both are cut between
+/// whole letters as read (grapheme clusters), so an accent stays on its letter: a Mac's file
+/// names keep "ế" as an e and two marks after it.
 fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Option<String>) {
+    use unicode_segmentation::UnicodeSegmentation;
     // As drawn: the window's font at text_xs (0.75 rem).
     let size = window.rem_size() * 0.75;
     let mut wrapper = cx
@@ -550,17 +555,25 @@ fn two_lines(name: &str, width: f32, window: &Window, cx: &App) -> (String, Opti
         let ix = wrapper.wrap_line(&parts, px(width)).next().map(|b| b.ix);
         ix
     };
-    let first = breaks(name);
+    // The wrapper breaks between characters: back to the start of the letter it fell in.
+    let letter_start = |s: &str, ix: usize| {
+        s.grapheme_indices(true)
+            .map(|(i, _)| i)
+            .take_while(|&i| i <= ix)
+            .last()
+            .unwrap_or(0)
+    };
+    let first = breaks(name).map(|ix| letter_start(name, ix));
     match first {
-        Some(ix) if ix > 0 && ix < name.len() && name.is_char_boundary(ix) => {
+        Some(ix) if ix > 0 && ix < name.len() => {
             let rest = name[ix..].trim_start();
             let second = if breaks(rest).is_none() {
                 rest.to_string()
             } else {
-                let chars: Vec<char> = rest.chars().collect();
-                (1..chars.len())
+                let letters: Vec<&str> = rest.graphemes(true).collect();
+                (1..letters.len())
                     .rev()
-                    .map(|keep| format!("{}…", chars[..keep].iter().collect::<String>()))
+                    .map(|keep| format!("{}…", letters[..keep].concat()))
                     .find(|s| breaks(s).is_none())
                     .unwrap_or_else(|| "…".to_string())
             };
@@ -592,6 +605,33 @@ mod tests {
                 format!("{one}{}", two.unwrap_or_default()),
                 "holiday_photos_2024.zip"
             );
+        });
+    }
+
+    #[gpui::test]
+    fn an_accent_stays_with_its_vowel(cx: &mut gpui::TestAppContext) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            // Decomposed, as a Mac names files: each vowel then its marks.
+            let name = "Nguyê\u{0302}\u{0301}n Thi\u{0323} Ho\u{0300}ng Hu\u{031b}o\u{031b}\u{0300}ng \
+                        nhu\u{031b}\u{0303}ng nga\u{0300}y mu\u{0300}a he\u{0300} o\u{031b}\u{0309} \
+                        bie\u{0302}\u{0309}n ca\u{0309}.jpg";
+            for width in [60., 75., 90., TILE_W - 8.] {
+                let (one, two) = two_lines(name, width, window, cx);
+                let mark = |s: &str| {
+                    s.chars().next().is_some_and(|c| {
+                        ('\u{0300}'..='\u{036f}').contains(&c) || ('\u{1dc0}'..='\u{1dff}').contains(&c)
+                    })
+                };
+                let two = two.expect("two lines");
+                assert!(!mark(&two), "the second line starts with an accent: {two:?}");
+                // Each line is whole letters of the name: none split off its marks.
+                let all: Vec<&str> = name.graphemes(true).collect();
+                for g in one.graphemes(true).chain(two.trim_end_matches('…').graphemes(true)) {
+                    assert!(all.contains(&g), "{g:?} isn't a letter of the name ({width})");
+                }
+            }
         });
     }
 
