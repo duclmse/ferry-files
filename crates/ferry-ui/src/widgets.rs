@@ -833,7 +833,9 @@ fn boxed_field(
         .flex_row()
         .items_center()
         .h(px(size::CTL_MD))
-        .pl_2()
+        // The field keeps 8 px inside itself, so without an icon before it the words start as
+        // far in as a plain field's, not twice that.
+        .when(lead.is_some(), |d| d.pl_2())
         .pr_1()
         .gap_0p5()
         .bg(t.bg)
