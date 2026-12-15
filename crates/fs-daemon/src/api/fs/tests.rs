@@ -1060,6 +1060,34 @@ async fn write_to_config_file_is_forbidden() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_drive_without_its_slash_lists_its_root_but_is_not_changed() {
+    let drive = std::env::var("SystemDrive").unwrap();
+    let (none, uri) = (axum::body::Body::empty, |r: &str| {
+        format!("/fs/{r}?path={drive}")
+    });
+    let app = || make_test_app(make_test_state());
+    assert_eq!(
+        status_of(app(), "GET", uri("read"), none()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(app(), "HEAD", uri("read"), none()).await,
+        StatusCode::OK
+    );
+    // A folder that can't be there either, should this ever be let through.
+    let body = serde_json::json!({ "from": "Z:", "to": "Z:" }).to_string();
+    let moved = status_of(
+        app(),
+        "POST",
+        "/fs/move".into(),
+        axum::body::Body::from(body),
+    )
+    .await;
+    assert_eq!(moved, StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn the_config_file_is_protected_without_an_extensions_dir() {
     let (_tmp, root, _) = protected_setup().await;

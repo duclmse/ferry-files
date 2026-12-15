@@ -7,29 +7,31 @@ Everything file lists, and the `sftpd` extension.
 For a full description of each module, see [reference/](reference/). For
 building and testing from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-- [1. The pieces](#1-the-pieces)
-- [2. Install and first start](#2-install-and-first-start)
-- [3. Configuration](#3-configuration)
-- [4. Watch paths](#4-watch-paths)
-- [5. The `fs` client](#5-the-fs-client)
-- [6. Searching](#6-searching)
-- [7. `fsd` commands](#7-fsd-commands)
-- [8. Running as a service](#8-running-as-a-service)
-- [9. APIs](#9-apis)
-  - [9.1 Tokens](#91-tokens)
-  - [9.2 REST](#92-rest)
-  - [9.3 gRPC](#93-grpc)
-  - [9.4 IPC](#94-ipc)
-  - [9.5 Change notifications](#95-change-notifications)
-- [10. Files inside ZIPs, and the archive service](#10-files-inside-zips-and-the-archive-service)
-- [11. Everything file lists](#11-everything-file-lists)
-- [12. The index: restarts and catch-up](#12-the-index-restarts-and-catch-up)
-- [13. Extensions](#13-extensions)
-  - [13.1 Loading](#131-loading)
-  - [13.2 sftpd](#132-sftpd)
-- [14. Library crates](#14-library-crates)
-- [15. Scripts](#15-scripts)
-- [16. Troubleshooting](#16-troubleshooting)
+- [Using fs](#using-fs)
+  - [1. The pieces](#1-the-pieces)
+  - [2. Install and first start](#2-install-and-first-start)
+  - [3. Configuration](#3-configuration)
+  - [4. Watch paths](#4-watch-paths)
+  - [5. The `fs` client](#5-the-fs-client)
+  - [6. Searching](#6-searching)
+  - [7. `fsd` commands](#7-fsd-commands)
+  - [8. Running as a service](#8-running-as-a-service)
+  - [9. APIs](#9-apis)
+    - [9.1 Tokens](#91-tokens)
+      - [Signing in with the computer's accounts](#signing-in-with-the-computers-accounts)
+    - [9.2 REST](#92-rest)
+    - [9.3 gRPC](#93-grpc)
+    - [9.4 IPC](#94-ipc)
+    - [9.5 Change notifications](#95-change-notifications)
+  - [10. Files inside ZIPs, and the archive service](#10-files-inside-zips-and-the-archive-service)
+  - [11. Everything file lists](#11-everything-file-lists)
+  - [12. The index: restarts and catch-up](#12-the-index-restarts-and-catch-up)
+  - [13. Extensions](#13-extensions)
+    - [13.1 Loading](#131-loading)
+    - [13.2 sftpd](#132-sftpd)
+  - [14. Library crates](#14-library-crates)
+  - [15. Scripts](#15-scripts)
+  - [16. Troubleshooting](#16-troubleshooting)
 
 ## 1. The pieces
 
@@ -492,7 +494,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 | `GET /terminal/ws?ticket=`                                | The shell, over a WebSocket: binary messages are what it prints and what is typed; `{"rows", "cols"}` as text resizes it, and it says `{"exit": code}` when it ends |
 | `GET /health`                                             | `{"status": "ok", "sign_in": {…}}`, never needs a token. `sign_in` says how a client signs in |
 | `HEAD`, `GET /fs/read?path=`                              | A file's metadata, or its bytes. `Range:` gets 206 Partial Content; several ranges (up to 64, not overlapping) come as one `multipart/byteranges` answer. `If-Match:` with the `ETag` of an earlier answer gets 412 once the file has changed |
-| `GET /fs/zip?path=`                                      | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
+| `GET /fs/zip?path=`                                       | Any zip file's directory as JSON: `entries`, folders left out, each with `index`, `filename`, `compression` (its name), `method` (0 stored, 8 deflated, else null), `encrypted`, `compressedSize`, `uncompressedSize`, `offset` (its local header) and `crc`. fsd unpacks nothing: fetch an entry with `/fs/read` and unpack it. Its `ETag` is `/fs/read`'s, so a range asked `If-Match` it gets 412 once the zip has changed |
 | `GET /fs/drives`                                          | Drives and mount points                                                          |
 | `PUT /fs/write?path=`                                     | Writes the request body to a new file (token); `&replace=true` writes over one that's there |
 | `POST /fs/copy`, `POST /fs/move` `{"from", "to"}`         | Copies or moves a file or folder (token); `?replace=true` replaces what's at `to` |
@@ -504,6 +506,7 @@ macOS, Windows itself on Windows (`DOMAIN\user`, `user@domain` or a local
 **Rules for `/fs/*` and progress.**
 
 - `/fs/*` paths must be absolute; `..` is refused.
+  `/fs/read` takes a Windows drive without its slash (`G:`) as its root.
 - Write, copy and move refuse a `to` that's taken with 409 Conflict before they
   start, unless `replace=true` is given: a client asks its user first. A move
   checks in the rename itself on Linux, macOS and Windows, so a file that

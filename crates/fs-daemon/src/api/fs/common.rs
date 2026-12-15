@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -108,6 +109,17 @@ pub(super) fn internal(msg: impl Into<String>) -> (StatusCode, Json<ErrorBody>) 
 // ---------------------------------------------------------------------------
 // Path validation
 // ---------------------------------------------------------------------------
+
+/// `raw`, or the root of the drive it names: fsd's page calls a drive "G:", which Windows takes
+/// for the current folder there. Only for reading: a change to "G:" stays refused.
+pub(in crate::api) fn drive_root(raw: &str) -> Cow<'_, str> {
+    match raw.as_bytes() {
+        [letter, b':'] if cfg!(windows) && letter.is_ascii_alphabetic() => {
+            Cow::Owned(format!("{raw}\\"))
+        }
+        _ => Cow::Borrowed(raw),
+    }
+}
 
 /// Reject empty, relative, and `..`-containing paths.
 pub(super) fn validate_path(raw: &str) -> Result<PathBuf, String> {

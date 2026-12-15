@@ -35,6 +35,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::api::auth::Caller;
+use crate::api::fs::drive_root;
 use crate::api::rest::{AppState, ErrorResponse, ServerStop};
 
 /// How long a ticket waits for its socket.
@@ -80,7 +81,7 @@ impl From<Size> for PtySize {
 struct Wanted {
     /// The folder to start in; the home folder when it isn't given or isn't there.
     #[serde(default)]
-    dir: Option<PathBuf>,
+    dir: Option<String>,
     #[serde(flatten)]
     size: Size,
 }
@@ -144,7 +145,7 @@ async fn give_ticket(
             // A router mounted without `identify_caller` takes the token alone.
             caller: caller.map_or(Caller::Token, |Extension(c)| c),
             token_hash,
-            dir: wanted.dir,
+            dir: wanted.dir.map(|d| drive_root(&d).into_owned().into()),
             size: wanted.size,
             given: Instant::now(),
         },

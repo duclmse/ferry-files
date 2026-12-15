@@ -12,7 +12,7 @@ use tokio_util::io::ReaderStream;
 use crate::api::rest::AppState;
 
 use super::common::{
-    bad_request, extract_meta, file_etag, if_match, internal, mime_for_path, not_found,
+    bad_request, drive_root, extract_meta, file_etag, if_match, internal, mime_for_path, not_found,
     parse_ranges, validate_path, DirEntry, PathParam,
 };
 
@@ -28,7 +28,7 @@ pub(super) async fn head_handler(
         Some(p) if !p.is_empty() => p,
         _ => return bad_request("missing 'path' parameter").into_response(),
     };
-    let path = match validate_path(&raw) {
+    let path = match validate_path(&drive_root(&raw)) {
         Ok(p) => p,
         Err(e) => return bad_request(e).into_response(),
     };
@@ -76,7 +76,7 @@ pub(super) async fn read_handler(
         Some(p) if !p.is_empty() => p,
         _ => return bad_request("missing 'path' parameter").into_response(),
     };
-    let path = match validate_path(&raw) {
+    let path = match validate_path(&drive_root(&raw)) {
         Ok(p) => p,
         Err(e) => return bad_request(e).into_response(),
     };

@@ -35,6 +35,7 @@ use crate::api::auth::require_token;
 use crate::api::rest::AppState;
 
 mod common;
+pub(super) use common::drive_root;
 mod drives;
 mod no_replace;
 mod read;
