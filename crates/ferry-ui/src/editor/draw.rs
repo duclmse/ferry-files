@@ -417,13 +417,16 @@ impl Editor {
                         // `text_field::caret_bounds` has it; a div, as the marks are.
                         let s = self.scale.get().max(0.5);
                         let w = (1.5 * s).round().max(1.0) / s;
+                        // 2 px over the line above and below, so it stands taller than the
+                        // letters; 1 px left of the column, so it sits in the gap before the
+                        // character rather than on it.
                         d.child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .left(px((x * s).round() / s))
+                                .top(px(-2.))
+                                .left(px((x * s).round() / s - 1.))
                                 .w(px(w))
-                                .h(px(LINE_H))
+                                .h(px(LINE_H + 4.))
                                 .bg(t.accent),
                         )
                     }),

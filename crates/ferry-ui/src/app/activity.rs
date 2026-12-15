@@ -10,14 +10,13 @@ impl Ferry {
         }
     }
 
-    /// The activity bar's tool shown now: Settings (at Backups or History, which have buttons
-    /// of their own), a panel's, or the files.
+    /// The activity bar's tool shown now: Settings (at Backups, which has a button of its own),
+    /// a panel's, or the files.
     pub(super) fn tool_on(&self, cx: &gpui::App) -> &'static str {
         use crate::settings::SettingsAt;
         if let Some((s, _)) = &self.settings {
             return match s.read(cx).at() {
                 Some(SettingsAt::Backups) => "backups",
-                Some(SettingsAt::History) => "history",
                 _ => "settings",
             };
         }
@@ -29,8 +28,8 @@ impl Ferry {
     }
 
     /// The bar down the window's left edge, as in VS Code: the files (again to show or hide the
-    /// sidebar), Developer and the commands at the top; backups, history and settings at the
-    /// bottom (the first two are tabs of Settings).
+    /// sidebar), Developer and the commands at the top; backups and settings at the bottom
+    /// (backups being a tab of Settings, as History is).
     pub(super) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let on = self.tool_on(cx);
@@ -122,24 +121,6 @@ impl Ferry {
                     } else {
                         this.open_settings_at(
                             Some(crate::settings::SettingsAt::Backups),
-                            window,
-                            cx,
-                        )
-                    }
-                }),
-                cx,
-            ))
-            .child(button(
-                "act-history",
-                Icon::History,
-                "History: undo a rename, new folder, delete, copy or move".into(),
-                on == "history",
-                Box::new(|this, window, cx| {
-                    if this.tool_on(cx) == "history" {
-                        this.close_settings(window, cx)
-                    } else {
-                        this.open_settings_at(
-                            Some(crate::settings::SettingsAt::History),
                             window,
                             cx,
                         )

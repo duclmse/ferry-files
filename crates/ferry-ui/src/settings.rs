@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 mod connections;
 mod databases;
+mod fonts;
 mod keyboard;
 mod records;
 mod scripts;
@@ -40,6 +41,11 @@ pub struct Prefs {
     /// Square corners and less room around things (`theme::size::compact`).
     #[serde(default)]
     pub compact: bool,
+    /// The app's font ("": the system's) and the code editor's ("": `theme::MONO`).
+    #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
+    pub code_font: String,
     /// The panes come back at launch as they were left.
     #[serde(default = "yes")]
     pub restore: bool,
@@ -227,6 +233,8 @@ impl Default for Prefs {
             look: Look::System,
             accent: Default::default(),
             compact: false,
+            ui_font: String::new(),
+            code_font: String::new(),
             restore: true,
             hidden: false,
             colour: true,
@@ -386,6 +394,7 @@ pub struct SettingsView {
     )>,
     state: Option<std::sync::Arc<ferry_core::state::AppState>>,
     history: records::History,
+    fonts: fonts::Fonts,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -414,6 +423,7 @@ impl SettingsView {
             backups: None,
             state: None,
             history: std::rc::Rc::new(|_| vec![]),
+            fonts: Default::default(),
         };
         this.load_folders(cx);
         this
@@ -566,6 +576,8 @@ impl SettingsView {
                             }))
                     })),
             )
+            .child(div().pt_2().text_color(t.muted).child("Fonts"))
+            .child(self.font_rows(cx))
             .child(div().pt_2().text_color(t.muted).child("View"))
             .child(check(
                 "p-compact",
@@ -968,7 +980,12 @@ impl Render for SettingsView {
                             })
                             // Beside the page, not in it: in a page scrolled down GPUI moves
                             // what's drawn over everything up by as much.
-                            .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten()),
+                            .children((self.tab == Tab::Keys).then(|| self.key_menu(cx)).flatten())
+                            .children(
+                                (self.tab == Tab::General)
+                                    .then(|| self.font_menu(cx))
+                                    .flatten(),
+                            ),
                     ),
             )
     }

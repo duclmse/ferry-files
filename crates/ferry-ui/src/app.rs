@@ -965,7 +965,10 @@ impl Render for Ferry {
         let bars: Vec<Option<gpui::AnyElement>> = (0..n)
             .map(|i| self.tab_bar(i, cx).map(|b| b.into_any_element()))
             .collect();
+        // The font picked in Settings > General, for everything that doesn't name its own.
+        let ui_font = crate::settings::prefs_ref(cx).ui_font.clone();
         div()
+            .when(!ui_font.is_empty(), |d| d.font_family(ui_font))
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::close_tab))

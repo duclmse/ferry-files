@@ -5,7 +5,7 @@
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme::{theme, MONO};
+use crate::theme::theme;
 use crate::widgets::{icon_button, word_button};
 use ferry_core::device::{DevError, Device};
 use ferry_core::find::FindOpts;
@@ -712,7 +712,8 @@ impl Render for Editor {
         let font_size = px(13.);
         let style = window.text_style();
         let mut font = style.font();
-        font.family = MONO.into();
+        let family = crate::theme::code_font(cx);
+        font.family = family.clone();
         let m = window.text_system().shape_line(
             "M".into(),
             font_size,
@@ -753,7 +754,7 @@ impl Render for Editor {
             .flex_1()
             .min_h_0()
             .relative()
-            .font_family(MONO)
+            .font_family(family)
             .text_size(font_size)
             .bg(t.bg)
             .cursor_text()

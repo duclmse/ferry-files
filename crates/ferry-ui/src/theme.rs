@@ -362,6 +362,16 @@ pub mod size {
     }
 }
 
+/// The code editor's font: the one picked in Settings > General, else [`MONO`].
+pub fn code_font(cx: &gpui::App) -> gpui::SharedString {
+    let f = &crate::settings::prefs_ref(cx).code_font;
+    if f.is_empty() {
+        MONO.into()
+    } else {
+        f.clone().into()
+    }
+}
+
 /// A monospaced font that's there on each system, for code.
 pub const MONO: &str = if cfg!(target_os = "macos") {
     "Menlo"
