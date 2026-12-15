@@ -484,9 +484,18 @@ impl Editor {
         };
         let picked = self.picked_counts();
         let bom = self.bom;
+        // Digits all as wide (tabular figures): the numbers change on every move while
+        // selecting, and proportional ones made them and what's beside them shake.
+        let digits = gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
         let seg = |text: String, tip: Option<&'static str>, id: &'static str| {
             div()
                 .id(id)
+                .map(|mut d| {
+                    d.text_style()
+                        .get_or_insert_with(Default::default)
+                        .font_features = Some(digits.clone());
+                    d
+                })
                 .text_color(t.muted)
                 .child(text)
                 .when_some(tip, |d, tip| {
@@ -549,11 +558,17 @@ impl Editor {
                     "ed-picked",
                 ))
             })
-            .child(seg(
-                format!("{}:{}", l + 1, col + 1),
-                Some("Line:column"),
-                "ed-caret",
-            ))
+            .child(
+                // Room for a few more digits, held to the right, so a longer number doesn't
+                // push what's before it.
+                seg(
+                    format!("{}:{}", l + 1, col + 1),
+                    Some("Line:column"),
+                    "ed-caret",
+                )
+                .min_w(px(56.))
+                .text_right(),
+            )
             .child(seg(
                 self.eol.label().into(),
                 Some(if self.mixed {

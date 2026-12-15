@@ -30,6 +30,8 @@ use std::time::Duration;
 mod draw;
 use draw::*;
 mod find;
+#[cfg(test)]
+mod find_tests;
 mod panels;
 mod select;
 #[cfg(test)]

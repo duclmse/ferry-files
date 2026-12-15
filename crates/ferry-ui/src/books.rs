@@ -27,6 +27,8 @@ use std::sync::Arc;
 
 mod contents;
 mod find;
+#[cfg(test)]
+mod find_tests;
 mod info;
 mod library;
 mod panels;
@@ -175,8 +177,9 @@ pub struct BookView {
     marker: Option<Marker>,
     /// Whether Find shows the Replace with box, and the Replace on each match.
     replace_open: bool,
-    /// The block of the last match gone to, which ⌘G goes on from while it's in view.
-    mark_block: Option<usize>,
+    /// The match gone to last: its block, and which of the block's matches it is. ⌘G goes on
+    /// from it while its block is in view, and it's marked apart from the others.
+    mark_at: Option<(usize, usize)>,
     /// Asked to confirm Replace all.
     confirm_all: bool,
     /// Matches taken out of Find's list, which Replace all leaves as they are: (chapter's path,
@@ -314,7 +317,7 @@ impl BookView {
             skipped: vec![],
             marker: None,
             replace_open: false,
-            mark_block: None,
+            mark_at: None,
             confirm_all: false,
             kept: vec![],
             kept_for: String::new(),
@@ -407,7 +410,7 @@ impl BookView {
         // The same chapter again (after an edit) keeps its place; another one starts at the top.
         let same = self.at == i;
         self.at = i;
-        self.mark_block = None;
+        self.mark_at = None;
         self.show_gen += 1;
         let gen = self.show_gen;
         // The book isn't `Send`: only the chapter's bytes leave the UI thread, and the reading of

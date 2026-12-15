@@ -274,6 +274,13 @@ pub struct Editor {
     drawn: Rc<RefCell<Vec<(usize, usize, f32)>>>,
     /// Long lines wrap (Settings' `wrap_code`, as last drawn), and their rows at the width.
     wrap: Cell<bool>,
+    /// A scroll asked for before the width was known (a new editor, not drawn yet): to the row
+    /// of this place, done again once the lines are wrapped at the width, as the rows then
+    /// aren't the lines.
+    scroll_wait: Cell<Option<(Pos, ScrollStrategy, bool)>>,
+    /// The width the lines were last drawn wrapped at (0 when not wrapped): at another, the line
+    /// at the top stays there.
+    wrapped_at: Cell<usize>,
     wrapped: RefCell<Option<wrap::Wrapped>>,
     selecting: bool,
     /// What a double or triple click selected (its start and end, and 2 or 3): dragging on from
@@ -396,6 +403,8 @@ impl Editor {
             hrem: 0.0,
             drawn: Rc::new(RefCell::new(vec![])),
             wrap: Cell::new(false),
+            scroll_wait: Cell::new(None),
+            wrapped_at: Cell::new(0),
             wrapped: RefCell::new(None),
             selecting: false,
             select_unit: None,
@@ -634,14 +643,26 @@ impl Editor {
             _ => ScrollStrategy::Center,
         };
         // Not strict: a line already wholly in view doesn't move.
-        self.scroll.scroll_to_item(l, how);
+        self.scroll_to(self.cursor, how, false);
         self.reveal_x();
+    }
+
+    /// Scrolls to the row of `p`; before the editor knows its width, again once it does.
+    fn scroll_to(&self, p: Pos, how: ScrollStrategy, strict: bool) {
+        if self.cols.get() == 0 {
+            self.scroll_wait.set(Some((p, how, strict)));
+        }
+        let r = self.row_index(p);
+        if strict {
+            self.scroll.scroll_to_item_strict(r, how);
+        } else {
+            self.scroll.scroll_to_item(r, how);
+        }
     }
 
     /// Scrolls the caret's line to the middle when it isn't in view (a match gone to).
     fn reveal_center(&self) {
-        self.scroll
-            .scroll_to_item(self.row_index(self.cursor), ScrollStrategy::Center);
+        self.scroll_to(self.cursor, ScrollStrategy::Center, false);
         self.reveal_x();
     }
 
@@ -658,8 +679,7 @@ impl Editor {
     pub fn show_line(&mut self, l: usize, cx: &mut Context<Self>) {
         let l = l.min(self.lines.len().saturating_sub(1));
         self.move_to((l, 0), false, cx);
-        self.scroll
-            .scroll_to_item_strict(self.row_index((l, 0)), ScrollStrategy::Top);
+        self.scroll_to((l, 0), ScrollStrategy::Top, true);
     }
 
     /// Scrolls sideways, if need be, so the caret is in view with a little room past it.
@@ -756,9 +776,32 @@ impl Render for Editor {
             self.wrap.set(wrap);
             self.hcol.set(0);
             self.goal = None;
-            self.reveal();
+            // A scroll waiting for the width (a new editor's first frame) is kept: it's where
+            // the editor was asked to open.
+            let waiting = self.scroll_wait.take();
+            if waiting.is_none() {
+                self.reveal();
+            }
+            self.scroll_wait.set(waiting);
         }
-        let n = self.row_count();
+        if self.cols.get() > 0 {
+            if let Some((p, how, strict)) = self.scroll_wait.take() {
+                self.scroll_to(text::clamp_pos(&self.lines, p), how, strict);
+            } else if self.wrapping() && ![0, self.cols.get()].contains(&self.wrapped_at.get()) {
+                // Wrapped again (the width or the font settled, the window resized): the rows
+                // above moved, so the view would show another line.
+                let top = self.top_line();
+                self.scroll_to((top, 0), ScrollStrategy::Top, true);
+            }
+        }
+        self.wrapped_at
+            .set(if self.wrapping() { self.cols.get() } else { 0 });
+        // Wrapped, with a scroll waiting for the width: no lines this frame, which would be at the
+        // wrong place; they come next frame, the width known, already scrolled.
+        let waiting = self.scroll_wait.take();
+        let hold = self.cols.get() == 0 && self.wrap.get() && waiting.is_some();
+        self.scroll_wait.set(waiting);
+        let n = if hold { 0 } else { self.row_count() };
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();
         let (text_at, rows, cols, char_w) = (

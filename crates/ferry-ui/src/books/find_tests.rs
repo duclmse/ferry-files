@@ -1,0 +1,196 @@
+//! Going to a match found in the book, in the reader, on GPUI's test platform.
+
+use super::*;
+use gpui::{TestAppContext, VisualTestContext};
+use std::io::Write;
+
+/// A book of two chapters: a short one, then a long one whose only match is near its end.
+fn book() -> Vec<u8> {
+    let long: String = (0..80)
+        .map(|i| {
+            if i == 40 {
+                "<p>Here is the needle.</p>".to_string()
+            } else {
+                format!(
+                    "<p>Filler paragraph number {i}, {}</p>",
+                    "with nothing to find in it. ".repeat(12)
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let c2 = format!(
+        r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Two</title></head><body>{long}</body></html>"#
+    );
+    let files = [
+        (
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_string(),
+        ),
+        (
+            "OEBPS/content.opf",
+            r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>Find</dc:title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#.to_string(),
+        ),
+        (
+            "OEBPS/c1.xhtml",
+            r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>One</h1><p>A short chapter.</p></body></html>"#.to_string(),
+        ),
+        ("OEBPS/c2.xhtml", c2),
+    ];
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("mimetype", stored).unwrap();
+    w.write_all(b"application/epub+zip").unwrap();
+    for (name, text) in files {
+        w.start_file(name, stored).unwrap();
+        w.write_all(text.as_bytes()).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+struct Host(gpui::Entity<BookView>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().child(self.0.clone())
+    }
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..6 {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear()
+        });
+    }
+}
+
+#[gpui::test]
+fn a_match_in_another_chapter_is_scrolled_to(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-find-read-{}.epub", std::process::id()));
+    let bytes = book();
+    std::fs::write(&file, &bytes).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| {
+        v.open_find(cx);
+        let f = v.find.as_ref().unwrap().0.clone();
+        f.update(cx, |f, cx| f.set_text("needle", cx));
+        v.search(cx);
+    });
+    settle(cx);
+    let c2 = view.read_with(cx, |v, _| v.chapters[1].path.clone());
+    cx.update(|window, cx| view.update(cx, |v, cx| v.open_hit(&c2, 0, window, cx)));
+    settle(cx);
+    let _ = std::fs::remove_file(&file);
+    let (at, top, current) = view.read_with(cx, |v, _| {
+        (v.at, v.list.logical_scroll_top().item_ix, v.mark_at)
+    });
+    assert_eq!(at, 1);
+    assert_eq!(top, 40, "scrolled to the match's paragraph");
+    // Marked apart from the others: the paragraph's first match.
+    assert_eq!(current, Some((40, 0)));
+}
+
+#[gpui::test]
+fn a_match_in_another_chapter_is_scrolled_to_in_raw_content(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-find-raw-{}.epub", std::process::id()));
+    let bytes = book();
+    std::fs::write(&file, &bytes).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+        crate::editor::bind_keys(cx);
+        cx.set_global(crate::settings::Prefs {
+            wrap_code: true,
+            ..Default::default()
+        });
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| {
+        v.set_mode(Mode::Source, cx);
+        v.open_find(cx);
+        let f = v.find.as_ref().unwrap().0.clone();
+        f.update(cx, |f, cx| f.set_text("needle", cx));
+        v.search(cx);
+    });
+    settle(cx);
+    let c2 = view.read_with(cx, |v, _| v.chapters[1].path.clone());
+    cx.update(|window, cx| view.update(cx, |v, cx| v.open_hit(&c2, 0, window, cx)));
+    settle(cx);
+    let _ = std::fs::remove_file(&file);
+    let (at, top) = view.read_with(cx, |v, cx| {
+        (v.at, v.editor.as_ref().map(|e| e.0.read(cx).top_line()))
+    });
+    assert_eq!(at, 1);
+    let top = top.expect("Raw content is open");
+    assert!(
+        (20..=40).contains(&top),
+        "line {top} at the top, the match is on line 40"
+    );
+}
+
+#[gpui::test]
+fn the_reading_place_is_kept_between_the_page_and_raw_content(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-place-{}.epub", std::process::id()));
+    std::fs::write(&file, book()).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+        crate::editor::bind_keys(cx);
+        cx.set_global(crate::settings::Prefs {
+            wrap_code: true,
+            ..Default::default()
+        });
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| v.show(1, cx));
+    settle(cx);
+    view.update(cx, |v, _| {
+        v.list.scroll_to(gpui::ListOffset {
+            item_ix: 40,
+            offset_in_item: px(0.),
+        })
+    });
+    settle(cx);
+    view.update(cx, |v, cx| v.set_mode(Mode::Source, cx));
+    settle(cx);
+    let line = view.read_with(cx, |v, cx| {
+        v.editor.as_ref().map(|e| e.0.read(cx).top_line())
+    });
+    view.update(cx, |v, cx| v.set_mode(Mode::Read, cx));
+    settle(cx);
+    let top = view.read_with(cx, |v, _| (v.at, v.list.logical_scroll_top().item_ix));
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(line, Some(40), "Raw content opens on paragraph 40's line");
+    assert_eq!(top, (1, 40), "the page comes back to paragraph 40");
+}

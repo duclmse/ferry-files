@@ -258,34 +258,39 @@ impl BookView {
     /// Scrolls to the block holding the chapter's match numbered `k` (None: the last one).
     pub(super) fn scroll_to_mark(&mut self, k: Option<usize>) {
         let marked = self.marked();
+        let last = marked.last().map(|&(b, n)| (b, n - 1));
         let to = match k {
-            None => marked.last().map(|m| m.0),
+            None => last,
             Some(mut k) => marked
                 .iter()
-                .find(|(_, n)| {
-                    let here = k < *n;
-                    k = k.saturating_sub(*n);
+                .find_map(|&(b, n)| {
+                    let here = (k < n).then_some((b, k));
+                    k = k.saturating_sub(n);
                     here
                 })
-                .or(marked.last())
-                .map(|m| m.0),
+                .or(last),
         };
-        if let Some(i) = to {
-            self.go_block(i);
+        if let Some(m) = to {
+            self.go_mark(m);
         }
     }
 
-    fn go_block(&mut self, i: usize) {
-        self.mark_block = Some(i);
-        self.list.scroll_to(gpui::ListOffset {
-            item_ix: i,
-            offset_in_item: px(0.),
-        });
+    /// Makes match `j` of block `i` the current one, scrolling to its block unless that's in
+    /// view already and was the current one's.
+    fn go_mark(&mut self, (i, j): (usize, usize)) {
+        let same = self.mark_at.is_some_and(|m| m.0 == i) && self.list.bounds_for_item(i).is_some();
+        self.mark_at = Some((i, j));
+        if !same {
+            self.list.scroll_to(gpui::ListOffset {
+                item_ix: i,
+                offset_in_item: px(0.),
+            });
+        }
     }
 
-    /// The next block with a match (`dir` 1) or the one before (-1): after the last one gone to
-    /// while it's in view, else after the top of the page; past the chapter's, the next (or
-    /// previous) chapter with one, round the book.
+    /// The next match (`dir` 1) or the one before (-1): after the last one gone to while its block
+    /// is in view, else after the top of the page; past the chapter's, the next (or previous)
+    /// chapter with one, round the book.
     pub(super) fn step_mark(&mut self, dir: i32, cx: &mut Context<Self>) {
         if self.mode == super::Mode::Source {
             self.step_source(dir, cx);
@@ -296,17 +301,22 @@ impl BookView {
         }
         let top = self.list.logical_scroll_top().item_ix;
         let from = self
-            .mark_block
-            .filter(|&b| self.list.bounds_for_item(b).is_some());
-        let marked: Vec<usize> = self.marked().into_iter().map(|m| m.0).collect();
+            .mark_at
+            .filter(|&(b, _)| self.list.bounds_for_item(b).is_some());
+        // Every match of the chapter, in order: its block, and which of the block's it is.
+        let all: Vec<(usize, usize)> = self
+            .marked()
+            .into_iter()
+            .flat_map(|(b, n)| (0..n).map(move |j| (b, j)))
+            .collect();
         let here = match (dir > 0, from) {
-            (true, Some(b)) => marked.iter().find(|&&i| i > b),
-            (true, None) => marked.iter().find(|&&i| i >= top),
-            (false, Some(b)) => marked.iter().rev().find(|&&i| i < b),
-            (false, None) => marked.iter().rev().find(|&&i| i < top),
+            (true, Some(m)) => all.iter().find(|&&a| a > m),
+            (true, None) => all.iter().find(|&&a| a.0 >= top),
+            (false, Some(m)) => all.iter().rev().find(|&&a| a < m),
+            (false, None) => all.iter().rev().find(|&&a| a.0 < top),
         };
-        if let Some(&i) = here {
-            self.go_block(i);
+        if let Some(&m) = here {
+            self.go_mark(m);
             cx.notify();
             return;
         }
@@ -454,6 +464,16 @@ impl BookView {
             }),
             ..Default::default()
         };
+        // The match gone to: stronger, and orange, so it stands out from the others.
+        let current = gpui::HighlightStyle {
+            background_color: Some(if dark {
+                gpui::rgba(0xe0761fcc).into()
+            } else {
+                gpui::rgba(0xff9632e6).into()
+            }),
+            ..Default::default()
+        };
+        let mark_at = self.mark_at;
         let chosen = gpui::HighlightStyle {
             background_color: Some(crate::theme::theme(cx).text_sel.into()),
             ..Default::default()
@@ -656,7 +676,11 @@ impl BookView {
                                                 marker.as_ref().map_or(vec![], |m| {
                                                     m(words)
                                                         .into_iter()
-                                                        .map(|(a, b)| (a..b, mark))
+                                                        .enumerate()
+                                                        .map(|(j, (a, b))| {
+                                                            let on = mark_at == Some((i, j));
+                                                            (a..b, if on { current } else { mark })
+                                                        })
                                                         .collect()
                                                 });
                                             let chosen = sel

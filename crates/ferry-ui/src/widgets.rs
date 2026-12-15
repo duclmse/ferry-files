@@ -644,6 +644,8 @@ impl Render for Tip {
             .bg(t.overlay)
             .text_color(t.text)
             .shadow(t.floating())
+            // A long tip (a path, a whole sentence) wraps rather than crossing the window.
+            .max_w(px(480.))
             .child(self.text.clone())
     }
 }
