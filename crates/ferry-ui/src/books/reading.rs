@@ -600,7 +600,7 @@ impl BookView {
                 cx.listener(|this, ev: &gpui::MouseDownEvent, window: &mut Window, cx| {
                     window.focus(&this.read_focus);
                     this.typing_state.reset();
-                    this.press(ev.position, ev.modifiers.shift, cx);
+                    this.press(ev.position, ev.modifiers.shift, ev.click_count, cx);
                 }),
             )
             .on_mouse_move(

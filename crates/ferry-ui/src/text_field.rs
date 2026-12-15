@@ -169,6 +169,8 @@ pub struct TextField {
     bare: bool,
     /// The left button went down in the field and is still down: moving selects.
     dragging: bool,
+    /// The word a double click selected: dragging on from it goes by words.
+    word_drag: Option<Range<usize>>,
 }
 
 /// What a password's characters are shown as.
@@ -199,6 +201,7 @@ impl TextField {
             placeholder: SharedString::default(),
             bare: false,
             dragging: false,
+            word_drag: None,
         }
     }
 
@@ -467,6 +470,7 @@ impl TextField {
         window.focus(&self.focus);
         let at = self.index_at(ev.position);
         self.dragging = true;
+        self.word_drag = None;
         if ev.modifiers.shift {
             self.select_to(at, cx);
         } else if ev.click_count >= 3 || (ev.click_count == 2 && self.masked) {
@@ -477,7 +481,7 @@ impl TextField {
         } else if ev.click_count == 2 {
             self.selected = word_around(&self.content, at);
             self.reversed = false;
-            self.dragging = false;
+            self.word_drag = Some(self.selected.clone());
             cx.notify();
         } else {
             self.move_to(at, cx);
@@ -494,6 +498,21 @@ impl TextField {
             return;
         }
         let at = self.index_at(ev.position);
+        if let Some(w) = self.word_drag.clone() {
+            // From the word clicked to the whole word under the mouse.
+            let r = word_around(&self.content, at);
+            let (sel, rev) = if r.start < w.start {
+                (r.start..w.end, true)
+            } else {
+                (w.start..r.end.max(w.end), false)
+            };
+            if (sel.clone(), rev) != (self.selected.clone(), self.reversed) {
+                self.selected = sel;
+                self.reversed = rev;
+                cx.notify();
+            }
+            return;
+        }
         if at != self.cursor() {
             self.select_to(at, cx);
         }
@@ -698,10 +717,8 @@ struct Line {
     field: Entity<TextField>,
 }
 
-/// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
-/// signs next to it, then past the letters, digits and underscores of the word after them.
 /// The word (letters, digits, `_`) at byte `at`, for a double-click; else the one character there.
-fn word_around(text: &str, at: usize) -> Range<usize> {
+pub(crate) fn word_around(text: &str, at: usize) -> Range<usize> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let at = at.min(text.len());
     let mut start = at;
@@ -718,6 +735,8 @@ fn word_around(text: &str, at: usize) -> Range<usize> {
     start..end
 }
 
+/// Where a move by words from byte `at` of `text` stops, forward or back: past the spaces and
+/// signs next to it, then past the letters, digits and underscores of the word after them.
 pub(crate) fn word_edge(text: &str, at: usize, forward: bool) -> usize {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut at = at.min(text.len());

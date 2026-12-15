@@ -51,22 +51,16 @@ impl Editor {
         self.marked = None;
         self.goal = None;
         let at = self.pos_at(ev.position);
+        self.select_unit = None;
         // Three clicks: the line, with its break; two: the word (or spaces, or signs) under it.
-        if ev.click_count >= 3 {
-            let l = at.0;
-            self.anchor = Some((l, 0));
-            self.cursor = if l + 1 < self.lines.len() {
-                (l + 1, 0)
-            } else {
-                (l, self.lines[l].len())
-            };
-            cx.notify();
-            return;
-        }
-        if ev.click_count == 2 {
-            let r = text::word_range(&self.lines[at.0], at.1);
-            self.anchor = Some((at.0, r.start));
-            self.cursor = (at.0, r.end);
+        // Dragging on from there goes by lines or words.
+        if ev.click_count >= 2 && !ev.modifiers.shift {
+            let clicks = ev.click_count.min(3);
+            let (a, b) = self.unit_at(at, clicks);
+            self.anchor = Some(a);
+            self.cursor = b;
+            self.select_unit = Some((a, b, clicks));
+            self.selecting = true;
             cx.notify();
             return;
         }
@@ -87,13 +81,42 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.selecting && ev.pressed_button == Some(MouseButton::Left) {
-            self.cursor = self.pos_at(ev.position);
+            let p = self.pos_at(ev.position);
+            if let Some((s, e, clicks)) = self.select_unit {
+                // From the word (line) clicked to the whole word (line) under the mouse.
+                let (ps, pe) = self.unit_at(p, clicks);
+                if ps < s {
+                    self.anchor = Some(e);
+                    self.cursor = ps;
+                } else {
+                    self.anchor = Some(s);
+                    self.cursor = pe.max(e);
+                }
+                self.reveal_x();
+                cx.notify();
+                return;
+            }
+            self.cursor = p;
             // Dragging past either side scrolls the lines that way.
             self.reveal_x();
             cx.notify();
         } else {
             self.selecting = false;
         }
+    }
+
+    /// The word (`clicks` 2) or the line with its break (3) at `p`: its start and end.
+    fn unit_at(&self, (l, b): Pos, clicks: usize) -> (Pos, Pos) {
+        if clicks >= 3 {
+            let end = if l + 1 < self.lines.len() {
+                (l + 1, 0)
+            } else {
+                (l, self.lines[l].len())
+            };
+            return ((l, 0), end);
+        }
+        let r = text::word_range(&self.lines[l], b);
+        ((l, r.start), (l, r.end))
     }
 
     /// The text's flat UTF-16 offset of `p`, as input methods count.

@@ -32,8 +32,30 @@ impl EpubPeek {
         })
     }
 
-    pub(super) fn press(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn press(&mut self, pos: Point<Pixels>, clicks: usize, cx: &mut Context<Self>) {
         let hit = self.at_point(pos, false);
+        // A double click selects the word there, a triple click its line (no link followed).
+        if let (2.., Some(((u, i), _))) = (clicks, hit) {
+            let range = match (&self.text, self.spots.borrow().get(&u)) {
+                (Some(Ok(doc)), Some((_, layout))) => Some(layout.clicked(doc.text(u), i, clicks)),
+                _ => None,
+            };
+            if let Some(r) = range {
+                let (a, e) = ((u, r.start), (u, r.end));
+                self.sel = Some(Sel {
+                    anchor: a,
+                    focus: e,
+                });
+                self.select_unit = Some((a, e, clicks));
+                // Held, with no link: dragging goes on by words (lines), and letting go follows
+                // nothing.
+                self.dragging = Some(None);
+                self.pressed = None;
+                cx.notify();
+                return;
+            }
+        }
+        self.select_unit = None;
         self.sel = hit.map(|(a, _)| Sel {
             anchor: a,
             focus: a,
@@ -56,6 +78,32 @@ impl EpubPeek {
     pub(super) fn moved(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         if self.dragging.is_some() {
             let at = self.at_point(pos, true).map(|h| h.0);
+            // After a double (triple) click: from the word (line) clicked to the one under it.
+            if let (Some((s, e, clicks)), Some(at)) = (self.select_unit, at) {
+                let (ps, pe) = match (&self.text, self.spots.borrow().get(&at.0)) {
+                    (Some(Ok(doc)), Some((_, layout))) => {
+                        let r = layout.clicked(doc.text(at.0), at.1, clicks);
+                        ((at.0, r.start), (at.0, r.end))
+                    }
+                    _ => (at, at),
+                };
+                let sel = if ps < s {
+                    Sel {
+                        anchor: e,
+                        focus: ps,
+                    }
+                } else {
+                    Sel {
+                        anchor: s,
+                        focus: pe.max(e),
+                    }
+                };
+                if self.sel != Some(sel) {
+                    self.sel = Some(sel);
+                    cx.notify();
+                }
+                return;
+            }
             if let (Some(sel), Some(at)) = (self.sel.as_mut(), at) {
                 if sel.focus != at {
                     sel.focus = at;

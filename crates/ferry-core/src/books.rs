@@ -6,7 +6,7 @@
 pub mod batch;
 pub mod library;
 
-pub use ferry_logic::books::{case, epub, rich, xml};
+pub use ferry_logic::books::{case, epub, place, rich, xml};
 
 #[cfg(test)]
 mod epub_tests;

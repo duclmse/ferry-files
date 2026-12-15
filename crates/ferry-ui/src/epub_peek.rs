@@ -4,6 +4,7 @@
 //! chapter's text, read by range from the book, and lists the matches beside the page; the chapter
 //! shown marks them.
 
+use crate::books::place;
 use crate::books::Picture;
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -179,9 +180,16 @@ pub struct EpubPeek {
     bar_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// Scroll to this id once the chapter has been read (a link's fragment).
     to_anchor: Option<String>,
+    /// Or to this place, where the book was read in its pane (`books::place`); and the number
+    /// of the latest place gone to or handed on from here.
+    to_place: Option<place::Place>,
+    place_seen: u64,
     /// The text selected, whether the mouse is down, and the link it went down on.
     sel: Option<Sel>,
     dragging: Option<Option<String>>,
+    /// What a double or triple click selected (its ends, and 2 or 3), for dragging on by words
+    /// or lines.
+    select_unit: Option<(At, At, usize)>,
     /// Where the mouse went down, so a click that slips a pixel or two still follows a link.
     pressed: Option<Point<Pixels>>,
     /// A web address a link goes to, asked about before the browser opens it.
@@ -366,6 +374,7 @@ impl EpubPeek {
                         this.title = c.title;
                         this.meta = c.meta;
                         this.chapters = c.chapters;
+                        this.check_place(cx);
                         this.retired
                             .extend(std::mem::replace(&mut this.cover, cover));
                     }
@@ -435,8 +444,11 @@ impl EpubPeek {
             chapter_spot: Default::default(),
             bar_w: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             to_anchor: None,
+            to_place: None,
+            place_seen: 0,
             sel: None,
             dragging: None,
+            select_unit: None,
             pressed: None,
             web_ask: None,
             over_link: false,
@@ -456,6 +468,70 @@ impl EpubPeek {
             to_hit: false,
             focus: cx.focus_handle(),
             _sub: sub,
+        }
+    }
+
+    /// The chapter's words, each tagged with its block.
+    fn chapter_words(&self) -> Vec<(usize, String)> {
+        let Some(Ok(d)) = &self.text else {
+            return vec![];
+        };
+        let texts: Vec<Option<String>> =
+            d.ch.blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Text(p) => Some(p.text.clone()),
+                    Block::Row(cells) => Some(
+                        cells
+                            .iter()
+                            .map(|c| c.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ),
+                    _ => None,
+                })
+                .collect();
+        place::block_words(texts.iter().map(|t| t.as_deref()))
+    }
+
+    /// Where the book is read here: the top of the chapter shown (None on the cover).
+    fn place(&self) -> Option<place::Place> {
+        let ch = &self.chapters.get(self.at?)?.path;
+        let top = self.list.logical_scroll_top().item_ix;
+        let words = self.chapter_words();
+        let from = words
+            .iter()
+            .position(|(b, _)| *b >= top)
+            .unwrap_or(words.len());
+        Some(place::place_in(ch, &words, from))
+    }
+
+    /// Goes to the latest place the book was read at elsewhere, if it's newer than the one
+    /// seen here.
+    fn check_place(&mut self, cx: &mut Context<Self>) {
+        let Some((n, p)) = place::latest(&self.path) else {
+            return;
+        };
+        if n <= self.place_seen || self.chapters.is_empty() {
+            return;
+        }
+        self.place_seen = n;
+        let Some(i) = self.chapters.iter().position(|c| c.path == p.chapter) else {
+            return;
+        };
+        self.land_end = false;
+        self.show(Some(i), cx);
+        self.to_place = Some(p);
+    }
+
+    /// Scrolls the chapter shown to `p`'s words.
+    fn land_place(&mut self, p: &place::Place) {
+        if self.at.and_then(|i| self.chapters.get(i)).map(|c| &c.path) != Some(&p.chapter) {
+            return;
+        }
+        let words = self.chapter_words();
+        if let Some(i) = place::word_of(&words, p) {
+            self.scroll_to_block(words[i].0);
         }
     }
 
@@ -499,6 +575,7 @@ impl EpubPeek {
         self.text = None;
         self.to_hit = false;
         self.to_anchor = None;
+        self.to_place = None;
         self.sel = None;
         self.dragging = None;
         if let Some(i) = i {
@@ -563,6 +640,9 @@ impl EpubPeek {
                     }
                     if let Some(id) = this.to_anchor.take() {
                         this.jump(&id);
+                    }
+                    if let Some(p) = this.to_place.take() {
+                        this.land_place(&p);
                     }
                     cx.notify();
                 }
@@ -709,6 +789,11 @@ impl gpui::Focusable for EpubPeek {
 impl Render for EpubPeek {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::books::free_all(&mut self.retired, window, cx);
+        // The book was read elsewhere since (opened from here): go on from there.
+        if place::latest(&self.path).is_some_and(|(n, _)| n > self.place_seen) && !self.opening {
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |this, cx| this.check_place(cx)));
+        }
         let t = theme(cx);
         let n = self.chapters.len();
         let base = 15.0 * self.zoom as f32 / 100.0;
@@ -810,6 +895,10 @@ impl Render for EpubPeek {
                         "Edit the book",
                         true,
                         cx.listener(|this, _, _, cx| {
+                            // The book opens where it's read here.
+                            if let Some(p) = this.place() {
+                                this.place_seen = place::keep(&this.path, p);
+                            }
                             cx.emit(EpubPeekEvent::Edit(this.path.clone()))
                         }),
                     ),
@@ -1139,7 +1228,7 @@ impl Render for EpubPeek {
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
                                     window.focus(&this.focus);
-                                    this.press(ev.position, cx)
+                                    this.press(ev.position, ev.click_count, cx)
                                 }),
                             )
                             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {

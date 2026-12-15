@@ -276,6 +276,9 @@ pub struct Editor {
     wrap: Cell<bool>,
     wrapped: RefCell<Option<wrap::Wrapped>>,
     selecting: bool,
+    /// What a double or triple click selected (its start and end, and 2 or 3): dragging on from
+    /// it goes by words or lines.
+    select_unit: Option<(Pos, Pos, usize)>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
     /// The find widget shows its replace row.
     replace_open: bool,
@@ -395,6 +398,7 @@ impl Editor {
             wrap: Cell::new(false),
             wrapped: RefCell::new(None),
             selecting: false,
+            select_unit: None,
             find: None,
             replace_open: false,
             hits: vec![],
@@ -639,6 +643,23 @@ impl Editor {
         self.scroll
             .scroll_to_item(self.row_index(self.cursor), ScrollStrategy::Center);
         self.reveal_x();
+    }
+
+    /// The line at the top of the view (the caret's, before the editor has been drawn).
+    pub fn top_line(&self) -> usize {
+        self.drawn
+            .borrow()
+            .iter()
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map_or(self.cursor.0, |d| d.0)
+    }
+
+    /// Puts the caret at the start of line `l` and scrolls that line to the top of the view.
+    pub fn show_line(&mut self, l: usize, cx: &mut Context<Self>) {
+        let l = l.min(self.lines.len().saturating_sub(1));
+        self.move_to((l, 0), false, cx);
+        self.scroll
+            .scroll_to_item_strict(self.row_index((l, 0)), ScrollStrategy::Top);
     }
 
     /// Scrolls sideways, if need be, so the caret is in view with a little room past it.

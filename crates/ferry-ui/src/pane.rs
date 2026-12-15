@@ -935,8 +935,36 @@ impl Pane {
         if src == self.src && dir == self.path {
             self.load(cx);
         } else {
+            self.reveal_root(src, &dir);
             self.go(src, dir, cx);
         }
+    }
+
+    /// Shows the folder `path` on `src`, asked for from elsewhere (Settings, a panel): unlike a
+    /// place opened from the sidebar or the path bar, the column view keeps the folders it's in.
+    pub fn show_folder(&mut self, src: &str, path: String, cx: &mut Context<Self>) {
+        self.reveal_root(src, &path);
+        self.go(src, path, cx);
+    }
+
+    /// Where the column view starts for `dir`, shown from elsewhere: the first column stays when
+    /// `dir` is in it, else it's the home folder when `dir` is in that, else the top, so the
+    /// folders on the way are there to go back up through (`next_root` would start at `dir`).
+    fn reveal_root(&mut self, src: &str, dir: &str) {
+        let kept = self
+            .col_root
+            .as_ref()
+            .is_some_and(|(s, r)| s == src && (r == dir || crate::app::inside(r, dir)));
+        if kept {
+            return;
+        }
+        let home = crate::places::home();
+        let root = if src == "pc" && (dir == home || crate::app::inside(&home, dir)) {
+            home
+        } else {
+            "/".to_string()
+        };
+        self.col_root = Some((src.to_string(), root));
     }
 
     /// Whether a video or sound plays in the tab: in its player or its preview.

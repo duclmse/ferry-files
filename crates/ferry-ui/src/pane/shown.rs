@@ -34,6 +34,13 @@ impl Pane {
         let v = cx.new(|cx| crate::books::BookView::new(dev, path, cx));
         let sub = cx.subscribe(&v, |this, _, ev: &crate::books::BookEvent, cx| match ev {
             crate::books::BookEvent::Close => {
+                // The preview goes on from where the book was read.
+                if let Some((v, _)) = &this.book {
+                    let v = v.read(cx);
+                    if let Some(p) = v.place(cx) {
+                        crate::books::place::keep(v.path(), p);
+                    }
+                }
                 this.book = None;
                 this.focus_next = true;
                 cx.notify();
@@ -49,7 +56,7 @@ impl Pane {
     pub fn edit_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         if self.src != "pc" || self.path != dir {
-            self.go("pc", dir, cx);
+            self.show_folder("pc", dir, cx);
         }
         self.open_editor(path, cx);
     }
@@ -59,7 +66,7 @@ impl Pane {
     pub fn preview_file(&mut self, path: String, cx: &mut Context<Self>) {
         let dir = dirname(&path);
         if self.src != "pc" || self.path != dir {
-            self.go("pc", dir, cx);
+            self.show_folder("pc", dir, cx);
         }
         self.preview_text(path, cx);
     }

@@ -374,9 +374,11 @@ impl Editor {
         // Marks wholly out of view aren't drawn; the text area clips the rest.
         marks.retain(|(_, b, _)| *b > 0.0);
         // Left of the view (scrolled past) it isn't drawn; wrapped, only on the caret's row.
+        // Out of the text's box either side (scrolled past) it isn't drawn.
+        let cols = self.cols.get();
         let caret = (self.cursor.0 == i && (!wrapped_row || self.row_in_line(self.cursor) == k))
             .then(|| x_of(self.cursor.1))
-            .filter(|x| *x >= 0.0);
+            .filter(|x| *x >= 0.0 && (cols == 0 || *x <= (cols + 1) as f32 * cw));
         let current = self.cursor.0 == i;
         let drawn = self.drawn.clone();
         div()
@@ -432,26 +434,28 @@ impl Editor {
                         div()
                             .pl(px(pad))
                             .child(StyledText::new(text).with_highlights(highlights)),
-                    )
-                    .when_some(caret, |d, x| {
-                        // On whole device pixels and as wide everywhere (2 at 1×, 3 at 2×), as
-                        // `text_field::caret_bounds` has it; a div, as the marks are.
-                        let s = self.scale.get().max(0.5);
-                        let w = (1.5 * s).round().max(1.0) / s;
-                        // 2 px over the line above and below, so it stands taller than the
-                        // letters; 1 px left of the column, so it sits in the gap before the
-                        // character rather than on it.
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(-2.))
-                                .left(px((x * s).round() / s - 1.))
-                                .w(px(w))
-                                .h(px(LINE_H + 4.))
-                                .bg(t.accent),
-                        )
-                    }),
+                    ),
             )
+            // The caret is the row's, not the text's: the text is clipped to its box, which would
+            // cut the caret's 2 px over the line above and below, and at a line's start the
+            // pixel it stands left of the column.
+            .when_some(caret, |d, x| {
+                // On whole device pixels and as wide everywhere (2 at 1×, 3 at 2×), as
+                // `text_field::caret_bounds` has it; a div, as the marks are.
+                let s = self.scale.get().max(0.5);
+                let w = (1.5 * s).round().max(1.0) / s;
+                // 1 px left of the column, so it sits in the gap before the character rather
+                // than on it.
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-2.))
+                        .left(px(GUTTER + (x * s).round() / s - 1.))
+                        .w(px(w))
+                        .h(px(LINE_H + 4.))
+                        .bg(t.accent),
+                )
+            })
             .into_any_element()
     }
 

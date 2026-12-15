@@ -87,6 +87,17 @@ impl ProseLayout {
         Some((k, l.starts[k]..l.starts[k] + line.len, l.lines.len()))
     }
 
+    /// What a double click at byte `i` of `text` selects (`clicks` 2): its word; three, the line
+    /// it's on, as laid out.
+    pub fn clicked(&self, text: &str, i: usize, clicks: usize) -> Range<usize> {
+        if clicks == 2 {
+            return crate::text_field::word_around(text, i);
+        }
+        self.line_of(i).map_or(0..text.len(), |(_, r, _)| {
+            r.start.min(text.len())..r.end.min(text.len())
+        })
+    }
+
     /// The place on line `k` closest to `x` on the screen; the last line for `k` past the end.
     pub fn index_on_line(&self, k: usize, x: Pixels) -> Option<usize> {
         let laid = self.0.borrow();

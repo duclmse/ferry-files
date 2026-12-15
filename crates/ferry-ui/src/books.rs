@@ -30,6 +30,7 @@ mod find;
 mod info;
 mod library;
 mod panels;
+pub(crate) mod place;
 mod prose;
 mod reading;
 mod save;
@@ -157,6 +158,8 @@ pub struct BookView {
     cover_gen: u64,
     /// Where to show the chapter from when it's in (its end, turning back to the previous one).
     land: Land,
+    /// And from this place, found again (`place.rs`): where the preview or Raw content was.
+    to_place: Option<place::Place>,
     editor: Option<(Entity<Editor>, Subscription)>,
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
@@ -209,6 +212,9 @@ pub struct BookView {
     /// block is on screen (`select.rs`).
     sel: Option<select::Sel>,
     selecting: bool,
+    /// What a double or triple click selected (its ends, and 2 or 3), for dragging on by words
+    /// or lines.
+    select_unit: Option<(select::At, select::At, usize)>,
     spots: select::Spots,
     /// Typing on the reading page (`typing.rs`).
     typing_state: typing::Typing,
@@ -245,7 +251,15 @@ impl BookView {
                         this.chapters = book.chapters().unwrap_or_default();
                         this.book = Some(Rc::new(RefCell::new(book)));
                         this.reload_contents();
-                        this.show(0, cx);
+                        // Opened from the preview (or read before): where it was read last.
+                        match place::latest(&this.path) {
+                            Some((_, p)) => {
+                                let at = this.chapter_of(&p);
+                                this.to_place = Some(p);
+                                this.show(at, cx);
+                            }
+                            None => this.show(0, cx),
+                        }
                         if this.check_first {
                             this.set_mode(Mode::Info, cx);
                         }
@@ -288,6 +302,7 @@ impl BookView {
             show_gen: 0,
             cover_gen: 0,
             land: Land::Top,
+            to_place: None,
             editor: None,
             meta: vec![],
             cover: None,
@@ -323,6 +338,7 @@ impl BookView {
             wheel: reading::Wheel::default(),
             sel: None,
             selecting: false,
+            select_unit: None,
             spots: Rc::default(),
             typing_state: Default::default(),
             check_first: false,
@@ -442,6 +458,9 @@ impl BookView {
                     Land::LastMark => this.scroll_to_mark(None),
                     Land::Mark(k) => this.scroll_to_mark(Some(k)),
                 }
+                if let Some(p) = this.to_place.take() {
+                    this.land_at(&p);
+                }
                 cx.notify();
                 // The pictures' bytes are copied here (the book is on this thread); decoding and
                 // scaling them is not.
@@ -522,11 +541,16 @@ impl BookView {
         });
         let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
             EditorEvent::Saved => {
+                let place = this.place(cx);
                 let at = this.at;
                 this.mode = Mode::Read;
+                this.to_place = place.clone();
                 this.show(at, cx);
                 this.mode = Mode::Source;
                 this.open_source(cx);
+                if let Some(p) = &place {
+                    this.source_at(p, cx);
+                }
             }
             EditorEvent::Closed => {
                 this.editor = None;
@@ -542,8 +566,11 @@ impl BookView {
         if !self.commit_chapter(cx) {
             return;
         }
+        // Raw content opens where the page was read, and the page where Raw content was.
+        let place = self.place(cx);
         if self.mode == Mode::Source && m != Mode::Source {
             // Shown as text again, with the edits.
+            self.to_place = place.clone();
             self.editor = None;
             let at = self.at;
             self.mode = m;
@@ -555,7 +582,12 @@ impl BookView {
         self.adding = None;
         self.name_swap = None;
         match m {
-            Mode::Source => self.open_source(cx),
+            Mode::Source => {
+                self.open_source(cx);
+                if let Some(p) = &place {
+                    self.source_at(p, cx);
+                }
+            }
             Mode::Info => {
                 self.open_meta(cx);
                 self.issues = self.book.as_ref().map(|b| b.borrow().check());
