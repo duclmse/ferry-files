@@ -332,6 +332,7 @@ const MAC_SKIP: &[&str] = &[
 /// What fsd leaves out unless told otherwise, on this system (`USUAL_SKIP`, and `MAC_SKIP` on a
 /// Mac).
 fn usual_skip() -> Vec<&'static str> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut skip = USUAL_SKIP.to_vec();
     #[cfg(target_os = "macos")]
     skip.extend_from_slice(MAC_SKIP);
