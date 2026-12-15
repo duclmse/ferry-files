@@ -144,7 +144,7 @@ export function showWorkbook(body, wb, before = "") {
     wrap.innerHTML = `<table class="fcp-table fcp-xlsx-grid"><colgroup><col>${cols}</colgroup><thead><tr><th class="fcp-xlsx-corner"></th>${heads}</tr></thead><tbody></tbody></table><div class="fcp-hex-notice fcp-xlsx-more"></div>`;
     wrap.scrollTo(0, 0);
     more();
-    const meta = document.getElementById("fcp-meta");
+    const meta = body.querySelector(".fcp-meta");
     if (meta) meta.textContent = `${(sheet.rows.length + sheet.moreRows).toLocaleString()} rows`;
   }
 

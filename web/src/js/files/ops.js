@@ -1,11 +1,10 @@
 // Changing files through fsd's /fs/* routes: new folder, rename, copy, move, Trash, delete,
 // upload. fsd asks for its token for all of them (Settings › fsd token).
 import { debug, idEvt, id, showToast } from "../utils/utils.js";
-import { state } from "../state.js";
+import { activePane } from "../state.js";
 import { base, fsdHeaders, fsdJson } from "../server/server.js";
 import { baseName, fullPath, joinPath, parentOf, sepOf } from "../utils/path.js";
 import { clearSelection } from "./selection.js";
-import { refreshShown } from "../search.js";
 import { fromTo, hideProgress, putFile, showProgress } from "./progress.js";
 import { pickFolder } from "./picker.js";
 import { askText, askYes } from "../ui/dialog.js";
@@ -13,8 +12,8 @@ import { askText, askYes } from "../ui/dialog.js";
 const q = (p) => encodeURIComponent(p);
 const what = (items) => (items.length === 1 ? `"${items[0].name}"` : `${items.length} items`);
 
-/** Runs `work`, says how it went, and shows the folder again as it now is. */
-async function run(work, done) {
+/** Runs `work`, says how it went, and shows `pane`'s folder again as it now is. */
+async function run(work, done, pane = activePane()) {
   try {
     await work();
     if (done) showToast(done);
@@ -23,7 +22,7 @@ async function run(work, done) {
     showToast(e.message);
   }
   hideProgress();
-  refreshShown();
+  pane.controller.search.refreshShown();
 }
 
 const badName = (name) =>
@@ -161,7 +160,7 @@ export async function rename(item) {
  * Renames each `[item, new name]`, in an order where none takes a name another still has (two
  * swapping names: one steps aside first), as Ferry's `rename_all` does.
  */
-export async function renameAll(pairs) {
+export async function renameAll(pairs, pane = activePane()) {
   const pending = pairs
     .filter(([item, name]) => name !== item.name)
     .map(([item, name]) => ({ now: fullPath(item), name, was: item.name }));
@@ -199,14 +198,14 @@ export async function renameAll(pairs) {
       pending.splice(i, 1);
       done++;
     }
-    clearSelection();
-  }, `Renamed ${n === 1 ? "1 item" : `${n} items`}`);
+    clearSelection(pane);
+  }, `Renamed ${n === 1 ? "1 item" : `${n} items`}`, pane);
 }
 
 /** Copies or moves `items` into `dest`, or into a folder chosen in the picker. */
-export async function transfer(items, move, dest = null) {
+export async function transfer(items, move, dest = null, pane = activePane()) {
   if (!items.length) return;
-  const start = state.search.folderPath || parentOf(fullPath(items[0]));
+  const start = pane.search.folderPath || parentOf(fullPath(items[0]));
   dest ??= await pickFolder(`${move ? "Move" : "Copy"} ${what(items)} into…`, start);
   if (!dest) return;
   const pairs = items.map((item) => [fullPath(item), joinPath(dest, item.name)]);
@@ -229,14 +228,14 @@ export async function transfer(items, move, dest = null) {
       showProgress(label, 0);
       await fromTo(move ? "move" : "copy", from, to, label);
     }
-    clearSelection();
-  }, `${move ? "Moved" : "Copied"} ${what(items)} to ${baseName(dest)}`);
+    clearSelection(pane);
+  }, `${move ? "Moved" : "Copied"} ${what(items)} to ${baseName(dest)}`, pane);
 }
 
 // ─── Trash and delete
 
 /** Moves `items` to the Trash; those that can't go there (no Trash on that disk) may be deleted for good. */
-export function trash(items) {
+export function trash(items, pane = activePane()) {
   if (!items.length) return;
   run(async () => {
     const left = [];
@@ -249,7 +248,7 @@ export function trash(items) {
         left.push([item, e.message]);
       }
     }
-    clearSelection();
+    clearSelection(pane);
     if (went.length) offerUndo(went);
     if (left.length) {
       const why = left.length === 1 ? `${left[0][1]}. ` : `${left.length} of them couldn't go to the Trash. `;
@@ -259,7 +258,7 @@ export function trash(items) {
         throw new Error(`Left ${what(left.map(([i]) => i))} where ${left.length === 1 ? "it was" : "they were"}`);
       }
     }
-  });
+  }, undefined, pane);
 }
 
 // ─── Undo: the last move to the Trash, put back while its bar shows (or by Ctrl/Cmd+Z)
@@ -307,16 +306,16 @@ function askForGood(items, why = "") {
 }
 
 /** Deletes `items` for good, once the user says so. */
-export async function remove(items, why = "") {
+export async function remove(items, why = "", pane = activePane()) {
   if (!items.length) return;
   if (!(await askForGood(items, why))) return;
   run(async () => {
     for (const item of items) await fsdJson(`/fs/delete?path=${q(fullPath(item))}`, { method: "DELETE" });
-    clearSelection();
-  }, `Deleted ${what(items)}`);
+    clearSelection(pane);
+  }, `Deleted ${what(items)}`, pane);
 }
 
-export async function upload(files, inFolder) {
+export async function upload(files, inFolder, pane = activePane()) {
   if (!inFolder || !files?.length) return;
   const list = [...files];
   const replacing = await checkFirst(
@@ -331,5 +330,5 @@ export async function upload(files, inFolder) {
       showProgress(label, 0);
       await putFile(joinPath(inFolder, file.name), file, label);
     }
-  }, `Uploaded ${list.length === 1 ? `"${list[0].name}"` : `${list.length} files`} to ${baseName(inFolder)}`);
+  }, `Uploaded ${list.length === 1 ? `"${list[0].name}"` : `${list.length} files`} to ${baseName(inFolder)}`, pane);
 }

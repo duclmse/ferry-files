@@ -1,11 +1,10 @@
 import { escHtml, highlight, fmtSize, fmtDate, getIcon, isArchiveVisited } from "../utils/utils.js";
 import { isSelected } from "../files/selection.js";
-import { state } from "../state.js";
 import { downloadUrl } from "../server/fetch.js";
 import { html } from "../utils/html.js";
 import { joinPath } from "../utils/path.js";
 
-export function renderList(results, query) {
+export function renderList(pane, results, query) {
   if (!results.length) return "";
 
   const rows = results
@@ -13,7 +12,7 @@ export function renderList(results, query) {
       const url = downloadUrl(item);
       const name = item.name || "";
       const path = item.path || "";
-      const sel = isSelected(item);
+      const sel = isSelected(pane, item);
       return html`<tr
         tabindex="-1"
         class="${[isArchiveVisited(url) ? "zip-visited" : "", sel ? "sel-active" : ""].filter(Boolean).join(" ")}"
@@ -42,7 +41,7 @@ export function renderList(results, query) {
     })
     .join("");
 
-  const { sort, asc } = state.search;
+  const { sort, asc } = pane.search;
   const sortName = (name) => sort === name ? "sorted" : "";
   const sortArrow = (name) => sort === name ? (asc ? "↑" : "↓") : "";
 

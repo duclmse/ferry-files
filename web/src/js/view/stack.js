@@ -2,7 +2,6 @@ import { escHtml, getFileType, is, ICON_MAP } from "../utils/utils.js";
 import { downloadUrl } from "../server/fetch.js";
 import { html } from "../utils/html.js";
 import { chevron } from "../icon.js";
-import { state } from "../state.js";
 import { buildThumbCard } from "./thumbs.js";
 
 export const STACK_GROUPS = [
@@ -27,7 +26,7 @@ const ICON_BG = {
   file: "var(--bg4)",
 };
 
-export function renderStacks(results, query) {
+export function renderStacks(pane, results, query) {
   if (!results.length) return "";
 
   const groups = Object.fromEntries(STACK_GROUPS.map((g) => [g.key, []]));
@@ -39,7 +38,7 @@ export function renderStacks(results, query) {
   return STACK_GROUPS.filter((g) => groups[g.key].length > 0)
     .map((g) => {
       const items = groups[g.key];
-      const collapsed = state.stackCollapsed[g.key] ? "collapsed" : "";
+      const collapsed = pane.stackCollapsed[g.key] ? "collapsed" : "";
       const bg = ICON_BG[g.key] || "var(--bg4)";
 
       const pile = html`<div class="stack-pile">
@@ -72,7 +71,7 @@ export function renderStacks(results, query) {
         </div>
         <div class="stack-body ${collapsed}" style="max-height:${bodyMaxH}">
           <div class="thumb-grid">
-            ${items.map((item) => buildThumbCard(item, query)).join("")}
+            ${items.map((item) => buildThumbCard(pane, item, query)).join("")}
           </div>
         </div>
       </div>`;

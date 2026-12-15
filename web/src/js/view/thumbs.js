@@ -4,7 +4,7 @@ import { downloadUrl } from "../server/fetch.js";
 import { html } from "../utils/html.js";
 import { joinPath } from "../utils/path.js";
 
-export function buildThumbCard(item, query) {
+export function buildThumbCard(pane, item, query) {
   const name = item.name || "";
   const ext = getFileExt(name);
   const url = downloadUrl(item);
@@ -21,7 +21,7 @@ export function buildThumbCard(item, query) {
         <div class="thumb-img-fallback">${getIcon(name, false, true)}</div>`
     : getIcon(name, isDir, true);
 
-  const sel = isSelected(item);
+  const sel = isSelected(pane, item);
   return html`<div
     class="thumb-card${isArchiveVisited(url) ? " zip-visited" : ""}${sel ? " sel-active" : ""}"
     tabindex="-1"
@@ -46,9 +46,9 @@ export function buildThumbCard(item, query) {
   </div>`;
 }
 
-export function renderThumbs(results, query) {
+export function renderThumbs(pane, results, query) {
   if (!results.length) return "";
   return html`<div class="thumb-grid">
-    ${results.map((item) => buildThumbCard(item, query)).join("")}
+    ${results.map((item) => buildThumbCard(pane, item, query)).join("")}
   </div>`;
 }

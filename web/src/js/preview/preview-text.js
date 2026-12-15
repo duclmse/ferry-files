@@ -78,9 +78,9 @@ const LANG_LOADERS = {
   yml: _lang("yaml"),
 };
 
+// langCache is a pure extension→LanguageSupport cache, safely shared across both panes.
 export const textViewer = {
   langCache: {},
-  paneView: null,
 };
 
 async function getLangExtension(ext) {

@@ -1,4 +1,4 @@
-import { escHtml, fmtSize, debug, id } from "../utils/utils.js";
+import { escHtml, fmtSize, debug, q, elementEvt } from "../utils/utils.js";
 
 const HEX_CHUNK = 64 * 1024;
 
@@ -36,7 +36,7 @@ export async function loadHex(url, body, meta = {}) {
     debug("[preview] hex loaded", { bytes: loaded, totalSize });
     if (!body.isConnected) return;
 
-    const metaEl = id("fcp-meta");
+    const metaEl = q(".fcp-meta", body);
     function updateMeta() {
       if (metaEl)
         metaEl.textContent =

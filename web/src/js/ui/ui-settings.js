@@ -1,6 +1,6 @@
 // Settings: fsd's address, token and index, hidden files.
 import { persist, debug, id, elementEvt, idEvt, showToast, idAddClass, idRemoveClass } from "../utils/utils.js";
-import { state } from "../state.js";
+import { state, activePane } from "../state.js";
 import { doSearch } from "../search.js";
 import { serverChanged } from "../server/fetch.js";
 import { renderPlaces } from "../sidebar.js";
@@ -88,7 +88,8 @@ idEvt("settings-overlay", "click", (e) => {
 async function serverMoved() {
   await serverChanged();
   renderPlaces();
-  if (state.search.query || state.search.folderPath) doSearch(0);
+  const { query, folderPath } = activePane().search;
+  if (query || folderPath) doSearch(0);
 }
 
 elementEvt(serverUrl, "change", () => {
@@ -110,7 +111,8 @@ hiddenToggle.checked = state.showHidden;
 elementEvt(hiddenToggle, "change", () => {
   state.showHidden = hiddenToggle.checked;
   persist("showHidden", state.showHidden);
-  if (state.search.folderPath || state.search.query) doSearch(0);
+  const { query, folderPath } = activePane().search;
+  if (folderPath || query) doSearch(0);
 });
 
 detectServer();

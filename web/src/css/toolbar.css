@@ -347,7 +347,7 @@
   }
 
   /* Sort button: hide text label, keep chevron only */
-  #sort-menu-label {
+  .sort-menu-label {
     display: none;
   }
 

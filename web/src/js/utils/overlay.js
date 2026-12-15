@@ -10,13 +10,13 @@ export function showToast(msg) {
   _toastTimer = setTimeout(() => removeClass(el, "show"), 3000);
 }
 
-// state is passed by the caller so this module stays free of state.js imports.
+// pane is passed by the caller so this module stays free of state.js imports.
 // isZip is passed by the caller to avoid importing filetype detection here.
-export function openCtx(e, el, state, isZip = false) {
+export function openCtx(e, el, pane, isZip = false) {
   e.preventDefault();
   const isFolder = el.dataset.type === "folder";
-  if (state)
-    state.ctxTarget = {
+  if (pane)
+    pane.ctxTarget = {
       name: el.dataset.name,
       path: el.dataset.path,
       url:  el.dataset.url,
@@ -26,7 +26,7 @@ export function openCtx(e, el, state, isZip = false) {
   if (!menu) return;
   toggleClass(menu, "for-folder", isFolder);
   toggleClass(menu, "for-zip", !isFolder && isZip);
-  toggleClass(menu, "for-root", isFolder && state?.view === "col");
+  toggleClass(menu, "for-root", isFolder && pane?.view === "col");
   addClass(menu, "open");
   // Placed once open, by its height then: which items it shows depends on what was clicked.
   menu.style.left = Math.max(0, Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 4)) + "px";

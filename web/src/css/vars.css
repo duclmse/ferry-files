@@ -116,7 +116,7 @@ body {
 }
 
 /* Firefox — applied per-element where scrolling occurs */
-#main-content,
+.main-content,
 .preview-pane,
 .cols-wrap,
 .col-inner,
@@ -127,17 +127,43 @@ body {
   scrollbar-color: var(--border2) transparent;
 }
 
-/* ─── CONTENT SPLIT LAYOUT ─── */
+/* ─── CONTENT SPLIT LAYOUT ───
+   .panes-split holds one or two .content-split-container "pane units" (#pane-a / #pane-b) side by
+   side, divided by .pane-split-handle when both are shown; each pane unit keeps its own main +
+   split-handle + preview-pane exactly as the single-pane layout always had. */
+
+.panes-split {
+  display: flex;
+  flex-direction: row;
+  height: calc(100dvh - 55px); /* header(55) — toolbar now lives inside .main */
+  min-height: 300px;
+}
 
 .content-split-container {
   position: relative;
   display: flex;
   flex-direction: row;
-  height: calc(100dvh - 55px); /* header(55) — toolbar now lives inside #main */
-  min-height: 300px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
 }
 
-#main {
+.pane-split-handle {
+  width: 2px;
+  flex-shrink: 0;
+  background: var(--border);
+  cursor: col-resize;
+  transition: background 0.15s;
+  z-index: 5;
+}
+
+.pane-split-handle:hover,
+.pane-split-handle:active {
+  background: var(--accent);
+  opacity: 0.7;
+}
+
+.main {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -146,13 +172,13 @@ body {
   margin: 0;
 }
 
-#main-content {
+.main-content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
 
-#split-handle {
+.split-handle {
   width: 2px;
   flex-shrink: 0;
   background: var(--border);
@@ -162,13 +188,13 @@ body {
   z-index: 5;
 }
 
-#split-handle:hover,
-#split-handle:active {
+.split-handle:hover,
+.split-handle:active {
   background: var(--accent);
   opacity: 0.7;
 }
 
-#split-handle.visible {
+.split-handle.visible {
   display: block;
 }
 
@@ -198,7 +224,8 @@ body {
   z-index: 80;
 }
 
-/* Mobile: pane overlays the content area */
+/* Mobile: pane overlays the content area; a split makes no sense on a phone-sized screen, so the
+   second pane and the handle between them stay hidden regardless of state.splitOpen. */
 @media (max-width: 768px) {
   .content-split-container {
     position: relative;
@@ -215,7 +242,9 @@ body {
     border-top: 1px solid var(--border);
   }
 
-  #split-handle {
+  .split-handle,
+  .pane-split-handle,
+  #pane-b {
     display: none !important;
   }
 }

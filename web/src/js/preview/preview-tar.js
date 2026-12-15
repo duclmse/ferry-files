@@ -2,7 +2,7 @@ import { escHtml } from "../utils/xml.js";
 import { fmtSize } from "../utils/format.js";
 import { html } from "../utils/html.js";
 import { openTar, NotTarError, makeReader } from "../archive/tar.js";
-import { id } from "../utils/dom.js";
+import { q } from "../utils/dom.js";
 
 const DEC = new TextDecoder();
 
@@ -32,7 +32,7 @@ function _renderListing(entries, body) {
     </table>
   </div>`;
 
-  const meta = id("fcp-meta");
+  const meta = q(".fcp-meta", body);
   if (meta) {
     const parts = [];
     if (files) parts.push(`${files} file${files !== 1 ? "s" : ""}`);

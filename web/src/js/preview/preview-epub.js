@@ -6,9 +6,6 @@ import { openEpub } from "../wasm/logic.js";
 import { escHtml } from "../utils/xml.js";
 import { q } from "../utils/dom.js";
 
-// The book shown: one at a time stays open in the module.
-let _book = null;
-
 /** The frame's page: the chapter in the page's colours and a reading face. */
 function _page(body) {
   const css = getComputedStyle(document.documentElement);
@@ -24,10 +21,10 @@ function _page(body) {
   </style></head><body>${body}</body></html>`;
 }
 
-export async function loadEpub(url, body) {
+export async function loadEpub(url, body, pane) {
   const book = await openEpub(url);
-  _book?.close();
-  _book = book;
+  pane.epubBook?.close();
+  pane.epubBook = book;
   if (!body.isConnected) return;
   const by = book.creators?.length ? ` — ${escHtml(book.creators.join(", "))}` : "";
   const options = book.chapters

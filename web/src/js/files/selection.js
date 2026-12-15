@@ -1,36 +1,40 @@
-// What's selected (checkboxes, Ctrl/Cmd+click) and the bar that shows what can be done with it.
+// What's selected (checkboxes, Ctrl/Cmd+click) and the bar that shows what can be done with it:
+// one Map per pane, but one shared `#sel-bar` — it always reflects whichever pane is active.
 import { elementEvt, qa, id } from "../utils/utils.js";
 import { html } from "../utils/html.js";
 import { fullPath } from "../utils/path.js";
-
-export const selection = new Map(); // itemKey → item
+import { activePane } from "../state.js";
 
 export function itemKey(item) {
   return fullPath(item);
 }
 
-export function isSelected(item) {
-  return selection.has(itemKey(item));
+export function isSelected(pane, item) {
+  return pane.selection.has(itemKey(item));
 }
 
-export function toggleSelection(item) {
+export function toggleSelection(pane, item) {
   const key = itemKey(item);
-  if (selection.has(key)) selection.delete(key);
-  else selection.set(key, item);
-  _renderBar();
+  if (pane.selection.has(key)) pane.selection.delete(key);
+  else pane.selection.set(key, item);
+  renderSelBar(pane);
 }
 
-export function clearSelection() {
-  selection.clear();
-  _renderBar();
-  qa(".sel-cb, .sel-check-input, .sel-check-finder-input").forEach(cb => cb.checked = false);
-  qa("tr.sel-active, .thumb-card.sel-active, .item.sel-active").forEach(el => el.classList.remove("sel-active"));
+export function clearSelection(pane) {
+  pane.selection.clear();
+  renderSelBar(pane);
+  qa(".sel-cb, .sel-check-input, .sel-check-finder-input", pane.rootEl).forEach((cb) => (cb.checked = false));
+  qa("tr.sel-active, .thumb-card.sel-active, .item.sel-active", pane.rootEl).forEach((el) =>
+    el.classList.remove("sel-active")
+  );
 }
 
-function _renderBar() {
+/** Shows `pane`'s selection in the shared `#sel-bar`; a no-op for a pane that isn't active. */
+export function renderSelBar(pane) {
+  if (pane.id !== activePane().id) return;
   const bar = id("sel-bar");
   if (!bar) return;
-  const n = selection.size;
+  const n = pane.selection.size;
   if (!n) {
     bar.className = "sel-bar hidden";
     bar.innerHTML = "";
@@ -57,5 +61,5 @@ function _renderBar() {
 }
 
 elementEvt(document, "click", (e) => {
-  if (e.target.closest("#sel-clear-btn")) clearSelection();
+  if (e.target.closest("#sel-clear-btn")) clearSelection(activePane());
 });

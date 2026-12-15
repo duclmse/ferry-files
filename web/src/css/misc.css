@@ -310,7 +310,7 @@ a.down-link:hover {
 }
 .addr-action:hover { background: var(--hover, rgba(127, 127, 127, 0.15)); }
 
-#main-content.drop-target { outline: 2px dashed var(--accent, #7c6cf0); outline-offset: -6px; }
+.main-content.drop-target { outline: 2px dashed var(--accent, #7c6cf0); outline-offset: -6px; }
 
 /* Copy, move and upload progress, above the status bar */
 .op-progress {

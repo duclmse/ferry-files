@@ -1,7 +1,7 @@
 // What fsd finds and lists: searches, folders, files' addresses and the places offered on the
 // welcome view.
 import { PAGE_SIZE } from "../utils/utils.js";
-import { state } from "../state.js";
+import { state, activePane } from "../state.js";
 import { fullPath, parentOf } from "../utils/path.js";
 import { fsdQuery, narrowed, ofKind, ofSizeAndDate, sortedItems } from "./query.js";
 import { base, detectServer, fsdJson } from "./server.js";
@@ -39,26 +39,23 @@ export function downloadUrl(item) {
   return `${base()}/fs/read?path=${encodeURIComponent(fullPath(item))}`;
 }
 
-// fetchResults(query, offset, { path })
+// fetchResults(query, offset, path, count, pane)
 //   path only (no query) → direct folder listing endpoint, fixed sort=name
 //   query (±path)        → search endpoint; path is injected as path:"..." filter
+//   pane's own search settings (sort/filter/…) and listing cache are used, defaulting to
+//   whichever pane is active so callers that haven't gone through the pane-controller sweep yet
+//   still work.
 //   Always returns { results[], totalResults, error? }
-export async function fetchResults(query, offset = 0, path = null, count = PAGE_SIZE) {
+export async function fetchResults(query, offset = 0, path = null, count = PAGE_SIZE, pane = activePane()) {
   const q = query?.trim() ?? "";
-  if (!q && !path && !narrowed(state.search)) return { results: [], totalResults: 0 };
+  if (!q && !path && !narrowed(pane.search)) return { results: [], totalResults: 0 };
   const safeOffset = Math.max(0, Number.isFinite(offset) ? Math.floor(offset) : 0);
   try {
-    return await _fsdResults(q, safeOffset, path, count);
+    return await _fsdResults(q, safeOffset, path, count, pane);
   } catch (e) {
     return { error: e.message, results: [], totalResults: 0 };
   }
 }
-
-// The folder listed last, as fsd sent it and as shown (narrowed and sorted with `key`'s choices):
-// its later pages, a column's "more" and Next, are read from it rather than the folder being
-// listed whole again for each. Listing it from the start (offset 0) asks fsd again, and so does a
-// change made through the page (`forgetListings`).
-let _listing = null;
 
 /** Every entry of the folder at `path`, as fsd lists it: none narrowed or hidden. */
 export async function listFolder(path) {
@@ -66,29 +63,32 @@ export async function listFolder(path) {
   return list.map(fsdEntry);
 }
 
-/** Drops the folder listing kept: what's in it may have changed. */
-export function forgetListings() {
-  _listing = null;
+/**
+ * Drops the folder listing kept: what's in it may have changed. With no pane, both panes'
+ * listings are dropped (a change from one pane's folder could be a folder the other now shows).
+ */
+export function forgetListings(pane = null) {
+  for (const p of pane ? [pane] : state.panes) p.listingCache = null;
 }
 
-async function _fsdResults(q, offset, path, count) {
-  const { filter, size, date, sort, asc, regex, caseSensitive, wholeWord } = state.search;
+async function _fsdResults(q, offset, path, count, pane) {
+  const { filter, size, date, sort, asc, regex, caseSensitive, wholeWord } = pane.search;
   if (!q && path) {
     // A folder: fsd lists it whole; it's narrowed, sorted and paged here.
-    if (offset === 0 || _listing?.path !== path) {
-      _listing = { path, items: await listFolder(path), key: null, shown: null };
+    if (offset === 0 || pane.listingCache?.path !== path) {
+      pane.listingCache = { path, items: await listFolder(path), key: null, shown: null };
     }
     const key = JSON.stringify([state.showHidden, filter, size, date, sort, asc]);
-    if (_listing.key !== key) {
+    if (pane.listingCache.key !== key) {
       const now = new Date();
-      const shown = _listing.items.filter(
+      const shown = pane.listingCache.items.filter(
         (i) =>
           (state.showHidden || !i.name.startsWith(".")) && ofKind(i, filter) && ofSizeAndDate(i, { size, date }, now)
       );
-      _listing.shown = sortedItems(shown, sort, asc);
-      _listing.key = key;
+      pane.listingCache.shown = sortedItems(shown, sort, asc);
+      pane.listingCache.key = key;
     }
-    const all = _listing.shown;
+    const all = pane.listingCache.shown;
     return { results: all.slice(offset, offset + count), totalResults: all.length };
   }
   const query = fsdQuery(q, { path, filter, size, date, sort, asc, regex, caseSensitive, wholeWord });

@@ -124,6 +124,12 @@
     </div>
 
     <div class="header-right">
+      <button class="header-icon-btn" id="split-btn" title="Split into two panes">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <line x1="12" y1="4" x2="12" y2="20" />
+        </svg>
+      </button>
       <button class="header-icon-btn" id="bookmark-btn" title="Bookmark current search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polygon
@@ -133,169 +139,337 @@
     </div>
   </header>
 
-  <!----- MAIN + PREVIEW PANE ----->
-  <div class="content-split-container" id="content-split">
-    <main id="main">
-      <!----- ADDRESS BAR ----->
-      <div class="address-bar" id="address-bar">
-        <div class="addr-nav">
-          <button class="addr-nav-btn" id="addr-back" title="Back">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6" /></svg>
-          </button>
-          <button class="addr-nav-btn" id="addr-forward" title="Forward">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6" /></svg>
-          </button>
-          <button class="addr-nav-btn" id="addr-up" title="Up a folder">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
-          </button>
-        </div>
-        <div class="breadcrumb" id="address-bc"></div>
-        <input class="path-input" id="path-input" type="text" placeholder="C:\path\to\folder"
-          spellcheck="false">
-        <div class="addr-actions" id="addr-actions">
-          <button class="addr-action" id="addr-new-folder" title="New folder here">+ Folder</button>
-          <button class="addr-action" id="addr-upload" title="Upload files here (or drop them on the list)">Upload</button>
-          <input type="file" id="upload-input" multiple hidden>
-        </div>
-        <button class="addr-edit-btn" id="addr-edit" title="Navigate to path" style="display:none">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <polyline points="9 18 15 12 9 6" />
-          </svg>
-        </button>
-      </div>
-
-      <div id="main-content">
-        <div class="state-box" id="welcome-state">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.35-4.35" />
-          </svg>
-          <strong>Search your files</strong>
-          <p>Search everything that's indexed, or open a folder.</p>
-        </div>
-      </div>
-
-      <!----- TERMINAL ----->
-      <section class="terminal-panel" id="terminal" aria-label="Terminal" hidden>
-        <div class="terminal-grip" id="terminal-grip"></div>
-        <div class="terminal-head">
-          <span>Terminal</span>
-          <button class="activity-btn" id="terminal-restart" title="New shell in the folder shown (ends this one)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3" /><path d="M20 5v6h-6" /></svg>
-          </button>
-          <button class="activity-btn" id="terminal-close" title="Close (ends the shell)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-          </button>
-        </div>
-        <div class="terminal-screen" id="terminal-screen"></div>
-      </section>
-
-      <!----- TOOLBAR ----->
-      <div class="toolbar">
-        <div class="toolbar-left">
-          <span class="result-count" id="result-count">Enter a search query to begin</span>
-        </div>
-      
-        <div class="toolbar-center" id="pagination-slot"></div>
-      
-        <div class="toolbar-right">
-          <div class="col-chooser-wrap" id="col-chooser-wrap" style="display:none">
-            <button class="filter-btn col-chooser-btn" id="col-chooser-btn" title="Choose columns">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="5" height="18" rx="1" />
-                <rect x="10" y="3" width="5" height="18" rx="1" />
-                <rect x="17" y="3" width="5" height="18" rx="1" />
-              </svg>
-              Cols
+  <!----- MAIN + PREVIEW PANE, one pane-unit per pane ----->
+  <div class="panes-split" id="panes-split">
+    <div class="content-split-container" id="pane-a" data-pane="a">
+      <main class="main">
+        <!----- ADDRESS BAR ----->
+        <div class="address-bar">
+          <div class="addr-nav">
+            <button class="addr-nav-btn addr-back" title="Back">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6" /></svg>
             </button>
-            <div class="col-chooser-drop" id="col-chooser-drop">
-              <label class="col-opt"><input type="checkbox" data-col="path"> Path</label>
-              <label class="col-opt"><input type="checkbox" data-col="size"> Size</label>
-              <label class="col-opt"><input type="checkbox" data-col="date"> Modified</label>
+            <button class="addr-nav-btn addr-forward" title="Forward">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6" /></svg>
+            </button>
+            <button class="addr-nav-btn addr-up" title="Up a folder">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
+            </button>
+          </div>
+          <div class="breadcrumb"></div>
+          <input class="path-input" type="text" placeholder="C:\path\to\folder"
+            spellcheck="false">
+          <div class="addr-actions">
+            <button class="addr-action addr-new-folder" title="New folder here">+ Folder</button>
+            <button class="addr-action addr-upload" title="Upload files here (or drop them on the list)">Upload</button>
+            <input type="file" class="upload-input" multiple hidden>
+          </div>
+          <button class="addr-edit-btn" title="Navigate to path" style="display:none">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="main-content">
+          <div class="state-box">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.35-4.35" />
+            </svg>
+            <strong>Search your files</strong>
+            <p>Search everything that's indexed, or open a folder.</p>
+          </div>
+        </div>
+
+        <!----- TERMINAL ----->
+        <section class="terminal-panel" aria-label="Terminal" hidden>
+          <div class="terminal-grip"></div>
+          <div class="terminal-head">
+            <span>Terminal</span>
+            <button class="activity-btn terminal-restart" title="New shell in the folder shown (ends this one)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3" /><path d="M20 5v6h-6" /></svg>
+            </button>
+            <button class="activity-btn terminal-close" title="Close (ends the shell)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            </button>
+          </div>
+          <div class="terminal-screen"></div>
+        </section>
+
+        <!----- TOOLBAR ----->
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <span class="result-count">Enter a search query to begin</span>
+          </div>
+
+          <div class="toolbar-center pagination-slot"></div>
+
+          <div class="toolbar-right">
+            <div class="col-chooser-wrap" style="display:none">
+              <button class="filter-btn col-chooser-btn" title="Choose columns">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="5" height="18" rx="1" />
+                  <rect x="10" y="3" width="5" height="18" rx="1" />
+                  <rect x="17" y="3" width="5" height="18" rx="1" />
+                </svg>
+                Cols
+              </button>
+              <div class="col-chooser-drop">
+                <label class="col-opt"><input type="checkbox" data-col="path"> Path</label>
+                <label class="col-opt"><input type="checkbox" data-col="size"> Size</label>
+                <label class="col-opt"><input type="checkbox" data-col="date"> Modified</label>
+              </div>
             </div>
-          </div>
-      
-          <div class="sort-menu-wrap" id="sort-menu-wrap">
-            <button class="filter-btn sort-menu-btn" id="sort-menu-btn" title="Sort options">
-              <span id="sort-menu-label">Name ↑</span>
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
-            <div class="sort-menu-drop" id="sort-menu-drop">
-              <button class="sort-opt" data-sort="name">Name</button>
-              <button class="sort-opt" data-sort="size">Size</button>
-              <button class="sort-opt" data-sort="date_modified">Modified</button>
-              <button class="sort-opt" data-sort="date_created">Created</button>
-            </div>
-          </div>
-      
-          <div class="view-toggle">
-            <button class="view-btn active" id="btn-list" title="List view">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none" />
-                <circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none" />
-                <circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none" />
-              </svg>
-            </button>
-            <button class="view-btn" id="btn-thumb" title="Thumbnail view">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="3" width="7" height="7" rx="1" />
-                <rect x="3" y="14" width="7" height="7" rx="1" />
-                <rect x="14" y="14" width="7" height="7" rx="1" />
-              </svg>
-            </button>
-            <button class="view-btn" id="btn-stack" title="Stack view (grouped by type)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="3" width="20" height="5" rx="1" />
-                <rect x="2" y="10" width="20" height="5" rx="1" />
-                <rect x="2" y="17" width="20" height="5" rx="1" />
-              </svg>
-            </button>
-            <button class="view-btn" id="btn-col" title="Column view">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="8" height="18" rx="1" />
-                <rect x="13" y="3" width="8" height="18" rx="1" />
-              </svg>
-            </button>
-          </div>
 
-          <!-- Mobile composite view picker -->
-          <div class="view-composite-wrap" id="view-composite-wrap">
-            <button class="view-composite-btn" id="view-composite-btn" title="Switch view">
-              <span class="view-composite-icon" id="view-composite-icon"></span>
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </button>
-            <div class="view-composite-drop" id="view-composite-drop">
-              <button class="view-composite-opt" data-view="list">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none"/></svg>
-                List
+            <div class="sort-menu-wrap">
+              <button class="filter-btn sort-menu-btn" title="Sort options">
+                <span class="sort-menu-label">Name ↑</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
               </button>
-              <button class="view-composite-opt" data-view="thumb">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                Thumbnails
+              <div class="sort-menu-drop">
+                <button class="sort-opt" data-sort="name">Name</button>
+                <button class="sort-opt" data-sort="size">Size</button>
+                <button class="sort-opt" data-sort="date_modified">Modified</button>
+                <button class="sort-opt" data-sort="date_created">Created</button>
+              </div>
+            </div>
+
+            <div class="view-toggle">
+              <button class="view-btn btn-list active" title="List view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none" />
+                  <circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                  <circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none" />
+                </svg>
               </button>
-              <button class="view-composite-opt" data-view="stack">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="5" rx="1"/><rect x="2" y="10" width="20" height="5" rx="1"/><rect x="2" y="17" width="20" height="5" rx="1"/></svg>
-                Stack
+              <button class="view-btn btn-thumb" title="Thumbnail view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
               </button>
-              <button class="view-composite-opt" data-view="col">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="18" rx="1"/></svg>
-                Columns
+              <button class="view-btn btn-stack" title="Stack view (grouped by type)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="5" rx="1" />
+                  <rect x="2" y="10" width="20" height="5" rx="1" />
+                  <rect x="2" y="17" width="20" height="5" rx="1" />
+                </svg>
+              </button>
+              <button class="view-btn btn-col" title="Column view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="8" height="18" rx="1" />
+                  <rect x="13" y="3" width="8" height="18" rx="1" />
+                </svg>
               </button>
             </div>
+
+            <!-- Mobile composite view picker -->
+            <div class="view-composite-wrap">
+              <button class="view-composite-btn" title="Switch view">
+                <span class="view-composite-icon"></span>
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+              <div class="view-composite-drop">
+                <button class="view-composite-opt" data-view="list">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none"/></svg>
+                  List
+                </button>
+                <button class="view-composite-opt" data-view="thumb">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                  Thumbnails
+                </button>
+                <button class="view-composite-opt" data-view="stack">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="5" rx="1"/><rect x="2" y="10" width="20" height="5" rx="1"/><rect x="2" y="17" width="20" height="5" rx="1"/></svg>
+                  Stack
+                </button>
+                <button class="view-composite-opt" data-view="col">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="18" rx="1"/></svg>
+                  Columns
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </main>
-    <div id="split-handle"></div>
-    <div class="preview-pane" id="preview-pane"></div>
+      </main>
+      <div class="split-handle"></div>
+      <div class="preview-pane"></div>
+    </div>
+
+    <div class="pane-split-handle" id="pane-split-handle" hidden></div>
+
+    <div class="content-split-container" id="pane-b" data-pane="b" hidden>
+      <main class="main">
+        <!----- ADDRESS BAR ----->
+        <div class="address-bar">
+          <div class="addr-nav">
+            <button class="addr-nav-btn addr-back" title="Back">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6" /></svg>
+            </button>
+            <button class="addr-nav-btn addr-forward" title="Forward">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6" /></svg>
+            </button>
+            <button class="addr-nav-btn addr-up" title="Up a folder">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
+            </button>
+          </div>
+          <div class="breadcrumb"></div>
+          <input class="path-input" type="text" placeholder="C:\path\to\folder"
+            spellcheck="false">
+          <div class="addr-actions">
+            <button class="addr-action addr-new-folder" title="New folder here">+ Folder</button>
+            <button class="addr-action addr-upload" title="Upload files here (or drop them on the list)">Upload</button>
+            <input type="file" class="upload-input" multiple hidden>
+          </div>
+          <button class="addr-edit-btn" title="Navigate to path" style="display:none">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="main-content">
+          <div class="state-box">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.35-4.35" />
+            </svg>
+            <strong>Search your files</strong>
+            <p>Search everything that's indexed, or open a folder.</p>
+          </div>
+        </div>
+
+        <!----- TERMINAL ----->
+        <section class="terminal-panel" aria-label="Terminal" hidden>
+          <div class="terminal-grip"></div>
+          <div class="terminal-head">
+            <span>Terminal</span>
+            <button class="activity-btn terminal-restart" title="New shell in the folder shown (ends this one)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3" /><path d="M20 5v6h-6" /></svg>
+            </button>
+            <button class="activity-btn terminal-close" title="Close (ends the shell)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            </button>
+          </div>
+          <div class="terminal-screen"></div>
+        </section>
+
+        <!----- TOOLBAR ----->
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <span class="result-count">Enter a search query to begin</span>
+          </div>
+
+          <div class="toolbar-center pagination-slot"></div>
+
+          <div class="toolbar-right">
+            <div class="col-chooser-wrap" style="display:none">
+              <button class="filter-btn col-chooser-btn" title="Choose columns">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="5" height="18" rx="1" />
+                  <rect x="10" y="3" width="5" height="18" rx="1" />
+                  <rect x="17" y="3" width="5" height="18" rx="1" />
+                </svg>
+                Cols
+              </button>
+              <div class="col-chooser-drop">
+                <label class="col-opt"><input type="checkbox" data-col="path"> Path</label>
+                <label class="col-opt"><input type="checkbox" data-col="size"> Size</label>
+                <label class="col-opt"><input type="checkbox" data-col="date"> Modified</label>
+              </div>
+            </div>
+
+            <div class="sort-menu-wrap">
+              <button class="filter-btn sort-menu-btn" title="Sort options">
+                <span class="sort-menu-label">Name ↑</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+              <div class="sort-menu-drop">
+                <button class="sort-opt" data-sort="name">Name</button>
+                <button class="sort-opt" data-sort="size">Size</button>
+                <button class="sort-opt" data-sort="date_modified">Modified</button>
+                <button class="sort-opt" data-sort="date_created">Created</button>
+              </div>
+            </div>
+
+            <div class="view-toggle">
+              <button class="view-btn btn-list active" title="List view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none" />
+                  <circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none" />
+                  <circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <button class="view-btn btn-thumb" title="Thumbnail view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
+              </button>
+              <button class="view-btn btn-stack" title="Stack view (grouped by type)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="5" rx="1" />
+                  <rect x="2" y="10" width="20" height="5" rx="1" />
+                  <rect x="2" y="17" width="20" height="5" rx="1" />
+                </svg>
+              </button>
+              <button class="view-btn btn-col" title="Column view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="8" height="18" rx="1" />
+                  <rect x="13" y="3" width="8" height="18" rx="1" />
+                </svg>
+              </button>
+            </div>
+
+            <!-- Mobile composite view picker -->
+            <div class="view-composite-wrap">
+              <button class="view-composite-btn" title="Switch view">
+                <span class="view-composite-icon"></span>
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+              <div class="view-composite-drop">
+                <button class="view-composite-opt" data-view="list">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="3" cy="18" r="1.5" fill="currentColor" stroke="none"/></svg>
+                  List
+                </button>
+                <button class="view-composite-opt" data-view="thumb">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                  Thumbnails
+                </button>
+                <button class="view-composite-opt" data-view="stack">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="5" rx="1"/><rect x="2" y="10" width="20" height="5" rx="1"/><rect x="2" y="17" width="20" height="5" rx="1"/></svg>
+                  Stack
+                </button>
+                <button class="view-composite-opt" data-view="col">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="18" rx="1"/></svg>
+                  Columns
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+      <div class="split-handle"></div>
+      <div class="preview-pane"></div>
+    </div>
   </div>
 
   <!----- CONTEXT MENU ----->

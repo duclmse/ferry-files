@@ -1,5 +1,7 @@
+// The kind/size/date filter dropdown and the regex/case/whole-word mod buttons: shared chrome in
+// the header, next to the search box — they always edit whichever pane is active.
 import { debug, id, q, qa, elementEvt, idEvt, FILTER_LABELS, toggleClass, idAddClass, idRemoveClass, idToggleClass } from "../utils/utils.js";
-import { state, persistSearch } from "../state.js";
+import { persistSearch, activePane } from "../state.js";
 import { doSearch, updateUrl } from "../search.js";
 
 // ─── Kind, size and date (one dropdown; the three combine)
@@ -10,7 +12,7 @@ const DATE_LABELS = {
 };
 
 export function initFilterUI() {
-  const { filter, size, date } = state.search;
+  const { filter, size, date } = activePane().search;
   const parts = [
     filter !== "all" && (FILTER_LABELS[filter] ?? q(`.stype-opt[data-filter="${filter}"]`)?.textContent.trim()),
     size !== "any" && SIZE_LABELS[size],
@@ -34,10 +36,11 @@ export function closeSearchTypeDrop() {
 
 /** Sets any of kind (`filter`), `size` and `date`, keeping the others, and searches again. */
 export function setNarrow(change) {
-  Object.assign(state.search, change);
-  persistSearch();
+  const pane = activePane();
+  Object.assign(pane.search, change);
+  persistSearch(pane);
   initFilterUI();
-  updateUrl(state.search.folderPath ? { path: state.search.folderPath } : undefined);
+  updateUrl(pane.search.folderPath ? { path: pane.search.folderPath } : undefined);
   doSearch();
 }
 
@@ -48,7 +51,7 @@ export function setFilter(filter) {
 
 // ─── Search modifier buttons
 export function updateModButtons() {
-  const { regex: re, caseSensitive: cs, wholeWord: ww } = state.search;
+  const { regex: re, caseSensitive: cs, wholeWord: ww } = activePane().search;
   idToggleClass("mod-regex", "active", re);
   idToggleClass("mod-case", "active", cs);
   idToggleClass("mod-ww", "active", ww);
@@ -56,22 +59,23 @@ export function updateModButtons() {
 
 qa(".search-mod-btn").forEach((btn) => {
   elementEvt(btn, "click", () => {
+    const pane = activePane();
     const mod = btn.dataset.mod;
     switch (mod) {
       case "regex":
-        state.search.regex = !state.search.regex;
+        pane.search.regex = !pane.search.regex;
         break;
       case "case":
-        state.search.caseSensitive = !state.search.caseSensitive;
+        pane.search.caseSensitive = !pane.search.caseSensitive;
         break;
       case "ww":
-        state.search.wholeWord = !state.search.wholeWord;
+        pane.search.wholeWord = !pane.search.wholeWord;
         break;
     }
-    persistSearch();
+    persistSearch(pane);
     updateModButtons();
     updateUrl();
-    if (state.search.query || state.view === "col") doSearch();
+    if (pane.search.query || pane.view === "col") doSearch();
   });
 });
 
@@ -90,7 +94,7 @@ idEvt("search-type-btn", "keydown", (e) => {
 });
 
 idEvt("search-type-drop", "keydown", (e) => {
-  const opts = qa(".stype-opt");
+  const opts = [...qa(".stype-opt")];
   const idx = opts.indexOf(document.activeElement);
   if (e.key === "ArrowDown") {
     e.preventDefault();

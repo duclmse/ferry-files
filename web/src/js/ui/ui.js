@@ -1,17 +1,15 @@
-import { id, elementEvt, idRemoveClass } from "../utils/utils.js";
-import { state } from "../state.js";
+import { id, qa, elementEvt, removeClass } from "../utils/utils.js";
+import { activePane } from "../state.js";
 import { doSearch } from "../search.js";
+import { openFolderInApp } from "./ui-input.js";
 import { initSidebar } from "../sidebar.js";
 import { closeSearchTypeDrop } from "./ui-filter.js";
-import { openFolderInApp } from "./ui-input.js";
 import "./ui-complete.js";
-import "./ui-main.js";
 import "./ui-overlays.js";
 import "./ui-settings.js";
 
-export { updateSortMenu, setViewButtons } from "./ui-view.js";
+export { readUrlParams, openFolderInApp, goHome, syncSearchBox } from "./ui-input.js";
 export { initFilterUI, closeSearchTypeDrop, setFilter } from "./ui-filter.js";
-export { readUrlParams, openFolderInApp, goHome } from "./ui-input.js";
 
 const ctxMenu = id("ctx-menu");
 const searchInput = id("search-input");
@@ -20,11 +18,16 @@ const searchClear = id("search-clear");
 // Close all dropdowns and ctx menu on any document click
 elementEvt(document, "click", () => {
   closeSearchTypeDrop();
-  idRemoveClass("sort-menu-drop", "open");
-  idRemoveClass("col-chooser-drop", "open");
-  idRemoveClass("view-composite-drop", "open");
-  idRemoveClass("view-composite-btn", "drop-open");
+  qa(".sort-menu-drop.open").forEach((el) => removeClass(el, "open"));
+  qa(".col-chooser-drop.open").forEach((el) => removeClass(el, "open"));
+  qa(".view-composite-drop.open").forEach((el) => removeClass(el, "open"));
+  qa(".view-composite-btn.drop-open").forEach((el) => removeClass(el, "drop-open"));
   ctxMenu.classList.remove("open");
 });
 
-initSidebar({ doSearch, openFolderInApp, searchInput, searchClear, state });
+initSidebar({
+  doSearch: (...args) => activePane().controller.search.doSearch(...args),
+  openFolderInApp,
+  searchInput,
+  searchClear,
+});

@@ -143,7 +143,7 @@ export const $$ = qa; // alias kept for direct dom.js importers
 // ─── Compatibility shims ──────────────────────────────────────────────────────
 
 export const idEvt = (i, evt, fn, opts) => $(`#${i}`).on(evt, fn, opts);
-export const qEvt = (sel, evt, fn, ctx) => $(sel, ctx).on(evt, fn);
+export const qEvt = (sel, evt, fn, ctx, opts) => $(sel, ctx).on(evt, fn, opts);
 export const elementEvt = (el, evt, fn, opts) => $(el).on(evt, fn, opts);
 
 export const addClass = (el, ...cls) => $(el).addClass(...cls);

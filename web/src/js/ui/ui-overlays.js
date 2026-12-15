@@ -1,52 +1,53 @@
-import { persist, debug, id, elementEvt, idEvt, is, showToast, idRemoveClass, idToggleClass, removeClass } from "../utils/utils.js";
-import { state } from "../state.js";
-import { doSearch } from "../search.js";
-import { updatePreview } from "../preview/preview.js";
+import { debug, id, elementEvt, idEvt, showToast, idRemoveClass, idToggleClass, removeClass } from "../utils/utils.js";
+import { activePane } from "../state.js";
 import { addBookmark, closeSidebar } from "../sidebar.js";
-import { setFinderRoot } from "../view/finder.js";
 import { closeSearchTypeDrop } from "./ui-filter.js";
-import { setViewButtons } from "./ui-view.js";
 import { fullPath, joinPath } from "../utils/path.js";
 import { closeSettings } from "./ui-settings.js";
 
-// ─── Context menu actions
+// ─── Context menu actions — always the active pane's pending target
 idEvt("ctx-open", "click", () => {
-  debug("[ui] ctx open", { url: state.ctxTarget?.url });
-  if (state.ctxTarget?.url) window.open(state.ctxTarget.url, "_blank");
+  const t = activePane().ctxTarget;
+  debug("[ui] ctx open", { url: t?.url });
+  if (t?.url) window.open(t.url, "_blank");
 });
 
 idEvt("ctx-copy-name", "click", () => {
-  debug("[ui] ctx copy name", { name: state.ctxTarget?.name });
-  navigator.clipboard.writeText(state.ctxTarget?.name || "").then(() => showToast("Name copied"));
+  const t = activePane().ctxTarget;
+  debug("[ui] ctx copy name", { name: t?.name });
+  navigator.clipboard.writeText(t?.name || "").then(() => showToast("Name copied"));
 });
 
 idEvt("ctx-copy-path", "click", () => {
-  const full = fullPath(state.ctxTarget);
+  const full = fullPath(activePane().ctxTarget);
   debug("[ui] ctx copy path", { full });
   navigator.clipboard.writeText(full).then(() => showToast("Path copied"));
 });
 
 idEvt("ctx-copy-url", "click", () => {
-  debug("[ui] ctx copy url", { url: state.ctxTarget?.url });
-  navigator.clipboard.writeText(state.ctxTarget?.url || "").then(() => showToast("URL copied"));
+  const t = activePane().ctxTarget;
+  debug("[ui] ctx copy url", { url: t?.url });
+  navigator.clipboard.writeText(t?.url || "").then(() => showToast("URL copied"));
 });
 
 idEvt("ctx-open-as-text", "click", () => {
-  const t = state.ctxTarget;
+  const pane = activePane();
+  const t = pane.ctxTarget;
   if (!t || t.type === "folder") return;
   debug("[ui] ctx open as text", { name: t.name });
-  updatePreview({ name: t.name, path: t.path, url: t.url }, { forceView: "text" });
+  pane.controller.preview.updatePreview({ name: t.name, path: t.path, url: t.url }, { forceView: "text" });
 });
 
 idEvt("ctx-open-as-hex", "click", () => {
-  const t = state.ctxTarget;
+  const pane = activePane();
+  const t = pane.ctxTarget;
   if (!t || t.type === "folder") return;
   debug("[ui] ctx open as hex", { name: t.name });
-  updatePreview({ name: t.name, path: t.path, url: t.url }, { forceView: "hex" });
+  pane.controller.preview.updatePreview({ name: t.name, path: t.path, url: t.url }, { forceView: "hex" });
 });
 
 idEvt("ctx-bookmark-folder", "click", () => {
-  const { name, path } = state.ctxTarget || {};
+  const { name, path } = activePane().ctxTarget || {};
   const folder = joinPath(path, name);
   if (!folder) return;
   debug("[ui] ctx bookmark folder", { folder });
@@ -55,11 +56,12 @@ idEvt("ctx-bookmark-folder", "click", () => {
 });
 
 idEvt("ctx-set-root", "click", () => {
-  const { name, path } = state.ctxTarget || {};
+  const pane = activePane();
+  const { name, path } = pane.ctxTarget || {};
   const folder = joinPath(path, name);
   if (!folder) return;
   debug("[ui] ctx set root", { folder });
-  setFinderRoot(folder);
+  pane.controller.finder.setFinderRoot(folder);
 });
 
 // ─── Shortcuts overlay
@@ -79,11 +81,9 @@ elementEvt(document, "keydown", (e) => {
     debug("[ui] keydown Escape");
     idRemoveClass("ctx-menu", "open");
     closeSearchTypeDrop();
-    idRemoveClass("sort-menu-drop", "open");
-    idRemoveClass("col-chooser-drop", "open");
+    idRemoveClass("shortcuts-overlay", "open");
     closeSettings();
     closeSidebar();
-    idRemoveClass("shortcuts-overlay", "open");
   }
 
   if ((e.key === "/" || (e.ctrlKey && e.key === "k")) && document.activeElement !== searchInput) {
@@ -94,19 +94,6 @@ elementEvt(document, "keydown", (e) => {
   }
 
   const inInput = document.activeElement?.matches("input, textarea");
-  // if (!inInput && state.selected && is(state.selected.name || "", "image")) {
-  //   e.preventDefault();
-  //   switch (e.key) {
-  //     case "ArrowLeft":
-  //     case "ArrowUp":
-  //       navigateImage(-1);
-  //       break;
-  //     case "ArrowRight":
-  //     case "ArrowDown":
-  //       navigateImage(1);
-  //       break;
-  //   }
-  // }
 
   if (e.key === "?" && !inInput) {
     idToggleClass("shortcuts-overlay", "open");
@@ -116,11 +103,9 @@ elementEvt(document, "keydown", (e) => {
     const viewMap = { 1: "list", 2: "thumb", 3: "stack", 4: "col" };
     if (viewMap[e.key]) {
       const v = viewMap[e.key];
+      const pane = activePane();
       debug("[ui] keydown view switch", { key: e.key, view: v });
-      state.view = v;
-      persist("view", v);
-      setViewButtons(v);
-      if (v === "col" || state.search.query) doSearch(0);
+      pane.controller.view.changeView(v);
     }
   }
 });

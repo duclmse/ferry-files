@@ -1,8 +1,8 @@
-import { PAGE_SIZE, id } from "../utils/utils.js";
+import { PAGE_SIZE, q } from "../utils/utils.js";
 import { html } from "../utils/html.js";
 
-export function renderPagination(total, offset) {
-  const slot = id("pagination-slot");
+export function renderPagination(pane, total, offset) {
+  const slot = q(".pagination-slot", pane.rootEl);
   if (!slot) return;
 
   const totalPages = Math.ceil(total / PAGE_SIZE);

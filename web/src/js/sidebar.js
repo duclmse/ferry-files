@@ -3,6 +3,7 @@ import { html } from "./utils/html.js";
 import { del, clock, folder, magnifier } from "./icon.js";
 import { baseName } from "./utils/path.js";
 import { ensureDrivesProbed } from "./server/fetch.js";
+import { activePane } from "./state.js";
 
 const MAX_RECENTS = 20;
 
@@ -160,7 +161,7 @@ export function updateSidebarActive(query, folderPath) {
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 
-export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClear, state }) {
+export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClear }) {
   _recentsBody = id("sb-recents-body");
   _bookmarksBody = id("sb-bookmarks-body");
   _placesBody = id("sb-places-body");
@@ -209,8 +210,8 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
     }
     const item = e.target.closest(".sb-item[data-query]");
     if (item?.dataset.query) {
-      state.search.query = item.dataset.query;
-      state.search.folderPath = null;
+      activePane().search.query = item.dataset.query;
+      activePane().search.folderPath = null;
       searchInput.value = item.dataset.query;
       addClass(searchClear, "visible");
       doSearch();
@@ -234,8 +235,8 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
     if (item.dataset.path) {
       openFolderInApp(item.dataset.path);
     } else if (item.dataset.query) {
-      state.search.query = item.dataset.query;
-      state.search.folderPath = null;
+      activePane().search.query = item.dataset.query;
+      activePane().search.folderPath = null;
       searchInput.value = item.dataset.query;
       addClass(searchClear, "visible");
       doSearch();
@@ -244,8 +245,8 @@ export function initSidebar({ doSearch, openFolderInApp, searchInput, searchClea
 
   // ── Bookmark-current-search button (★ in header)
   idEvt("bookmark-btn", "click", () => {
-    const query = state.search.query.trim();
-    const path = state.search.folderPath || "";
+    const query = activePane().search.query.trim();
+    const path = activePane().search.folderPath || "";
     debug("[bookmark] adding bookmark", { query, path });
     if (!query && !path) return;
 

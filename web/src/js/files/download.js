@@ -3,13 +3,14 @@ import { downloadUrl, listFolder } from "../server/fetch.js";
 import { openZip, extractEntry } from "../archive/zip.js";
 import { openTar, extractTarEntry } from "../archive/tar.js";
 import { fullPath } from "../utils/path.js";
-import { selection } from "./selection.js";
+import { activePane } from "../state.js";
 
 elementEvt(document, "click", (e) => {
   if (e.target.closest("#sel-save-btn")) startDownload();
 });
 
 export async function startDownload() {
+  const { selection } = activePane();
   if (!selection.size) return;
   if (!window.showDirectoryPicker) {
     showToast("File System API not supported in this browser");

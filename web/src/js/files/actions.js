@@ -1,62 +1,75 @@
 // Where fsd's file changes are offered: the context menu, the address bar's buttons, the
-// selection bar, files dropped on the list, and Ctrl/Cmd+Z; the other keys are keys.js's.
-import { elementEvt, idEvt, id } from "../utils/utils.js";
-import { state } from "../state.js";
+// selection bar, files dropped on a pane's list, and Ctrl/Cmd+Z; the other keys are keys.js's.
+//
+// The address bar's own buttons (New folder, Upload) and the drop target are inside each pane, but
+// a click or drop there always fires that pane's capture-phase `mousedown` first (panes.js), so
+// `activePane()` already names the right pane by the time these handlers run.
+import { elementEvt, q } from "../utils/utils.js";
+import { activePane } from "../state.js";
 import { fullPath } from "../utils/path.js";
-import { selection } from "./selection.js";
 import { newFolder, remove, rename, transfer, trash, undoTrash, upload, undoOffered } from "./ops.js";
 import { renameMany } from "./rename-many.js";
 import "./keys.js";
 
-const target = () => state.ctxTarget && { ...state.ctxTarget };
-const chosen = () => [...selection.values()];
+const target = () => activePane().ctxTarget && { ...activePane().ctxTarget };
+const chosen = () => [...activePane().selection.values()];
 
-// Rename on one of several selected renames them all (Rename many).
-idEvt("ctx-rename", "click", () => {
-  const t = target();
-  if (!t) return;
-  if (selection.size > 1 && selection.has(fullPath(t))) renameMany(chosen());
-  else rename(t);
-});
-idEvt("ctx-copy-to", "click", () => target() && transfer([target()], false));
-idEvt("ctx-move-to", "click", () => target() && transfer([target()], true));
-idEvt("ctx-trash", "click", () => target() && trash([target()]));
-idEvt("ctx-delete", "click", () => target() && remove([target()]));
-idEvt("ctx-new-folder", "click", () => target() && newFolder(fullPath(target())));
-
-const fileInput = id("upload-input");
 let uploadInto = null;
-idEvt("ctx-upload", "click", () => {
-  if (!target()) return;
-  uploadInto = fullPath(target());
-  fileInput?.click();
-});
-idEvt("addr-upload", "click", () => {
-  uploadInto = state.search.folderPath;
-  fileInput?.click();
-});
-idEvt("addr-new-folder", "click", () => newFolder(state.search.folderPath));
-if (fileInput)
-  elementEvt(fileInput, "change", () => {
-    upload(fileInput.files, uploadInto);
-    fileInput.value = "";
-  });
 
 elementEvt(document, "click", (e) => {
+  // Rename on one of several selected renames them all (Rename many).
+  if (e.target.closest("#ctx-rename")) {
+    const t = target();
+    if (!t) return;
+    const pane = activePane();
+    if (pane.selection.size > 1 && pane.selection.has(fullPath(t))) renameMany(chosen());
+    else rename(t);
+    return;
+  }
+  if (e.target.closest("#ctx-copy-to")) return target() && transfer([target()], false, null, activePane());
+  if (e.target.closest("#ctx-move-to")) return target() && transfer([target()], true, null, activePane());
+  if (e.target.closest("#ctx-trash")) return target() && trash([target()], activePane());
+  if (e.target.closest("#ctx-delete")) return target() && remove([target()], "", activePane());
+  if (e.target.closest("#ctx-new-folder")) return target() && newFolder(fullPath(target()));
+  if (e.target.closest("#ctx-upload")) {
+    if (!target()) return;
+    const pane = activePane();
+    uploadInto = fullPath(target());
+    q(".upload-input", pane.rootEl)?.click();
+    return;
+  }
+
+  if (e.target.closest(".addr-new-folder")) return newFolder(activePane().search.folderPath);
+  if (e.target.closest(".addr-upload")) {
+    const pane = activePane();
+    uploadInto = pane.search.folderPath;
+    q(".upload-input", pane.rootEl)?.click();
+    return;
+  }
+
   if (e.target.closest("#sel-rename-btn")) {
     const items = chosen();
     if (items.length === 1) rename(items[0]);
     else renameMany(items);
-  } else if (e.target.closest("#sel-copy-btn")) transfer(chosen(), false);
-  else if (e.target.closest("#sel-move-btn")) transfer(chosen(), true);
-  else if (e.target.closest("#sel-trash-btn")) trash(chosen());
-  else if (e.target.closest("#sel-delete-btn")) remove(chosen());
+  } else if (e.target.closest("#sel-copy-btn")) transfer(chosen(), false, null, activePane());
+  else if (e.target.closest("#sel-move-btn")) transfer(chosen(), true, null, activePane());
+  else if (e.target.closest("#sel-trash-btn")) trash(chosen(), activePane());
+  else if (e.target.closest("#sel-delete-btn")) remove(chosen(), "", activePane());
 });
 
-// Files dropped on the list go into the folder shown.
-const main = id("main-content");
-if (main) {
-  const can = (e) => state.search.folderPath && [...(e.dataTransfer?.types || [])].includes("Files");
+elementEvt(document, "change", (e) => {
+  const fileInput = e.target.closest(".upload-input");
+  if (fileInput) {
+    upload(fileInput.files, uploadInto, activePane());
+    fileInput.value = "";
+  }
+});
+
+/** Files dropped on `pane`'s list go into `pane`'s folder shown, wired once per pane at init. */
+export function wireDragDrop(pane) {
+  const main = q(".main-content", pane.rootEl);
+  if (!main) return;
+  const can = (e) => pane.search.folderPath && [...(e.dataTransfer?.types || [])].includes("Files");
   elementEvt(main, "dragover", (e) => {
     if (!can(e)) return;
     e.preventDefault();
@@ -67,7 +80,7 @@ if (main) {
     main.classList.remove("drop-target");
     if (!can(e)) return;
     e.preventDefault();
-    upload(e.dataTransfer.files, state.search.folderPath);
+    upload(e.dataTransfer.files, pane.search.folderPath, pane);
   });
 }
 

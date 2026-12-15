@@ -1,25 +1,38 @@
+// The header's search box: shared chrome, always editing whichever pane is active.
 import { persist, debug, id, q, elementEvt, addClass, removeClass, toggleClass } from "../utils/utils.js";
-import { state, persistSearch } from "../state.js";
+import { persistSearch, activePane } from "../state.js";
 import { doSearch, parseUrlParams, updateUrl } from "../search.js";
 import { parseSearchBox, parseBool } from "./ui-search.js";
-import { clearPreview } from "../preview/preview.js";
-import { renderColView, navigateColToPath, createEmptyCol } from "../view/finder.js";
-import { updateSortMenu, setViewButtons, VIEWS } from "./ui-view.js";
 import { initFilterUI, updateModButtons } from "./ui-filter.js";
+import { VIEWS } from "./ui-view.js";
+import { createEmptyCol } from "../view/finder.js";
 import { serverPath, typedPath } from "../utils/path.js";
 
 const searchInput = id("search-input");
 const searchClear = id("search-clear");
-const mainEl = id("main");
+
+/** The search box's value and controls reflect the pane that's now active. */
+export function syncSearchBox() {
+  const pane = activePane();
+  searchInput.value = pane.search.folderPath
+    ? `path:${typedPath(pane.search.folderPath)}`
+    : pane.search.query;
+  toggleClass(searchClear, "visible", !!searchInput.value);
+  pane.controller.view.updateSortMenu();
+  initFilterUI();
+  pane.controller.view.setViewButtons(pane.view);
+  updateModButtons();
+}
 
 // ─── Apply URL params to app state + update UI
 export function readUrlParams() {
+  const pane = activePane();
   const p = parseUrlParams();
   const searchQuery = [];
   if (p.q !== null) {
-    state.search.query = p.q;
-    searchQuery.push(state.search.query);
-    toggleClass(searchClear, "visible", !!state.search.query);
+    pane.search.query = p.q;
+    searchQuery.push(pane.search.query);
+    toggleClass(searchClear, "visible", !!pane.search.query);
   }
   const search = {};
   if (p.sort) search.sort = p.sort;
@@ -27,7 +40,7 @@ export function readUrlParams() {
   if (p.filter) search.filter = p.filter;
   if (p.size) search.size = p.size;
   if (p.date) search.date = p.date;
-  if (p.view) state.view = p.view;
+  if (p.view) pane.view = p.view;
   if (p.path) {
     search.folderPath = p.path;
     searchQuery.push(`path:${typedPath(p.path)}`);
@@ -37,12 +50,12 @@ export function readUrlParams() {
   if (p.case) search.caseSensitive = p.case;
   if (p.ww) search.wholeWord = p.ww;
 
-  Object.assign(state.search, search);
+  Object.assign(pane.search, search);
   searchInput.value = searchQuery.join(" ");
 
-  updateSortMenu();
+  pane.controller.view.updateSortMenu();
   initFilterUI();
-  setViewButtons(state.view);
+  pane.controller.view.setViewButtons(pane.view);
   updateModButtons();
   return p.path;
 }
@@ -50,54 +63,57 @@ export function readUrlParams() {
 // ─── Navigate to a folder path in the current view
 export async function openFolderInApp(folderPath) {
   if (!folderPath) return;
-  state.search.query = "";
-  state.search.folderPath = folderPath;
+  const pane = activePane();
+  pane.search.query = "";
+  pane.search.folderPath = folderPath;
   searchInput.value = `path:${typedPath(folderPath)}`;
   addClass(searchClear, "visible");
   updateUrl({ path: folderPath });
 
-  if (state.view === "col") {
-    if (!state.finder.cols.length) state.finder.cols = [createEmptyCol()];
-    clearPreview();
-    renderColView();
-    await navigateColToPath(folderPath);
+  if (pane.view === "col") {
+    const { finder, preview } = pane.controller;
+    if (!pane.finder.cols.length) pane.finder.cols = [createEmptyCol()];
+    preview.clearPreview();
+    finder.renderColView();
+    await finder.navigateColToPath(folderPath);
   } else {
     doSearch(0);
   }
 }
 
 function applyParsedSearch(parsed) {
-  if (parsed.sort && parsed.sort !== state.search.sort) {
-    state.search.sort = parsed.sort;
-    updateSortMenu();
+  const pane = activePane();
+  if (parsed.sort && parsed.sort !== pane.search.sort) {
+    pane.search.sort = parsed.sort;
+    pane.controller.view.updateSortMenu();
   }
-  if (parsed.view && VIEWS.includes(parsed.view) && parsed.view !== state.view) {
-    clearPreview();
-    state.view = parsed.view;
-    persist("view", state.view);
-    setViewButtons(parsed.view);
+  if (parsed.view && VIEWS.includes(parsed.view) && parsed.view !== pane.view) {
+    pane.controller.preview.clearPreview();
+    pane.view = parsed.view;
+    persist("view", pane.view);
+    pane.controller.view.setViewButtons(parsed.view);
   }
-  if (parsed.type && parsed.type !== state.search.filter) {
-    state.search.filter = parsed.type;
+  if (parsed.type && parsed.type !== pane.search.filter) {
+    pane.search.filter = parsed.type;
     initFilterUI();
   }
   const regex = parseBool(parsed.re);
-  if (regex !== null && regex !== state.search.regex) {
-    state.search.regex = regex;
+  if (regex !== null && regex !== pane.search.regex) {
+    pane.search.regex = regex;
     updateModButtons();
   }
   const cs = parseBool(parsed.cs);
-  if (cs !== null && cs !== state.search.caseSensitive) {
-    state.search.caseSensitive = cs;
+  if (cs !== null && cs !== pane.search.caseSensitive) {
+    pane.search.caseSensitive = cs;
     updateModButtons();
   }
   const ww = parseBool(parsed.ww);
-  if (ww !== null && ww !== state.search.wholeWord) {
-    state.search.wholeWord = ww;
+  if (ww !== null && ww !== pane.search.wholeWord) {
+    pane.search.wholeWord = ww;
     updateModButtons();
   }
 
-  persistSearch();
+  persistSearch(pane);
 
   const path = parsed.path ? serverPath(parsed.path) : null;
   const query = parsed.query.trim();
@@ -107,21 +123,22 @@ function applyParsedSearch(parsed) {
     return;
   }
 
-  state.search.query = query;
-  state.search.folderPath = path;
+  pane.search.query = query;
+  pane.search.folderPath = path;
   updateUrl(path ? { path } : undefined);
   doSearch(0);
 }
 
 // ─── Search input events
 elementEvt(searchInput, "input", () => {
+  const pane = activePane();
   const raw = searchInput.value;
   toggleClass(searchClear, "visible", !!raw);
-  clearTimeout(state.debounceTimer);
-  state.debounceTimer = setTimeout(() => {
+  clearTimeout(pane.debounceTimer);
+  pane.debounceTimer = setTimeout(() => {
     if (!raw.trim()) {
-      state.search.query = "";
-      state.search.folderPath = null;
+      pane.search.query = "";
+      pane.search.folderPath = null;
       updateUrl();
       doSearch(0);
       return;
@@ -131,22 +148,23 @@ elementEvt(searchInput, "input", () => {
 });
 
 elementEvt(searchInput, "keydown", (e) => {
+  const pane = activePane();
   if (e.key === "Escape") {
-    clearTimeout(state.debounceTimer);
+    clearTimeout(pane.debounceTimer);
     searchInput.value = "";
-    state.search.query = "";
-    state.search.folderPath = null;
+    pane.search.query = "";
+    pane.search.folderPath = null;
     removeClass(searchClear, "visible");
     updateUrl();
     doSearch(0);
     return;
   }
   if (e.key === "Enter") {
-    clearTimeout(state.debounceTimer);
+    clearTimeout(pane.debounceTimer);
     const raw = searchInput.value;
     if (!raw.trim()) {
-      state.search.query = "";
-      state.search.folderPath = null;
+      pane.search.query = "";
+      pane.search.folderPath = null;
       updateUrl();
       doSearch(0);
       return;
@@ -156,18 +174,19 @@ elementEvt(searchInput, "keydown", (e) => {
   }
   if (e.key === "ArrowDown") {
     e.preventDefault();
-    const first = q("tr[data-name], .thumb-card, .item", mainEl);
+    const first = q("tr[data-name], .thumb-card, .item", pane.rootEl);
     if (first) first.focus();
   }
 });
 
 elementEvt(searchClear, "click", () => {
   debug("[ui] search clear click");
+  const pane = activePane();
   searchInput.value = "";
-  state.search.query = "";
-  state.search.folderPath = null;
+  pane.search.query = "";
+  pane.search.folderPath = null;
   removeClass(searchClear, "visible");
-  clearPreview();
+  pane.controller.preview.clearPreview();
   updateUrl();
   doSearch(0);
   searchInput.focus();
@@ -176,11 +195,12 @@ elementEvt(searchClear, "click", () => {
 // ─── Home — back to the drives / welcome screen (header logo, breadcrumb ⌂)
 export function goHome() {
   debug("[ui] go home");
+  const pane = activePane();
   searchInput.value = "";
-  state.search.query = "";
-  state.search.folderPath = null;
+  pane.search.query = "";
+  pane.search.folderPath = null;
   removeClass(searchClear, "visible");
-  clearPreview();
+  pane.controller.preview.clearPreview();
   updateUrl();
   doSearch(0);
 }
