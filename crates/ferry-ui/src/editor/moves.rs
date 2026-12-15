@@ -164,15 +164,36 @@ impl Editor {
     }
 
     pub(super) fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        let l = self.cursor.0;
-        self.move_to((l, self.lines[l].len()), false, cx);
+        self.move_to(self.line_end(), false, cx);
     }
 
-    /// Home goes to where the line's text starts, then to its very start.
+    /// Home goes to where the line's text starts, then to its very start. On a wrapped line's
+    /// later row it goes to the row's start first.
     pub(super) fn line_start(&self) -> Pos {
         let (l, b) = self.cursor;
+        let k = self.row_in_line(self.cursor);
+        if k > 0 {
+            let start = self.rows_of_line(l)[k].0.start;
+            if b != start {
+                return (l, start);
+            }
+        }
         let indent = self.lines[l].len() - self.lines[l].trim_start().len();
         (l, if b == indent { 0 } else { indent })
+    }
+
+    /// End goes to the end of the caret's row on a wrapped line (the place before its last
+    /// character, as the row's end is the next row's start), then to the line's end.
+    pub(super) fn line_end(&self) -> Pos {
+        let (l, b) = self.cursor;
+        let k = self.row_in_line(self.cursor);
+        if k + 1 < self.rows_of_line(l).len() {
+            let e = self.byte_in_row(l, k, usize::MAX / 2);
+            if b != e {
+                return (l, e);
+            }
+        }
+        (l, self.lines[l].len())
     }
 
     pub(super) fn doc_start(&mut self, _: &DocStart, _: &mut Window, cx: &mut Context<Self>) {
@@ -215,8 +236,7 @@ impl Editor {
     }
 
     pub(super) fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        let l = self.cursor.0;
-        self.move_to((l, self.lines[l].len()), true, cx);
+        self.move_to(self.line_end(), true, cx);
     }
 
     pub(super) fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {

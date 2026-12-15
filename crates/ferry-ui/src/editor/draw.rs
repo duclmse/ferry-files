@@ -325,29 +325,50 @@ impl Editor {
             let past = usize::from(b > vis.end);
             (c as f32 + past as f32 - from as f32) * cw
         };
+        // Where a part of line `i` from byte `a` to `b` shows on this row: one character past
+        // the end too for its line break (`on`: the part goes on to the next line). A wrapped
+        // row has only its own bytes, so a part on another row of the line gets nothing here.
+        let last_row = vis.end >= full.len();
+        let part = |a: usize, b: usize, on: bool| -> Option<(f32, f32)> {
+            if !wrapped_row {
+                let x1 = if on { x_of(full.len()) + cw } else { x_of(b) };
+                return Some((x_of(a), x1));
+            }
+            // Cut to this row's bytes; the line break's place is on the line's last row only.
+            let (s, e) = (a.max(vis.start), b.min(vis.end));
+            let x0 = x_of(s);
+            let x1 = if on && last_row {
+                x_of(full.len()) + cw
+            } else {
+                x_of(e)
+            };
+            (s <= e && x1 > x0).then_some((x0, x1))
+        };
         let mut marks: Vec<(f32, f32, gpui::Rgba)> = self
             .hits
             .iter()
             .filter(|((l0, _), (l1, _))| *l0 <= i && i <= *l1)
-            .map(|((l0, b0), (l1, b1))| {
-                let a = if *l0 == i { x_of(*b0) } else { x_of(0) };
-                let b = if *l1 == i {
-                    x_of(*b1)
+            .filter_map(|((l0, b0), (l1, b1))| {
+                let a = if *l0 == i { *b0 } else { 0 };
+                let (b, on) = if *l1 == i {
+                    (*b1, false)
                 } else {
-                    x_of(full.len()) + cw
+                    (full.len(), true)
                 };
-                (a, b, gpui::rgba(0xffd40055))
+                part(a, b, on).map(|(x0, x1)| (x0, x1, gpui::rgba(0xffd40055)))
             })
             .collect();
         if let Some(((l0, b0), (l1, b1))) = self.selection() {
             if i >= l0 && i <= l1 {
-                let a = if i == l0 { x_of(b0) } else { x_of(0) };
-                let b = if i == l1 {
-                    x_of(b1)
+                let a = if i == l0 { b0 } else { 0 };
+                let (b, on) = if i == l1 {
+                    (b1, false)
                 } else {
-                    x_of(full.len()) + cw
+                    (full.len(), true)
                 };
-                marks.push((a, b, t.text_sel));
+                if let Some((x0, x1)) = part(a, b, on) {
+                    marks.push((x0, x1, t.text_sel));
+                }
             }
         }
         // Marks wholly out of view aren't drawn; the text area clips the rest.
