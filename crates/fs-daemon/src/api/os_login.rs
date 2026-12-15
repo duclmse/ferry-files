@@ -409,8 +409,8 @@ mod imp {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
         CreateWellKnownSid, EqualSid, GetTokenInformation, LogonUserW, TokenGroups,
-        WinBuiltinAdministratorsSid, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, PSID,
-        SECURITY_MAX_SID_SIZE, TOKEN_GROUPS,
+        WinBuiltinAdministratorsSid, WinBuiltinGuestsSid, LOGON32_LOGON_NETWORK,
+        LOGON32_PROVIDER_DEFAULT, PSID, SECURITY_MAX_SID_SIZE, TOKEN_GROUPS, WELL_KNOWN_SID_TYPE,
     };
 
     use super::{Login, LoginError, Settings};
@@ -457,9 +457,18 @@ mod imp {
             return Err(LoginError::Refused);
         }
         let sid = win::token_sid(token);
-        let admin = is_administrator(token);
+        // Windows signs a name it doesn't know in as Guest, whatever the password, where that
+        // account is on: no password was checked. Its SID ends in 501 on every computer.
+        let guest = in_group(token, WinBuiltinGuestsSid)
+            || sid.as_deref().is_none_or(|s| s.ends_with("-501"));
+        // Deny-only groups count too: Windows filters a local administrator's network logon to
+        // deny-only (remote UAC), but the password is still an administrator's.
+        let admin = in_group(token, WinBuiltinAdministratorsSid);
         // SAFETY: LogonUserW opened it.
         let _ = unsafe { CloseHandle(token) };
+        if guest {
+            return Err(LoginError::Refused);
+        }
         let own = sid.is_some() && sid == win::own_sid();
         Ok(Login {
             name: user.to_owned(),
@@ -469,17 +478,13 @@ mod imp {
         })
     }
 
-    /// Whether Administrators is among the token's groups, deny-only ones
-    /// included: Windows filters a local administrator's network logon to
-    /// deny-only (remote UAC), but the password is still an administrator's.
-    fn is_administrator(token: HANDLE) -> bool {
-        let mut admins = [0u8; SECURITY_MAX_SID_SIZE as usize];
-        let mut size = admins.len() as u32;
-        let admins = PSID(admins.as_mut_ptr().cast());
-        // SAFETY: `admins` holds `size` bytes.
-        if unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(admins), &mut size) }
-            .is_err()
-        {
+    /// Whether the token's groups, deny-only ones included, have `group`.
+    fn in_group(token: HANDLE, group: WELL_KNOWN_SID_TYPE) -> bool {
+        let mut wanted = [0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = wanted.len() as u32;
+        let wanted = PSID(wanted.as_mut_ptr().cast());
+        // SAFETY: `wanted` holds `size` bytes.
+        if unsafe { CreateWellKnownSid(group, None, Some(wanted), &mut size) }.is_err() {
             return false;
         }
         let mut len = 0u32;
@@ -506,7 +511,7 @@ mod imp {
             let groups = &*buf.as_ptr().cast::<TOKEN_GROUPS>();
             let all =
                 std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize);
-            all.iter().any(|g| EqualSid(g.Sid, admins).is_ok())
+            all.iter().any(|g| EqualSid(g.Sid, wanted).is_ok())
         }
     }
 }
@@ -612,6 +617,22 @@ mod tests {
             imp::verify("fs-no-such-user-here", "not-a-password", &s),
             Err(LoginError::Refused)
         );
+    }
+
+    /// Where the Guest account is on, Windows itself signs such a name in.
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_a_name_nobody_has() {
+        let settings = Settings {
+            pam_service: String::new(),
+            admin_group: None,
+        };
+        for user in ["fsd-test-nobody", "Guest"] {
+            let login = imp::verify(user, "", &settings);
+            assert!(matches!(login, Err(LoginError::Refused)), "{user}");
+            let login = imp::verify(user, "wrong", &settings);
+            assert!(matches!(login, Err(LoginError::Refused)), "{user}");
+        }
     }
 
     #[cfg(windows)]
