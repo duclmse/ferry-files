@@ -780,6 +780,7 @@ function Run-App([string[]]$list) {
             # Started above.
         } elseif (Test-Running) {
             Write-Host "==> fsd is running on this config"
+            Test-Page (Get-Url)
         } else {
             Write-Host "==> fsd isn't running on this config: starting libs\fsd\bin\fsd.exe"
             Start-Fsd $fsd $true

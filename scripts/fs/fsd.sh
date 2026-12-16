@@ -10,7 +10,8 @@
 # start:
 #   - Installed as a service (systemd unit, launchd job): starts it if stopped.
 #   - Otherwise: starts `fsd daemon` in the background and waits until it
-#     answers over IPC.
+#     answers over IPC. With neither FS_CONFIG nor a config.toml, it uses
+#     scripts/fs/config.default.toml.
 # stop:
 #   - Installed as a service (systemd unit, launchd job): stops it.
 #   - A background fsd (from start): sends it SIGTERM, which lets it save its
@@ -24,7 +25,11 @@
 # services alone.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+# Captured before cd'ing to the repo root below, so config.default.toml is found next to this
+# script itself regardless of where it's run from - not by relying on the repo-root cd still
+# being in effect by the time find_config runs.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/../.."
 
 usage() {
     echo "usage: scripts/fs/fsd.sh run|start|stop|restart" >&2
@@ -49,7 +54,7 @@ find_bin() {
 find_config() {
     CONFIG="${FS_CONFIG:-}"
     if [ -z "$CONFIG" ]; then
-        for candidate in "./config.toml" "$HOME/.config/fs/config.toml" "/etc/fs/config.toml"; do
+        for candidate in "./config.toml" "$HOME/.config/fs/config.toml" "/etc/fs/config.toml" "$SCRIPT_DIR/config.default.toml"; do
             if [ -f "$candidate" ]; then
                 CONFIG="$candidate"
                 break

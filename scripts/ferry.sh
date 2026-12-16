@@ -1000,7 +1000,11 @@ fi
 
 find_config "$watch" "$rebuild_fsd"
 fs_cli
-socket="$(sed -nE "s/^ipc_path *= *[\"'](.*)[\"'].*/\1/p" "$config" | head -1)"
+ipc_line="$(grep -E '^ipc_path *=' "$config" | head -1)"
+socket="$(sed -E "s/^ipc_path *= *[\"'](.*)[\"'].*/\1/" <<<"$ipc_line")"
+case "$ipc_line" in
+    *'"'*) socket="${socket//\\\\/\\}" ;; # a double-quoted TOML string: \\ unescapes to \
+esac
 # Where the app asks; unset, on the usual socket.
 unset FERRY_FSD_IPC
 [ -z "$socket" ] || export FERRY_FSD_IPC="$socket"
