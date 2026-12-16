@@ -443,6 +443,8 @@ pub struct Pane {
     /// for it, so an older one is let go.
     zip: Option<strip::ZipCols>,
     zip_asked: usize,
+    /// The menu of an item in the ZIP's columns: where it was opened, and the item's path.
+    zip_menu: Option<(Point<Pixels>, String)>,
     /// Files Open as ZIP in columns was used on (an EPUB, an Office file): picked in the
     /// column view, they get a ZIP's columns too.
     as_zip: std::collections::HashSet<String>,
@@ -669,6 +671,7 @@ impl Pane {
             col_ws: HashMap::new(),
             zip: None,
             zip_asked: 0,
+            zip_menu: None,
             as_zip: Default::default(),
             next_col: None,
             next_col_asked: 0,
@@ -781,6 +784,10 @@ impl Pane {
             Ev::Changed => self.load(cx),
             Ev::Prefs => cx.emit(PaneEvent::Moved),
             Ev::EditBook(p) => self.open_book(p.clone(), cx),
+            Ev::CopyOut(path) => cx.emit(PaneEvent::Clip {
+                paths: vec![path.clone()],
+                moving: false,
+            }),
             Ev::OpenOutside(e) => self.open_outside(e.clone(), cx),
             Ev::OpenDb(e) | Ev::OpenFile(e) => self.open_file(e.clone(), cx),
         }
@@ -1371,6 +1378,7 @@ impl Render for Pane {
             )
             .child(self.status(cx))
             .children(self.context_menu(cx).into_iter().flatten())
+            .children(self.zip_menu_view(cx))
             .children(self.col_menu(cx))
             .children(self.narrow_dropdown(cx))
             .into_any_element()

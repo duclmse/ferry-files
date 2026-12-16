@@ -256,6 +256,13 @@ impl Preview {
                         let Shown::Zip { tree, .. } = &this.shown else {
                             return vec![];
                         };
+                        // An archive unpacked from another for the preview has no lasting place to
+                        // copy from.
+                        let archive = this
+                            .last
+                            .as_ref()
+                            .filter(|_| this.context.is_none())
+                            .map(|l| l.2.path.clone());
                         range
                             .filter_map(|i| {
                                 let at = *tree.visible.get(i)?;
@@ -264,6 +271,9 @@ impl Preview {
                             .map(|(i, at, r)| {
                                 let open = tree.open.contains(&r.path);
                                 let pdf = !r.dir && ext(&r.name) == "pdf";
+                                let path = archive
+                                    .as_ref()
+                                    .and_then(|a| ferry_core::inside::path_in(a, &r.path));
                                 let tip =
                                     SharedString::from(r.path.trim_end_matches('/').to_string());
                                 div()
@@ -278,6 +288,19 @@ impl Preview {
                                     .items_center()
                                     .gap_2()
                                     .hover(|s| s.bg(t.hover))
+                                    .when_some(path, |d, path| {
+                                        d.on_mouse_down(
+                                            gpui::MouseButton::Right,
+                                            cx.listener(
+                                                move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.zip_menu =
+                                                        Some((ev.position, path.clone()));
+                                                    cx.notify();
+                                                },
+                                            ),
+                                        )
+                                    })
                                     .when(r.dir || pdf, |d| {
                                         d.cursor_pointer().on_click(
                                             cx.listener(move |this, _, _, cx| this.zip_row(at, cx)),

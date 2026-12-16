@@ -185,7 +185,7 @@ pub fn stored_span(size: u64, read: &mut Read, name: &str) -> Result<Option<(u64
         zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
     let i = zip
         .index_for_name(name)
-        .ok_or_else(|| format!("{name}: not in the ZIP."))?;
+        .ok_or_else(|| format!("{name}: not in the archive."))?;
     let f = zip.by_index_raw(i).map_err(|e| format!("{name}: {e}"))?;
     // by_index_raw has read the local header, so the offset is known.
     let start = f
@@ -301,11 +301,11 @@ pub fn unpack_part(
         zip::ZipArchive::new(r).map_err(|e| format!("Not a ZIP file, or a damaged one ({e})."))?;
     let i = zip
         .index_for_name(name)
-        .ok_or_else(|| format!("{name}: not in the ZIP."))?;
+        .ok_or_else(|| format!("{name}: not in the archive."))?;
     let (full, span) = {
         let f = zip.by_index_raw(i).map_err(|e| format!("{name}: {e}"))?;
         if f.is_dir() {
-            return Err(format!("{name}: a folder in the ZIP, not a file."));
+            return Err(format!("{name}: a folder in the archive, not a file."));
         }
         let stored = f.compression() == zip::CompressionMethod::Stored && !f.encrypted();
         (f.size(), f.data_start().filter(|_| stored))

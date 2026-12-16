@@ -64,6 +64,18 @@ pub fn shown_name(name: &str) -> &str {
     }
 }
 
+/// The path, in the archive `archive` opened as a folder, of the item its listing calls `name`
+/// ("docs/c.txt", "./docs/"). None when it doesn't open as one (an EPUB tried as a ZIP).
+pub fn path_in(archive: &str, name: &str) -> Option<String> {
+    let inner = name.trim_start_matches("./").trim_matches('/');
+    let path = format!("{}/{inner}", folder_of(archive));
+    (!inner.is_empty() && split(&path) == Some((archive, inner))).then_some(path)
+}
+
+/// What putting files into an archive says.
+pub const NOT_INTO: &str =
+    "Files can't be put into an archive here. Paste them into a folder outside it.";
+
 /// What changing a file in an archive says.
 pub const READ_ONLY: &str = "Files in an archive can't be changed here. Copy them out of it first.";
 
@@ -469,6 +481,36 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::metadata(&out).unwrap().len(), 11_000);
         assert!(mac.version(&note).unwrap().is_some());
+
+        // Copied out of it, a file and a folder with what's in it.
+        assert_eq!(
+            path_in(&zip, "./docs/").as_deref(),
+            Some(&*format!("{top}/docs"))
+        );
+        assert_eq!(path_in("/a/book.epub", "x.txt"), None);
+        let to = dir.join("outside");
+        std::fs::create_dir_all(&to).unwrap();
+        let r = crate::transfer::run_transfer(
+            &mac,
+            &mac,
+            true,
+            1,
+            &[format!("{top}/top.txt"), format!("{top}/docs")],
+            &crate::platform::app_path(&to),
+            crate::transfer::Opts {
+                verify: true,
+                ..Default::default()
+            },
+            &Default::default(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        assert_eq!(std::fs::read(to.join("top.txt")).unwrap(), b"hello, top");
+        assert_eq!(
+            std::fs::read(to.join("docs/deep/note.md")).unwrap().len(),
+            11_000
+        );
 
         // Changes are refused.
         let refused = |r: crate::device::Result<()>| {

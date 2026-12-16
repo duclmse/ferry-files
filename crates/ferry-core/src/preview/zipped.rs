@@ -89,7 +89,7 @@ fn read_inner_now(
         Some((at, n)) => {
             let data = dev.read_range(path, at, n).map_err(msg)?;
             if (data.len() as u64) < n {
-                return Err("The ZIP ends sooner than it says.".into());
+                return Err("The archive ends sooner than it says.".into());
             }
             Ok(data)
         }
@@ -162,7 +162,7 @@ fn extracted_now(
                         .read_range(path, at + done, COPY.min(n - done))
                         .map_err(msg)?;
                     if piece.is_empty() {
-                        return Err("The ZIP ends sooner than it says.".to_string());
+                        return Err("The archive ends sooner than it says.".to_string());
                     }
                     out.write_all(&piece).map_err(msg)?;
                     done += piece.len() as u64;

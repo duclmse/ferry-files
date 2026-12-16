@@ -45,6 +45,30 @@ impl Preview {
         ))
     }
 
+    /// The menu of an item in an archive's list.
+    pub(super) fn zip_menu_view(
+        &self,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let (at, path) = self.zip_menu.clone()?;
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::copy_menu(
+            "preview-zip-menu",
+            at,
+            t,
+            move |_, cx| {
+                let _ = me.update(cx, |_, cx| cx.emit(PreviewEvent::CopyOut(path.clone())));
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.zip_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
     /// Wide beside the files, or filling the pane (the pane reads these as it's drawn).
     pub(super) fn set_size(&mut self, wide: bool, max: bool, cx: &mut Context<Self>) {
         self.wide = wide;

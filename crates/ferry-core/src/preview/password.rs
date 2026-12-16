@@ -91,6 +91,6 @@ mod tests {
     fn the_messages_ask_for_a_password() {
         assert!(super::asks(&super::locked("a.zip")));
         assert!(!super::wrong(&super::locked("a.zip")));
-        assert!(!super::asks("a.zip: not in the ZIP."));
+        assert!(!super::asks("a.zip: not in the archive."));
     }
 }

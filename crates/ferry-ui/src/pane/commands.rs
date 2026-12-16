@@ -530,8 +530,16 @@ impl Pane {
         self.chosen().into_iter().map(|e| e.path).collect()
     }
 
+    /// What Copy takes: the item picked in an archive's columns, else the items picked.
+    fn clip_paths(&self) -> Vec<String> {
+        match self.zip_picked() {
+            Some(path) => vec![path],
+            None => self.paths(),
+        }
+    }
+
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.paths();
+        let paths = self.clip_paths();
         if !paths.is_empty() {
             cx.emit(PaneEvent::Clip {
                 paths,
@@ -541,7 +549,7 @@ impl Pane {
     }
 
     pub(super) fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.paths();
+        let paths = self.clip_paths();
         if !paths.is_empty() {
             cx.emit(PaneEvent::Clip {
                 paths,
@@ -574,7 +582,7 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paths = self.paths();
+        let paths = self.clip_paths();
         if !paths.is_empty() {
             cx.emit(PaneEvent::ToOther {
                 paths,
@@ -589,7 +597,7 @@ impl Pane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paths = self.paths();
+        let paths = self.clip_paths();
         if !paths.is_empty() {
             cx.emit(PaneEvent::ToOther {
                 paths,
@@ -825,6 +833,7 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         if self.menu.take().is_some()
+            | self.zip_menu.take().is_some()
             | self.col_menu.take().is_some()
             | self.tree_menu.take().is_some()
             | self.narrow_menu.take().is_some()

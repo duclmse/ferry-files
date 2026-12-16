@@ -744,6 +744,37 @@ pub fn menu_box(t: Theme) -> gpui::Div {
         .shadow(t.floating())
 }
 
+/// The menu of an item listed in an archive, at `at`: Copy, to paste it outside.
+pub fn copy_menu(
+    id: &'static str,
+    at: gpui::Point<gpui::Pixels>,
+    t: Theme,
+    on_copy: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let close = on_close.clone();
+    let m = menu_box(t).min_w(px(160.)).child(menu_item(
+        (id, 0usize),
+        Icon::Copy,
+        "Copy",
+        "",
+        true,
+        t,
+        move |_, window, cx| {
+            on_copy(window, cx);
+            close(window, cx);
+        },
+    ));
+    gpui::deferred(
+        gpui::anchored().position(at).snap_to_window().child(
+            m.id(id)
+                .occlude()
+                .on_mouse_down_out(move |_, window, cx| on_close(window, cx)),
+        ),
+    )
+    .with_priority(3)
+}
+
 pub fn separator(t: Theme) -> impl IntoElement {
     div().mx_1().my_1().h(px(1.)).bg(t.line)
 }

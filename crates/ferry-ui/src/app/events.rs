@@ -207,8 +207,15 @@ impl Ferry {
             PaneEvent::Clip { paths, moving } => {
                 let n = paths.len();
                 let src = pane.read(cx).src.clone();
-                // Finder gets the computer's files; for a phone's, their names.
-                let mac = if src == "pc" { paths.clone() } else { vec![] };
+                // An archive's files can't be taken out of it, only copied.
+                let packed = paths.iter().any(|p| ferry_core::inside::is_inside(p));
+                let moving = *moving && !packed;
+                // Finder gets the computer's files; for a phone's or an archive's, their names.
+                let mac = if src == "pc" && !packed {
+                    paths.clone()
+                } else {
+                    vec![]
+                };
                 let names = paths
                     .iter()
                     .map(|p| ferry_core::device::basename(p))
@@ -219,7 +226,7 @@ impl Ferry {
                 self.clip = Some(Clip {
                     src,
                     paths: paths.clone(),
-                    moving: *moving,
+                    moving,
                 });
                 self.share_clip(cx);
                 let words = match failed {
@@ -227,7 +234,7 @@ impl Ferry {
                     Some(e) => format!("{e} Paste still works in Ferry."),
                     None => format!(
                         "{} {n} {}: paste them into a folder.",
-                        if *moving { "Cut" } else { "Copied" },
+                        if moving { "Cut" } else { "Copied" },
                         if n == 1 { "item" } else { "items" }
                     ),
                 };

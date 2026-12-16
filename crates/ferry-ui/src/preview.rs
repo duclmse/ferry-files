@@ -255,6 +255,9 @@ pub enum PreviewEvent {
     EditBook(String),
     /// Open this database file in Databases.
     OpenDb(Entry),
+    /// Copy this item, listed in an archive, to paste it outside (its path, as in the archive
+    /// opened as a folder).
+    CopyOut(String),
     /// Open this file in the computer's app for it.
     OpenOutside(Entry),
     /// Open this file as a double-click would (a file a patch changes).
@@ -296,6 +299,8 @@ pub struct Preview {
     pub max: bool,
     /// The width button's menu (right-clicked), where it was opened.
     size_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// The menu of an item in an archive's list: where it was opened, and the item's path.
+    zip_menu: Option<(gpui::Point<gpui::Pixels>, String)>,
     /// Its left edge drawn as a line: off where what holds it draws one already (the Editor's
     /// tree).
     pub edged: bool,
@@ -431,6 +436,7 @@ impl Preview {
             wide: false,
             max: false,
             size_menu: None,
+            zip_menu: None,
             edged: true,
             shown: Shown::Nothing,
             asked: 0,
@@ -557,6 +563,7 @@ impl Preview {
         self.forced = how;
         self.hold_ok = false;
         self.open_as = None;
+        self.zip_menu = None;
         self.showing = None;
         self.load(cx);
     }
@@ -688,6 +695,7 @@ impl Render for Preview {
             .child(body)
             .children(self.open_as_menu(t, cx))
             .children(self.size_menu_view(t, cx))
+            .children(self.zip_menu_view(t, cx))
             .children(self.language_menu(t, cx))
     }
 }

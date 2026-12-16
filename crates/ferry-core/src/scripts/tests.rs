@@ -442,12 +442,12 @@ fn scripts_read_whats_in_a_zip_a_range_at_a_time() {
         ]
     );
     assert!(
-        r.output[8].starts_with("false\t") && r.output[8].contains("nope.txt: not in the ZIP."),
+        r.output[8].starts_with("false\t") && r.output[8].contains("nope.txt: not in the archive."),
         "{}",
         r.output[8]
     );
     assert!(
-        r.output[9].contains("is a folder, not a ZIP."),
+        r.output[9].contains("is a folder, not an archive."),
         "{}",
         r.output[9]
     );

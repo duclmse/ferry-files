@@ -31,7 +31,7 @@ pub(super) fn media_kind(name: &str) -> Option<&'static str> {
         .map(|(k, _)| k)
 }
 
-/// The file at `path`, for reading as a ZIP: an error for the script when it's a folder or isn't
+/// The file at `path`, for reading as an archive: an error for the script when it's a folder or isn't
 /// there.
 pub(super) fn zip_file(d: &Device, path: &str) -> mlua::Result<Entry> {
     let e = d
@@ -39,7 +39,7 @@ pub(super) fn zip_file(d: &Device, path: &str) -> mlua::Result<Entry> {
         .map_err(fail)?
         .ok_or_else(|| fail(format!("No such file: {path}")))?;
     if e.dir {
-        return Err(fail(format!("{path} is a folder, not a ZIP.")));
+        return Err(fail(format!("{path} is a folder, not an archive.")));
     }
     Ok(e)
 }

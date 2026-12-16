@@ -522,6 +522,7 @@ impl Pane {
                                 return vec![];
                             };
                             let open = z.levels.get(n + 1).map(|l| l.0.as_str());
+                            let (src, archive) = (this.src.clone(), z.zip.path.clone());
                             range
                                 .filter_map(|i| items.get(i).map(|it| (i, it)))
                                 .map(|(i, it)| {
@@ -531,7 +532,8 @@ impl Pane {
                                     let tip = SharedString::from(
                                         it.path.trim_end_matches('/').to_string(),
                                     );
-                                    col_row(
+                                    let path = ferry_core::inside::path_in(&archive, &it.path);
+                                    let row = col_row(
                                         ("zip-item", n * 100_000 + i),
                                         &it.name,
                                         it.dir,
@@ -542,9 +544,30 @@ impl Pane {
                                     .tooltip(move |_, cx| {
                                         crate::widgets::Tip::view(tip.clone(), cx)
                                     })
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| this.zip_click(n, item.clone(), cx),
-                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.zip_click(n, item.clone(), cx)
+                                    }));
+                                    let Some(path) = path else {
+                                        return row;
+                                    };
+                                    // Copied out of the archive: dragged, or from its menu.
+                                    let d = Dragged {
+                                        src: src.clone(),
+                                        paths: vec![path.clone()],
+                                    };
+                                    row.on_drag(d, |d: &Dragged, _, _, cx| {
+                                        super::drag::start_drag(d, cx)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(PaneEvent::Activated);
+                                            this.menu = None;
+                                            this.zip_menu = Some((ev.position, path.clone()));
+                                            cx.notify();
+                                        }),
+                                    )
                                 })
                                 .collect::<Vec<_>>()
                         }),
@@ -652,8 +675,41 @@ impl Pane {
         false
     }
 
+    /// The path of the item picked in the archive's columns, as in the archive opened as a
+    /// folder; None when the archive itself is what's picked.
+    pub(super) fn zip_picked(&self) -> Option<String> {
+        let z = self.zip.as_ref()?;
+        ferry_core::inside::path_in(&z.zip.path, z.picked.as_deref()?)
+    }
+
+    /// The menu of an item in the archive's columns.
+    pub(super) fn zip_menu_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, path) = self.zip_menu.clone()?;
+        let (me, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(crate::widgets::copy_menu(
+            "zip-item-menu",
+            at,
+            theme(cx),
+            move |_, cx| {
+                let _ = me.update(cx, |_, cx| {
+                    cx.emit(PaneEvent::Clip {
+                        paths: vec![path.clone()],
+                        moving: false,
+                    })
+                });
+            },
+            move |_, cx| {
+                let _ = me2.update(cx, |this, cx| {
+                    this.zip_menu = None;
+                    cx.notify();
+                });
+            },
+        ))
+    }
+
     /// The ZIP's columns go, with the file unpacked from it for the preview.
     pub(super) fn close_zip(&mut self) {
+        self.zip_menu = None;
         if let Some(z) = self.zip.take() {
             self.zip_asked += 1;
             if matches!(z.shown, Some(ZipShown::Copy(..))) {

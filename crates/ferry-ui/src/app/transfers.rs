@@ -49,6 +49,14 @@ impl Ferry {
                 None => (t.src.clone(), t.path.clone(), t.label.clone()),
             }
         };
+        if ferry_core::inside::is_inside(&to_dir) {
+            to.update(cx, |p, cx| {
+                p.tell(ferry_core::inside::NOT_INTO.into(), true, cx)
+            });
+            return;
+        }
+        // An archive's files stay in it: dragged or moved out, they're copied.
+        let moving = moving && !paths.iter().any(|p| ferry_core::inside::is_inside(p));
         let devs = (self.st.source(Some(&src)), self.st.source(Some(&to_src)));
         let (a, b) = match devs {
             (Ok(a), Ok(b)) => (a, b),
