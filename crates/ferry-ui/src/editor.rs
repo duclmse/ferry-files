@@ -96,6 +96,15 @@ const REPLACE_CONTEXT: &str = "EditorReplace";
 /// At most this many matches are found and marked.
 const FIND_MAX: usize = 10_000;
 const LINE_H: f32 = 20.0;
+/// Empty room below the last line, and while the find widget is open above the first, which the
+/// text scrolls into. The room above is as high as the widget with its replace row, and a little
+/// more, so that the first lines can be read under it. A text box in a form (`bare`) has none.
+const ROOM_TOP: f32 = 70.0;
+const ROOM_END: f32 = 200.0;
+/// The list's own padding, which takes back what the room's empty rows are too much by. GPUI
+/// 0.2.2 counts a uniform list's padding twice, and with one over 0 leaves out rows that show at
+/// its edges; under 0, it draws a few more than show.
+const PAD: f32 = -10.0;
 const GUTTER: f32 = 56.0;
 /// Text files bigger than this open as downloads instead.
 pub const TEXT_MAX: u64 = 5 * 1024 * 1024;
@@ -649,15 +658,84 @@ impl Editor {
 
     /// Scrolls to the row of `p`; before the editor knows its width, again once it does.
     fn scroll_to(&self, p: Pos, how: ScrollStrategy, strict: bool) {
+        let r = self.row_index(p);
         if self.cols.get() == 0 {
             self.scroll_wait.set(Some((p, how, strict)));
+        } else if !self.bare {
+            self.scroll_row(r, how, strict);
+            return;
         }
-        let r = self.row_index(p);
+        let r = r + self.room().0;
         if strict {
             self.scroll.scroll_to_item_strict(r, how);
         } else {
             self.scroll.scroll_to_item(r, how);
         }
+    }
+
+    /// Scrolls to row `r`, with the room around the text: the list's own way to a row counts its
+    /// padding wrong. Unless `strict`, a row wholly in view doesn't move.
+    fn scroll_row(&self, r: usize, how: ScrollStrategy, strict: bool) {
+        let mut s = self.scroll.0.borrow_mut();
+        s.deferred_scroll_to_item = None;
+        let at = s.base_handle.offset();
+        let h = f32::from(s.base_handle.bounds().size.height);
+        // Where the row is in the text, and in the view.
+        let room = self.room_top();
+        let top = room + r as f32 * LINE_H;
+        let y = top + f32::from(at.y);
+        // A match gone to isn't left under the find widget.
+        let from = if how == ScrollStrategy::Center {
+            room
+        } else {
+            0.
+        };
+        if !strict && y >= from && y + LINE_H <= h {
+            return;
+        }
+        let to = match how {
+            ScrollStrategy::Center => (h - LINE_H) / 2.,
+            ScrollStrategy::Top if strict => 0.,
+            ScrollStrategy::Bottom if strict => h - LINE_H,
+            _ if y < 0. => 0.,
+            _ => h - LINE_H,
+        };
+        // The first row is shown with the room above it. Too far down, the list stops at its end.
+        let to = if r == 0 { 0. } else { (to - top).min(0.) };
+        s.base_handle.set_offset(gpui::point(at.x, px(to)));
+    }
+
+    /// The room above the first line.
+    fn room_top(&self) -> f32 {
+        if self.find.is_some() && !self.bare {
+            ROOM_TOP
+        } else {
+            0.
+        }
+    }
+
+    /// The find widget was opened or closed, and the room above the text came or went: the
+    /// lines stay where they are, except that at the top they move down from under the widget,
+    /// and back up.
+    fn keep_place(&self, room_before: f32) {
+        let s = self.scroll.0.borrow();
+        let at = s.base_handle.offset();
+        let y = f32::from(at.y);
+        if y < 0. {
+            let y = (y + room_before - self.room_top()).min(0.);
+            s.base_handle.set_offset(gpui::point(at.x, px(y)));
+        }
+    }
+
+    /// The empty rows before the first line and after the last, for the room around the text.
+    fn room(&self) -> (usize, usize) {
+        if self.bare {
+            return (0, 0);
+        }
+        // In a low editor, less of it below, so that a line or two stay in view.
+        let below = ((ROOM_END - 2. * PAD) / LINE_H) as usize;
+        let fits = self.rows.get().saturating_sub(2).max(1);
+        ((self.room_top() / LINE_H).ceil() as usize, below.min(fits))
     }
 
     /// Scrolls the caret's line to the middle when it isn't in view (a match gone to).
@@ -668,9 +746,12 @@ impl Editor {
 
     /// The line at the top of the view (the caret's, before the editor has been drawn).
     pub fn top_line(&self) -> usize {
+        // A row or two above the view are drawn too.
+        let view = f32::from(self.text_at.get().y);
         self.drawn
             .borrow()
             .iter()
+            .filter(|d| d.2 + LINE_H > view)
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map_or(self.cursor.0, |d| d.0)
     }
@@ -801,7 +882,10 @@ impl Render for Editor {
         let waiting = self.scroll_wait.take();
         let hold = self.cols.get() == 0 && self.wrap.get() && waiting.is_some();
         self.scroll_wait.set(waiting);
-        let n = if hold { 0 } else { self.row_count() };
+        let (above, below) = self.room();
+        let top_room = self.room_top();
+        let lines = if hold { 0 } else { self.row_count() };
+        let n = if hold { 0 } else { above + lines + below };
         // Filled again as the lines in view are drawn.
         self.drawn.borrow_mut().clear();
         let (text_at, rows, cols, char_w) = (
@@ -861,12 +945,24 @@ impl Render for Editor {
                 gpui::uniform_list(
                     "editor-lines",
                     n,
-                    cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|r| this.row_at(r, cx)).collect::<Vec<_>>()
+                    cx.processor(move |this, range: Range<usize>, _, cx| {
+                        range
+                            .map(|r| {
+                                if (above..above + lines).contains(&r) {
+                                    this.row_at(r - above, cx)
+                                } else {
+                                    div().h(px(LINE_H)).into_any_element()
+                                }
+                            })
+                            .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(self.scroll.clone())
                 .size_full()
+                .when(!self.bare, |l| {
+                    let over = above as f32 * LINE_H - top_room;
+                    l.pt(px(-over / 2.)).pb(px(PAD))
+                })
                 // A sideways swipe moves the lines sideways (`wheel`), not up and down.
                 .map(|mut l| {
                     l.style().restrict_scroll_to_axis = Some(true);
@@ -1147,5 +1243,136 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The text scrolls into the room above and below it, with every line in view drawn, and the
+    /// caret's line is shown without moving one that's already in view.
+    #[gpui::test]
+    fn the_text_scrolls_past_its_start_and_end(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ));
+            cx.set_global(crate::settings::Prefs {
+                wrap_code: false,
+                ..Default::default()
+            });
+        });
+        let text = vec!["line"; 100].join("\n");
+        let (ed, cx) = cx.add_window_view(|_, cx| {
+            let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+            Editor::new(dev, "/a.txt".into(), text, String::new(), cx)
+        });
+        cx.simulate_resize(gpui::size(px(800.), px(611.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear()
+                });
+            }
+        };
+        // Each line drawn and its top, from the top of the view; and the view's height.
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            ed.read_with(cx, |e, _| {
+                let b = e.scroll.0.borrow().base_handle.bounds();
+                let mut v: Vec<(usize, f32)> = e
+                    .drawn
+                    .borrow()
+                    .iter()
+                    .map(|d| (d.0, d.2 - f32::from(b.top())))
+                    .collect();
+                v.retain(|d| d.1 + LINE_H > 0. && d.1 < f32::from(b.size.height));
+                v.sort_by_key(|d| d.0);
+                v.dedup_by_key(|d| d.0);
+                (v, f32::from(b.size.height))
+            })
+        };
+        let scroll = |y: f32, cx: &mut gpui::VisualTestContext| {
+            ed.update(cx, |e, cx| {
+                let h = e.scroll.0.borrow().base_handle.clone();
+                h.set_offset(gpui::point(px(0.), px(-y)));
+                cx.notify();
+            });
+            draw(cx);
+        };
+        draw(cx);
+        let (v, h) = shown(cx);
+        assert_eq!(v[0], (0, 0.));
+        assert!(h > 400.);
+        // Anywhere in the text, with the find widget and its room above it and without, no line
+        // that shows is left out.
+        let find = |on: bool, cx: &mut gpui::VisualTestContext| {
+            ed.update_in(cx, |e, window, cx| {
+                if on {
+                    e.open_find(&Find, window, cx)
+                } else {
+                    e.close(&Close, window, cx)
+                }
+            });
+            draw(cx);
+        };
+        for (on, room) in [(true, ROOM_TOP), (false, 0.)] {
+            find(on, cx);
+            for y in (0..100).chain(330..360).map(|y| y as f32) {
+                scroll(y, cx);
+                let (v, h) = shown(cx);
+                let last = v.last().unwrap();
+                assert!(last.1 + LINE_H >= h, "at {y}: {last:?} of {h}");
+                assert!(v[0].1 <= 0. || v[0] == (0, room - y), "at {y}: {:?}", v[0]);
+            }
+        }
+        // At the top, opening it moves the text down from under it, and closing it back.
+        scroll(0., cx);
+        find(true, cx);
+        assert_eq!(shown(cx).0[0], (0, ROOM_TOP));
+        let widget = cx.debug_bounds("find-widget").unwrap().size.height;
+        ed.update_in(cx, |e, window, cx| e.open_replace(&FindReplace, window, cx));
+        draw(cx);
+        let both = cx.debug_bounds("find-widget").unwrap().size.height;
+        assert!(widget < both && both <= px(ROOM_TOP), "{widget} {both}");
+        find(false, cx);
+        assert_eq!(shown(cx).0[0], (0, 0.));
+        // Further down, the lines stay where they are.
+        scroll(400., cx);
+        let was = shown(cx).0;
+        find(true, cx);
+        assert_eq!(shown(cx).0, was);
+        find(false, cx);
+        assert_eq!(shown(cx).0, was);
+        // As far as it goes: the last line, then the room.
+        scroll(99999., cx);
+        let (v, h) = shown(cx);
+        let end = v.iter().find(|d| d.0 == 99).unwrap().1 + LINE_H;
+        assert!((h - end - ROOM_END).abs() < 0.1, "{end} of {h}");
+        // The caret to a line near the top that's wholly in view: nothing moves.
+        scroll(390., cx);
+        let was = shown(cx).0;
+        let line = was.iter().find(|d| d.1 >= 0.).unwrap().0;
+        ed.update(cx, |e, cx| e.move_to((line, 0), false, cx));
+        draw(cx);
+        assert_eq!(shown(cx).0, was);
+        // To the first line, and to the last: in view.
+        ed.update(cx, |e, cx| e.move_to((0, 0), false, cx));
+        draw(cx);
+        assert_eq!(shown(cx).0[0], (0, 0.));
+        ed.update(cx, |e, cx| e.move_to((99, 0), false, cx));
+        draw(cx);
+        let (v, h) = shown(cx);
+        let y = v.iter().find(|d| d.0 == 99).unwrap().1;
+        assert!(y >= 0. && y + LINE_H <= h, "{y} of {h}");
+        // Going to a line puts it at the top.
+        ed.update(cx, |e, cx| e.show_line(50, cx));
+        draw(cx);
+        assert!(shown(cx).0.contains(&(50, 0.)), "{:?}", shown(cx).0[0]);
+    }
+
+    /// A text box in a form has no room around its text.
+    #[gpui::test]
+    fn a_text_box_has_no_room(cx: &mut gpui::TestAppContext) {
+        let e = cx.update(|cx| cx.new(|cx| Editor::text_box("a".into(), cx)));
+        assert_eq!(e.read_with(cx, |e, _| e.room()), (0, 0));
     }
 }

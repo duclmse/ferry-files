@@ -36,7 +36,9 @@ Things to know:
   splitting or joining paragraphs) is edited as the chapter's XHTML in the
   editor (Raw content). There is no visual chapter view. The Contents tab acts on
   the row picked with the buttons above the list (move, a level in or out, take
-  out, rename) instead of a menu.
+  out, rename) instead of a menu. A button over the list adds the chapters that the
+  book's table of contents lacks (`Book::add_chapters_to_toc`), and makes one, and
+  its page `toc.xhtml`, when it has none.
 - **The player decodes with ffmpeg** (frames and samples, see
   `ferry_core::preview::ffmpeg::decode`). It needs an ffmpeg (the app's own in
   `libs/ffmpeg`, or one on the PATH). Played faster, the sound is higher
@@ -164,7 +166,7 @@ it back to the workspace.
 | `editor.rs`, `editor/`                                                                | The text editor (in a pane), also used for a book's chapter (`save_to`); `editor/` has `moves`, `edits`, `find`, `file`, `mouse`, `text`, `draw` and `input` (the IME input handler).                                                                                                                                                                                                                 |
 | `player.rs`, `player/`, `books.rs`, `books/`, `db.rs`, `db/connect.rs`                | Shown in a pane in place of the files: the player (`player/`: `playback`, `tracks` (subtitles), `input`, `resume`, `audio`, `controls`, `still`, `badge`, `shape` (the plain arithmetic)), a book (`books/`: `panels`, `save`, `info`, `find`, `text`, `reading`, `select`, `typing`, `prose`, and the Library panel, `library`), a database (and the connection panel).                                                                      |
 | `terminal.rs`                                                                         | The terminal under a pane (`vt100` screen, keys to bytes).                                                                                                                                                                                                                                                                                                                                            |
-| `backups.rs`, `dupes.rs`, `import.rs`, `sync.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Sync, Run script, Rename several, Connect over Wi-Fi.                                                                                                                                                                                                                                                                    |
+| `backups.rs`, `dupes.rs`, `import.rs`, `scripts.rs`, `batch.rs`, `wifi.rs` | Panels shown in place of the panes (Backups is a tab of Settings): Find duplicates, Import photos, Run script, Rename several, Connect over Wi-Fi.                                                                                                                                                                                                                                                                    |
 | `settings.rs`, `settings/`                                                            | Settings, the dialog (`Prefs`, a global kept in `ferry.settings.json`): General (look, accent colour), Files, Search (fsd), Keyboard, Backups (`BackupsView`) and History (what can be undone; `settings/records.rs`).                                                                                                                                                                                                                                                                           |
 | `keys.rs`                                                                             | The commands whose keys can be changed, and binding every module's keys with the changes.                                                                                                                                                                                                                                                                                                             |
 | `search.rs`                                                                           | Search (the activity bar), in the sidebar's place: anywhere on the computer with fsd; Open in a new tab puts the results in a pane's tab (`Pane::show_found`).                                                                                                                                                                                                                                        |
@@ -185,11 +187,15 @@ it back to the workspace.
   between the files (again: the sidebar shown or hidden), Search, Databases and
   the palette, with Backups, History and Settings at the bottom. A panel it
   opens is marked with `tool(..)`, so its button shows pressed.
-- **A panel** (Find duplicates, Sync…) replaces the panes:
+- **A panel** (Find duplicates, Import photos…) replaces the panes:
   `show_panel(view, subscription)`. Each panel is its own view with its own
-  event enum (`DupesEvent`, `SyncEvent`…), always with a `Close`. History and
+  event enum (`DupesEvent`, `ImportEvent`…), always with a `Close`. History and
   Backups are one panel with a tab for each (`Ferry::records`): the tab row and
   its Close are the app's, so `BackupsView` has no title or `Close` of its own.
+- **A sync** is the two panes with a toolbar over both (`SyncBar`, `sync.rs`):
+  the folders are opened in them (`Ferry::open_sync`), marked as Compare marks
+  them, and the toolbar says what syncing would do. It's put away when there's
+  one pane again (`stop_sync`).
 - **In a pane** (the editor, a book, the player, a database) a view replaces the
   pane's files while it's open: the pane holds
   `Option<(Entity<…>, Subscription)>` and its `render` returns that view

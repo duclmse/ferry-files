@@ -113,7 +113,9 @@ impl Editor {
             &find
         };
         window.focus(&to.focus_handle(cx));
+        let room = self.room_top();
         self.find = Some((find, with, subs));
+        self.keep_place(room);
         self.find_all(cx);
     }
 
@@ -465,6 +467,7 @@ impl Editor {
         };
         let widget = div()
             .id("find-widget")
+            .debug_selector(|| "find-widget".into())
             .key_context(FIND_CONTEXT)
             .min_w_0()
             .flex()

@@ -158,3 +158,57 @@ fn the_columns_start_at_the_place_opened() {
     assert_eq!(next_root(root("pc", "/a"), "phone", "/a/b"), None);
     assert_eq!(next_root(None, "pc", "/a"), None);
 }
+
+/// A list longer than the pane scrolls one row past its last: a right-click there is the folder's.
+#[gpui::test]
+fn the_folders_menu_opens_past_the_last_row(cx: &mut gpui::TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ferry-past-last-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..60 {
+        std::fs::write(dir.join(format!("{i:02}.txt")), "x").unwrap();
+    }
+    let path = ferry_core::platform::app_path(&dir);
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        cx.set_global(crate::settings::Prefs::default());
+    });
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut p = super::Pane::new(Default::default(), path, cx);
+        p.view = super::View::List;
+        p.preview_on = false;
+        p
+    });
+    cx.executor().allow_parking();
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(500.)));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear()
+            });
+        }
+    };
+    pane.update(cx, |p, cx| p.load(cx));
+    draw(cx);
+    assert_eq!(pane.read_with(cx, |p, _| p.entries.len()), 60);
+    let list = pane.read_with(cx, |p, _| p.scroll.0.borrow().base_handle.bounds());
+    let low = gpui::point(list.center().x, list.bottom() - gpui::px(6.));
+    let right_click = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(low, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(low, gpui::MouseButton::Right, gpui::Modifiers::none());
+        pane.update(cx, |p, _| p.menu.take().map(|m| m.1))
+    };
+    // The bottom of the pane is a file's row until it's scrolled to the end.
+    assert_eq!(right_click(cx), Some(true));
+    pane.update(cx, |p, _| {
+        let h = p.scroll.0.borrow().base_handle.clone();
+        h.set_offset(gpui::point(gpui::px(0.), -h.max_offset().height));
+    });
+    draw(cx);
+    assert_eq!(right_click(cx), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}

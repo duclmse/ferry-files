@@ -25,6 +25,20 @@ pub struct TocEntry {
     pub depth: usize,
 }
 
+/// The element an EPUB 2's contents page made here has its list in, which tells the page from one
+/// the book came with: that one is left as it is.
+const PAGE_ID: &str = "ferry-toc";
+const NCX: &str = "application/x-dtbncx+xml";
+
+/// What `Book::add_chapters_to_toc` did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TocAdded {
+    /// How many chapters the contents didn't have.
+    pub chapters: usize,
+    /// The contents page made, as the book had none.
+    pub page: Option<String>,
+}
+
 /// Where a new entry goes, relative to the entry before it in reading order.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,11 +112,25 @@ impl List {
                     .is_some_and(|v| v.split_whitespace().any(|x| x == "toc"))
             })
             .or(navs.first().copied())?;
-        let end = xml::matching_close(&toks, nav)?;
+        Self::nav_in(file, text, &toks, nav)
+    }
+
+    /// The contents page made here for an EPUB 2 (`PAGE_ID`), which has no `<nav>`.
+    fn page(file: &str, text: String) -> Option<List> {
+        let toks = xml::tokenize(&text).ok()?;
+        let at = toks
+            .iter()
+            .position(|t| t.kind == Kind::Open && t.attr("id") == Some(PAGE_ID))?;
+        Self::nav_in(file, text, &toks, at)
+    }
+
+    /// The first `<ol>` in the element `toks[nav]`.
+    fn nav_in(file: &str, text: String, toks: &[Tok], nav: usize) -> Option<List> {
+        let end = xml::matching_close(toks, nav)?;
         let ol = (nav + 1..end).find(|&k| toks[k].kind == Kind::Open && toks[k].local() == "ol")?;
-        let ol_end = xml::matching_close(&toks, ol)?;
+        let ol_end = xml::matching_close(toks, ol)?;
         let mut nodes = vec![];
-        Self::nav_items(file, &text, &toks, ol, ol_end, 1, &mut nodes);
+        Self::nav_items(file, &text, toks, ol, ol_end, 1, &mut nodes);
         Some(List {
             indent: indent_at(&text, toks[ol].start),
             inner: (toks[ol].end, toks[ol_end].start),
@@ -243,6 +271,63 @@ impl List {
         }
     }
 
+    /// A new entry for this list, named `label`, for the place at `path` (and `fragment` in it).
+    fn entry(&self, label: &str, path: &str, fragment: Option<String>, depth: usize) -> Node {
+        let rel = relative(&self.file, path);
+        let mut href = percent_encoding::utf8_percent_encode(&rel, HREF).to_string();
+        if let Some(f) = &fragment {
+            href = format!("{href}#{f}");
+        }
+        let (open, body) = if self.ncx {
+            let taken: std::collections::HashSet<String> = self
+                .nodes
+                .iter()
+                .filter_map(|n| {
+                    xml::tokenize(&format!("{}</navPoint>", n.open))
+                        .ok()?
+                        .first()?
+                        .attr("id")
+                        .map(String::from)
+                })
+                .collect();
+            let id = (1..)
+                .map(|n| format!("navPoint-toc-{n}"))
+                .find(|id| !taken.contains(id))
+                .unwrap_or_default();
+            (
+                format!("<navPoint id=\"{id}\" playOrder=\"0\">"),
+                format!(
+                    "<navLabel><text>{}</text></navLabel><content src=\"{}\"/>",
+                    xml::escape_text(label),
+                    xml::escape_attr(&href)
+                ),
+            )
+        } else if path.is_empty() {
+            // A heading over others, which opens nothing.
+            (
+                "<li>".to_string(),
+                format!("<span>{}</span>", xml::escape_text(label)),
+            )
+        } else {
+            (
+                "<li>".to_string(),
+                format!(
+                    "<a href=\"{}\">{}</a>",
+                    xml::escape_attr(&href),
+                    xml::escape_text(label)
+                ),
+            )
+        };
+        Node {
+            open,
+            body,
+            label: label.to_string(),
+            path: path.to_string(),
+            fragment,
+            depth,
+        }
+    }
+
     /// The list's markup from its nodes, nested by their depths.
     fn render(&self) -> String {
         let (list, end_item) = if self.ncx {
@@ -345,6 +430,15 @@ fn renumbered(open: &str, n: usize) -> String {
     }
 }
 
+/// `name`, or `name-1`, `name-2`… for the tries after the first.
+fn numbered(name: &str, n: usize) -> String {
+    if n == 0 {
+        name.to_string()
+    } else {
+        format!("{name}-{n}")
+    }
+}
+
 /// Depths that make a list: the first at 1, each at most one deeper than the one before.
 fn normalize(nodes: &mut [Node]) {
     let mut last = 0;
@@ -389,7 +483,68 @@ impl Book {
                 lists.push(l);
             }
         }
+        lists.extend(self.own_page(&p)?);
         Ok(lists)
+    }
+
+    /// The file the package's guide names as the table of contents.
+    fn guide_toc(&self, p: &Package) -> Result<Option<String>> {
+        Ok(xml::tokenize(&p.text)?
+            .iter()
+            .find(|t| t.is_start() && t.local() == "reference" && t.attr("type") == Some("toc"))
+            .and_then(|t| resolve(&self.opf, t.attr("href")?)))
+    }
+
+    /// The contents page made here for an EPUB 2, kept in step with its NCX.
+    fn own_page(&self, p: &Package) -> Result<Option<List>> {
+        if p.version.starts_with('3') {
+            return Ok(None);
+        }
+        Ok(self
+            .guide_toc(p)?
+            .and_then(|f| List::page(&f, self.text(&f).ok()?)))
+    }
+
+    /// The contents page made here with the first entry for the chapter `path` named `label`:
+    /// the file, and its new text.
+    pub(super) fn own_page_renamed(
+        &self,
+        p: &Package,
+        path: &str,
+        label: &str,
+    ) -> Result<Option<(String, String)>> {
+        let Some(mut l) = self.own_page(p)? else {
+            return Ok(None);
+        };
+        let Some(n) = l.nodes.iter_mut().find(|n| n.path == path) else {
+            return Ok(None);
+        };
+        n.body = n.relabeled(false, label)?;
+        Ok(Some((l.file.clone(), l.written()?)))
+    }
+
+    /// Whether the book has a contents page (XHTML): an EPUB 3's nav document; before that, the
+    /// page the guide names, or one called toc.
+    pub fn has_toc_page(&self) -> bool {
+        let Ok(p) = self.package() else {
+            return false;
+        };
+        if p.version.starts_with('3') {
+            return p.items.iter().any(|i| {
+                i.props.split_whitespace().any(|x| x == "nav") && self.file(&i.path).is_some()
+            });
+        }
+        let named = |i: &Item| {
+            i.media.contains("html")
+                && file_name(&i.path)
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, _)| stem.eq_ignore_ascii_case("toc"))
+        };
+        let guide = self.guide_toc(&p).ok().flatten();
+        guide.is_some_and(|f| self.file(&f).is_some())
+            || p.items
+                .iter()
+                .any(|i| named(i) && self.file(&i.path).is_some())
     }
 
     /// The NCX's entries, as labels and depths.
@@ -603,56 +758,7 @@ impl Book {
                 (Level::Section, Some(d), _) => d.saturating_sub(1).max(1),
                 (Level::Subsection, Some(d), _) => d + 1,
             };
-            let href = {
-                let rel = relative(&l.file, path);
-                let rel: String = percent_encoding::utf8_percent_encode(&rel, HREF).to_string();
-                match &fragment {
-                    Some(f) => format!("{rel}#{f}"),
-                    None => rel,
-                }
-            };
-            let node = if l.ncx {
-                let taken: std::collections::HashSet<String> = l
-                    .nodes
-                    .iter()
-                    .filter_map(|n| {
-                        xml::tokenize(&format!("{}</navPoint>", n.open))
-                            .ok()?
-                            .first()?
-                            .attr("id")
-                            .map(String::from)
-                    })
-                    .collect();
-                let id = (1..)
-                    .map(|n| format!("navPoint-toc-{n}"))
-                    .find(|id| !taken.contains(id))
-                    .unwrap_or_default();
-                Node {
-                    open: format!("<navPoint id=\"{id}\" playOrder=\"0\">"),
-                    body: format!(
-                        "<navLabel><text>{}</text></navLabel><content src=\"{}\"/>",
-                        xml::escape_text(&label),
-                        xml::escape_attr(&href)
-                    ),
-                    label: label.clone(),
-                    path: path.to_string(),
-                    fragment: fragment.clone(),
-                    depth,
-                }
-            } else {
-                Node {
-                    open: "<li>".into(),
-                    body: format!(
-                        "<a href=\"{}\">{}</a>",
-                        xml::escape_attr(&href),
-                        xml::escape_text(&label)
-                    ),
-                    label: label.clone(),
-                    path: path.to_string(),
-                    fragment: fragment.clone(),
-                    depth,
-                }
-            };
+            let node = l.entry(&label, path, fragment.clone(), depth);
             l.nodes.insert(at, node);
             normalize(&mut l.nodes);
             written.push((l.file.clone(), l.written()?));
@@ -661,6 +767,335 @@ impl Book {
             self.set_file(&f, t.into_bytes());
         }
         Ok(())
+    }
+
+    /// Adds an entry for every chapter the contents don't have, in reading order, and makes the
+    /// contents the book lacks: its contents page, toc.xhtml (an EPUB 3's nav document; in an
+    /// EPUB 2, a page its guide names), with the entries the NCX has, and an EPUB 2's NCX.
+    /// Entries there already stay as they are. A new one goes at the level of the chapters
+    /// beside it, named by `chapter_name`.
+    pub fn add_chapters_to_toc(&mut self) -> Result<TocAdded> {
+        self.all_or_none(|b| {
+            if b.chapters()?.is_empty() {
+                return Err("This book has no chapters to list.".into());
+            }
+            if b.toc_lists()?.is_empty() && !b.package()?.version.starts_with('3') {
+                b.make_ncx()?;
+            }
+            let page = if b.has_toc_page() {
+                None
+            } else {
+                Some(b.make_toc_page()?)
+            };
+            let chapters = b.list_chapters()?;
+            if chapters == 0 && page.is_none() {
+                return Err("Every chapter is in the contents already.".into());
+            }
+            Ok(TocAdded { chapters, page })
+        })
+    }
+
+    /// Adds the chapters that aren't in each of the contents' lists. Gives how many there were.
+    fn list_chapters(&mut self) -> Result<usize> {
+        let p = self.package()?;
+        let spine = self.chapters()?;
+        let mut lists = self.toc_lists()?;
+        if lists.is_empty() {
+            return Err(
+                "The book's contents file has no list that can be read, so nothing was added."
+                    .into(),
+            );
+        }
+        let place: HashMap<&str, usize> = spine
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(k, c)| (c.path.as_str(), k))
+            .collect();
+        let named = self.toc_labels(&p);
+        let title = self.meta().map(|m| squash(&m.title)).unwrap_or_default();
+        let mut names: HashMap<&str, String> = HashMap::new();
+        let mut written = vec![];
+        for l in &mut lists {
+            // The level of the last chapter passed: its first entry's.
+            let mut beside = 1;
+            for (k, c) in spine.iter().enumerate() {
+                if let Some(n) = l.nodes.iter().find(|n| n.path == c.path) {
+                    beside = n.depth;
+                    continue;
+                }
+                let at = l
+                    .nodes
+                    .iter()
+                    .rposition(|n| place.get(n.path.as_str()).is_some_and(|&x| x < k))
+                    .map_or(0, |i| i + 1);
+                // Between a part and the first of its chapters listed, it's one of them.
+                let next = l
+                    .nodes
+                    .get(at)
+                    .filter(|n| place.contains_key(n.path.as_str()))
+                    .map_or(1, |n| n.depth);
+                let name = names.entry(&c.path).or_insert_with(|| {
+                    named
+                        .get(&c.path)
+                        .cloned()
+                        .unwrap_or_else(|| self.chapter_name(c, &title))
+                });
+                let node = l.entry(name, &c.path, None, beside.max(next));
+                l.nodes.insert(at, node);
+            }
+            if l.nodes.iter().any(|n| names.contains_key(n.path.as_str())) {
+                normalize(&mut l.nodes);
+                written.push((l.file.clone(), l.written()?));
+            }
+        }
+        let added = names.len();
+        for (f, t) in written {
+            self.set_file(&f, t.into_bytes());
+        }
+        Ok(added)
+    }
+
+    /// What to call a chapter the contents don't name: its first heading's words, else its
+    /// `<title>` (unless that's the book's, as many books give every chapter), else its file's
+    /// name.
+    fn chapter_name(&self, c: &ChapterRef, book_title: &str) -> String {
+        let own = || {
+            let text = self.text(&c.path).ok()?;
+            let toks = xml::tokenize(&text).ok()?;
+            let words = |is: &dyn Fn(&str) -> bool| {
+                (0..toks.len())
+                    .filter(|&k| toks[k].kind == Kind::Open && is(toks[k].local()))
+                    .filter_map(|k| {
+                        let end = xml::matching_close(&toks, k)?;
+                        let s = squash(&xml::inner_text(&text, &toks[k + 1..end]));
+                        Some(s.chars().take(80).collect::<String>())
+                    })
+                    .find(|s| !s.is_empty())
+            };
+            words(&|n| matches!(n, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
+                .or_else(|| words(&|n| n == "title").filter(|t| t != book_title))
+        };
+        let file = file_name(&c.path);
+        // "Table of contents", say: the chapter list names it better than its file does.
+        if c.label != file {
+            return c.label.clone();
+        }
+        own().unwrap_or_else(|| {
+            file.rsplit_once('.')
+                .map_or(file, |(stem, _)| stem)
+                .to_string()
+        })
+    }
+
+    /// A name in the package's folder that no file has: `toc.xhtml`, else `toc-1.xhtml`…
+    fn free_name(&self, p: &Package, stem: &str, ext: &str) -> String {
+        (0..)
+            .map(|n| format!("{}{}.{ext}", dir_of(&self.opf), numbered(stem, n)))
+            .find(|f| self.file(f).is_none() && p.items.iter().all(|i| i.path != *f))
+            .unwrap_or_default()
+    }
+
+    /// The change to the package document that lists the file `path` in its manifest, and the
+    /// id it's listed by.
+    fn listing(
+        &self,
+        p: &Package,
+        path: &str,
+        id: &str,
+        rest: &str,
+    ) -> ((usize, usize, String), String) {
+        let id = (0..)
+            .map(|n| numbered(id, n))
+            .find(|id| p.item_by_id(id).is_none() && !p.text.contains(&format!("\"{id}\"")))
+            .unwrap_or_default();
+        let href = xml::escape_attr(&relative(&self.opf, path));
+        let item = format!("<item id=\"{id}\" href=\"{href}\" {rest}/>");
+        let edit = match p.items.last() {
+            Some(i) if i.tok.kind == Kind::Empty => (
+                i.tok.end,
+                i.tok.end,
+                format!("\n{}{item}", p.indent_of(i.tok.start)),
+            ),
+            _ => (p.manifest_close, p.manifest_close, format!("{item}\n")),
+        };
+        (edit, id)
+    }
+
+    fn change_package(&mut self, p: &Package, edits: Vec<(usize, usize, String)>) -> Result<()> {
+        let opf = xml::splice(&p.text, edits);
+        xml::check(&opf)
+            .map_err(|e| format!("Adding the contents would break the package file: {e}"))?;
+        let path = self.opf.clone();
+        self.set_file(&path, opf.into_bytes());
+        Ok(())
+    }
+
+    /// Makes an empty NCX, listed in the package document (when it wasn't: only its file was
+    /// missing).
+    fn make_ncx(&mut self) -> Result<()> {
+        let p = self.package()?;
+        let listed = p.items.iter().find(|i| i.media == NCX);
+        let path = match listed {
+            Some(i) if self.file(&i.path).is_some() => {
+                return Err(format!(
+                    "The book's contents file, {}, has no list that can be read, \
+                     so nothing was added.",
+                    file_name(&i.path)
+                ))
+            }
+            Some(i) if !i.path.is_empty() => i.path.clone(),
+            _ => {
+                let path = self.free_name(&p, "toc", "ncx");
+                let (item, id) = self.listing(&p, &path, "ncx", &format!("media-type=\"{NCX}\""));
+                let mut edits = vec![item];
+                // An EPUB 2 reader finds the NCX by the spine's toc.
+                let toks = xml::tokenize(&p.text)?;
+                if let Some(t) = toks.iter().find(|t| t.is_start() && t.local() == "spine") {
+                    edits.push(match t.attr_at("toc") {
+                        Some((_, at)) => (at.0, at.1, id),
+                        None => {
+                            let at = t.start + 1 + t.name.len();
+                            (at, at, format!(" toc=\"{id}\""))
+                        }
+                    });
+                }
+                self.change_package(&p, edits)?;
+                path
+            }
+        };
+        let meta = self.meta()?;
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="{}"/>
+    <meta name="dtb:depth" content="1"/>
+    <meta name="dtb:totalPageCount" content="0"/>
+    <meta name="dtb:maxPageNumber" content="0"/>
+  </head>
+  <docTitle><text>{}</text></docTitle>
+  <navMap></navMap>
+</ncx>
+"#,
+            xml::escape_attr(&meta.identifier),
+            xml::escape_text(&meta.title)
+        );
+        self.set_file(&path, text.into_bytes());
+        Ok(())
+    }
+
+    /// Makes the contents page with the entries the NCX has (none, when there's no NCX), and
+    /// lists it in the package document: as an EPUB 3's nav document, or in an EPUB 2's guide.
+    /// It isn't put in the reading order. Gives its path.
+    fn make_toc_page(&mut self) -> Result<String> {
+        const XHTML: &str = "media-type=\"application/xhtml+xml\"";
+        let p = self.package()?;
+        let nav = p.version.starts_with('3');
+        let from = self.toc_lists()?.into_iter().next();
+        let listed = p
+            .items
+            .iter()
+            .find(|i| nav && !i.path.is_empty() && i.props.split_whitespace().any(|x| x == "nav"));
+        let path = if let Some(i) = listed {
+            i.path.clone()
+        } else {
+            let path = self.free_name(&p, "toc", "xhtml");
+            let rest = if nav {
+                format!("{XHTML} properties=\"nav\"")
+            } else {
+                XHTML.to_string()
+            };
+            let mut edits = vec![self.listing(&p, &path, "toc-page", &rest).0];
+            if !nav {
+                edits.extend(self.guide_edit(&p, &path)?);
+            }
+            self.change_package(&p, edits)?;
+            path
+        };
+        let text = if nav {
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+  <title>Contents</title>
+</head>
+<body>
+  <nav epub:type="toc">
+    <h1>Contents</h1>
+    <ol></ol>
+  </nav>
+</body>
+</html>
+"#
+            .to_string()
+        } else {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <title>Contents</title>
+</head>
+<body>
+  <div id="{PAGE_ID}">
+    <h1>Contents</h1>
+    <ol></ol>
+  </div>
+</body>
+</html>
+"#
+            )
+        };
+        let list = if nav {
+            List::nav(&path, text)
+        } else {
+            List::page(&path, text)
+        };
+        let mut list = list.ok_or("Can't make the table of contents.")?;
+        for n in from.iter().flat_map(|l| &l.nodes) {
+            let node = list.entry(&n.label, &n.path, n.fragment.clone(), n.depth);
+            list.nodes.push(node);
+        }
+        normalize(&mut list.nodes);
+        // A list with no entry yet gets the chapters next.
+        let text = list.written()?;
+        self.set_file(&path, text.into_bytes());
+        Ok(path)
+    }
+
+    /// The change that names `path` as the contents in the package's guide, made after the
+    /// spine when there's none.
+    fn guide_edit(&self, p: &Package, path: &str) -> Result<Vec<(usize, usize, String)>> {
+        let toks = xml::tokenize(&p.text)?;
+        let href = xml::escape_attr(&relative(&self.opf, path));
+        let entry = format!("<reference type=\"toc\" title=\"Contents\" href=\"{href}\"/>");
+        // One whose file is gone names this one now.
+        if let Some((_, at)) = toks
+            .iter()
+            .find(|t| t.is_start() && t.local() == "reference" && t.attr("type") == Some("toc"))
+            .and_then(|t| t.attr_at("href"))
+        {
+            return Ok(vec![(at.0, at.1, href)]);
+        }
+        let find = |kind: Kind, name: &str| {
+            toks.iter()
+                .find(|t| t.kind == kind && t.local() == name)
+                .map(|t| (t.start, t.end))
+        };
+        if let Some((_, at)) = find(Kind::Open, "guide") {
+            return Ok(vec![(at, at, format!("\n    {entry}"))]);
+        }
+        let guide = format!("<guide>\n    {entry}\n  </guide>");
+        if let Some((a, b)) = find(Kind::Empty, "guide") {
+            return Ok(vec![(a, b, guide)]);
+        }
+        // The guide comes last in the package, after the tours an old book may have.
+        let after = find(Kind::Close, "tours")
+            .or_else(|| find(Kind::Close, "spine"))
+            .ok_or("The package file has no reading order (<spine>).")?
+            .1;
+        Ok(vec![(after, after, format!("\n  {guide}"))])
     }
 
     /// Takes the contents' entry `index` (as `toc` lists them) out, from the nav and the NCX:
@@ -985,7 +1420,7 @@ impl Book {
 
 /// The tag from `start` to `end`, with the indent before it and the line break after it when
 /// it's alone on its line, so taking it out leaves no empty line.
-fn whole_line(text: &str, start: usize, end: usize) -> (usize, usize) {
+pub(super) fn whole_line(text: &str, start: usize, end: usize) -> (usize, usize) {
     let b = text.as_bytes();
     let mut a = start;
     while a > 0 && matches!(b[a - 1], b' ' | b'\t') {

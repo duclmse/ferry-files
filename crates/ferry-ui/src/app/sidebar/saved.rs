@@ -94,7 +94,7 @@ impl Ferry {
                 .find(|m| m.0 == pair.mode)
                 .map_or("Copy missing", |m| m.1);
             let tip: SharedString = format!(
-                "{how}: {} into {}. Click to see what it would do.",
+                "{how}: {} into {}. Click to open both and see what it would do.",
                 ferry_core::platform::shown_on(&pair.from, &pair.from_dir),
                 ferry_core::platform::shown_on(&pair.to, &pair.to_dir)
             )
@@ -134,9 +134,9 @@ impl Ferry {
                                 ferry_core::device::basename(&pair.to_dir)
                             )))
                             .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.open_pair(p1.clone(), cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_pair(p1.clone(), window, cx)
+                            })),
                     )
                     .child(icon_button(
                         ("unpair", i),

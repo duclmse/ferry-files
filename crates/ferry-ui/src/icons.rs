@@ -60,6 +60,7 @@ icons! {
     PopOut => "pop-out", r#"<rect x="1.5" y="3" width="13" height="10" rx="1"/><rect x="8" y="8" width="5" height="3.5"/>"#;
     Subtitles => "subtitles", r#"<rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M4 8.5h3M8.5 8.5h3.5M4 10.5h5.5M11 10.5h1"/>"#;
     FullScreen => "full-screen", r#"<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>"#;
+    ContentsPlus => "contents-plus", r#"<path d="M2.5 3.5h11M5.5 6.5h8M5.5 9.5h2M2.5 12.5h5M12 9.5v5M9.5 12h5"/>"#;
     Contents => "contents", r#"<path d="M2.5 3.5h11M5.5 6.5h8M5.5 9.5h8M2.5 12.5h11"/>"#;
     ZoomIn => "zoom-in", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4M7 5v4"/>"#;
     ZoomOut => "zoom-out", r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14M5 7h4"/>"#;

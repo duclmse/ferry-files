@@ -6,7 +6,8 @@
 //! a chapter, move chapters up or down, move entries a level in or out, take entries out of the
 //! contents, remove chapters from the book. A change to several rows is made whole or not at all.
 //! A row's chevron folds the rows under it away (⌥-click: under every row); the bar over them
-//! expands or collapses every row, and finds and replaces in the names.
+//! expands or collapses every row, adds the chapters the contents lack (making the contents when
+//! the book has none), and finds and replaces in the names.
 
 use super::{BookView, Mode};
 use crate::icons::Icon;
@@ -47,6 +48,7 @@ impl BookView {
         let b = book.borrow();
         self.toc = b.toc().unwrap_or_default();
         self.chapters = b.chapters().unwrap_or_default();
+        self.toc_page = b.has_toc_page();
         self.at = self.at.min(self.chapters.len().saturating_sub(1));
     }
 
@@ -849,6 +851,37 @@ impl BookView {
         }
     }
 
+    /// Adds the chapters the contents don't have to them, and makes the contents, and their page
+    /// (toc.xhtml), when the book has none.
+    pub(super) fn add_chapters(&mut self, cx: &mut Context<Self>) {
+        if !self.commit_chapter(cx) {
+            return;
+        }
+        let n = self.unlisted();
+        let chapters = plural(n, "chapter", "chapters");
+        let done = match (self.toc.is_empty(), self.toc_page) {
+            (true, _) => format!("Added a table of contents with {chapters}."),
+            (false, true) => format!("Added {chapters} to the contents."),
+            (false, false) if n == 0 => "Added a contents page, toc.xhtml.".into(),
+            (false, false) => {
+                format!("Added {chapters} to the contents, and a contents page, toc.xhtml.")
+            }
+        };
+        self.row = None;
+        self.picks.clear();
+        self.renaming = None;
+        self.adding = None;
+        self.change_contents(done, |b| b.add_chapters_to_toc().map(|_| ()), cx);
+    }
+
+    /// How many chapters no entry of the contents opens.
+    fn unlisted(&self) -> usize {
+        self.chapters
+            .iter()
+            .filter(|c| !self.toc.iter().any(|e| e.path == c.path))
+            .count()
+    }
+
     /// The chapter the row is or points into.
     fn row_chapter(&self, row: &ContentsRow) -> Option<usize> {
         match row {
@@ -1316,7 +1349,7 @@ impl BookView {
         trigger.child(beside).into_any_element()
     }
 
-    /// Over the rows: expand and collapse every row, and find and replace in the names (of the
+    /// Over the rows: expand and collapse every row, add the chapters the contents lack, and find and replace in the names (of the
     /// rows picked, when there are several; else of every row).
     fn contents_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::widgets::icon_button;
@@ -1326,6 +1359,7 @@ impl BookView {
         let some_folded = rows.iter().any(|r| r.2 == Some(true));
         let some_open = rows.iter().any(|r| r.2 == Some(false));
         let several = self.picked_rows().len() > 1;
+        let unlisted = self.unlisted();
         div()
             .flex_none()
             .flex()
@@ -1359,6 +1393,24 @@ impl BookView {
                 }),
             ))
             .child(div().flex_1())
+            .child(icon_button(
+                "toc-add-chapters",
+                Icon::ContentsPlus,
+                if self.toc.is_empty() {
+                    "Add a table of contents, made from the chapters"
+                } else if !self.toc_page && unlisted > 0 {
+                    "Add the chapters that aren't in the contents, and a contents page (toc.xhtml)"
+                } else if !self.toc_page {
+                    "Add a contents page (toc.xhtml)"
+                } else if unlisted > 0 {
+                    "Add the chapters that aren't in the contents"
+                } else {
+                    "Every chapter is in the contents"
+                },
+                !self.chapters.is_empty() && (unlisted > 0 || !self.toc_page),
+                t,
+                cx.listener(|this, _, _, cx| this.add_chapters(cx)),
+            ))
             .child(icon_button(
                 "toc-swap-all",
                 Icon::ReplaceAll,

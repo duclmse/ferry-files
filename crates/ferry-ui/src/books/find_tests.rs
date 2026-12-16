@@ -1,4 +1,5 @@
-//! Going to a match found in the book, in the reader, on GPUI's test platform.
+//! The book view on GPUI's test platform: going to a match found in the reader, and adding the
+//! contents from the chapters.
 
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
@@ -193,4 +194,93 @@ fn the_reading_place_is_kept_between_the_page_and_raw_content(cx: &mut TestAppCo
     let _ = std::fs::remove_file(&file);
     assert_eq!(line, Some(40), "Raw content opens on paragraph 40's line");
     assert_eq!(top, (1, 40), "the page comes back to paragraph 40");
+}
+
+#[gpui::test]
+fn contents_are_added_from_the_chapters(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-add-toc-{}.epub", std::process::id()));
+    std::fs::write(&file, book()).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| {
+        assert!(v.toc.is_empty());
+        v.side = true;
+        v.pane = Pane::Contents;
+        v.add_chapters(cx);
+    });
+    settle(cx);
+    let _ = std::fs::remove_file(&file);
+    let (toc, chapters, note) = view.read_with(cx, |v, _| {
+        (
+            v.toc.iter().map(|e| e.label.clone()).collect::<Vec<_>>(),
+            v.chapters
+                .iter()
+                .map(|c| c.label.clone())
+                .collect::<Vec<_>>(),
+            v.note.clone(),
+        )
+    });
+    assert_eq!(toc, ["One", "Two"]);
+    assert_eq!(chapters, toc);
+    if let Some((text, bad)) = note {
+        assert!(!bad, "{text}");
+    }
+}
+
+/// Info's Remove cover takes the cover out of the book and says it's still to be saved.
+#[gpui::test]
+fn a_cover_is_removed_in_info(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-no-cover-{}.epub", std::process::id()));
+    let mut b = Book::open(&book(), String::new(), String::new()).unwrap();
+    b.set_cover(b"JPG".to_vec(), "jpg").unwrap();
+    std::fs::write(&file, b.to_bytes().unwrap()).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| v.open_meta(cx));
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.has_cover));
+    // Read before the next draw, which hands it to the notifications.
+    let note = view.update(cx, |v, cx| {
+        v.remove_cover(cx);
+        v.note.clone()
+    });
+    assert_eq!(
+        note,
+        Some((
+            "Cover removed from the book. Save the book to write it.".into(),
+            false
+        ))
+    );
+    view.read_with(cx, |v, _| {
+        assert!(!v.has_cover);
+        let b = v.book.as_ref().unwrap().borrow();
+        assert_eq!(b.cover_named(), None);
+    });
+    settle(cx);
+    // The file itself isn't touched before Save.
+    let on_disk = Book::open(&std::fs::read(&file).unwrap(), String::new(), String::new()).unwrap();
+    assert!(on_disk.cover_path().is_some());
+    let _ = std::fs::remove_file(&file);
 }

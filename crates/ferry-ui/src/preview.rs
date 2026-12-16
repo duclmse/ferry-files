@@ -551,7 +551,7 @@ impl Preview {
     }
 
     /// Shows the file shown now as `how` (`None`: as usual), when it isn't already: the files'
-    /// menu's Preview as, as Open as does.
+    /// menu's Preview, as Open as does.
     pub fn show_forced(&mut self, how: Option<As>, cx: &mut Context<Self>) {
         if self.last.is_some() && self.forced != how {
             self.show_as(how, cx);

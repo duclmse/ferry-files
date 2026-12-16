@@ -123,6 +123,8 @@ pub struct BookView {
     chapter_spot: crate::widgets::Spot,
     /// The table of contents, the Contents row picked, and the field renaming it.
     toc: Vec<TocEntry>,
+    /// The book has a contents page (`Book::has_toc_page`).
+    toc_page: bool,
     row: Option<ContentsRow>,
     /// Every row picked, when ⌘ or ⇧ picked more than one (`row` is the last clicked); empty:
     /// `row` alone.
@@ -160,6 +162,8 @@ pub struct BookView {
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
     cover: Option<Picture>,
+    /// The book names a cover, whether or not its picture can be shown.
+    has_cover: bool,
     stats: Option<Stats>,
     issues: Option<Vec<Issue>>,
     find: Option<(Entity<TextField>, Entity<TextField>, Vec<Subscription>)>,
@@ -283,6 +287,7 @@ impl BookView {
             chapter_menu: None,
             chapter_spot: Default::default(),
             toc: vec![],
+            toc_page: true,
             row: None,
             picks: vec![],
             adding: None,
@@ -303,6 +308,7 @@ impl BookView {
             editor: None,
             meta: vec![],
             cover: None,
+            has_cover: false,
             stats: None,
             issues: None,
             find: None,

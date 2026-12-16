@@ -43,8 +43,10 @@ impl Pane {
         } else {
             // The list's and the column's rows have the groups' headings among the items.
             let headed = matches!(self.view, View::List | View::Columns);
+            // The list has one empty row past its last, so that a right-click there is the
+            // folder's even when the rows fill the pane; a column has its own room (`COL_ROOM`).
             let n = if headed {
-                self.rows.len()
+                self.rows.len() + usize::from(self.view == View::List)
             } else {
                 self.entries.len()
             };

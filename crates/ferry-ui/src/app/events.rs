@@ -59,7 +59,9 @@ impl Ferry {
                     self.last.insert(key, path);
                 }
                 self.side_follow(cx);
-                self.remember(cx)
+                self.remember(cx);
+                // Back in a synced folder after a look in another: its marks again.
+                self.mark_sync(cx);
             }
             PaneEvent::Did(what, u) => {
                 self.favs_follow(u, false, cx);

@@ -326,39 +326,54 @@ impl Pane {
         self.beside(trigger, sub)
     }
 
-    /// Preview as ▸, for one file: the ways the preview can show it, and its insides as more
-    /// columns in the column view.
+    /// Preview ▸, for one file: clicked, it's shown in the preview as usual; beside it, the
+    /// other ways the preview can show it, and its insides as more columns in the column view.
     fn preview_as_menu(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::preview::As;
-        let trigger = self.sub_trigger("m-preview-as", "preview", Icon::Preview, "Preview as", cx);
+        let t = theme(cx);
+        let trigger = menu_item(
+            "m-preview",
+            Icon::Preview,
+            "Preview",
+            "",
+            true,
+            t,
+            cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                this.preview_as(None, cx)
+            }),
+        )
+        .relative()
+        .child(self.sub_place("preview"))
+        .child(self.sub_button("preview", cx))
+        .when(self.sub == Some("preview"), |d| d.bg(t.hover_strong))
+        .on_hover(cx.listener(|this, on: &bool, _, cx| this.keep_sub("preview", *on, cx)));
         if self.sub != Some("preview") {
             return trigger.into_any_element();
         }
-        let t = theme(cx);
         let name = self
             .chosen()
             .first()
             .map(|e| e.name.clone())
             .unwrap_or_default();
         let mut ways: Vec<(Option<As>, Icon, &'static str)> = vec![
-            (None, Icon::File, "As usual"),
-            (Some(As::Bytes), Icon::Code, "Bytes"),
-            (Some(As::Text), Icon::FileText, "Text"),
+            (Some(As::Bytes), Icon::Code, "As bytes"),
+            (Some(As::Text), Icon::FileText, "As text"),
         ];
         if crate::preview::is_delimited(&name) {
-            ways.push((Some(As::Table), Icon::Table, "A table"));
+            ways.push((Some(As::Table), Icon::Table, "As a table"));
         }
         if !crate::preview::is_picture(&name) {
-            ways.push((Some(As::Picture), Icon::Eye, "A picture"));
+            ways.push((Some(As::Picture), Icon::Eye, "As a picture"));
         }
         if !crate::player::plays(&name) {
-            ways.push((Some(As::Video), Icon::Play, "A video"));
+            ways.push((Some(As::Video), Icon::Play, "As a video"));
         }
         if !crate::preview::is_zip(&name) {
-            ways.push((Some(As::Zip), Icon::Columns, "A ZIP"));
+            ways.push((Some(As::Zip), Icon::Columns, "As a ZIP"));
         }
         if !ferry_core::diff::patch::is_patch(&name) {
-            ways.push((Some(As::Patch), Icon::Compare, "Changes (a patch)"));
+            ways.push((Some(As::Patch), Icon::Compare, "As changes (a patch)"));
         }
         let mut sub = menu_box(t)
             .id("preview-sub")
@@ -382,7 +397,7 @@ impl Pane {
             sub = sub.child(separator(t)).child(act_item(
                 "m-as-zip",
                 Icon::Columns,
-                "A ZIP, in columns",
+                "As a ZIP, in columns",
                 "",
                 true,
                 Box::new(OpenAsZip),

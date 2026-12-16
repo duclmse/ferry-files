@@ -1,13 +1,13 @@
 //! Syncing one folder into another: what it would do, from ferry-core's `transfer::compare_report`,
 //! in one of three ways (copy what's missing, update what differs too, or mirror: remove what's
 //! only in the target too), then Sync, which the window runs as a transfer (`transfer::run_sync`),
-//! or Save, which keeps the pair in the sidebar to run again.
+//! or Save, which keeps the pair in the sidebar to run again. It's a toolbar over the two panes,
+//! which show the folders with their marks; the window (`app/compare.rs`) does what it asks.
 
 use crate::icons::Icon;
-use crate::scrollbar::Scrollbars;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, word_button};
+use crate::widgets::{check_box, icon, icon_button, word_button, word_toggle, Tip};
 use ferry_core::device::basename;
 use ferry_core::transfer::{CompareReport, SyncMode};
 use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Subscription, Window};
@@ -21,6 +21,9 @@ pub const MODES: [(&str, &str, &str); 3] = [
 ];
 /// A mirror removing more than this many items needs "remove" typed to run.
 const MIRROR_TYPE_OVER: usize = 10;
+/// A row of what a mirror removes, and how many rows show before they scroll.
+const EXTRA_H: f32 = 20.;
+const EXTRA_ROWS: usize = 6;
 
 pub fn mode_of(m: &str) -> SyncMode {
     match m {
@@ -60,30 +63,41 @@ impl Pair {
 
 pub enum SyncEvent {
     Close,
+    /// Compare again, with both folders shown.
+    Again,
+    /// Hide the items that are the same in the panes, or show them.
+    DiffOnly(bool),
     Run {
-        from: Place,
-        to: Place,
         mode: &'static str,
         remove: Vec<String>,
+        /// Hidden files too, as when it was compared.
+        hidden: bool,
     },
     Save {
-        from: Place,
-        to: Place,
         mode: &'static str,
     },
 }
 
-pub struct SyncView {
+/// The toolbar over the two panes while one's folder is synced into the other's.
+pub struct SyncBar {
     from: Place,
     to: Place,
-    report: CompareReport,
+    /// What syncing would do: None while the folders are compared.
+    report: Option<CompareReport>,
+    hidden: bool,
+    /// Counts the comparisons asked for, so only the last one's report is taken.
+    asked: u32,
+    /// It's running.
+    busy: bool,
+    diff_only: bool,
     mode: usize,
     typed: Entity<TextField>,
     typed_text: String,
+    extra_scroll: gpui::UniformListScrollHandle,
     _sub: Subscription,
 }
 
-impl EventEmitter<SyncEvent> for SyncView {}
+impl EventEmitter<SyncEvent> for SyncBar {}
 
 fn files(n: u32) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
@@ -97,14 +111,51 @@ fn list(what: &str, v: &[String]) -> String {
     format!("{} {what}: {s}.", v.len())
 }
 
-impl SyncView {
-    pub fn new(
-        from: Place,
-        to: Place,
-        report: CompareReport,
-        mode: &str,
-        cx: &mut Context<Self>,
-    ) -> Self {
+/// What syncing would do, in a few words for the toolbar.
+fn summary(r: &CompareReport, mode: &str) -> String {
+    let mut parts = vec![];
+    if r.files > 0 {
+        parts.push(format!(
+            "Copy {} ({})",
+            files(r.files),
+            crate::folder::human_size(r.bytes)
+        ));
+    }
+    if r.folders > 0 {
+        let n = r.folders;
+        parts.push(format!(
+            "Make {n} {}",
+            if n == 1 { "folder" } else { "folders" }
+        ));
+    }
+    if mode != "copy" && r.changed > 0 {
+        parts.push(format!("Replace {}", files(r.changed)));
+    }
+    if mode == "mirror" && !r.extra.is_empty() {
+        parts.push(format!("Remove {}", r.extra.len()));
+    }
+    if parts.is_empty() {
+        parts.push("Nothing to do".into());
+    }
+    // What's different and stays so.
+    let left = r.differ.len()
+        - if mode == "copy" {
+            0
+        } else {
+            r.changed as usize
+        }
+        + if mode == "mirror" { 0 } else { r.extra.len() };
+    if left > 0 {
+        parts.push(format!("{left} left as they are"));
+    }
+    if r.same > 0 {
+        parts.push(format!("{} already there", r.same));
+    }
+    parts.join(" · ")
+}
+
+impl SyncBar {
+    pub fn new(from: Place, to: Place, mode: &str, cx: &mut Context<Self>) -> Self {
         let typed = cx.new(|cx| {
             let mut f = TextField::new("", 0..0, cx);
             f.set_hint("Type remove");
@@ -118,37 +169,90 @@ impl SyncView {
             FieldEvent::Submit(_) => this.run(cx),
             FieldEvent::Cancel => {}
         });
-        SyncView {
+        SyncBar {
             from,
             to,
-            report,
+            report: None,
+            hidden: false,
+            asked: 0,
+            busy: false,
+            diff_only: false,
             mode: MODES.iter().position(|m| m.0 == mode).unwrap_or(0),
             typed,
             typed_text: String::new(),
+            extra_scroll: Default::default(),
             _sub: sub,
         }
+    }
+
+    /// The folder synced, and the one it's synced into.
+    pub fn places(&self) -> (Place, Place) {
+        (self.from.clone(), self.to.clone())
+    }
+
+    pub fn diff_only(&self) -> bool {
+        self.diff_only
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn set_busy(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.busy = on;
+        cx.notify();
+    }
+
+    /// Whether what it would do is known.
+    pub fn compared(&self) -> bool {
+        self.report.is_some()
+    }
+
+    /// The folders are being compared again: the number to give `waits_for` with the report.
+    pub fn comparing(&mut self, cx: &mut Context<Self>) -> u32 {
+        self.report = None;
+        self.asked += 1;
+        cx.notify();
+        self.asked
+    }
+
+    pub fn waits_for(&self, asked: u32) -> bool {
+        self.asked == asked && !self.busy
+    }
+
+    pub fn set_report(&mut self, report: CompareReport, hidden: bool, cx: &mut Context<Self>) {
+        self.report = Some(report);
+        self.hidden = hidden;
+        // "remove" was typed for the items listed before.
+        self.typed_text.clear();
+        self.typed.update(cx, |f, cx| f.set_text("", cx));
+        cx.notify();
     }
 
     fn mode(&self) -> &'static str {
         MODES[self.mode].0
     }
 
-    fn removing(&self) -> bool {
-        self.mode() == "mirror" && !self.report.extra.is_empty()
+    /// What a mirror would remove; none in the other ways.
+    fn removes(&self) -> &[String] {
+        match &self.report {
+            Some(r) if self.mode() == "mirror" => &r.extra,
+            _ => &[],
+        }
     }
 
     fn must_type(&self) -> bool {
-        self.removing() && self.report.extra.len() > MIRROR_TYPE_OVER
-    }
-
-    /// Whether there's anything to do.
-    fn go(&self) -> bool {
-        let (r, m) = (&self.report, self.mode());
-        r.files + r.folders > 0 || (m != "copy" && r.changed > 0) || self.removing()
+        self.removes().len() > MIRROR_TYPE_OVER
     }
 
     fn ready(&self) -> bool {
-        self.go() && (!self.must_type() || self.typed_text.trim().eq_ignore_ascii_case("remove"))
+        let Some(r) = self.report.as_ref().filter(|_| !self.busy) else {
+            return false;
+        };
+        let go = r.files + r.folders > 0
+            || (self.mode() != "copy" && r.changed > 0)
+            || !self.removes().is_empty();
+        go && (!self.must_type() || self.typed_text.trim().eq_ignore_ascii_case("remove"))
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
@@ -156,19 +260,15 @@ impl SyncView {
             return;
         }
         cx.emit(SyncEvent::Run {
-            from: self.from.clone(),
-            to: self.to.clone(),
             mode: self.mode(),
-            remove: if self.removing() {
-                self.report.extra.clone()
-            } else {
-                vec![]
-            },
+            remove: self.removes().to_vec(),
+            hidden: self.hidden,
         });
     }
 
-    fn lines(&self) -> Vec<String> {
-        let (r, m) = (&self.report, self.mode());
+    /// What syncing would do, in whole sentences: the summary's tooltip.
+    fn lines(&self, r: &CompareReport) -> Vec<String> {
+        let m = self.mode();
         let (from, to) = (&self.from, &self.to);
         let human = crate::folder::human_size;
         let copy = r.files + r.folders > 0;
@@ -227,7 +327,7 @@ impl SyncView {
             if m == "mirror" {
                 lines.push(format!(
                     "Remove {} only in {} (folders with everything in them). Files are backed \
-                     up first:",
+                     up first.",
                     r.extra.len(),
                     to.1
                 ));
@@ -242,114 +342,86 @@ impl SyncView {
     }
 }
 
-impl Render for SyncView {
+impl Render for SyncBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let removing = self.removing();
         let label = match self.mode() {
             "update" => "Update",
             "mirror" => "Mirror",
             _ => "Copy",
         };
+        let place = |id: &'static str, p: &Place| {
+            let full: gpui::SharedString = format!("{} on {}", p.1, p.2).into();
+            div()
+                .id(id)
+                .min_w_0()
+                .max_w(px(220.))
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(match basename(&p.1) {
+                    "" => p.2.clone(),
+                    name => name.to_string(),
+                })
+                .tooltip(move |_, cx| Tip::view(full.clone(), cx))
+        };
+        let says: gpui::SharedString = match &self.report {
+            _ if self.busy => "Syncing…".into(),
+            None => "Comparing the two folders…".into(),
+            Some(r) => summary(r, self.mode()).into(),
+        };
+        let tip: gpui::SharedString = match &self.report {
+            Some(r) if !self.busy => {
+                let mut lines = self.lines(r);
+                lines.push(
+                    "Files are the same when their sizes are. In the panes, blue: only here. \
+                     Green: newer here. Orange: older here. Red: different. Faded: the same."
+                        .into(),
+                );
+                lines.join("\n").into()
+            }
+            _ => says.clone(),
+        };
+        let removes = if self.busy { 0 } else { self.removes().len() };
         div()
-            .size_full()
+            .w_full()
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .text_sm()
+            .text_color(t.text)
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .px_3()
-                    .h(px(40.))
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(icon(Icon::Copy, t.muted))
-                    .child(div().text_base().child("Sync"))
-                    .child(
+                    .px_2()
+                    .py_1()
+                    .child(icon(Icon::Compare, t.muted))
+                    .child("Sync")
+                    .child(place("sync-from", &self.from))
+                    .child(div().text_color(t.muted).child("into"))
+                    .child(place("sync-to", &self.to))
+                    .children(MODES.iter().enumerate().map(|(i, (_, name, what))| {
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(t.muted)
-                            .child(format!(
-                                "{} on {} into {} on {}",
-                                self.from.1, self.from.2, self.to.1, self.to.2
-                            )),
-                    )
-                    .child(icon_button(
-                        "sync-close",
-                        Icon::Close,
-                        "Close",
-                        true,
-                        t,
-                        cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)),
-                    )),
-            )
-            .child(
-                div()
-                    .id("sync-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().flex().flex_row().flex_wrap().gap_1().children(
-                        MODES.iter().enumerate().map(|(i, (_, name, what))| {
-                            let on = self.mode == i;
-                            div()
-                                .id(("sync-mode", i))
-                                .px_2()
-                                .h(px(24.))
-                                .flex()
-                                .items_center()
-                                .rounded(crate::theme::size::r6())
-                                .border_1()
-                                .border_color(if on { t.accent } else { t.line_strong })
-                                .when(on, |d| d.bg(t.selected))
-                                .child(format!("{name}: {}", what.to_lowercase()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            .id(("sync-mode", i))
+                            .debug_selector(|| format!("sync-mode-{i}"))
+                            .child(word_toggle(
+                                ("sync-mode-button", i),
+                                *name,
+                                self.mode == i,
+                                t,
+                                cx.listener(move |this, _, _, cx| {
                                     this.mode = i;
                                     cx.notify();
-                                }))
-                        }),
-                    ))
-                    .children(self.lines().into_iter().map(|l| div().child(l)))
-                    .when(removing, |d| {
-                        d.child(
-                            div()
-                                .pl_4()
-                                .flex()
-                                .flex_col()
-                                .text_color(t.danger)
-                                .children(self.report.extra.iter().map(|x| div().child(x.clone()))),
-                        )
-                    })
-                    .when(self.must_type(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(format!(
-                                    "To remove {} items, type remove:",
-                                    self.report.extra.len()
-                                ))
-                                .child(div().w(px(160.)).child(self.typed.clone())),
-                        )
-                    })
+                                }),
+                            ))
+                            .tooltip(move |_, cx| Tip::view((*what).into(), cx))
+                    }))
+                    .child(div().flex_1())
                     .child(
                         div()
-                            .pt_2()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
+                            .debug_selector(|| "sync-run".into())
                             .child(word_button(
                                 "sync-run",
                                 Some(Icon::Copy),
@@ -357,32 +429,122 @@ impl Render for SyncView {
                                 self.ready(),
                                 t,
                                 cx.listener(|this, _, _, cx| this.run(cx)),
-                            ))
-                            .child(word_button(
-                                "sync-save",
-                                Some(Icon::Star),
-                                "Save",
-                                false,
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.emit(SyncEvent::Save {
-                                        from: this.from.clone(),
-                                        to: this.to.clone(),
-                                        mode: this.mode(),
-                                    })
-                                }),
-                            ))
-                            .child(word_button(
-                                "sync-cancel",
-                                None,
-                                "Cancel",
-                                false,
-                                t,
-                                cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)),
                             )),
                     )
-                    .scrollbars(),
+                    .child(word_button(
+                        "sync-save",
+                        Some(Icon::Star),
+                        "Save pair",
+                        false,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            cx.emit(SyncEvent::Save { mode: this.mode() })
+                        }),
+                    ))
+                    .child(icon_button(
+                        "sync-again",
+                        Icon::Refresh,
+                        "Show both folders and compare them again",
+                        !self.busy && self.report.is_some(),
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Again)),
+                    ))
+                    .child(icon_button(
+                        "sync-close",
+                        Icon::Close,
+                        "Close the sync toolbar",
+                        true,
+                        t,
+                        cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)),
+                    )),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .pb_1()
+                    .child(
+                        div()
+                            .id("sync-says")
+                            .text_color(t.muted)
+                            .child(says)
+                            .tooltip(move |_, cx| Tip::view(tip.clone(), cx)),
+                    )
+                    .child(
+                        div()
+                            .id("sync-diff")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(check_box(self.diff_only, t))
+                            .child("Differences only")
+                            .tooltip(|_, cx| {
+                                Tip::view(
+                                    "Hide the items that are the same on both sides".into(),
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_only = !this.diff_only;
+                                cx.emit(SyncEvent::DiffOnly(this.diff_only));
+                                cx.notify();
+                            })),
+                    ),
+            )
+            // What a mirror removes, all of it, as the panes don't show what's in folders.
+            .when(removes > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(t.line)
+                        .child(format!(
+                            "Removed from {} (files are backed up first):",
+                            basename(&self.to.1)
+                        ))
+                        .when(self.must_type(), |d| {
+                            d.child(div().flex_1())
+                                .child(format!("To remove {removes} items, type remove:"))
+                                .child(div().w(px(140.)).child(self.typed.clone()))
+                        }),
+                )
+                .child(
+                    div()
+                        .h(px(EXTRA_H * removes.min(EXTRA_ROWS) as f32))
+                        .mb_1()
+                        .flex()
+                        .flex_col()
+                        .text_color(t.danger)
+                        .child(crate::scrollbar::uniform(
+                            gpui::uniform_list(
+                                "sync-extra",
+                                removes,
+                                cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                                    let rows = this.removes().get(range).unwrap_or_default();
+                                    rows.iter()
+                                        .map(|x| {
+                                            div().h(px(EXTRA_H)).px_4().truncate().child(x.clone())
+                                        })
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(self.extra_scroll.clone())
+                            .flex_1(),
+                            Some(&self.extra_scroll),
+                        )),
+                )
+            })
     }
 }
 
@@ -412,5 +574,104 @@ mod tests {
         let mut p = old.clone();
         p.by_serial(("adb:Pixel 7", "adb:AAA", "/sdcard/Music"), pc);
         assert_eq!(p, old);
+    }
+
+    fn report(extra: usize) -> CompareReport {
+        CompareReport {
+            files: 2,
+            folders: 1,
+            bytes: 10,
+            differ: vec!["a".into(), "b".into()],
+            changed: 1,
+            changed_bytes: 5,
+            extra: (0..extra).map(|i| format!("old/{i}")).collect(),
+            same: 4,
+        }
+    }
+
+    #[test]
+    fn the_summary_says_what_each_way_does_and_leaves() {
+        let r = report(3);
+        let size = crate::folder::human_size(10);
+        let copy = format!("Copy 2 files ({size}) · Make 1 folder");
+        assert_eq!(
+            summary(&r, "copy"),
+            format!("{copy} · 5 left as they are · 4 already there")
+        );
+        assert_eq!(
+            summary(&r, "update"),
+            format!("{copy} · Replace 1 file · 4 left as they are · 4 already there")
+        );
+        assert_eq!(
+            summary(&r, "mirror"),
+            format!("{copy} · Replace 1 file · Remove 3 · 1 left as they are · 4 already there")
+        );
+        let none = CompareReport {
+            files: 0,
+            folders: 0,
+            bytes: 0,
+            differ: vec![],
+            changed: 0,
+            changed_bytes: 0,
+            extra: vec![],
+            same: 0,
+        };
+        assert_eq!(summary(&none, "mirror"), "Nothing to do");
+    }
+
+    /// A mirror that removes a lot runs only once "remove" is typed, for the list shown then.
+    #[gpui::test]
+    fn a_big_mirror_asks_for_remove_typed(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::theme::Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        let at = |d: &str| ("pc".to_string(), d.to_string(), "This Mac".to_string());
+        let (bar, cx) =
+            cx.add_window_view(|_, cx| SyncBar::new(at("/from"), at("/to"), "copy", cx));
+        let ran = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let told = ran.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&bar, move |_, ev: &SyncEvent, _| {
+                if let SyncEvent::Run { mode, remove, .. } = ev {
+                    told.borrow_mut().push((*mode, remove.len()));
+                }
+            })
+            .detach()
+        });
+        let press = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            let b = cx.debug_bounds(id).expect(id);
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        // Nothing is known yet: nothing runs.
+        press("sync-run", cx);
+        assert!(ran.borrow().is_empty());
+        bar.update(cx, |b, cx| b.set_report(report(11), false, cx));
+        press("sync-run", cx);
+        assert_eq!(*ran.borrow(), [("copy", 0)]);
+        press("sync-mode-2", cx);
+        press("sync-run", cx);
+        assert_eq!(ran.borrow().len(), 1);
+        let typed = bar.read_with(cx, |b, _| b.typed.clone());
+        let write = |cx: &mut gpui::VisualTestContext| {
+            typed.update(cx, |f, cx| f.set_text("remove", cx));
+            bar.update(cx, |b, _| b.typed_text = "remove".into());
+        };
+        write(cx);
+        // Another list came: typed again for that one.
+        bar.update(cx, |b, cx| b.set_report(report(12), false, cx));
+        press("sync-run", cx);
+        assert_eq!(ran.borrow().len(), 1);
+        write(cx);
+        press("sync-run", cx);
+        assert_eq!(ran.borrow().last(), Some(&("mirror", 12)));
+        // Not twice at once.
+        bar.update(cx, |b, cx| b.set_busy(true, cx));
+        press("sync-run", cx);
+        assert_eq!(ran.borrow().len(), 2);
     }
 }

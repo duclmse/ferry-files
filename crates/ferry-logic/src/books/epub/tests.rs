@@ -297,6 +297,59 @@ fn covers_and_round_trip() {
 }
 
 #[test]
+fn a_cover_is_removed_with_its_picture_unless_a_page_shows_it() {
+    let mut b = sample();
+    let before = b.text("OEBPS/content.opf").unwrap();
+    assert!(b.remove_cover().unwrap_err().contains("no cover"));
+    b.set_cover(b"JPG".to_vec(), "jpg").unwrap();
+    assert_eq!(b.remove_cover().unwrap(), None);
+    // As it was, to the byte.
+    assert_eq!(b.text("OEBPS/content.opf").unwrap(), before);
+    assert!(b.file("OEBPS/images/cover.jpg").is_none());
+    assert_eq!(b.cover_named(), None);
+
+    // Shown by a page, however it names it: the picture stays, no longer the cover.
+    let c2 = "OEBPS/text/ch2.xhtml";
+    for how in [
+        r#"<img src="../images/cover.jpg" alt=""/>"#,
+        r#"<img src="../images/pic.png" srcset="../images/pic.png 1x, ../images/cover.jpg 2x" alt=""/>"#,
+        r#"<p style="background:url(../images/cover.jpg)">x</p>"#,
+    ] {
+        b.set_cover(b"JPG".to_vec(), "jpg").unwrap();
+        b.set_source(c2, &format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>2</title></head><body>{how}</body></html>"#)).unwrap();
+        assert_eq!(b.remove_cover().unwrap().as_deref(), Some(c2), "{how}");
+        assert_eq!(b.cover_named(), None);
+        assert_eq!(b.file("OEBPS/images/cover.jpg"), Some(&b"JPG"[..]));
+        let opf = b.text("OEBPS/content.opf").unwrap();
+        assert!(
+            opf.contains(
+                r#"<item id="cover-image" href="images/cover.jpg" media-type="image/jpeg"/>"#
+            ),
+            "{opf}"
+        );
+        assert!(!opf.contains(r#"name="cover""#), "{opf}");
+        // Out of the way for the next.
+        let clean = opf.replace(
+            r#"<item id="cover-image" href="images/cover.jpg" media-type="image/jpeg"/>"#,
+            "",
+        );
+        b.set_file("OEBPS/content.opf", clean.into_bytes());
+        b.files.retain(|(n, _)| n != "OEBPS/images/cover.jpg");
+    }
+
+    // Other properties of the item stay.
+    let opf = before.replacen("</manifest>", r#"<item id="c" href="images/c.svg" media-type="image/svg+xml" properties="svg cover-image"/></manifest>"#, 1);
+    b.set_file("OEBPS/content.opf", opf.into_bytes());
+    b.set_file("OEBPS/images/c.svg", b"<svg/>".to_vec());
+    b.set_source(c2, r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>2</title></head><body><object data="../images/c.svg"/></body></html>"#).unwrap();
+    assert_eq!(b.remove_cover().unwrap().as_deref(), Some(c2));
+    assert!(b
+        .text("OEBPS/content.opf")
+        .unwrap()
+        .contains(r#"properties="svg"/>"#));
+}
+
+#[test]
 fn moves_parts_between_chapters() {
     let mut b = sample();
     let (c1, c2) = ("OEBPS/text/ch 1.xhtml", "OEBPS/text/ch2.xhtml");
@@ -993,4 +1046,168 @@ fn a_replacement_changes_case_with_u_l_and_e() {
     assert_eq!(run(r"(\S+)", r"\u$1", "“yes”"), "“Yes”");
     // Other backslashes and `$` groups are as before.
     assert_eq!(run(r"(a)", r"\n${1}b", "a"), r"\nab");
+}
+
+/// The sample without its nav; `version` 2 makes it an EPUB 2. Chapter one has a heading.
+fn without_contents(version: &str) -> Book {
+    let mut b = sample();
+    let opf = b
+        .text("OEBPS/content.opf")
+        .unwrap()
+        .replace("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n", "")
+        .replace("version=\"3.0\"", &format!("version=\"{version}\""));
+    b.set_file("OEBPS/content.opf", opf.into_bytes());
+    b.files.retain(|(n, _)| n != "OEBPS/nav.xhtml");
+    b.set_source(
+        "OEBPS/text/ch 1.xhtml",
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><h1>Cats &amp; <i>hats</i></h1></body></html>"#,
+    )
+    .unwrap();
+    b
+}
+
+fn added(chapters: usize, page: Option<&str>) -> TocAdded {
+    TocAdded {
+        chapters,
+        page: page.map(String::from),
+    }
+}
+
+/// The contents page's entries, whichever way it's marked.
+fn page_outline(b: &Book, file: &str) -> Vec<(String, String)> {
+    let text = b.text(file).unwrap();
+    let toks = xml::tokenize(&text).unwrap();
+    (0..toks.len())
+        .filter(|&k| toks[k].kind == Kind::Open && toks[k].local() == "a")
+        .map(|k| {
+            let end = xml::matching_close(&toks, k).unwrap();
+            (
+                xml::inner_text(&text, &toks[k + 1..end]),
+                toks[k].attr("href").unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_table_of_contents_is_made_from_the_chapters() {
+    const PAGE: &str = "OEBPS/toc.xhtml";
+    for version in ["3.0", "2.0"] {
+        let mut b = without_contents(version);
+        assert!(b.toc().unwrap().is_empty() && !b.has_toc_page());
+        assert_eq!(b.add_chapters_to_toc().unwrap(), added(2, Some(PAGE)));
+        // Chapter two has no heading: its <title> names it.
+        let made = pairs(&[("Cats & hats", 1), ("2", 1)]);
+        // Saved and opened again, it's the book's table of contents.
+        let mut b = Book::open(&b.to_bytes().unwrap(), String::new(), String::new()).unwrap();
+        assert!(b.has_toc_page());
+        assert_eq!(outline(&b), made);
+        let page = |b: &Book| page_outline(b, PAGE);
+        let want = |names: [&str; 2]| {
+            vec![
+                (names[0].to_string(), "text/ch%201.xhtml".to_string()),
+                (names[1].to_string(), "text/ch2.xhtml".to_string()),
+            ]
+        };
+        assert_eq!(page(&b), want(["Cats & hats", "2"]));
+        let two = version == "2.0";
+        assert_eq!(b.file("OEBPS/toc.ncx").is_some(), two);
+        let opf = b.text("OEBPS/content.opf").unwrap();
+        assert_eq!(opf.contains("<spine toc=\"ncx\">"), two, "{opf}");
+        assert_eq!(
+            opf.contains("<reference type=\"toc\" title=\"Contents\" href=\"toc.xhtml\"/>"),
+            two,
+            "{opf}"
+        );
+        assert_eq!(opf.contains("properties=\"nav\""), !two);
+        // Not a chapter itself.
+        assert_eq!(b.chapters().unwrap().len(), 2);
+        assert!(b.check().iter().all(|i| !i.text.contains("toc.")));
+        // Nothing more to add.
+        assert!(b.add_chapters_to_toc().is_err());
+        // What changes the contents changes the page with them.
+        b.rename_toc(0, "Cats").unwrap();
+        b.rename_chapter("OEBPS/text/ch2.xhtml", "Dogs").unwrap();
+        assert_eq!(page(&b), want(["Cats", "Dogs"]));
+        b.remove_toc(1).unwrap();
+        assert_eq!(page(&b).len(), 1);
+        assert_eq!(b.add_chapters_to_toc().unwrap(), added(1, None));
+        assert_eq!(page(&b).len(), 2);
+    }
+}
+
+/// A book with an NCX that lists every chapter, and no page: the page has the same entries.
+#[test]
+fn a_contents_page_is_made_from_the_ncx() {
+    for version in ["3.0", "2.0"] {
+        let mut b = with_ncx_and_a_section();
+        let want = ncx_outline(&b);
+        let ncx = b.text("OEBPS/toc.ncx").unwrap();
+        let opf = b.text("OEBPS/content.opf").unwrap();
+        let toks = xml::tokenize(&opf).unwrap();
+        let nav = toks
+            .iter()
+            .find(|t| t.attr("properties") == Some("nav"))
+            .unwrap();
+        let path = resolve("OEBPS/content.opf", nav.attr("href").unwrap()).unwrap();
+        let opf = format!("{}{}", &opf[..nav.start], &opf[nav.end..])
+            .replace("version=\"3.0\"", &format!("version=\"{version}\""));
+        b.set_file("OEBPS/content.opf", opf.into_bytes());
+        b.files.retain(|(n, _)| *n != path);
+        assert!(!b.has_toc_page());
+        assert_eq!(
+            b.add_chapters_to_toc().unwrap(),
+            added(0, Some("OEBPS/toc.xhtml"))
+        );
+        assert_eq!(b.text("OEBPS/toc.ncx").unwrap(), ncx);
+        assert_eq!(outline(&b), want);
+        let labels: Vec<String> = page_outline(&b, "OEBPS/toc.xhtml")
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
+        assert_eq!(labels, want.into_iter().map(|e| e.0).collect::<Vec<_>>());
+    }
+}
+
+/// An EPUB 2's own contents page isn't rewritten, nor is another made beside it.
+#[test]
+fn a_contents_page_the_book_came_with_is_left_alone() {
+    let mut b = without_contents("2.0");
+    let opf = b.text("OEBPS/content.opf").unwrap().replace(
+        "</spine>",
+        "</spine><guide><reference type=\"toc\" href=\"mine.xhtml\"/></guide>",
+    );
+    b.set_file("OEBPS/content.opf", opf.into_bytes());
+    let mine = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><ol><li><a href=\"x\">x</a></li></ol></body></html>";
+    b.set_file("OEBPS/mine.xhtml", mine.as_bytes().to_vec());
+    assert_eq!(b.add_chapters_to_toc().unwrap(), added(2, None));
+    assert_eq!(b.text("OEBPS/mine.xhtml").unwrap(), mine);
+    assert!(b.file("OEBPS/toc.xhtml").is_none());
+}
+
+#[test]
+fn chapters_missing_from_the_contents_are_added_among_the_others() {
+    let mut b = with_ncx_and_a_section();
+    let before = (outline(&b), ncx_outline(&b));
+    // Chapter two out of both lists, then back: after the section under chapter one, at
+    // chapter one's level.
+    b.remove_toc(2).unwrap();
+    assert_eq!(outline(&b).len(), 2);
+    assert_eq!(b.add_chapters_to_toc().unwrap(), added(1, None));
+    let mut want = before;
+    want.0[2].0 = "2".into();
+    want.1[2].0 = "2".into();
+    assert_eq!((outline(&b), ncx_outline(&b)), want);
+    // Chapter one's own entry out: its section still opens it, so it counts as listed.
+    b.remove_toc(0).unwrap();
+    assert!(b.add_chapters_to_toc().is_err());
+}
+
+#[test]
+fn a_contents_file_without_a_list_is_left_alone() {
+    let mut b = sample();
+    let nav = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Mine</p></body></html>";
+    b.set_file("OEBPS/nav.xhtml", nav.as_bytes().to_vec());
+    assert!(b.add_chapters_to_toc().unwrap_err().contains("no list"));
+    assert_eq!(b.text("OEBPS/nav.xhtml").unwrap(), nav);
 }

@@ -15,9 +15,31 @@ impl Pane {
         self.cmp_content = content;
         if self.cmp.is_none() {
             self.diff_only = false;
+            self.syncing = false;
         }
         self.refilter();
         // The rows may be others now (differences only, other marks): the picked ones are stale.
+        self.selected.clear();
+        self.cursor = None;
+        cx.notify();
+    }
+
+    /// The marks for a sync (`set_marks`), with the items that are the same hidden or not.
+    pub fn set_sync_marks(
+        &mut self,
+        marks: HashMap<String, &'static str>,
+        diff_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.syncing = true;
+        self.diff_only = diff_only;
+        self.set_marks(Some(marks), false, cx);
+    }
+
+    /// Hides the items that are the same on both sides, or shows them again.
+    pub fn set_diff_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.diff_only = on;
+        self.refilter();
         self.selected.clear();
         self.cursor = None;
         cx.notify();
@@ -47,7 +69,7 @@ impl Pane {
 
     /// Above the files while comparing: counts, Differences only, By content, and copying across.
     pub(super) fn compare_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (_, m) = self.cmp.as_ref()?;
+        let (_, m) = self.cmp.as_ref().filter(|_| !self.syncing)?;
         let t = theme(cx);
         let count = |mark: &str| m.values().filter(|x| **x == mark).count();
         let mut parts = vec![];
@@ -114,13 +136,9 @@ impl Pane {
                         "Differences only",
                         "Hide the items that are the same on both sides",
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.diff_only = !this.diff_only;
-                        this.refilter();
-                        this.selected.clear();
-                        this.cursor = None;
-                        cx.notify();
-                    })),
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.set_diff_only(!this.diff_only, cx)),
+                    ),
                 )
                 .child(
                     toggle(

@@ -49,6 +49,7 @@ impl BookView {
             return;
         };
         let b = book.borrow();
+        self.has_cover = b.cover_named().is_some();
         let bytes = b.cover_path().and_then(|p| Some((b.file(&p)?.to_vec(), p)));
         self.stats = b.stats().ok();
         drop(b);
@@ -126,6 +127,31 @@ impl BookView {
             });
         })
         .detach();
+    }
+
+    /// Remove cover: the book has none any more, once it's saved.
+    pub(super) fn remove_cover(&mut self, cx: &mut Context<Self>) {
+        let Some(book) = self.book.clone() else {
+            return;
+        };
+        let done = book.borrow_mut().remove_cover();
+        self.note = Some(match done {
+            Ok(None) => (
+                "Cover removed from the book. Save the book to write it.".into(),
+                false,
+            ),
+            Ok(Some(page)) => (
+                format!(
+                    "The book has no cover now, but {} still shows the picture, so it's kept in \
+                     the book. Save the book to write it.",
+                    ferry_core::device::basename(&page)
+                ),
+                false,
+            ),
+            Err(e) => (e.to_string(), true),
+        });
+        self.read_cover(cx);
+        cx.notify();
     }
 
     pub(super) fn apply_meta(&mut self, cx: &mut Context<Self>) {

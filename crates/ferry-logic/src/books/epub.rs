@@ -24,7 +24,7 @@ pub mod sample;
 pub use check::Issue;
 pub use part::{Cut, Moved};
 pub use search::{match_ranges, replace_in};
-pub use toc::{contents_rows, ContentsRow, Level, TocEntry};
+pub use toc::{contents_rows, ContentsRow, Level, TocAdded, TocEntry};
 
 pub struct Book {
     /// (path inside the zip, bytes), in the zip's order.

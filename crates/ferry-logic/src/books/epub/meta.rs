@@ -1,5 +1,6 @@
 //! Book info, chapters, cover and stats.
 
+use super::toc::whole_line;
 use super::*;
 
 impl Book {
@@ -353,6 +354,7 @@ impl Book {
                 }
             }
         }
+        changed.extend(self.own_page_renamed(&p, path, &label)?);
         if changed.is_empty() {
             return Err(format!(
                 "{} isn't in the table of contents, so it has no name there to change.",
@@ -584,61 +586,104 @@ impl Book {
         Ok(())
     }
 
+    /// Takes the cover away: nothing is marked as the cover any more, and its picture goes from
+    /// the book too, unless a page or style sheet still shows it (a cover page does). Gives the
+    /// first file that does, when the picture stayed for it.
+    pub fn remove_cover(&mut self) -> Result<Option<String>> {
+        let p = self.package()?;
+        let item = p.cover().ok_or("The book has no cover.")?;
+        let shown_by = self.shown_by(&p, &item.path);
+        // What a book marks may be a page, or stand in for another file: those stay.
+        let stays = shown_by.is_some()
+            || !item.media.starts_with("image/")
+            || p.items
+                .iter()
+                .any(|i| i.tok.attr("fallback") == Some(item.id.as_str()))
+            || p.spine.contains(&item.id);
+        let path = item.path.clone();
+        let mut edits = vec![];
+        for i in &p.items {
+            if i.tok.start == item.tok.start && !stays {
+                let (a, b) = whole_line(&p.text, i.tok.start, i.tok.end);
+                edits.push((a, b, String::new()));
+                continue;
+            }
+            let left: Vec<&str> = i
+                .props
+                .split_whitespace()
+                .filter(|w| *w != "cover-image")
+                .collect();
+            let Some((_, (s, e))) = i.tok.attr_at("properties") else {
+                continue;
+            };
+            if left.len() == i.props.split_whitespace().count() {
+                continue;
+            }
+            if left.is_empty() {
+                // The attribute with the space before it, as an empty one isn't allowed.
+                let tag = &p.text[i.tok.start..s];
+                let at = tag.rfind("properties").unwrap_or(tag.len());
+                let at = i.tok.start + tag[..at].trim_end().len();
+                edits.push((at, e + 1, String::new()));
+            } else {
+                edits.push((s, e, left.join(" ")));
+            }
+        }
+        for m in p
+            .elems
+            .iter()
+            .filter(|e| e.local == "meta" && e.attr("name") == Some("cover"))
+        {
+            let (a, b) = whole_line(&p.text, m.start, m.end);
+            edits.push((a, b, String::new()));
+        }
+        let text = xml::splice(&p.text, edits);
+        xml::check(&text)
+            .map_err(|e| format!("Removing the cover would break the package document: {e}"))?;
+        let opf = self.opf.clone();
+        self.set_file(&opf, text.into_bytes());
+        if !stays {
+            self.files.retain(|(n, _)| *n != path);
+        }
+        Ok(shown_by)
+    }
+
+    /// The first of the book's pages and style sheets that shows or links to the file `path`.
+    /// One that can't be read as XHTML counts when it has the file's name in it.
+    fn shown_by(&self, p: &Package, path: &str) -> Option<String> {
+        p.items
+            .iter()
+            .filter(|i| i.path != path && names_files(i))
+            .find(|i| {
+                let Ok(text) = self.text(&i.path) else {
+                    return false;
+                };
+                match refs_to(&i.path, &text, i.media == "text/css", path) {
+                    Some(at) => !at.is_empty(),
+                    None => text.contains(file_name(path)),
+                }
+            })
+            .map(|i| i.path.clone())
+    }
+
     /// Changes what names the file `old` in the book's pages and style sheets (links, pictures,
     /// `url()`) to name the file renamed from it: the same name up to its extension, and `tail`
     /// (".png", or "-1.png").
     fn relink(&mut self, old: &str, tail: &str) -> Result<()> {
-        let name = tail;
         let p = self.package()?;
         let files: Vec<(String, bool)> = p
             .items
             .iter()
-            .filter(|i| {
-                i.media.contains("html") || i.media.contains("svg") || i.media == "text/css"
-            })
+            .filter(|i| names_files(i))
             .map(|i| (i.path.clone(), i.media == "text/css"))
             .collect();
         for (f, css) in files {
             let Ok(text) = self.text(&f) else { continue };
-            let mut edits = vec![];
-            if css {
-                for (s, e) in css_urls(&text, 0) {
-                    if resolve(&f, &text[s..e]).as_deref() == Some(old) {
-                        edits.push((s, e, renamed_href(&text[s..e], name)));
-                    }
-                }
-            } else {
-                let Ok(toks) = xml::tokenize(&text) else {
-                    continue;
-                };
-                for t in toks.iter().filter(|t| t.is_start()) {
-                    for (k, (a, v)) in t.attrs.iter().enumerate() {
-                        let (s, e) = t.vals[k];
-                        if matches!(xml::local(a), "href" | "src" | "poster" | "data")
-                            && resolve(&f, v).as_deref() == Some(old)
-                        {
-                            edits.push((s, e, renamed_href(&text[s..e], name)));
-                        } else if a == "style" {
-                            for (us, ue) in css_urls(&text[s..e], s) {
-                                if resolve(&f, &xml::unescape(&text[us..ue])).as_deref()
-                                    == Some(old)
-                                {
-                                    edits.push((us, ue, renamed_href(&text[us..ue], name)));
-                                }
-                            }
-                        }
-                    }
-                    if t.kind == Kind::Open && t.local() == "style" {
-                        // A <style> element's text: its url()s, up to </style>.
-                        let end = text[t.end..].find("</").map_or(text.len(), |k| t.end + k);
-                        for (s, e) in css_urls(&text[t.end..end], t.end) {
-                            if resolve(&f, &text[s..e]).as_deref() == Some(old) {
-                                edits.push((s, e, renamed_href(&text[s..e], name)));
-                            }
-                        }
-                    }
-                }
-            }
+            let edits: Vec<_> = refs_to(&f, &text, css, old)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(s, e)| (s, e, renamed_href(&text[s..e], tail)))
+                .collect();
             if !edits.is_empty() {
                 let changed = xml::splice(&text, edits);
                 if !css {
@@ -676,4 +721,60 @@ pub fn unlisted_label(path: &str, props: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+/// Whether `i` is a file that can name others: a page, an SVG picture or a style sheet.
+fn names_files(i: &Item) -> bool {
+    i.media.contains("html") || i.media.contains("svg") || i.media == "text/css"
+}
+
+/// Where the file `f`, holding `text`, names the file `target`: links, pictures and `url()`s.
+/// None when it isn't a style sheet and can't be read as XML.
+fn refs_to(f: &str, text: &str, css: bool, target: &str) -> Option<Vec<(usize, usize)>> {
+    let is = |href: &str| resolve(f, href).as_deref() == Some(target);
+    let mut out = vec![];
+    if css {
+        out.extend(
+            css_urls(text, 0)
+                .into_iter()
+                .filter(|&(s, e)| is(&text[s..e])),
+        );
+        return Some(out);
+    }
+    let toks = xml::tokenize(text).ok()?;
+    for t in toks.iter().filter(|t| t.is_start()) {
+        for (k, (a, v)) in t.attrs.iter().enumerate() {
+            let (s, e) = t.vals[k];
+            if matches!(xml::local(a), "href" | "src" | "poster" | "data") && is(v) {
+                out.push((s, e));
+            } else if a == "srcset" {
+                // Addresses with their sizes ("a.jpg 1x, b.jpg 2x").
+                let mut at = s;
+                for part in text[s..e].split(',') {
+                    let lead = part.len() - part.trim_start().len();
+                    let href = part.split_whitespace().next().unwrap_or("");
+                    if is(&xml::unescape(href)) {
+                        out.push((at + lead, at + lead + href.len()));
+                    }
+                    at += part.len() + 1;
+                }
+            } else if a == "style" {
+                out.extend(
+                    css_urls(&text[s..e], s)
+                        .into_iter()
+                        .filter(|&(s, e)| is(&xml::unescape(&text[s..e]))),
+                );
+            }
+        }
+        if t.kind == Kind::Open && t.local() == "style" {
+            // A <style> element's text: its url()s, up to </style>.
+            let end = text[t.end..].find("</").map_or(text.len(), |k| t.end + k);
+            out.extend(
+                css_urls(&text[t.end..end], t.end)
+                    .into_iter()
+                    .filter(|&(s, e)| is(&text[s..e])),
+            );
+        }
+    }
+    Some(out)
 }

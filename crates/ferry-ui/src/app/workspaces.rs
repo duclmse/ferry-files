@@ -140,6 +140,7 @@ impl Ferry {
             });
             return false;
         }
+        self.stop_sync(cx);
         // The old panes are let go of, with their subscriptions.
         self.watches.clear();
         for t in sides.iter().flatten() {

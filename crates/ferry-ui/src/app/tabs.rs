@@ -76,9 +76,25 @@ impl Ferry {
             let p = self.panes[side].read(cx);
             (p.src.clone(), p.path.clone())
         });
-        let st = self.st.clone();
         let view = self.panes[side].read(cx).view;
-        let tab = cx.new(|cx| {
+        let tab = self.pane_at(src, path, view, cx);
+        self.watch(&tab, cx);
+        let at = self.tab_on[side] + 1;
+        self.tabs[side].insert(at, tab.clone());
+        self.show_tab(side, at, window, cx);
+        tab
+    }
+
+    /// A new pane on `path` of `src`, not in a tab yet.
+    fn pane_at(
+        &self,
+        src: String,
+        path: String,
+        view: crate::pane::View,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        let st = self.st.clone();
+        cx.new(|cx| {
             let mac = src == "pc";
             let start = if mac {
                 path.clone()
@@ -91,12 +107,45 @@ impl Ferry {
                 p.go(&src, path, cx);
             }
             p
-        });
-        self.watch(&tab, cx);
-        let at = self.tab_on[side] + 1;
-        self.tabs[side].insert(at, tab.clone());
-        self.show_tab(side, at, window, cx);
-        tab
+        })
+    }
+
+    /// Shows the folder `path` of `src` on side `side` (a second side is made when there's only
+    /// one): in the tab that has it, else in a new one.
+    pub(super) fn show_folder(
+        &mut self,
+        side: usize,
+        (src, path): (&str, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if side >= self.panes.len() {
+            let view = self.active_pane().read(cx).view;
+            let pane = self.pane_at(src.into(), path.into(), view, cx);
+            self.add_pane(pane, cx);
+            self.activate(self.panes.len() - 1, window, cx);
+            self.remember(cx);
+            return;
+        }
+        let on = self.tab_on[side];
+        // The shown tab first: another may have the folder too.
+        let found = std::iter::once(on)
+            .chain(0..self.tabs[side].len())
+            .find(|&i| Self::shows(&self.tabs[side][i], src, path, cx));
+        match found {
+            Some(i) if i == on => {}
+            Some(i) => self.show_tab(side, i, window, cx),
+            None => {
+                self.active = side;
+                self.open_tab(Some((src.into(), path.into())), window, cx);
+            }
+        }
+    }
+
+    /// Whether `pane` has the files of the folder `path` of `src`, not a search or a database.
+    pub(super) fn shows(pane: &Entity<Pane>, src: &str, path: &str, cx: &gpui::App) -> bool {
+        let p = pane.read(cx);
+        p.kind() == crate::pane::TabKind::Files && p.src == src && p.path == path
     }
 
     pub(super) fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -680,6 +729,10 @@ impl Ferry {
 
     pub(super) fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = i;
+        // A sync is between two panes.
+        if self.panes.len() < 2 {
+            self.stop_sync(cx);
+        }
         for (j, p) in self.panes.iter().enumerate() {
             p.update(cx, |p, cx| {
                 p.active = i == j;

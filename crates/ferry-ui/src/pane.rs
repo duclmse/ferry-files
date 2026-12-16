@@ -513,6 +513,8 @@ pub struct Pane {
     cmp_content: bool,
     /// While comparing, the items that are the same aren't shown.
     diff_only: bool,
+    /// The marks are for a sync: its toolbar, over both panes, is there in the bar's place.
+    syncing: bool,
     edit: Option<(Edit, Subscription)>,
     menu: Option<(Point<Pixels>, bool)>,
     /// What the menu's Paste says, worked out when it opens.
@@ -706,6 +708,7 @@ impl Pane {
             cmp: None,
             cmp_content: false,
             diff_only: false,
+            syncing: false,
             edit: None,
             menu: None,
             paste_label: "Paste".into(),

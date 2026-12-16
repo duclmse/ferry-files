@@ -13,7 +13,7 @@ use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, ServerRow, SettingsEvent, SettingsView};
 use crate::store::{Saved, SavedPane, Workspace};
-use crate::sync::{Pair, SyncEvent, SyncView};
+use crate::sync::{Pair, SyncBar, SyncEvent};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
 use crate::wifi::{WifiEvent, WifiView};
@@ -477,6 +477,10 @@ pub struct Ferry {
     undos: Vec<(String, Undo)>,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
+    /// The sync's toolbar over the two panes, while there's one, and whether its marks are being
+    /// worked out.
+    sync: Option<(Entity<SyncBar>, Subscription)>,
+    sync_marking: bool,
     /// The Developer view (databases, scripts, the terminal) in the sidebar's place.
     dev_on: bool,
     /// The Developer view's menu for a kept database connection: where, and which.
@@ -771,6 +775,8 @@ impl Ferry {
             settings: None,
             undos: vec![],
             cmp_content: false,
+            sync: None,
+            sync_marking: false,
             pairs: saved.pairs.clone(),
             dev_on: false,
             db_menu: None,
@@ -986,8 +992,13 @@ impl Render for Ferry {
             .on_action(cx.listener(|this, _: &crate::split::Remember, _, cx| this.remember(cx)))
             .on_action(cx.listener(|this, _: &FindDupes, _, cx| this.open_dupes(cx)))
             .on_action(cx.listener(|this, _: &ImportPhotos, _, cx| this.open_import(cx)))
-            .on_action(cx.listener(|this, _: &CompareMarks, _, cx| this.compare(cx)))
-            .on_action(cx.listener(|this, _: &SyncOther, _, cx| this.sync_to_other(cx)))
+            .on_action(cx.listener(|this, _: &CompareMarks, _, cx| {
+                this.stop_sync(cx);
+                this.compare(cx)
+            }))
+            .on_action(cx.listener(|this, _: &SyncOther, window, cx| {
+                this.sync_to_other(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &RunScript, _, cx| this.open_scripts(cx)))
             .on_action(
                 cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
@@ -1022,9 +1033,9 @@ impl Render for Ferry {
                     this.apply(w, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, a: &RunPair, _, cx| {
+            .on_action(cx.listener(|this, a: &RunPair, window, cx| {
                 if let Some(pair) = this.pairs.get(a.0).cloned() {
-                    this.open_pair(pair, cx)
+                    this.open_pair(pair, window, cx)
                 }
             }))
             .on_drag_move(
@@ -1181,7 +1192,12 @@ impl Render for Ferry {
                             }
                             row.push(side);
                         }
-                        d.child(
+                        // A sync's toolbar, over both of its folders; as tall as it needs, where the
+                        // sheet's own `flex_1` would make it nothing.
+                        d.when_some(self.sync.as_ref(), |d, (bar, _)| {
+                            d.child(paper(false).flex_none().flex_basis(gpui::Length::Auto).child(bar.clone()))
+                        })
+                        .child(
                             div()
                                 .flex_1()
                                 .min_h_0()

@@ -187,7 +187,9 @@ impl Editor {
 
     pub(super) fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_some() {
+            let room = self.room_top();
             self.find = None;
+            self.keep_place(room);
             self.hits.clear();
             // A search going on is dropped.
             self.find_gen += 1;

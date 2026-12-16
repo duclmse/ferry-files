@@ -146,7 +146,7 @@ impl BookView {
                             .child(div().child(word_button(
                                 "book-cover",
                                 None,
-                                if self.cover.is_some() {
+                                if self.has_cover {
                                     "Replace cover…"
                                 } else {
                                     "Add a cover…"
@@ -154,7 +154,17 @@ impl BookView {
                                 false,
                                 t,
                                 cx.listener(|this, _, _, cx| this.pick_cover(cx)),
-                            ))),
+                            )))
+                            .when(self.has_cover, |d| {
+                                d.child(div().child(word_button(
+                                    "book-cover-remove",
+                                    None,
+                                    "Remove cover",
+                                    false,
+                                    t,
+                                    cx.listener(|this, _, _, cx| this.remove_cover(cx)),
+                                )))
+                            }),
                     ),
             )
             .child(heading("Package"))
