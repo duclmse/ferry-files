@@ -1,11 +1,40 @@
 #Requires -Version 5.1
 # Building, installing and cleaning up, one subcommand each:
 #
-#   scripts\fs\setup.ps1 build [-NoRestart]                 fsd, fs and sftpd, release mode
-#   scripts\fs\setup.ps1 install [-Service] [-Uninstall]    copy them and a config, maybe a service
-#   scripts\fs\setup.ps1 clean [-Report|-Confirm|-Force]    disk cleanup for a dev machine
+#   scripts\fs\setup.ps1 build [-NoRestart] [cargo args]         fsd, fs and sftpd, release mode
+#   scripts\fs\setup.ps1 install [-Prefix p] [-System] [-Service] [-Uninstall]
+#                                                                 copy them and a config, maybe a service
+#   scripts\fs\setup.ps1 clean [-Report|-Confirm|-Force]         disk cleanup for a dev machine
 #
 # Each subcommand's options are described above its function below.
+#
+# A plain function call bound by splatting an array (`Invoke-X @rest`) only binds positionally -
+# it never matches a string like "-Service" against a declared switch, unlike a script invoked
+# from the command line (`pwsh setup.ps1 install -Service`), which does. So, like fsd.ps1 and
+# worktree.ps1, every subcommand's flags are declared on this script's own top-level param()
+# block, bound once by PowerShell itself, and passed on to each Invoke-* function explicitly.
+param(
+    [Parameter(Position = 0)]
+    [string]$Command,
+
+    # build
+    [switch]$NoRestart,
+
+    # install
+    [string]$Prefix,
+    [switch]$System,
+    [switch]$Service,
+    [switch]$Uninstall,
+
+    # clean
+    [switch]$Report,
+    [switch]$Confirm,
+    [switch]$Force,
+
+    # build: extra cargo arguments
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$Extra = @()
+)
 
 # --------------------------------------------------------------- build
 # build: fsd, fs and the sftpd extension in release mode.
@@ -16,7 +45,9 @@
 # stopped.
 function Invoke-Build {
 param(
-    [switch]$NoRestart
+    [switch]$NoRestart,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$Extra = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,7 +71,7 @@ if ($running.Count -gt 0) {
 }
 
 Write-Host "==> Building fsd + fs + sftpd (release)"
-cargo build --release -p fs-daemon -p fs-cli -p fs-ext-sftpd
+cargo build --release -p fs-daemon -p fs-cli -p fs-ext-sftpd @Extra
 $code = $LASTEXITCODE
 
 if ($running.Count -gt 0 -and -not $NoRestart) {
@@ -63,17 +94,37 @@ Write-Host "==> Done: target\release\fsd.exe, target\release\fs.exe, target\rele
 # bundles them in (this script is in it, beside fsd.exe).
 #
 # Usage:
-#   scripts\fs\setup.ps1 install                 # copy fsd.exe, fs.exe + config only
-#   scripts\fs\setup.ps1 install -Service        # also register the Windows Service (needs admin)
+#   scripts\fs\setup.ps1 install                 # user install ($env:LOCALAPPDATA\fs, no admin)
+#   scripts\fs\setup.ps1 install -System         # system-wide install (needs admin)
+#   scripts\fs\setup.ps1 install -System -Service # also register the Windows Service (needs admin;
+#                                                 # a service is always machine-wide, so -Service
+#                                                 # needs -System too - there's no per-user Windows
+#                                                 # Service the way systemd --user or a launchd
+#                                                 # gui-agent gives Unix a no-admin autostart)
 #   scripts\fs\setup.ps1 install -Uninstall      # reverse a previous install
+#   scripts\fs\setup.ps1 install -System -Uninstall
 function Invoke-Install {
 param(
-    [string]$Prefix = "$env:ProgramFiles\fs",
+    [string]$Prefix,
+    [switch]$System,
     [switch]$Service,
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
+
+function Test-Admin {
+    $principal = New-Object Security.Principal.WindowsPrincipal(
+        [Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+if (-not $Prefix) {
+    $Prefix = if ($System) { "$env:ProgramFiles\fs" } else { "$env:LOCALAPPDATA\fs" }
+}
+# System-wide: data under ProgramData, Windows' own convention for a machine-wide service's
+# mutable state. User install: everything together under the one folder, as Prefix already is.
+$dataDir = if ($System) { "$env:ProgramData\fs" } else { $Prefix }
 
 # Where the programs come from: the bundle this script is in, else the repo's release build.
 $bundled = Test-Path (Join-Path $PSScriptRoot "fsd.exe")
@@ -88,22 +139,21 @@ if ($bundled) {
     $extExe = { param($name) "target\release\fs-ext-$name.exe" }
 }
 
-function Test-Admin {
-    $principal = New-Object Security.Principal.WindowsPrincipal(
-        [Security.Principal.WindowsIdentity]::GetCurrent())
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-$dataDir   = "$env:ProgramData\fs"
 $configFile = Join-Path $Prefix "config.toml"
 $exePath    = Join-Path $Prefix "fsd.exe"
 
+if ($Service -and -not $System) {
+    Write-Error "-Service needs -System too: a Windows Service is always machine-wide."
+    exit 1
+}
+
 if ($Uninstall) {
-    if (-not (Test-Admin)) {
-        Write-Error "Uninstalling the service requires an elevated (Administrator) PowerShell session."
+    $svc = Get-Service FsDaemon -ErrorAction SilentlyContinue
+    if (($svc -or $System) -and -not (Test-Admin)) {
+        Write-Error "Removing the service, or a system-wide install, requires an elevated (Administrator) PowerShell session."
         exit 1
     }
-    if (Get-Service FsDaemon -ErrorAction SilentlyContinue) {
+    if ($svc) {
         Stop-Service FsDaemon -ErrorAction SilentlyContinue
         & $exePath uninstall-service
     }
@@ -113,8 +163,8 @@ if ($Uninstall) {
     exit 0
 }
 
-if ($Service -and -not (Test-Admin)) {
-    Write-Error "Registering a Windows Service requires an elevated (Administrator) PowerShell session."
+if ($System -and -not (Test-Admin)) {
+    Write-Error "A system-wide install (to $Prefix) requires an elevated (Administrator) PowerShell session. Leave -System out for a user install that needs none."
     exit 1
 }
 
@@ -152,6 +202,13 @@ if (-not (Test-Path $configFile)) {
     if ($drives.Count -eq 0) { $drives = @($env:USERPROFILE) }
     # TOML literal strings ('...'), which take Windows paths' backslashes as they are.
     $watch = ($drives | ForEach-Object { "'$_'" }) -join ", "
+    # System noise and churn that aren't real files to find, same idea as setup.sh's root
+    # excludes. fsd already keeps its own data_dir/log_dir out regardless of these patterns.
+    $exclude = (@(
+        "$env:SystemRoot\**", "$env:SystemRoot\Temp\**", "$env:SystemDrive\`$Recycle.Bin\**",
+        "$env:SystemDrive\System Volume Information\**", "$env:SystemDrive\pagefile.sys",
+        "$env:SystemDrive\hiberfil.sys", "$env:SystemDrive\swapfile.sys"
+    ) | ForEach-Object { "'$_'" }) -join ', '
     Write-Host "==> Writing default config to $configFile, indexing $($drives -join ', ')"
     @"
 # fs config - generated by scripts\fs\setup.ps1 install.
@@ -161,6 +218,9 @@ if (-not (Test-Path $configFile)) {
 watch_paths = [$watch]
 data_dir    = '$dataDir\data'
 log_dir     = '$dataDir\logs'
+
+[exclusions]
+path_patterns = [$exclude]
 
 [api]
 rest_port = 7700
@@ -177,9 +237,9 @@ if ($Service) {
     Start-Service FsDaemon
     Write-Host "==> Service started. Check with: Get-Service FsDaemon"
 } elseif ($bundled) {
-    Write-Host "==> Skipped service registration. Run: & '$exePath' --config '$configFile' daemon, or re-run with -Service."
+    Write-Host "==> Skipped service registration. Run: & '$exePath' --config '$configFile' daemon, or re-run with -System -Service."
 } else {
-    Write-Host "==> Skipped service registration. Run scripts\fs\fsd.ps1 run, or re-run with -Service."
+    Write-Host "==> Skipped service registration. Run scripts\fs\fsd.ps1 run, or re-run with -System -Service."
 }
 
 Write-Host "==> Install complete. Edit $configFile, then validate with:"
@@ -508,17 +568,14 @@ Write-Host "  Free space after:  $freeAfter"
 }
 
 # ------------------------------------------------------------------ dispatch
-$all = $args
-$command = if ($all.Count -gt 0) { "$($all[0])" } else { "" }
-$rest = @(if ($all.Count -gt 1) { $all[1..($all.Count - 1)] })
-switch ($command) {
-    "build" { Invoke-Build @rest }
-    "install" { Invoke-Install @rest }
-    "clean" { Invoke-Clean @rest }
+switch ($Command) {
+    "build" { Invoke-Build -NoRestart:$NoRestart -Extra $Extra }
+    "install" { Invoke-Install -Prefix $Prefix -System:$System -Service:$Service -Uninstall:$Uninstall }
+    "clean" { Invoke-Clean -Report:$Report -Confirm:$Confirm -Force:$Force }
     default {
-        Get-Content $PSCommandPath -TotalCount 8 | Select-Object -Skip 1 | ForEach-Object { $_ -replace '^# ?', '' }
-        if ($command -notin "", "help", "-h", "--help", "-?") {
-            Write-Error "Unknown subcommand '$command'. Use build, install or clean."
+        Get-Content $PSCommandPath -TotalCount 9 | Select-Object -Skip 1 | ForEach-Object { $_ -replace '^# ?', '' }
+        if ($Command -notin "", "help", "-h", "--help", "-?") {
+            Write-Error "Unknown subcommand '$Command'. Use build, install or clean."
             exit 1
         }
     }
