@@ -22,7 +22,7 @@ crates/
   fs-protocol/     IPC wire format + client (bump PROTOCOL_VERSION on change)
   fs-daemon/       daemon `fsd`: watcher, indexer, stores, query engine, APIs
   fs-cli/          client `fs` (CLI + TUI); depends on fs-protocol only
-  fs-ext-sftpd/    extension: public-key SFTP server over one folder
+  ext/fs-ext-sftpd/  extension: public-key SFTP server over one folder
 ```
 
 Dependencies go one way: `fs-cli -> fs-protocol -> fs-common`,

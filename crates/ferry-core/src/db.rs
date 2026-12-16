@@ -1,12 +1,11 @@
 //! The Databases view's backend (docs/databases.md): drivers and the sessions open on them. Each
 //! driver is a `Driver`; what it opens is a `Session`, so the UI's commands never ask which
-//! database they're talking to. There are SQLite (a file) and PostgreSQL (a server). Both open
-//! read-only unless the connection allows changes; a database file copied from a phone or server is
-//! always read-only.
+//! database they're talking to. SQLite is built in, and the app adds file indexes (ferry-ui's
+//! `db::fsid`); servers (PostgreSQL, MySQL, Redis) are extensions (`ext`). All open read-only
+//! unless the connection allows changes; a database file copied from a phone or server is always
+//! read-only.
 
 pub mod ext;
-pub mod guard;
-pub mod postgres;
 pub mod script;
 pub mod sqlite;
 /// A sample database for tests, the app's too (feature `test-support`).
@@ -20,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub use ferry_db_protocol::{export, Result};
+pub use ferry_db_protocol::{export, guard, Result};
 pub use ferry_db_protocol::{
     Applied, Cell, Column, ColumnInfo, DriverInfo, Edit, Field, ForeignKey, Full, IndexInfo, Node,
     Opened, Page, Query, Sort, Structure, TableRef,
@@ -38,8 +37,6 @@ pub struct Opts {
     pub allow: bool,
     /// For a file on the computer: how to back it up before it's changed.
     pub backup: Option<Backup>,
-    /// For a server: connect here instead of its host and port (an SSH tunnel's end).
-    pub via: Option<std::net::SocketAddr>,
 }
 
 pub trait Driver: Send + Sync {
@@ -80,13 +77,24 @@ pub trait Session: Send + Sync {
     }
 }
 
-/// The built-in drivers.
+/// The drivers built in here; the app adds its own (file indexes).
 pub fn drivers() -> Vec<Box<dyn Driver>> {
-    vec![Box::new(sqlite::Sqlite), Box::new(postgres::Postgres)]
+    vec![Box::new(sqlite::Sqlite)]
+}
+
+/// The name a driver has now, for a connection kept when PostgreSQL was built in and file indexes
+/// an extension.
+pub fn current_name(name: &str) -> &str {
+    match name {
+        "postgres" => "ferry-db-postgres",
+        "ferry-db-fsid" => "fsid",
+        n => n,
+    }
 }
 
 /// The driver called `name`: a built-in, or an extension that's on.
 pub fn find_driver(name: &str) -> Result<Box<dyn Driver>> {
+    let name = current_name(name);
     if ext::is_ext(name) {
         return ext::driver(name);
     }
@@ -216,7 +224,6 @@ pub fn connect(
             );
             b
         }),
-        via: None,
     };
     let info = d.info();
     let keys = |kind: &str| -> Vec<String> {
@@ -259,15 +266,14 @@ pub fn connect(
         .map_err(|_| "The port is a number from 1 to 65535.".to_string())?;
     let via = crate::servers::sftp::Address::with_login(&ssh.server, ssh.key_file, ssh.secret)?;
     let t = tunnel::Tunnel::open(&via, &host, port)?;
-    // An extension is told the tunnel's end in its fields; Postgres keeps its host for TLS.
+    // An extension is told the tunnel's end in its fields, and the server's own name beside it,
+    // for TLS.
     if ext::is_ext(&info.name) {
+        fields.insert(ferry_db_protocol::SSH_HOST.into(), host);
+        fields.insert(ferry_db_protocol::SSH_PORT.into(), port.to_string());
         fields.insert("host".into(), t.local.ip().to_string());
         fields.insert("port".into(), t.local.port().to_string());
     }
-    let opts = Opts {
-        via: Some(t.local),
-        ..opts
-    };
     let s = d.connect(&fields, opts)?;
     Ok((
         Box::new(tunnel::Tunneled {

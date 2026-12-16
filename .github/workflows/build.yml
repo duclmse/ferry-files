@@ -8,6 +8,7 @@ on:
       # fs.yml builds the fs crates. The app needs fs-protocol and the fsd it bundles
       # (fs-daemon, with fs-common and fs-protocol), so changes there build it too.
       - "!crates/fs-*/**"
+      - "!crates/ext/fs-*/**"
       - "crates/fs-protocol/**"
       - "crates/fs-daemon/**"
       - "crates/fs-common/**"
@@ -17,6 +18,7 @@ on:
       # fs.yml builds the fs crates. The app needs fs-protocol and the fsd it bundles
       # (fs-daemon, with fs-common and fs-protocol), so changes there build it too.
       - "!crates/fs-*/**"
+      - "!crates/ext/fs-*/**"
       - "crates/fs-protocol/**"
       - "crates/fs-daemon/**"
       - "crates/fs-common/**"
@@ -64,7 +66,7 @@ jobs:
 
       # Their tests against real servers are ignored here: they need one (see each tests/server.rs).
       - name: Database driver tests
-        run: cargo test -p ferry-db-protocol -p ferry-db-fsid -p ferry-db-mysql -p ferry-db-redis
+        run: cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis
 
       - name: App tests
         working-directory: crates/ferry-ui

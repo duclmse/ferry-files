@@ -1,10 +1,10 @@
-# ferry-db-fsid
+# File indexes as databases
 
-A Ferry database driver for fsd's file index (`index.fsid`) and Everything file
-lists (`.efu`, which Ferry, `fs` and Everything export), built on
-[ferry-db-protocol](../ferry-db-protocol/README.md). It reads the file itself,
-so fsd needn't be running, and never changes it. What the file is comes from how
-it starts, not its name.
+Ferry's database driver for fsd's file index (`index.fsid`) and Everything file
+lists (`.efu`, which Ferry, `fs` and Everything export). It's part of the app
+(`crates/ferry-ui/src/db/fsid.rs`). It reads the file itself, so fsd needn't be
+running, and never changes it. What the file is comes from how it starts, not its
+name.
 
 - `files`: a row per indexed file and folder.
 - `extensions` (a view): files and bytes for each extension.
@@ -46,7 +46,7 @@ again to see what fsd has saved since (every 5 minutes, unless set otherwise).
 Neither kind of file can be searched where it is: an index is one compressed
 stream, which only reads from its start. So it's unpacked once, as it's read, into
 a temporary file with no name, gone when the connection closes
-(`src/index/disk.rs`). Each query then reads the ranges of it that it needs, with
+(`db/fsid/index/disk.rs`). Each query then reads the ranges of it that it needs, with
 a few MB of them kept in memory. The copy has a record of one size for each entry
 and links from a folder to what's in it, as fsd has in memory, so a query walks
 down from the top only into the folders on its way.
@@ -60,30 +60,28 @@ down from the top only into the folders on its way.
   size.
 
 An index of 980,000 entries (16 MB) opens in 0.24 s, its copy takes 105 MB of
-disk, and the driver 9 MB of memory, then 10 to 30 MB in queries; what's in one
+disk, and reading it 9 MB of memory, then 10 to 30 MB in queries; what's in one
 folder takes 3 to 15 ms, and reading every entry 0.2 to 1.5 s (on an M-series Mac).
 Sorting or grouping much takes SQLite's own memory on top.
 
 ## The file's format
 
 It reads version 5 of the index's format
-([index-fsid-format.md](../../docs/fs/reference/index-fsid-format.md)). A change
-to the format there needs one in `src/index.rs`.
+([index-fsid-format.md](fs/reference/index-fsid-format.md)). A change
+to the format there needs one in `db/fsid/index.rs`.
 
 ## Use
 
-```sh
-cargo build --release -p ferry-db-fsid
-```
-
-Copy `target/release/ferry-db-fsid` into Ferry's drivers folder (Settings >
-Databases) and turn it on there. Then add a connection of the kind "File index
-(.fsid, .efu)" and choose the file. `fsd export-index` makes a copy of an index; the one of the
-fsd that Ferry installed is `fsd/index/index.fsid` in Ferry's data folder.
+Double-click the file, or add a connection of the kind "File index (.fsid,
+.efu)" and choose it. `fsd export-index` makes a copy of an index; the one of the
+fsd that Ferry installed is `fsd/index/index.fsid` in Ferry's data folder. A
+`ferry-db-fsid` left in the drivers folder from when this was an extension isn't
+used, and can be deleted.
 
 ## Tests
 
 ```sh
-cargo test -p ferry-db-fsid
-FERRY_TEST_FSID=/path/to/index.fsid cargo test --release -p ferry-db-fsid --test real_index -- --ignored --nocapture
+cd crates/ferry-ui
+cargo test fsid
+FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
 ```

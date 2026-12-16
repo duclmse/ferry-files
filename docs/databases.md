@@ -23,19 +23,22 @@ asks which kind it's talking to. A session gives:
 - `export`: CSV, JSON or SQL `INSERT`s, written through `Device` to any place Ferry can write.
 - `cancel`, usable while a query runs.
 
+SQLite and file indexes are built in; the servers' drivers are extensions (below).
+
 `Caps` says what a driver can do (schemas, transactions, cancel, edits, keyset paging); the view
 hides the rest. Each column carries its database type name.
 
-| Driver                                                 | Notes                                                                                                                                                                                                 |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SQLite (`db/sqlite.rs`, rusqlite)                      | One thread per session owns the connection. Tables page by key (rowid or primary key), else by `OFFSET`. Typed SQL's unfinished results are let go after 10 minutes, as they hold a read transaction. |
-| PostgreSQL (`db/postgres.rs`, tokio-postgres + rustls) | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                 |
-| MySQL, MariaDB (`crates/ferry-db-mysql`)               | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                            |
-| Redis, Valkey (`crates/ferry-db-redis`)                | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                            |
-| File indexes (`crates/ferry-db-fsid`)                  | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. Read-only always: an authorizer refuses all but reading.                       |
+| Driver                                                 | Notes                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite (`db/sqlite.rs`, rusqlite)                      | One thread per session owns the connection. Tables page by key (rowid or primary key), else by `OFFSET`. Typed SQL's unfinished results are let go after 10 minutes, as they hold a read transaction.                                                                                                   |
+| PostgreSQL (`crates/db/ferry-db-postgres`)             | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                                                                                                                   |
+| MySQL, MariaDB (`crates/db/ferry-db-mysql`)            | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                                                                                                                              |
+| Redis, Valkey (`crates/db/ferry-db-redis`)             | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                                                                                                                              |
+| File indexes (`ferry-ui/src/db/fsid.rs`, [file-indexes.md](file-indexes.md)) | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. Read-only always: an authorizer refuses all but reading. |
 
 A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs the computer's
-`ssh -L` for the session's life.
+`ssh -L` for the session's life. The driver connects to the tunnel's end, and is told the server's own
+name beside it (`ssh_host`, `ssh_port`), which Postgres checks the certificate against.
 
 Connections are saved with the app's settings; passwords go in the keychain, or in
 Ferry's own file (not encrypted) when the connection's form says so (`servers/secrets.rs`). Only one
@@ -52,7 +55,7 @@ ONLY` and accepts only reading statements; Redis allows only its list of reading
 - **Grid edits are staged** and saved in one transaction, showing the SQL first. An error rolls
   the whole save back and names the row.
 - **Destructive SQL asks twice.** `DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`, and
-  `ALTER … DROP` need a second confirmation (`db/guard.rs`: a word-level heuristic, a warning,
+  `ALTER … DROP` need a second confirmation (ferry-db-protocol's `guard.rs`: a word-level heuristic, a warning,
   not a security boundary).
 - **SQLite files are backed up.** SQLite changes a file in place, so it can't go through
   `Device::write`:
@@ -73,18 +76,19 @@ A driver extension is an executable named `ferry-db-<name>` in Ferry's drivers f
 - **Trust:** none runs until it's turned on by name in Settings > Databases, and one whose file
   changed since is off again. It runs with the user's rights, so on Unix a file or folder not
   the user's, or writable by others, is refused (`db/ext.rs`).
-- **Protocol** (`crates/ferry-db-protocol`): Ferry starts `<exe> serve` and speaks JSON lines,
+- **Protocol** (`crates/db/ferry-db-protocol`): Ferry starts `<exe> serve` and speaks JSON lines,
   one request per line on stdin and one reply per line on stdout, each with the request's id.
   Stdout carries only the protocol; the driver's messages go to stderr, which Ferry logs. Stdin
   closing means shut down. Versions are compared first, and a mismatch says which side to
   update. The password is sent over stdin, never on the command line or in the environment.
 - **SDK:** implement the crate's `Driver` and `Session` and call `serve`; Ferry's side is
-  `Client`. The MySQL, Redis and file index drivers are written this way, depend on no
-  other Ferry crate than `ferry-db-protocol` (the file index one on `fs-protocol` too, for `.efu`), and aren't bundled: build one, put it in the drivers folder, turn it on.
+  `Client`. The PostgreSQL, MySQL and Redis drivers are written this way, depend on no
+  other Ferry crate than `ferry-db-protocol`, and aren't bundled: build one, put it in the drivers folder, turn it on.
 
-Tests: `cargo test -p ferry-db-protocol -p ferry-db-fsid -p ferry-db-mysql -p ferry-db-redis`; the server tests
-are ignored unless `FERRY_TEST_MYSQL` or `FERRY_TEST_REDIS` names a server, and one on a real index
-unless `FERRY_TEST_FSID` names it (see `AGENTS.md`).
+Tests: `cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres
+-p ferry-db-redis`; the server tests do nothing unless `FERRY_TEST_PG`, `FERRY_TEST_MYSQL` or
+`FERRY_TEST_REDIS` names a server, and the app's test on a real index unless `FERRY_TEST_FSID`
+names it (see `AGENTS.md`).
 
 ## SQL scripts
 

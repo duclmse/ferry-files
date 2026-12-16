@@ -10,8 +10,8 @@ pub fn format(sql: &str, driver: &str) -> String {
         indent: Indent::Spaces(4),
         uppercase: Some(true),
         lines_between_queries: 2,
-        dialect: match driver {
-            "postgres" => Dialect::PostgreSql,
+        dialect: match super::current_name(driver) {
+            "ferry-db-postgres" => Dialect::PostgreSql,
             _ => Dialect::Generic,
         },
         ..FormatOptions::default()
@@ -164,7 +164,10 @@ mod tests {
         let two = format("select 1; select 'it''s; here'", "sqlite");
         assert!(two.contains("'it''s; here'"), "strings are kept: {two}");
         assert_eq!(two.matches("SELECT").count(), 2);
-        let pg = format("select a[1] from t where b @> array[2]", "postgres");
+        let pg = format(
+            "select a[1] from t where b @> array[2]",
+            "ferry-db-postgres",
+        );
         assert!(pg.contains("a[1]"), "{pg}");
     }
 

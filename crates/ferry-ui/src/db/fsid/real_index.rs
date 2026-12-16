@@ -1,13 +1,12 @@
-//! The driver on an index fsd wrote (or an .efu list), run as Ferry runs it: its own process, over its pipes.
+//! The driver on an index fsd wrote (or an .efu list).
 //!
 //! Ignored by default. Give an index and run it (it only reads the file):
 //!
 //! ```sh
-//! FERRY_TEST_FSID=/path/to/index.fsid cargo test --release -p ferry-db-fsid --test real_index -- --ignored --nocapture
+//! FERRY_TEST_FSID=/path/to/index.fsid cargo test --release real_index -- --ignored --nocapture
 //! ```
 
-use ferry_db_protocol::wire::Request;
-use ferry_db_protocol::{Client, Opened, Query, TableRef};
+use ferry_core::db::{Query, Session, TableRef};
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,20 +14,12 @@ use std::time::Instant;
 #[ignore = "needs an index: FERRY_TEST_FSID"]
 fn an_index_fsd_wrote() {
     let path = std::env::var("FERRY_TEST_FSID").expect("FERRY_TEST_FSID=/path/to/index.fsid");
-    let exe = Path::new(env!("CARGO_BIN_EXE_ferry-db-fsid"));
-    let c = Client::spawn(exe, "fsd index", |l| eprintln!("driver: {l}")).unwrap();
     let began = Instant::now();
-    c.call::<()>(Request::Connect {
-        fields: [("path".to_string(), path)].into(),
-        allow: false,
-    })
-    .unwrap();
-    let count: u64 = c
-        .call(Request::Count {
-            table: TableRef {
-                schema: "main".into(),
-                name: "files".into(),
-            },
+    let s = super::open(Path::new(&path)).unwrap();
+    let count = s
+        .count(&TableRef {
+            schema: "main".into(),
+            name: "files".into(),
         })
         .unwrap();
     println!("{count} entries read in {:?}", began.elapsed());
@@ -41,14 +32,14 @@ fn an_index_fsd_wrote() {
         "SELECT * FROM extensions",
         "SELECT * FROM header",
     ] {
-        let o: Opened = c
-            .call(Request::Open {
-                query: Query::Sql {
+        let o = s
+            .open(
+                Query::Sql {
                     sql: sql.into(),
                     confirmed: false,
                 },
-                rows: 5,
-            })
+                5,
+            )
             .unwrap();
         assert!(!o.page.rows.is_empty());
         println!("{sql}: {} ms, {:?}", o.ms, o.page.rows);
@@ -56,9 +47,9 @@ fn an_index_fsd_wrote() {
     // A folder's entries found by walking to it, and (with a `+`, which keeps the condition to
     // SQLite) by reading every one.
     let ids = |plus: &str| {
-        let o: Opened = c
-            .call(Request::Open {
-                query: Query::Sql {
+        let o = s
+            .open(
+                Query::Sql {
                     sql: format!(
                         "WITH some AS MATERIALIZED (SELECT DISTINCT folder AS f FROM files \
                          WHERE id % 50021 = 1) \
@@ -66,8 +57,8 @@ fn an_index_fsd_wrote() {
                     ),
                     confirmed: false,
                 },
-                rows: 100_000,
-            })
+                100_000,
+            )
             .unwrap();
         println!("folders with {plus:?}: {} ms", o.ms);
         format!("{:?}", o.page.rows)

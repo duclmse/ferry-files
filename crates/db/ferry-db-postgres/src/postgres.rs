@@ -1,5 +1,5 @@
 //! PostgreSQL, through tokio-postgres with rustls. Each session has a task of its own on the
-//! backend's tokio runtime (`runtime`) that owns the `Client` and does the session's requests in
+//! driver's tokio runtime (`runtime`) that owns the `Client` and does the session's requests in
 //! turn, sent to it over a channel, so typed SQL's results can be read a page at a time from a
 //! portal that lives in the task's transaction.
 //!
@@ -23,12 +23,12 @@
 //! Values come in Postgres's binary format and are turned into text here (`decode`); a type that
 //! isn't known is shown as its bytes.
 
-use super::export::{self, Dialect, Format, Val, Writer};
-use super::{
-    guard, Applied, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
-    IndexInfo, Node, Opened, Opts, Page, Query, Result, Session, Sort, Structure, TableRef,
-};
 use bytes::BytesMut;
+use ferry_db_protocol::export::{self, Dialect, Format, Val, Writer};
+use ferry_db_protocol::{
+    guard, Applied, Cell, Column, ColumnInfo, Driver, DriverInfo, Edit, Field, ForeignKey, Full,
+    IndexInfo, Node, Opened, Page, Query, Result, Session, Sort, Structure, TableRef,
+};
 
 /// A statement to run for an edit: its SQL, its values (text, then the key as it came), how it's
 /// shown, and the row it's for.
@@ -98,12 +98,10 @@ impl Driver for Postgres {
         }
     }
 
-    fn connect(&self, fields: &HashMap<String, String>, opts: Opts) -> Result<Box<dyn Session>> {
-        let mut s = Settings::from_fields(fields)?;
-        s.via = opts.via;
-        Ok(Box::new(crate::runtime::block_on(PgSession::open_with(
-            s, opts.allow,
-        ))?))
+    fn connect(&self, fields: &HashMap<String, String>, allow: bool) -> Result<Box<dyn Session>> {
+        let s = Settings::from_fields(fields)?;
+        let open = PgSession::open_with(s, allow);
+        Ok(Box::new(crate::runtime::block_on(open)?))
     }
 }
 
@@ -127,7 +125,7 @@ pub struct Settings {
     user: String,
     password: String,
     tls: Tls,
-    ca: Option<String>,
+    ca: Option<PathBuf>,
     /// Where to connect instead of host and port (an SSH tunnel's end). TLS still checks the
     /// certificate against `host`.
     via: Option<std::net::SocketAddr>,
@@ -136,17 +134,30 @@ pub struct Settings {
 impl Settings {
     fn from_fields(f: &HashMap<String, String>) -> Result<Settings> {
         let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
-        let host = Some(get("host"))
+        let mut host = Some(get("host"))
             .filter(|h| !h.is_empty())
             .unwrap_or_else(|| "localhost".into());
-        let port = match get("port").as_str() {
-            "" => 5432,
+        let number = |k: &str| match get(k).as_str() {
+            "" => Ok(5432),
             p => p
                 .parse::<u16>()
                 .ok()
                 .filter(|&p| p > 0)
-                .ok_or("The port is a number from 1 to 65535.")?,
+                .ok_or("The port is a number from 1 to 65535."),
         };
+        let mut port = number("port")?;
+        // Through an SSH tunnel, `host` and `port` are its end on this computer, and these the
+        // server's own.
+        let mut via = None;
+        let real = get(ferry_db_protocol::SSH_HOST);
+        if !real.is_empty() {
+            let end = host
+                .parse::<std::net::IpAddr>()
+                .map_err(|e| format!("“{host}” isn't an SSH tunnel's address: {e}"))?;
+            via = Some((end, port).into());
+            port = number(ferry_db_protocol::SSH_PORT)?;
+            host = real;
+        }
         let user = get("user");
         if user.is_empty() {
             return Err("Type the user to connect as.".into());
@@ -158,7 +169,7 @@ impl Settings {
             "require" => Tls::Require,
             "prefer" => Tls::Prefer,
             "off" => Tls::Off,
-            t => return Err(format!("“{t}” isn't a TLS setting Ferry knows.")),
+            t => return Err(format!("“{t}” isn't a TLS setting this driver knows.")),
         };
         Ok(Settings {
             host,
@@ -168,8 +179,8 @@ impl Settings {
             // Not trimmed: spaces may be part of it.
             password: f.get("password").cloned().unwrap_or_default(),
             tls,
-            ca: Some(get("ca")).filter(|c| !c.is_empty()),
-            via: None,
+            ca: Some(get("ca")).filter(|c| !c.is_empty()).map(PathBuf::from),
+            via,
         })
     }
 }
@@ -252,10 +263,7 @@ impl PgSession {
         if !s.password.is_empty() {
             cfg.password(&s.password);
         }
-        let tls = MakeRustlsConnect::new(tls_config(
-            s.tls == Tls::Verify,
-            s.ca.as_deref().map(crate::platform::native).as_deref(),
-        )?);
+        let tls = MakeRustlsConnect::new(tls_config(s.tls == Tls::Verify, s.ca.as_deref())?);
         let (client, conn) = cfg
             .connect(tls.clone())
             .await

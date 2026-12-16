@@ -1,4 +1,4 @@
-//! A database file opened in a pane: its tables, a table's rows a page at a time, and SQL to run.
+//! A database file (SQLite, or a file index: `fsid`) opened in a pane: its tables, a table's rows a page at a time, and SQL to run.
 //! It opens read-only; Allow changes reopens a file of the computer's for changes, each statement
 //! that destroys something confirmed first, and the file backed up before its first change. A
 //! phone's or server's file is a copy, which isn't changed. The sessions are ferry-core's (`db`).
@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub mod connect;
+mod fsid;
 mod more;
 #[cfg(test)]
 mod run_tests;
@@ -70,7 +71,29 @@ pub fn opens(name: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, x)| x.to_lowercase())
         .unwrap_or_default();
-    DB_EXTS.contains(&x.as_str())
+    DB_EXTS.contains(&x.as_str()) || fsid::EXTS.contains(&x.as_str())
+}
+
+/// Whether file `name` is an index or a file list, which can only be read.
+fn is_index(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, x)| fsid::EXTS.contains(&x.to_lowercase().as_str()))
+}
+
+/// The drivers in the app: ferry-core's and the file indexes'.
+fn drivers() -> Vec<Box<dyn db::Driver>> {
+    let mut d = db::drivers();
+    d.push(Box::new(fsid::Fsid));
+    d
+}
+
+/// The driver called `name`: one in the app, or an extension that's on.
+fn find_driver(name: &str) -> Result<Box<dyn db::Driver>, String> {
+    let now = db::current_name(name);
+    match drivers().into_iter().find(|d| d.info().name == now) {
+        Some(d) => Ok(d),
+        None => db::find_driver(name),
+    }
 }
 
 pub enum DbEvent {
@@ -105,7 +128,7 @@ pub struct DbView {
     busy: bool,
     /// A server's session, not a file's.
     server: bool,
-    /// The driver's name, for laying out SQL in its dialect: "sqlite" for a file.
+    /// The driver's name, for laying out SQL in its dialect: "sqlite" or "fsid" for a file.
     driver: String,
     tab: Tab,
     structure: Option<Result<ferry_core::db::Structure, String>>,
@@ -220,6 +243,7 @@ impl DbView {
         });
         let name = ferry_core::device::basename(&path).to_string();
         let sql_dir = sql_dir.unwrap_or_else(|| ferry_core::db::script::dir_for(&name));
+        let driver = if is_index(&path) { "fsid" } else { "sqlite" };
         let mut this = DbView {
             name,
             dev,
@@ -239,7 +263,7 @@ impl DbView {
             teller: Default::default(),
             busy: false,
             server: false,
-            driver: "sqlite".into(),
+            driver: driver.into(),
             tab: Tab::Rows,
             structure: None,
             diagram: None,
@@ -313,7 +337,9 @@ impl DbView {
                 .background_executor()
                 .spawn(async move {
                     let local = ferry_core::files::local_copy(&dev, mac, &path)?;
-                    let s: Box<dyn Session> = if allow && mac {
+                    let s: Box<dyn Session> = if is_index(&path) {
+                        Box::new(fsid::open(&local)?)
+                    } else if allow && mac {
                         let d = dev.clone();
                         let backup: db::Backup = Arc::new(
                             move |file: &std::path::Path,
@@ -330,7 +356,6 @@ impl DbView {
                             Opts {
                                 allow: true,
                                 backup: Some(backup),
-                                via: None,
                             },
                         )?
                     } else {
@@ -346,7 +371,7 @@ impl DbView {
                 match got {
                     Ok((s, tables)) => {
                         this.session = Some(s);
-                        this.allow = allow && this.on_computer;
+                        this.allow = allow && this.on_computer && !is_index(&this.path);
                         this.tables = tables;
                     }
                     Err(e) => this.note = Some((e, true)),
@@ -1040,22 +1065,25 @@ impl DbView {
                         }),
                 )
             })
-            .when(self.on_computer && !self.server, |d| {
-                let allow = self.allow;
-                d.child(icon_button(
-                    "db-allow",
-                    if allow { Icon::Unlock } else { Icon::Lock },
-                    if allow {
-                        "Make read-only: open it again so nothing in it can be changed"
-                    } else {
-                        "Allow changes: open it again for changes; the file is backed up \
+            .when(
+                self.on_computer && !self.server && !is_index(&self.path),
+                |d| {
+                    let allow = self.allow;
+                    d.child(icon_button(
+                        "db-allow",
+                        if allow { Icon::Unlock } else { Icon::Lock },
+                        if allow {
+                            "Make read-only: open it again so nothing in it can be changed"
+                        } else {
+                            "Allow changes: open it again for changes; the file is backed up \
                          before the first"
-                    },
-                    true,
-                    t,
-                    cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
-                ))
-            })
+                        },
+                        true,
+                        t,
+                        cx.listener(move |this, _, _, cx| this.connect(!allow, cx)),
+                    ))
+                },
+            )
             .child(icon_button(
                 "db-close",
                 Icon::Close,

@@ -2106,7 +2106,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
- "bytes",
  "chrono",
  "dirs",
  "fast_image_resize",
@@ -2137,7 +2136,6 @@ dependencies = [
  "rayon",
  "regex",
  "rusqlite",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.2",
@@ -2148,8 +2146,6 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "tokio",
- "tokio-postgres",
- "tokio-postgres-rustls",
  "toml 0.8.2",
  "toml_edit 0.25.21+spec-1.1.0",
  "trash",
@@ -2168,23 +2164,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferry-db-fsid"
-version = "0.1.0"
-dependencies = [
- "ferry-db-protocol",
- "fs-protocol",
- "rusqlite",
- "tempfile",
- "zstd",
-]
-
-[[package]]
 name = "ferry-db-mysql"
 version = "0.1.0"
 dependencies = [
  "ferry-db-protocol",
  "mysql",
  "tempfile",
+]
+
+[[package]]
+name = "ferry-db-postgres"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "ferry-db-protocol",
+ "rustls",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "webpki-roots",
 ]
 
 [[package]]

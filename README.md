@@ -71,8 +71,8 @@ large files 1.16 s (`cp -R`: 1.75 s).
 
 - **Editor**: text files on any device in tabs, with a folder tree, find and
   replace, and a timeline of earlier saves.
-- **Databases** in a pane: SQLite and PostgreSQL, MySQL and Redis through driver
-  extensions; browse, run SQL and, when allowed, change data
+- **Databases** in a pane: SQLite and file indexes (`.fsid`, `.efu`), and
+  PostgreSQL, MySQL and Redis through driver extensions; browse, run SQL and, when allowed, change data
   ([docs/databases.md](docs/databases.md)).
 - **Terminal** on this computer, an adb phone or an SFTP server.
 - **Books**: read, check and edit EPUBs; the editor changes only what
@@ -144,10 +144,10 @@ More commands, and the rules for changing the code, are in
 | --- | --- |
 | [`ferry-ui`](crates/ferry-ui/README.md) | The app's window (GPUI) |
 | [`ferry-core`](crates/ferry-core/README.md) | Everything else: devices, transfers, previews, search, databases |
-| [`ferry-ext-archive`](crates/ferry-ext-archive/README.md) | RAR, 7z and tar reading |
-| [`ferry-db-protocol`](crates/ferry-db-protocol/README.md), [`ferry-db-mysql`](crates/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/ferry-db-redis/README.md), [`ferry-db-fsid`](crates/ferry-db-fsid/README.md) | Database driver protocol and drivers |
+| [`ferry-ext-archive`](crates/ext/ferry-ext-archive/README.md) | RAR, 7z and tar reading |
+| [`ferry-db-protocol`](crates/db/ferry-db-protocol/README.md), [`ferry-db-postgres`](crates/db/ferry-db-postgres/README.md), [`ferry-db-mysql`](crates/db/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/db/ferry-db-redis/README.md) | Database driver protocol and drivers |
 | [`fs-daemon`](crates/fs-daemon/README.md) | fsd, the search daemon |
-| [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/fs-ext-sftpd/README.md) | fsd's client, wire format, shared code and SFTP extension |
+| [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/ext/fs-ext-sftpd/README.md) | fsd's client, wire format, shared code and SFTP extension |
 
 [crates/README.md](crates/README.md) has the full list.
 

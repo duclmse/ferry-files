@@ -354,7 +354,7 @@ mod tests {
         assert!(matches!(file.reopen(), Some(Reopen::DbFile(f)) if f == "/Users/me/a.sqlite"));
         let conn = crate::db::connect::Saved {
             name: "Prod".into(),
-            driver: "postgres".into(),
+            driver: "ferry-db-postgres".into(),
             fields: vec![("host".into(), "db.local".into())],
             ssh: String::new(),
             secret: "db:postgres:host=db.local".into(),

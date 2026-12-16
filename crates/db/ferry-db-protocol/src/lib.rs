@@ -10,6 +10,7 @@
 
 mod client;
 pub mod export;
+pub mod guard;
 mod serve;
 mod types;
 pub mod wire;
@@ -21,5 +22,11 @@ pub use types::*;
 /// The protocol's version. It changes whenever what's on the wire does, and a driver and Ferry
 /// talk only when theirs are the same.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Through an SSH tunnel, the fields `host` and `port` a driver connects with are the tunnel's end
+/// on this computer. These two, then given besides, are the server's own, for a driver that checks
+/// its certificate by name.
+pub const SSH_HOST: &str = "ssh_host";
+pub const SSH_PORT: &str = "ssh_port";
 
 pub type Result<T> = std::result::Result<T, String>;

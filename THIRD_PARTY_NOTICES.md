@@ -46,7 +46,7 @@ MIT licence:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
-## UnRAR (`crates/ferry-ext-archive`)
+## UnRAR (`crates/ext/ferry-ext-archive`)
 
 `ferry-ext-archive`, in the app through ferry-core's `archive` feature (on by
 default in `crates/ferry-ui`), uses the `unrar` crate, which builds RARLAB's

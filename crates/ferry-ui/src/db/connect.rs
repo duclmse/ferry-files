@@ -1,5 +1,5 @@
-//! Connecting to a database: each driver's form (SQLite, Postgres, the extension drivers that are
-//! on), the password kept in the system's keychain or Ferry's own file, an optional SSH server to go through, and
+//! Connecting to a database: each driver's form (SQLite, file indexes, the extension drivers that
+//! are on), the password kept in the system's keychain or Ferry's own file, an optional SSH server to go through, and
 //! turning the extension drivers in the app's folder on and off. ferry-core's `db::connect` does
 //! the work.
 //!
@@ -20,6 +20,7 @@ use std::collections::HashMap;
 pub struct Saved {
     #[serde(default)]
     pub name: String,
+    #[serde(deserialize_with = "driver_now")]
     pub driver: String,
     pub fields: Vec<(String, String)>,
     #[serde(default)]
@@ -31,6 +32,12 @@ pub struct Saved {
     /// it in the app's data. Two connections can share one.
     #[serde(default)]
     pub sql_dir: String,
+}
+
+/// The driver as it's called now (`db::current_name`).
+fn driver_now<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let name: String = serde::Deserialize::deserialize(d)?;
+    Ok(db::current_name(&name).to_string())
 }
 
 impl Saved {
@@ -70,7 +77,13 @@ impl Saved {
                     .find(|v| !v.is_empty())
             })
             .unwrap_or("");
-        format!("{} · {what}", self.driver)
+        // As before it was an extension: an unnamed connection's scripts are in a folder of this
+        // name.
+        let driver = match self.driver.as_str() {
+            "ferry-db-postgres" => "postgres",
+            d => d,
+        };
+        format!("{driver} · {what}")
     }
 }
 
@@ -80,7 +93,7 @@ pub fn reconnect(
     saved: &Saved,
     mac: Arc<Device>,
 ) -> Result<(Arc<dyn ferry_core::db::Session>, bool), String> {
-    let d = db::find_driver(&saved.driver)?;
+    let d = find_driver(&saved.driver)?;
     let fields: HashMap<String, String> = saved.fields.iter().cloned().collect();
     let ssh = (!saved.ssh.is_empty()).then(|| Ssh {
         server: saved.ssh.clone(),
@@ -212,7 +225,7 @@ pub enum ConnectEvent {
         session: Arc<dyn Session>,
         allow: bool,
         title: String,
-        /// The driver's name ("postgres", "mysql"…), for laying out its SQL.
+        /// The driver's name ("ferry-db-postgres", "fsid"…), for laying out its SQL.
         driver: String,
         /// The kept connection it's from, as kept.
         saved: Saved,
@@ -309,7 +322,7 @@ impl ConnectView {
             let (infos, exts) = cx
                 .background_executor()
                 .spawn(async {
-                    let infos: Vec<DriverInfo> = db::drivers()
+                    let infos: Vec<DriverInfo> = drivers()
                         .into_iter()
                         .chain(ext::drivers())
                         .map(|d| d.info())
@@ -320,8 +333,8 @@ impl ConnectView {
             let _ = this.update(cx, |this, cx| {
                 this.drivers = infos;
                 this.exts = exts;
-                // The kept connection being changed stays in the form; else Postgres first
-                // when there, as SQLite files open from the pane.
+                // The kept connection being changed stays in the form; else the first
+                // server's when there is one, as SQLite files open from the pane.
                 if let Some(s) = this.editing.and_then(|i| this.saved.get(i)).cloned() {
                     if let Some(at) = this.drivers.iter().position(|d| d.name == s.driver) {
                         this.pick(at, Some(&s), cx);
@@ -335,7 +348,7 @@ impl ConnectView {
                 let at = this
                     .drivers
                     .iter()
-                    .position(|d| d.name != "sqlite")
+                    .position(|d| d.fields.iter().any(|f| f.key == "host"))
                     .unwrap_or(0);
                 this.pick(at, None, cx);
             });
@@ -420,7 +433,7 @@ impl ConnectView {
             None => {
                 self.note = Some((
                     format!(
-                        "There's no {} driver. Turn its extension on below, then pick the connection again.",
+                        "The driver “{}” isn't on. Put it in Ferry's drivers folder and turn it on (Settings > Databases), then open this form again.",
                         s.driver
                     ),
                     true,
@@ -576,7 +589,7 @@ impl ConnectView {
                 .spawn(async move {
                     // The password is saved first; the driver reads it from there.
                     ready_secret(&id, password, old, place)?;
-                    let d = db::find_driver(&info.name)?;
+                    let d = find_driver(&info.name)?;
                     let ssh = (!ssh_server.is_empty()).then_some(Ssh {
                         server: ssh_server,
                         key_file: None,
@@ -919,6 +932,24 @@ mod tests {
             allow: false,
             sql_dir: String::new(),
         }
+    }
+
+    #[test]
+    fn connections_kept_before_find_their_driver() {
+        let read = |driver: &str| -> Saved {
+            serde_json::from_str(&format!(
+                r#"{{"driver":"{driver}","fields":[["host","a"]],"secret":"db:{driver}:host=a"}}"#
+            ))
+            .unwrap()
+        };
+        let pg = read("postgres");
+        assert_eq!(pg.driver, "ferry-db-postgres");
+        // Its password and its scripts' folder are where they were.
+        assert_eq!(pg.secret, "db:postgres:host=a");
+        assert_eq!(pg.title(), "postgres · a");
+        assert_eq!(read("ferry-db-fsid").driver, "fsid");
+        assert_eq!(read("ferry-db-mysql").driver, "ferry-db-mysql");
+        assert_eq!(read("sqlite").driver, "sqlite");
     }
 
     #[test]

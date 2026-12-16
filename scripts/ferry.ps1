@@ -372,7 +372,7 @@ function Build-Fs([string[]]$list) {
         $to = Join-Path $dir "extensions\$ext"
         New-Item -ItemType Directory $to | Out-Null
         Copy-Item "$release\fs-ext-$ext.exe" $to
-        Copy-Item (Join-Path $root "crates\fs-ext-$ext\extension.toml") $to
+        Copy-Item (Join-Path $root "crates\ext\fs-ext-$ext\extension.toml") $to
     }
     Copy-Item (Join-Path $PSScriptRoot "fs\setup.ps1") $dir
     Copy-Item (Join-Path $PSScriptRoot "fs\config.default.toml") "$dir\config.example.toml"

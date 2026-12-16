@@ -16,14 +16,15 @@ what the app does and how the code is laid out.
 cargo test -p ferry-core                      # the backend
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
-cargo test -p ferry-db-protocol -p ferry-db-fsid -p ferry-db-mysql -p ferry-db-redis   # the database drivers
+cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-postgres -p ferry-db-redis   # the database drivers
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
-FERRY_TEST_FSID=/path/to/index.fsid cargo test -p ferry-db-fsid --test real_index -- --ignored   # on an index fsd wrote, or an .efu list (only read)
+FERRY_TEST_PG="host=localhost user=postgres" cargo test -p ferry-db-postgres   # makes and drops databases of its own
 cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
+FERRY_TEST_FSID=/path/to/index.fsid cargo test real_index -- --ignored   # there too: an index fsd wrote, or an .efu list (only read)
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
 scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service
 scripts/ferry.sh build --debug                # the app bundle (--rebuild-fsd to rebuild fsd)
@@ -82,9 +83,10 @@ depend on GPUI: no UI handles, events or UI threads. A UI's action wraps a
 ferry-core function, runs it off the UI thread and passes progress on;
 ferry-core takes callbacks for that (`emit: impl Fn(Progress)` in `transfer`,
 `fsd::follow(changed)`). Put new logic in ferry-core and only the view in
-`ferry-ui`. ferry-core's async libraries run on its own runtime
-(`ferry_core::runtime`). Its `test-support` feature gives other crates' tests
-its sample database (`db::testdb`).
+`ferry-ui`. SQLite is built in, and file indexes are the app's own driver
+(`ferry-ui/src/db/fsid.rs`, the one kept there); database servers' drivers (`crates/db`) are programs of their own, so ferry-core
+takes no server's client library. Its `test-support` feature gives other crates'
+tests its sample database (`db::testdb`).
 
 Logic that needs nothing of the computer it runs on (no files, devices,
 threads, clock or C libraries) goes in `crates/ferry-logic`: listed items and
@@ -110,7 +112,8 @@ Ferry talks to fsd with the `fs-protocol` crate's client
 (`crates/ferry-core/src/fsd.rs`, feature `fsd`), and depends on no other fs
 crate; fsd doesn't depend on ferry-core either. Code both need goes in
 `fs-protocol`, as the `.efu` file lists (`fs_protocol::efu`) and the attribute
-bits (`fs_protocol::attrib`) already do. The fs crates (`crates/fs-*`) follow
+bits (`fs_protocol::attrib`) already do. The fs crates (`crates/fs-*`,
+`crates/ext/fs-ext-sftpd`) follow
 `crates/CLAUDE.md`. `crates/ferry-ui` is outside the workspace (`exclude` in the
 root `Cargo.toml`), with its own `Cargo.lock`: build, test, lint and format it
 in its folder (`docs/gpui.md`), and don't add it back to the workspace, as
@@ -183,7 +186,7 @@ isn't the user's own session.
   to their page, and only http, https and mailto addresses are opened
   (`pdfium::openable`).
 - **RAR, 7z and tar** (`preview/packed.rs`, feature `archive`) are read with
-  `crates/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a C++
+  `crates/ext/ferry-ext-archive`, which compiles RARLAB's UnRAR C++ source (a C++
   compiler is needed); the build scripts put its licence in the bundle. UnRAR's
   licence allows reading RAR, never making it.
   - `zipped`, `pdfium::zipped_reader` and scripts' `ferry.zip`/`ferry.unzip`

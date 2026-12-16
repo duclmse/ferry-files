@@ -1,10 +1,10 @@
 //! The session: each open result has a thread of its own, with its own SQLite connection and
 //! statement, all reading the one index.
 
-use crate::index::Index;
-use crate::table::{self, connect};
-use ferry_db_protocol::export::{Dialect, Format, Val, Writer};
-use ferry_db_protocol::{
+use crate::db::fsid::index::Index;
+use crate::db::fsid::table::{self, connect};
+use ferry_core::db::export::{Dialect, Format, Val, Writer};
+use ferry_core::db::{
     Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
     Structure, TableRef,
 };
@@ -385,8 +385,8 @@ impl Session for FsidSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index::tests::sample;
-    use ferry_db_protocol::Sort;
+    use crate::db::fsid::index::tests::sample;
+    use ferry_core::db::Sort;
 
     fn session() -> FsidSession {
         FsidSession::new(sample())
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn a_file_list_answers_as_an_index_does() {
-        let s = FsidSession::new(crate::index::list_sample());
+        let s = FsidSession::new(crate::db::fsid::index::list_sample());
         let rows = run(&s, "SELECT * FROM files WHERE folder = 'D:\\Photos'").unwrap();
         assert_eq!(
             rows[0].join("|"),

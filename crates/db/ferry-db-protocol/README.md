@@ -16,9 +16,13 @@ An extension is an executable named `ferry-db-<name>`. Implement `Driver` and
 - Versions are compared first; a mismatch says which side to update.
 - The password comes over stdin, never on the command line or in the
   environment.
+- Through an SSH server, `host` and `port` are the tunnel's end on this computer,
+  and `ssh_host` and `ssh_port` (`SSH_HOST`, `SSH_PORT`) name the database server
+  itself, for checking its certificate.
 
 `src/bin/ferry-db-csv.rs` is a small example: a folder of CSV files as
-read-only tables. The MySQL and Redis drivers depend on this crate alone.
+read-only tables. The PostgreSQL, MySQL and Redis drivers depend on no other
+Ferry crate.
 
 To use a driver, put the built executable in Ferry's drivers folder (Settings >
 Databases) and turn it on there by name.
@@ -27,4 +31,4 @@ Databases) and turn it on there by name.
 cargo test -p ferry-db-protocol
 ```
 
-More: [docs/databases.md](../../docs/databases.md).
+More: [docs/databases.md](../../../docs/databases.md).

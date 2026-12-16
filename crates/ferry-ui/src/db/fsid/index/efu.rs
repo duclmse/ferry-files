@@ -122,7 +122,7 @@ fn trimmed(path: &str) -> &str {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::index::{tests::open, Reader};
+    use crate::db::fsid::index::{tests::open, Reader};
 
     // As Everything writes it.
     const LIST: &str = "\u{feff}Filename,Size,Date Modified,Date Created,Attributes\r\n\

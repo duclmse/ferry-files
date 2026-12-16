@@ -104,19 +104,13 @@ idevice = { version = "0.1.68", default-features = false, features = [
     "house_arrest",
     "installation_proxy",
 ] }
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", "time", "sync"] }
-# PostgreSQL for the Databases view: portals for results read a page at a time, and cancel. TLS
-# with rustls (ring), as ftp and ureq have it, so no OpenSSL.
-tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
-tokio-postgres-rustls = "0.13"
-bytes = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# The Databases view's values, and the protocol extension drivers speak (crates/ in this repo).
-ferry-db-protocol = { path = "../ferry-db-protocol" }
+tokio = { version = "1", features = ["rt", "io-util", "net", "time", "sync"] }
+# The Databases view's values, and the protocol extension drivers speak (crates/db in this repo).
+ferry-db-protocol = { path = "../db/ferry-db-protocol" }
 # fsd's IPC protocol and client (feature `fsd`), from the fs crates in this repo.
 fs-protocol = { path = "../fs-protocol", optional = true }
 # RAR, 7z and tar archives (feature `archive`).
-ferry-ext-archive = { path = "../ferry-ext-archive", optional = true }
+ferry-ext-archive = { path = "../ext/ferry-ext-archive", optional = true }
 plist = "1.8"
 # Phones and disks plugged in or taken out of USB (IOKit, udev's netlink, CM_Register_Notification),
 # so the USB devices are listed again only then, not every few seconds. 0.1: 0.2 needs a newer

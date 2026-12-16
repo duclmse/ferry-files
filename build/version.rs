@@ -1,6 +1,6 @@
 // Shared by the build scripts of the programs that print a version (fsd, fs, fs-ext-sftpd), each
-// with `include!("../../build/version.rs")`: a build script can't depend on another crate's code
-// without a crate of its own for it.
+// with `include!` of this file: a build script can't depend on another crate's code without a
+// crate of its own for it.
 
 /// Sets `BUILD_VERSION` for `env!`: the crate's version and the commit built, with "-dirty" when
 /// `sources` (the program's crates and Cargo.lock, relative to the crate) differ from it, as in

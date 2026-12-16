@@ -65,8 +65,8 @@ Things to know:
   is a `WindowKind::PopUp` (always on top on macOS), sized to the video, with
   the subtitles carried.
 - **Databases open in a pane**: a SQLite file from the list, or a connection
-  from the Databases button (Postgres, SQLite, the extension drivers that are
-  on, optionally through an SSH server), with tables, rows a page at a time,
+  from the Databases button (SQLite, file indexes, the extension drivers that are
+  on, as PostgreSQL, optionally through an SSH server), with tables, rows a page at a time,
   SQL, a table's structure, the diagram of tables and foreign keys, exports to
   Downloads (CSV, JSON, SQL), and, where changes are allowed, changing a cell,
   adding and deleting rows. A database's tree (tables, views, columns, SQL

@@ -19,7 +19,7 @@ extension never outlives a crashed daemon.
 
 An extension implements `Extension` and hands it to `extension_stdio::serve`;
 fsd drives the same trait through the child process, so neither depends on the
-other. [fs-ext-sftpd](../fs-ext-sftpd/README.md) is one.
+other. [fs-ext-sftpd](../ext/fs-ext-sftpd/README.md) is one.
 
 ```sh
 cargo test -p fs-common

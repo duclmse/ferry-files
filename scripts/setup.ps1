@@ -135,7 +135,7 @@ if ($bundled) {
 } else {
     Set-Location (Join-Path $PSScriptRoot "..\..")
     $from = "target\release"
-    $extToml = { param($name) "crates\fs-ext-$name\extension.toml" }
+    $extToml = { param($name) "crates\ext\fs-ext-$name\extension.toml" }
     $extExe = { param($name) "target\release\fs-ext-$name.exe" }
 }
 
@@ -186,7 +186,7 @@ if (Test-Path (& $extExe sftpd)) {
     New-Item -ItemType Directory -Force -Path $extDir | Out-Null
     Copy-Item (& $extExe sftpd) $extDir -Force
     Copy-Item (& $extToml sftpd) $extDir -Force
-    Write-Host "==> To enable it, set extensions_dir = '$Prefix\extensions' and add an [extensions.sftpd] section (see crates\fs-ext-sftpd\config.toml in fs's source)"
+    Write-Host "==> To enable it, set extensions_dir = '$Prefix\extensions' and add an [extensions.sftpd] section (see crates\ext\fs-ext-sftpd\config.toml in fs's source)"
 }
 
 # Every drive of the PC's own: the disks, inside it or on USB, and removable drives (not

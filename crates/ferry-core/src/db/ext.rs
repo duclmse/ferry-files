@@ -16,6 +16,11 @@ use std::sync::Mutex;
 
 const PREFIX: &str = "ferry-db-";
 
+/// An extension Ferry has built in since: its file, if still in the folder, isn't run.
+fn built_in(name: &str) -> bool {
+    !is_ext(super::current_name(name))
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -231,6 +236,12 @@ fn info(name: &str, path: &Path, stamp: Stamp) -> Result<DriverInfo> {
 fn ready(name: &str, on: &Turned) -> Result<(PathBuf, Stamp)> {
     let path = path_of(name);
     let Some(was) = on.on.get(name) else {
+        if !path.exists() {
+            return Err(format!(
+                "The driver “{name}” isn't in Ferry's drivers folder. Put it there, then turn it \
+                 on (Settings > Databases)."
+            ));
+        }
         return Err(format!(
             "The driver “{name}” is off. Turn it on in Settings > Databases."
         ));
@@ -250,7 +261,7 @@ fn ready(name: &str, on: &Turned) -> Result<(PathBuf, Stamp)> {
 /// Settings says why.
 pub fn drivers() -> Vec<Box<dyn Driver>> {
     let on = turned();
-    let mut names: Vec<&String> = on.on.keys().collect();
+    let mut names: Vec<&String> = on.on.keys().filter(|n| !built_in(n)).collect();
     names.sort();
     names
         .into_iter()
@@ -300,7 +311,9 @@ pub fn list() -> Vec<DbExt> {
                 problem: None,
                 name,
             };
-            if on.on.contains_key(&e.name) {
+            if built_in(&e.name) {
+                e.problem = Some("Ferry has this built in now, so its file can be deleted.".into());
+            } else if on.on.contains_key(&e.name) {
                 match ready(&e.name, &on).and_then(|(p, s)| info(&e.name, &p, s)) {
                     Ok(i) => {
                         e.on = true;
@@ -316,7 +329,7 @@ pub fn list() -> Vec<DbExt> {
         .collect();
     // Turned on, but its file is gone.
     for name in on.on.keys() {
-        if !out.iter().any(|e| e.name == *name) {
+        if !built_in(name) && !out.iter().any(|e| e.name == *name) {
             out.push(DbExt {
                 name: name.clone(),
                 path: crate::platform::app_path(&path_of(name)),
@@ -351,6 +364,10 @@ impl Driver for Ext {
                 files.push(p);
             }
         }
+        // A server's only file is its CA certificate, which isn't what changes.
+        if self.info.fields.iter().any(|f| f.key == "host") {
+            files.clear();
+        }
         let client = start(&self.info.name, &self.path)?;
         client.call::<()>(Request::Connect {
             fields,
@@ -371,7 +388,7 @@ struct ExtSession {
     allow: bool,
     /// How to back up its files before the first change, when it may change them.
     backup: Option<Backup>,
-    /// Its "file" fields, on the computer.
+    /// Its "file" fields, on the computer; none for a server's.
     files: Vec<PathBuf>,
     /// They were backed up.
     backed: Mutex<bool>,
@@ -476,6 +493,9 @@ pub fn turn(name: String, on: bool) -> Result<Vec<DbExt>> {
     let mut t = turned();
     if on {
         name_of(&name).ok_or_else(|| format!("“{name}” isn't a driver's name."))?;
+        if built_in(&name) {
+            return Err(format!("Ferry has “{name}” built in now."));
+        }
         let path = path_of(&name);
         trusted(&path)?;
         let stamp = Stamp::of(&path)?;
@@ -510,6 +530,7 @@ mod tests {
         assert_eq!(name_of(&exe("other")), None);
         assert_eq!(name_of("ferry-db-csv.txt"), None);
         assert!(is_ext("ferry-db-csv") && !is_ext("sqlite"));
+        assert!(built_in("ferry-db-fsid") && !built_in("ferry-db-postgres"));
     }
 
     #[cfg(unix)]

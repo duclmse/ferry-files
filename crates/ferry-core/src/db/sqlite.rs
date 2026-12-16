@@ -1690,7 +1690,6 @@ mod tests {
             Opts {
                 allow: true,
                 backup: Some(backup),
-                via: None,
             },
         )
         .unwrap()

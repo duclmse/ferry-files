@@ -7,8 +7,8 @@ zstd frame. A file of any other version is refused, and fsd crawls again.
 
 Source of truth: `crates/fs-daemon/src/store/memory_store/` (`crud.rs` for the
 header, `snapshot.rs` for the body, `state.rs` for entries). Ferry's database
-driver `crates/ferry-db-fsid` (`src/index.rs`) reads this format too: change it
-with them.
+driver for it, `crates/ferry-ui/src/db/fsid/index.rs`, reads this format too:
+change it with them.
 
 ## Layout
 

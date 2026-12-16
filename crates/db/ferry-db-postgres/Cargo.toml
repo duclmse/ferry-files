@@ -1,0 +1,21 @@
+[package]
+name = "ferry-db-postgres"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "A database driver for Ferry: PostgreSQL servers"
+
+[[bin]]
+name = "ferry-db-postgres"
+path = "src/main.rs"
+
+[dependencies]
+ferry-db-protocol = { path = "../ferry-db-protocol" }
+# Portals for results read a page at a time, and cancel. TLS with rustls (ring), as ferry-core has
+# it, so no OpenSSL.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = "0.13"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "sync"] }
+bytes = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"

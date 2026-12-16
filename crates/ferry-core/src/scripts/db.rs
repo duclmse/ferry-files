@@ -92,7 +92,6 @@ pub(super) fn open_fn(lua: &Lua, cx: Arc<Ctx>) -> mlua::Result<mlua::Function> {
                     Opts {
                         allow: true,
                         backup,
-                        via: None,
                     },
                 )
                 .map_err(fail)?,

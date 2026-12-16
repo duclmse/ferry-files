@@ -1,7 +1,7 @@
 //! The index as SQLite's virtual table `files`, a range of its unpacked copy at a time, and the connections
 //! that read it.
 
-use crate::index::{self, folder, Entry, Find, Index, Reader};
+use crate::db::fsid::index::{self, folder, Entry, Find, Index, Reader};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::{Null, Value};
 use rusqlite::vtab::{

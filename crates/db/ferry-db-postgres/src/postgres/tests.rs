@@ -142,6 +142,36 @@ fn tls_is_chosen_by_where_the_server_is() {
     assert!(Settings::from_fields(&f).is_err());
 }
 
+/// Through a tunnel, TLS is about the server's own name, not the tunnel's end on this computer.
+#[test]
+fn a_tunnel_keeps_the_servers_name() {
+    let mut f: HashMap<String, String> = [
+        ("host", "127.0.0.1"),
+        ("port", "50123"),
+        ("user", "me"),
+        (ferry_db_protocol::SSH_HOST, "db.example.com"),
+        (ferry_db_protocol::SSH_PORT, "5433"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    let s = Settings::from_fields(&f).unwrap();
+    assert_eq!((s.host.as_str(), s.port), ("db.example.com", 5433));
+    assert_eq!(s.via, Some("127.0.0.1:50123".parse().unwrap()));
+    assert_eq!(s.tls, Tls::Verify);
+    f.remove(ferry_db_protocol::SSH_HOST);
+    let s = Settings::from_fields(&f).unwrap();
+    assert_eq!((s.host.as_str(), s.port), ("127.0.0.1", 50123));
+    assert_eq!((s.via, s.tls), (None, Tls::Prefer));
+}
+
+#[test]
+fn the_form_names_host_and_port_for_ssh_tunnels() {
+    let info = Postgres.info();
+    for k in ["host", "port"] {
+        assert!(info.fields.iter().any(|f| f.key == k), "{k}");
+    }
+}
+
 #[test]
 fn table_pages_are_queried_by_key_or_offset() {
     let mut p = Plan {
@@ -522,7 +552,7 @@ fn tls_modes() {
     let open = |tls, ca: Option<String>| {
         let mut s = db.settings.clone();
         s.tls = tls;
-        s.ca = ca;
+        s.ca = ca.map(PathBuf::from);
         crate::runtime::block_on(PgSession::open(s)).map(|_| ())
     };
     assert_eq!(open(Tls::Prefer, None), Ok(()));

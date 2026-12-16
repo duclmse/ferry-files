@@ -161,7 +161,7 @@ if [ -n "$SFTPD_FROM" ]; then
     SFTPD_TOML="$SFTPD_FROM/extension.toml"
 else
     SFTPD_BIN="target/release/fs-ext-sftpd"
-    SFTPD_TOML="crates/fs-ext-sftpd/extension.toml"
+    SFTPD_TOML="crates/ext/fs-ext-sftpd/extension.toml"
 fi
 if [ -x "$SFTPD_BIN" ]; then
     echo "==> Installing sftpd extension to $EXT_DIR/sftpd"
@@ -170,7 +170,7 @@ if [ -x "$SFTPD_BIN" ]; then
     $SUDO cp "$SFTPD_BIN" "$SFTPD_TOML" "$EXT_DIR/sftpd/"
     $SUDO chmod 755 "$EXT_DIR/sftpd/fs-ext-sftpd"
     $SUDO chmod 644 "$EXT_DIR/sftpd/extension.toml"
-    echo "==> To enable it, set extensions_dir = \"$EXT_DIR\" and add an [extensions.sftpd] section (see crates/fs-ext-sftpd/config.toml)"
+    echo "==> To enable it, set extensions_dir = \"$EXT_DIR\" and add an [extensions.sftpd] section (see crates/ext/fs-ext-sftpd/config.toml)"
 fi
 
 if [ ! -f "$CONFIG_FILE" ]; then

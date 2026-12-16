@@ -1,6 +1,4 @@
-//! The async runtime for the backend's async libraries (PostgreSQL's client): one, made when first
-//! needed, so the backend doesn't depend on the UI's. iPhones keep their own small runtime per
-//! connection (`devices::iphone`).
+//! The async runtime for PostgreSQL's client: one, made when first needed.
 
 use std::future::Future;
 use std::sync::LazyLock;
@@ -10,7 +8,7 @@ static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         // Only waits on sockets: two threads are plenty.
         .worker_threads(2)
-        .thread_name("ferry-async")
+        .thread_name("postgres-async")
         .enable_all()
         .build()
         .expect("the async runtime can't start")
