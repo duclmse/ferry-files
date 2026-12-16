@@ -262,7 +262,7 @@ pub fn scratch() -> PathBuf {
 fn scratch_for(dev: &Device, archive: &Entry) -> PathBuf {
     let key = format!(
         "{}\n{}\n{}\n{}",
-        dev.place(),
+        dev.key(),
         archive.path,
         archive.size,
         archive.mtime

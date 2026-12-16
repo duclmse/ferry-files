@@ -275,7 +275,7 @@ pub fn find_dupes(
                 }
                 if e.dir {
                     queue.push_back(e.path.clone());
-                } else if e.size >= min_size.max(1) && seen.insert((dev.label(), e.path.clone())) {
+                } else if e.size >= min_size.max(1) && seen.insert((dev.key(), e.path.clone())) {
                     report.files += 1;
                     by_size.entry(e.size).or_default().push((at, e));
                 }

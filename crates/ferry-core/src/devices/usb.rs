@@ -246,10 +246,20 @@ pub fn serial_of(
     }
 }
 
+/// What `watch` tells of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// A device came on USB, with its serial number when it has one: plugged in, or back from a
+    /// reset or another mode.
+    In { serial: Option<String> },
+    /// One went.
+    Out,
+}
+
 /// Calls `changed` each time a device is plugged into USB or taken out, from a thread of its
 /// own, for as long as the app runs. False when the system can't tell; the caller then keeps
 /// looking every few seconds.
-pub fn watch(changed: impl Fn() + Send + 'static) -> bool {
+pub fn watch(changed: impl Fn(Change) + Send + 'static) -> bool {
     use futures_core::Stream;
     let Ok(mut events) = nusb::watch_devices() else {
         return false;
@@ -263,8 +273,16 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> bool {
             rt.block_on(async {
                 let mut next =
                     |cx: &mut std::task::Context<'_>| std::pin::Pin::new(&mut events).poll_next(cx);
-                while std::future::poll_fn(&mut next).await.is_some() {
-                    changed();
+                while let Some(event) = std::future::poll_fn(&mut next).await {
+                    changed(match event {
+                        nusb::hotplug::HotplugEvent::Connected(d) => Change::In {
+                            serial: d
+                                .serial_number()
+                                .filter(|s| !s.is_empty())
+                                .map(String::from),
+                        },
+                        nusb::hotplug::HotplugEvent::Disconnected(_) => Change::Out,
+                    });
                 }
             });
         })

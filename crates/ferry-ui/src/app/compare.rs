@@ -84,27 +84,44 @@ impl Ferry {
         }
     }
 
-    /// A device as a sync pair keeps it: "pc", or its kind and name.
+    /// A device as a sync pair keeps it: "pc", or its kind and serial number.
     pub(super) fn place_key(&self, src: &str) -> String {
         if src == "pc" {
             return "pc".into();
         }
         self.st
             .source(Some(src))
-            .map(|d| format!("{}:{}", d.kind(), d.label()))
+            .map(|d| d.key())
             .unwrap_or_default()
     }
 
-    /// The connected device a sync pair names, by its id.
+    /// The connected device a sync pair names, by its id. One kept by name (before devices were
+    /// kept by serial number) is found by that, unless two connected devices have it: it isn't
+    /// guessed which to sync with.
     pub(super) fn src_for(&self, key: &str) -> Option<(String, String)> {
         if key == "pc" {
             return Some(("pc".into(), self.st.pc.label()));
         }
-        self.st
-            .devs()
-            .iter()
-            .find(|(_, c)| format!("{}:{}", c.dev.kind(), c.dev.label()) == key)
-            .map(|(id, c)| (id.clone(), c.dev.label()))
+        let devs = self.st.devs();
+        let one = devs.iter().find(|(_, c)| c.dev.key() == key).or_else(|| {
+            let mut named = devs.iter().filter(|(_, c)| c.dev.place() == key);
+            named.next().filter(|_| named.next().is_none())
+        });
+        one.map(|(id, c)| (id.clone(), c.dev.label()))
+    }
+
+    /// Sync pairs kept by a device's name, from before devices were kept by serial number, are kept
+    /// by its serial number once one is run between `from` and `to`: those are the devices it's for.
+    fn pairs_by_serial(&mut self, from: &(String, String, String), to: &(String, String, String)) {
+        let names = |src: &str| {
+            let dev = self.st.source(Some(src)).ok()?;
+            Some((dev.place(), dev.key()))
+        };
+        if let (Some(f), Some(t)) = (names(&from.0), names(&to.0)) {
+            for p in &mut self.pairs {
+                p.by_serial((&f.0, &f.1, &from.1), (&t.0, &t.1, &to.1));
+            }
+        }
     }
 
     /// Sync the active pane's folder into the other pane's.
@@ -205,6 +222,7 @@ impl Ferry {
                             cx.notify();
                         }
                         SyncEvent::Save { from, to, mode } => {
+                            this.pairs_by_serial(from, to);
                             let pair = Pair {
                                 from: this.place_key(&from.0),
                                 from_dir: from.1.clone(),
@@ -233,6 +251,8 @@ impl Ferry {
                             remove,
                         } => {
                             this.panel = None;
+                            this.pairs_by_serial(from, to);
+                            this.remember(cx);
                             this.sync(from.clone(), to.clone(), mode, remove.clone(), cx);
                         }
                     });

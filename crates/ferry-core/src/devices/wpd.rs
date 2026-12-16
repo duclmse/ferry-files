@@ -623,6 +623,8 @@ pub struct Wpd {
     /// (name in paths, object ID)
     storages: Vec<(String, String)>,
     model: String,
+    /// Its serial number, else its model: what its copies are kept by.
+    ident: String,
 }
 
 // A copy being played holds the device: stop it, so the device is let go of.
@@ -637,11 +639,21 @@ pub type Mtp = Wpd;
 
 impl Wpd {
     /// Opens the MTP device with Plug and Play ID `location` (from `detect`), or the first one.
-    pub fn open(location: Option<&str>) -> Result<Wpd> {
+    /// Its location is its Plug and Play ID, which stays with the phone; `serial` finds it when
+    /// that changed.
+    pub fn open(location: Option<&str>, serial: Option<&str>) -> Result<Wpd> {
         com();
         let found = detect()?;
         let dev = match location {
-            Some(loc) => found.into_iter().find(|d| d.location == loc),
+            Some(loc) => found
+                .iter()
+                .find(|d| d.location == loc)
+                .or_else(|| {
+                    found
+                        .iter()
+                        .find(|d| serial.is_some() && d.serial.as_deref() == serial)
+                })
+                .cloned(),
             None => found.into_iter().next(),
         };
         let Some(dev) = dev else {
@@ -696,6 +708,7 @@ impl Wpd {
             streamed: Mutex::new(Vec::new()),
             stop: Arc::default(),
             storages,
+            ident: serial.map_or_else(|| dev.name.clone(), String::from),
             model: dev.name,
         })
     }
@@ -989,7 +1002,7 @@ impl Transport for Wpd {
             path: path.to_string(),
             key: format!(
                 "wpd|{}|{}|{}",
-                self.model,
+                self.ident,
                 node.path,
                 Self::version_of(&node)
             ),

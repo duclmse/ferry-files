@@ -811,6 +811,18 @@ impl Device {
         }
     }
 
+    /// Which device this is, to keep things by: "pc", else its kind and serial number (a server's
+    /// address), so two phones of one name aren't taken for each other and a renamed one is still
+    /// itself. By its name only when it has no number that stays the same (`lasting`). `place` is
+    /// what to show.
+    pub fn key(&self) -> String {
+        match (self.t.kind(), self.ident.as_deref()) {
+            ("pc", _) => "pc".into(),
+            (k, Some(id)) if lasting(k, id) => format!("{k}:{id}"),
+            _ => self.place(),
+        }
+    }
+
     /// The current version of a file, or None if there's no file there.
     pub fn version(&self, path: &str) -> Result<Option<String>> {
         let path = norm(path)?;
@@ -888,6 +900,13 @@ impl Device {
     }
 }
 
+/// Whether `ident` tells a device of this kind again next time. A phone's serial number does; its
+/// place on USB (an MTP device with no serial number: "mtp:1-4") or its address (adb over Wi-Fi:
+/// "192.168.1.5:41235") doesn't.
+pub fn lasting(kind: &str, ident: &str) -> bool {
+    !matches!(kind, "adb" | "mtp" | "iphone") || !ident.contains(':')
+}
+
 /// Which file a backup was of: where it is (`Device::place`), which device (`ident`), its path.
 type BackupKey = (String, Option<String>, String);
 
@@ -923,7 +942,9 @@ fn note_backup(key: BackupKey, replaced: bool, file: &Path) {
 
 /// Connects over "adb", "mtp" or "auto" (adb when a device is ready for it). `which` picks the
 /// device: an adb serial, or an MTP location from `mtp::detect`; None takes the first one.
-pub fn connect(transport: &str, which: Option<String>) -> Result<Device> {
+/// `usb_serial`, when known, is the MTP device's USB serial number: it's found by that wherever it
+/// is on USB now.
+pub fn connect(transport: &str, which: Option<String>, usb_serial: Option<&str>) -> Result<Device> {
     let serial = which;
     let use_adb = transport == "adb"
         || (transport == "auto"
@@ -942,8 +963,9 @@ pub fn connect(transport: &str, which: Option<String>) -> Result<Device> {
         },
         "mtp" => Ok(Device::new(Box::new(crate::devices::mtp::Mtp::open(
             serial.as_deref(),
+            usb_serial,
         )?))),
-        "auto" => crate::devices::mtp::Mtp::open(None)
+        "auto" => crate::devices::mtp::Mtp::open(None, None)
             .map(|d| Device::new(Box::new(d)))
             .map_err(|e| {
                 DevError::Msg(format!(
@@ -957,6 +979,18 @@ pub fn connect(transport: &str, which: Option<String>) -> Result<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_is_kept_by_its_serial_not_its_name() {
+        assert!(lasting("adb", "R3CR406TEMA"));
+        assert!(lasting("iphone", "00008110-001A2B3C4D5E801E"));
+        assert!(lasting("sftp", "sftp:me@host"));
+        assert!(!lasting("adb", "192.168.1.5:41235"));
+        assert!(!lasting("mtp", "mtp:1-4"));
+        // The computer is the computer.
+        let pc = Device::new(Box::new(crate::local::Local)).with_ident(Some("X".into()));
+        assert_eq!(pc.key(), "pc");
+    }
 
     #[test]
     fn names_sort_with_numbers_by_value() {

@@ -52,7 +52,7 @@ impl Ferry {
     }
 
     /// Where `last` keeps a side's folder on a phone or server: the side, and the device's kind
-    /// and name, which stay the same across connections.
+    /// and serial number, which stay the same across connections.
     pub(super) fn last_key(&self, pane: &Entity<Pane>, src: &str) -> Option<String> {
         let side = self.side_of(pane)?;
         let place = self.place_key(src);
@@ -65,7 +65,14 @@ impl Ferry {
         let pane = self.active_pane();
         let last = self
             .last_key(&pane, src)
-            .and_then(|k| self.last.get(&k).cloned());
+            .and_then(|k| self.last.get(&k))
+            // Kept by its name, before devices were kept by serial number.
+            .or_else(|| {
+                let side = self.side_of(&pane)?;
+                let place = self.st.source(Some(src)).ok()?.place();
+                self.last.get(&format!("{side}|{place}"))
+            })
+            .cloned();
         pane.update(cx, |p, cx| match last {
             Some(path) if path != home => p.go_or(src, path, home, cx),
             _ => p.go(src, home, cx),

@@ -298,7 +298,7 @@ pub fn connect(
 ) -> Result<Info, String> {
     let (usb, serial) = place(transport, &which, serial);
     check_new(st, &usb, &serial)?;
-    let dev = device::connect(transport, which).map_err(msg)?;
+    let dev = device::connect(transport, which, serial.as_deref()).map_err(msg)?;
     Ok(add(st, dev, usb, serial))
 }
 

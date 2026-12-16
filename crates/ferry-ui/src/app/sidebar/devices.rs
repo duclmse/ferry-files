@@ -2,6 +2,34 @@
 
 use super::*;
 
+/// How a phone is connected, as its badge says it, and in full for the badge's tooltip.
+fn connection(transport: &str) -> (&'static str, &'static str) {
+    match transport {
+        "adb" => ("ADB", "Connected with adb (USB debugging)"),
+        "mtp" => ("MTP", "Connected with MTP (File transfer)"),
+        _ => ("iPhone", "Connected as an iPhone or iPad"),
+    }
+}
+
+/// A small badge after a phone's name: how it's connected. `tip` is its tooltip, for a row that
+/// has none of its own.
+fn badge(id: String, transport: &str, tip: bool, t: crate::theme::Theme) -> impl IntoElement {
+    let (short, full) = connection(transport);
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .px_1()
+        .rounded(crate::theme::size::r6())
+        .border_1()
+        .border_color(t.line)
+        .text_xs()
+        .text_color(t.subtle)
+        .child(short)
+        .when(tip, |d| {
+            d.tooltip(move |_, cx| crate::widgets::Tip::view(full.into(), cx))
+        })
+}
+
 impl Ferry {
     /// Devices: each phone, its folders, and the ones being connected.
     pub(in crate::app) fn devices_section(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -17,12 +45,17 @@ impl Ferry {
             let id = c.id.clone();
             // Its folders fold away under its name, remembered for the device; showing the
             // current folder, they show while the active pane is in one of them.
-            let fold = format!("dev:{}:{}", c.transport, c.label);
+            // Kept by name before it was by serial number: that counts until it's folded again.
+            let named = format!("dev:{}:{}", c.transport, c.label);
+            let fold = format!("dev:{}", self.place_key(&c.id));
             let in_one = here_src == c.id
                 && c.quick_dirs
                     .iter()
                     .any(|(_, p)| *p == here_path || inside(p, &here_path));
-            let folded = prefs(cx).side_folded.contains(&fold) && !(follow && in_one);
+            let folded = {
+                let p = prefs(cx);
+                p.side_folded.contains(&fold) || p.side_folded.contains(&named)
+            } && !(follow && in_one);
             let fold_button = (!c.quick_dirs.is_empty()).then(|| {
                 Self::twisty(
                     SharedString::from(format!("fold-{}", c.id)),
@@ -31,7 +64,8 @@ impl Ferry {
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         let mut p = prefs(cx);
-                        if !p.side_folded.remove(&fold) {
+                        let was = p.side_folded.remove(&named);
+                        if !p.side_folded.remove(&fold) && !was {
                             p.side_folded.insert(fold.clone());
                         }
                         cx.set_global(p);
@@ -41,17 +75,19 @@ impl Ferry {
                 )
                 .into_any_element()
             });
-            let row = self.side_item_with(
-                format!("dev-{}", c.id).into(),
-                Icon::Phone,
-                format!("{} ({})", c.label, c.transport),
-                c.id.clone(),
-                c.default_dir.clone(),
-                0,
-                false,
-                fold_button,
-                cx,
-            );
+            let row = self
+                .side_item_with(
+                    format!("dev-{}", c.id).into(),
+                    Icon::Phone,
+                    c.label.clone(),
+                    c.id.clone(),
+                    c.default_dir.clone(),
+                    0,
+                    false,
+                    fold_button,
+                    cx,
+                )
+                .child(badge(format!("how-{}", c.id), c.transport, true, t));
             devs = devs.child(super::row_buttons(
                 row,
                 format!("dev-row-{}", c.id),
@@ -104,8 +140,9 @@ impl Ferry {
                             .min_w_0()
                             .truncate()
                             .text_color(t.muted)
-                            .child(format!("{} ({})", f.name, f.transport)),
+                            .child(f.name.clone()),
                     )
+                    .child(badge(format!("how-{}", f.usb), f.transport, true, t))
                     .child(if busy {
                         div()
                             .flex_none()
@@ -164,8 +201,9 @@ impl Ferry {
                             .min_w_0()
                             .truncate()
                             .text_color(t.danger)
-                            .child(format!("{} ({})", k.name, k.transport)),
+                            .child(k.name.clone()),
                     )
+                    .child(badge(format!("how-{}", k.key), &k.transport, false, t))
                     .child(super::on_hover(
                         group,
                         icon_button(

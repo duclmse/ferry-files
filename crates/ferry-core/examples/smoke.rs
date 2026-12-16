@@ -6,7 +6,7 @@ use ferry_core::device::{self, join};
 fn main() {
     let transport = std::env::args().nth(1).unwrap_or_else(|| "auto".into());
     let t0 = std::time::Instant::now();
-    let dev = device::connect(&transport, None).unwrap_or_else(|e| panic!("connect: {e}"));
+    let dev = device::connect(&transport, None, None).unwrap_or_else(|e| panic!("connect: {e}"));
     println!(
         "connected: {} over {} in {:?}",
         dev.label(),

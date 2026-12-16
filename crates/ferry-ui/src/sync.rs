@@ -33,8 +33,8 @@ pub fn mode_of(m: &str) -> SyncMode {
 /// A folder: (device id, folder, the device's name).
 pub type Place = (String, String, String);
 
-/// A sync kept in the sidebar. Devices are kept by kind and name ("pc", "adb:Pixel 7"), as a
-/// phone gets a new id each time it's connected.
+/// A sync kept in the sidebar. Devices are kept by kind and serial number (`Device::key`), as a
+/// phone gets a new id each time it's connected; ones kept before that, by kind and name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pair {
     pub from: String,
@@ -42,6 +42,20 @@ pub struct Pair {
     pub to: String,
     pub to_dir: String,
     pub mode: String,
+}
+
+impl Pair {
+    /// Keeps the pair's devices by their keys (serial numbers) when it's of these folders and has
+    /// them by name. Each side is (name, key, folder).
+    pub fn by_serial(&mut self, from: (&str, &str, &str), to: (&str, &str, &str)) {
+        let is = |kept: &str, dir: &str, d: (&str, &str, &str)| {
+            (kept == d.0 || kept == d.1) && dir == d.2
+        };
+        if is(&self.from, &self.from_dir, from) && is(&self.to, &self.to_dir, to) {
+            self.from = from.1.to_string();
+            self.to = to.1.to_string();
+        }
+    }
 }
 
 pub enum SyncEvent {
@@ -369,5 +383,34 @@ impl Render for SyncView {
                     )
                     .scrollbars(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pair_kept_by_name_is_kept_by_serial_once_run() {
+        let old = Pair {
+            from: "adb:Pixel 7".into(),
+            from_dir: "/sdcard/DCIM".into(),
+            to: "pc".into(),
+            to_dir: "/Photos".into(),
+            mode: "copy".into(),
+        };
+        let phone = ("adb:Pixel 7", "adb:AAA", "/sdcard/DCIM");
+        let pc = ("pc", "pc", "/Photos");
+        let mut p = old.clone();
+        p.by_serial(phone, pc);
+        assert_eq!((p.from.as_str(), p.to.as_str()), ("adb:AAA", "pc"));
+        // Another phone of that name isn't it any more.
+        let kept = p.clone();
+        p.by_serial(("adb:Pixel 7", "adb:BBB", "/sdcard/DCIM"), pc);
+        assert_eq!(p, kept);
+        // Nor is a pair of other folders changed.
+        let mut p = old.clone();
+        p.by_serial(("adb:Pixel 7", "adb:AAA", "/sdcard/Music"), pc);
+        assert_eq!(p, old);
     }
 }

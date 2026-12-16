@@ -32,7 +32,7 @@ pub fn local_copy(dev: &Device, mac: bool, path: &str) -> Result<std::path::Path
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dev.label(), path).hash(&mut h);
+    (dev.key(), path).hash(&mut h);
     // One folder per device and path, so files with the same name don't overwrite each other.
     let dir = opened_dir().join(format!("{:016x}", h.finish()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;

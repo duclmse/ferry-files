@@ -432,8 +432,10 @@ pub struct Ferry {
     /// stays so), or connected over Wi-Fi by hand.
     tried: HashSet<String>,
     /// Devices connecting on their own (Settings > Phones) that haven't yet: when each is tried
-    /// again, by its place on USB.
+    /// again, by `devices::retry_key`.
     retries: HashMap<String, devices::Retry>,
+    /// When phones were being opened or let go of, which can reset them on USB.
+    handled: devices::Handled,
     /// A connection that failed, a device gone, handed to the notifications as the window is
     /// drawn (`told.rs`).
     note: Option<(String, bool)>,
@@ -746,6 +748,7 @@ impl Ferry {
             connecting: HashSet::new(),
             tried: HashSet::new(),
             retries: HashMap::new(),
+            handled: Default::default(),
             note,
             teller: Default::default(),
             jobs: vec![],

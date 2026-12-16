@@ -16,7 +16,7 @@ thread_local! {
 }
 
 fn key(dev: &Device, path: &str) -> String {
-    format!("{}:{}\n{path}", dev.kind(), dev.label())
+    format!("{}\n{path}", dev.key())
 }
 
 /// Keeps `password` for the archive at `path` on `dev`, for this run.

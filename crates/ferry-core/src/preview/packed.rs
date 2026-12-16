@@ -65,7 +65,7 @@ fn local(dev: &Device, path: &str, size: u64) -> Result<PathBuf, String> {
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (dev.kind(), dev.label(), path, size).hash(&mut h);
+    (dev.key(), path, size).hash(&mut h);
     let dir = copies_dir();
     let file = dir.join(crate::preview::zipped::scratch_name(
         &format!("{:016x}", h.finish()),
@@ -141,7 +141,7 @@ fn listing(
     use std::sync::{Arc, Mutex};
     type Kept = (String, Arc<ferry_ext_archive::Listing>);
     static LAST: Mutex<Option<Kept>> = Mutex::new(None);
-    let key = format!("{}:{}\n{path}\n{size}", dev.kind(), dev.label());
+    let key = format!("{}\n{path}\n{size}", dev.key());
     if let Some((k, l)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if *k == key {
             return Ok(l.clone());

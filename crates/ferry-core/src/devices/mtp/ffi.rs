@@ -269,13 +269,16 @@ pub struct Seen {
     pub bus: u32,
     pub vendor: u16,
     pub product: u16,
+    pub serial: Option<String>,
 }
 
 impl Seen {
-    pub fn of(r: *mut RawDevice) -> Seen {
-        let (bus, vendor, product) = unsafe {
+    /// `r`, with its serial number from the USB devices `usb`.
+    pub fn of(r: *mut RawDevice, usb: &[crate::devices::usb::UsbDev]) -> Seen {
+        let (bus, address, vendor, product) = unsafe {
             (
                 (*r).bus_location,
+                (*r).devnum as u32,
                 (*r).device_entry.vendor_id,
                 (*r).device_entry.product_id,
             )
@@ -285,29 +288,36 @@ impl Seen {
             bus,
             vendor,
             product,
+            serial: crate::devices::usb::serial_of(usb, bus, address, vendor, product),
         }
     }
 }
 
-/// Which of `seen` to open: the one at `location`, or the first when none is asked for. Once one
+/// Which of `seen` to open: the one with serial number `serial` wherever it is, else the one at
+/// `location` (unless it has another serial number), or the first when none is asked for. Once one
 /// was `tried` (its bus, vendor and product), it's looked for at another address too, as a reset
 /// gives it one, unless two are alike: then there's no telling which it was.
 pub fn pick(
     seen: &[Seen],
     location: Option<&str>,
+    serial: Option<&str>,
     tried: Option<(u32, u16, u16)>,
 ) -> Option<usize> {
+    if let Some(i) = serial.and_then(|s| seen.iter().position(|d| d.serial.as_deref() == Some(s))) {
+        return Some(i);
+    }
+    let another = |d: &Seen| serial.is_some() && d.serial.is_some();
     let Some(loc) = location else {
         return (!seen.is_empty()).then_some(0);
     };
-    if let Some(i) = seen.iter().position(|s| s.location == loc) {
+    if let Some(i) = seen.iter().position(|s| s.location == loc && !another(s)) {
         return Some(i);
     }
     let tried = tried?;
     let mut alike = seen
         .iter()
         .enumerate()
-        .filter(|(_, s)| (s.bus, s.vendor, s.product) == tried);
+        .filter(|(_, s)| (s.bus, s.vendor, s.product) == tried && !another(s));
     let (i, _) = alike.next()?;
     alike.next().is_none().then_some(i)
 }
@@ -389,6 +399,7 @@ mod tests {
             bus: 1,
             vendor: 0x04e8,
             product,
+            serial: None,
         }
     }
 
@@ -397,13 +408,33 @@ mod tests {
         let tried = Some((1, 0x04e8, 0x6860));
         let one = [seen("1-9", 0x1234), seen("1-7", 0x6860)];
         // Not tried yet: only where it was said to be.
-        assert_eq!(pick(&one, Some("1-5"), None), None);
-        assert_eq!(pick(&one, Some("1-5"), tried), Some(1));
-        assert_eq!(pick(&one, Some("1-9"), tried), Some(0));
-        assert_eq!(pick(&one, None, None), Some(0));
-        assert_eq!(pick(&[], None, tried), None);
+        assert_eq!(pick(&one, Some("1-5"), None, None), None);
+        assert_eq!(pick(&one, Some("1-5"), None, tried), Some(1));
+        assert_eq!(pick(&one, Some("1-9"), None, tried), Some(0));
+        assert_eq!(pick(&one, None, None, None), Some(0));
+        assert_eq!(pick(&[], None, None, tried), None);
         // Two alike: never a guess.
         let two = [seen("1-7", 0x6860), seen("1-8", 0x6860)];
-        assert_eq!(pick(&two, Some("1-5"), tried), None);
+        assert_eq!(pick(&two, Some("1-5"), None, tried), None);
+    }
+
+    #[test]
+    fn a_phone_is_opened_by_its_serial_wherever_it_is() {
+        let with = |location: &str, serial: &str| Seen {
+            serial: Some(serial.into()),
+            ..seen(location, 0x6860)
+        };
+        // Two phones of one model that changed places.
+        let two = [with("1-5", "BBB"), with("1-7", "AAA")];
+        assert_eq!(pick(&two, Some("1-5"), Some("AAA"), None), Some(1));
+        assert_eq!(pick(&two, Some("1-7"), Some("BBB"), None), Some(0));
+        // Another phone in its place isn't it, even one like it.
+        let tried = Some((1, 0x04e8, 0x6860));
+        assert_eq!(pick(&two[..1], Some("1-5"), Some("AAA"), tried), None);
+        // One whose serial number can't be read is taken by its place.
+        assert_eq!(
+            pick(&[seen("1-5", 0x6860)], Some("1-5"), Some("AAA"), None),
+            Some(0)
+        );
     }
 }

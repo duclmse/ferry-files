@@ -733,12 +733,13 @@ impl Pane {
         self.src == "pc" && !ferry_core::inside::is_inside(&self.path)
     }
 
-    /// The device's key for the caches (thumbnails, previews): "pc", or its kind and name.
+    /// The device's key for the caches (thumbnails, previews): "pc", or its kind and
+    /// serial number (`Device::key`).
     fn cache_key(&self) -> String {
         if self.src == "pc" {
             "pc".into()
         } else {
-            format!("{}:{}", self.dev.kind(), self.dev.label())
+            self.dev.key()
         }
     }
 

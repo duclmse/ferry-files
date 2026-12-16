@@ -52,15 +52,21 @@ impl Resource {
         }
     }
 
+    /// Kept by the device's serial number, not its name, so a renamed phone keeps its history; one
+    /// begun when the name counted too stays in its folder.
     fn folder(&self, root: &Path) -> PathBuf {
-        let key = format!(
-            "{}\n{}\n{}",
-            self.place,
-            self.ident.as_deref().unwrap_or(""),
-            self.path
-        );
-        let hash = blake3::hash(key.as_bytes()).to_hex();
-        root.join(&hash.as_str()[..16])
+        let at = |place: &str| {
+            let ident = self.ident.as_deref().unwrap_or("");
+            let key = format!("{place}\n{ident}\n{}", self.path);
+            let hash = blake3::hash(key.as_bytes()).to_hex();
+            root.join(&hash.as_str()[..16])
+        };
+        let named = at(&self.place);
+        let kind = self.place.split(':').next().unwrap_or("");
+        match &self.ident {
+            Some(id) if crate::device::lasting(kind, id) && !named.is_dir() => at(kind),
+            _ => named,
+        }
     }
 }
 

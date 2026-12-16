@@ -90,6 +90,8 @@ impl Ferry {
         // Looks left that list the USB devices, and that come `FOLLOW_UP` after the one before.
         let mut scans = 1u8;
         let mut follow_ups = 0u8;
+        // Devices that came on USB since the last look: their serial numbers, and when.
+        let mut plugged: Vec<(Option<String>, Instant)> = vec![];
         cx.spawn(async move |this, cx| loop {
             let Ok(st) = this.update(cx, |this, _| this.st.clone()) else {
                 break;
@@ -133,6 +135,7 @@ impl Ferry {
                     this.mounts = mounts;
                     this.found(found.0, found.1, cx);
                 }
+                this.plugged_in(std::mem::take(&mut plugged), cx);
                 this.window
                     .update(cx, |_, window, _| window.is_window_active())
                     .unwrap_or(true)
@@ -173,6 +176,7 @@ impl Ferry {
                         }
                         follow_ups = 1;
                     }
+                    Heard::Plugged(serial, at) => plugged.push((serial, at)),
                     Heard::Stopped(w) if on[w as usize] => {
                         eprintln!("Stopped following {}.", w.what());
                         scans = scans.max(1);
@@ -188,7 +192,7 @@ impl Ferry {
         .detach();
     }
 
-    pub(super) fn found(&mut self, devices: Devices, conns: Vec<Info>, cx: &mut Context<Self>) {
+    pub(super) fn found(&mut self, mut devices: Devices, conns: Vec<Info>, cx: &mut Context<Self>) {
         for (id, name) in &devices.gone {
             self.note = Some((
                 format!("{name} was disconnected: it's no longer on USB."),
@@ -200,18 +204,55 @@ impl Ferry {
                 p.update(cx, |p, cx| p.device_gone(&id, home, cx));
             }
         }
+        // Known by its serial number, a phone is called as it was when connected, not by what USB or
+        // libmtp calls its model.
+        for f in &mut devices.found {
+            let key = device_key(f.serial.as_deref(), Some(&f.usb));
+            if let Some(k) = self.known.iter().find(|k| Some(&k.key) == key.as_ref()) {
+                f.name = k.name.clone();
+            }
+        }
         // Unplugged: plugged in again, it's connected again, and tried again from the start.
         self.tried.retain(|u| {
             devices.found.iter().any(|f| f.usb == *u)
                 || conns.iter().any(|c| c.usb.as_deref() == Some(u))
         });
-        self.retries
-            .retain(|u, _| devices.found.iter().any(|f| f.usb == *u));
+        self.retries.retain(|k, _| {
+            devices
+                .found
+                .iter()
+                .any(|f| retry_key(f.transport, &f.which, f.serial.as_deref()) == *k)
+        });
         self.devices = devices;
         self.conns = conns;
         self.auto_connect(cx);
         self.note_known(cx);
         cx.notify();
+    }
+
+    /// Devices that came on USB, as (serial number, when): each is connected as if plugged in for
+    /// the first time, now and not after the wait it had, even if it was disconnected before.
+    /// Taken out and put back quickly, a phone can be in the same place at every look, so this
+    /// goes by USB's own news. One that came back as Ferry opened it or let go of it was reset by
+    /// that, not plugged in: it keeps its wait, or stays disconnected.
+    fn plugged_in(&mut self, came: Vec<(Option<String>, Instant)>, cx: &mut Context<Self>) {
+        let mut again = false;
+        for f in &self.devices.found {
+            let id = phone_id(f.serial.as_deref(), &f.usb);
+            let came = came.iter().any(|(serial, at)| {
+                phone_id(serial.as_deref(), &f.usb) == id && !self.handled.at(&id, *at)
+            });
+            if came && !self.connecting.contains(&f.usb) {
+                self.tried.remove(&f.usb);
+                self.retries
+                    .remove(&retry_key(f.transport, &f.which, f.serial.as_deref()));
+                again = true;
+            }
+        }
+        if again {
+            self.auto_connect(cx);
+            cx.notify();
+        }
     }
 
     /// Plugged in: connected at once when Settings says so, one way per phone. One that doesn't
@@ -226,14 +267,20 @@ impl Ferry {
         let now = Instant::now();
         let picked: Vec<_> = connect::to_connect(&self.devices.found, &serials, &self.tried)
             .into_iter()
-            .filter(|f| self.retries.get(&f.usb).is_none_or(|r| r.at <= now))
+            .filter(|f| {
+                self.retries
+                    .get(&retry_key(f.transport, &f.which, f.serial.as_deref()))
+                    .is_none_or(|r| r.at <= now)
+            })
             .cloned()
             .collect();
         for f in picked {
-            self.retries.entry(f.usb.clone()).or_insert(Retry {
-                failures: 0,
-                at: now,
-            });
+            self.retries
+                .entry(retry_key(f.transport, &f.which, f.serial.as_deref()))
+                .or_insert(Retry {
+                    failures: 0,
+                    at: now,
+                });
             self.connect(f.transport.to_string(), f.which, f.serial, cx);
         }
     }
@@ -301,6 +348,9 @@ impl Ferry {
         }
         self.note = None;
         cx.notify();
+        let retry = retry_key(&transport, &which, serial.as_deref());
+        let phone = phone_id(serial.as_deref(), &usb);
+        self.handled.start(&phone, Instant::now());
         let st = self.st.clone();
         cx.spawn(async move |this, cx| {
             let st2 = st.clone();
@@ -310,10 +360,11 @@ impl Ferry {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.connecting.remove(&usb);
+                this.handled.end(&phone, Instant::now());
                 match got {
                     Ok(info) => {
                         // Left alone from now on: disconnected, it stays so until unplugged.
-                        this.retries.remove(&usb);
+                        this.retries.remove(&retry);
                         this.tried.insert(usb.clone());
                         this.conns = connect::connections(&st);
                         this.devices.found.retain(|f| f.usb != usb);
@@ -335,7 +386,7 @@ impl Ferry {
                             let e = e.clone();
                             v.update(cx, |v, cx| v.failed(e, cx));
                         }
-                        match this.retries.get_mut(&usb) {
+                        match this.retries.get_mut(&retry) {
                             // Connecting on its own: again later, while it's plugged in.
                             Some(r) => {
                                 r.failures += 1;
@@ -427,6 +478,15 @@ impl Ferry {
             let (id, home) = (id.clone(), home.clone());
             p.update(cx, |p, cx| p.device_gone(&id, home, cx));
         }
+        // Let go of, a phone may be reset, which isn't plugging it in again.
+        let phone = self
+            .conns
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| Some(phone_id(c.serial.as_deref(), c.usb.as_deref()?)));
+        if let Some(phone) = &phone {
+            self.handled.start(phone, Instant::now());
+        }
         self.conns.retain(|c| c.id != id);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -435,6 +495,9 @@ impl Ferry {
                 .spawn(async move { st2.close(&[id]) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(phone) = &phone {
+                    this.handled.end(phone, Instant::now());
+                }
                 this.conns = connect::connections(&st);
                 cx.notify();
             });
@@ -542,6 +605,55 @@ pub(super) struct Retry {
     at: Instant,
 }
 
+/// What a device's wait is kept by: its serial number, as a reset can give it another place on
+/// USB, else that place.
+fn retry_key(transport: &str, which: &str, serial: Option<&str>) -> String {
+    let id = serial.filter(|s| !s.is_empty()).unwrap_or(which);
+    format!("{transport}:{id}")
+}
+
+/// The same for a phone however it's connected: its serial number (an iPhone's UDID is that with
+/// a dash), else its place on USB.
+fn phone_id(serial: Option<&str>, usb: &str) -> String {
+    match serial.filter(|s| !s.is_empty()) {
+        Some(s) => s.replace('-', "").to_ascii_lowercase(),
+        None => usb.to_string(),
+    }
+}
+
+/// When each phone was last being opened or let go of, as (`phone_id`, start, end): libmtp can
+/// reset it then, and USB says it came as if it had been plugged in.
+#[derive(Default)]
+pub(super) struct Handled(Vec<(String, Instant, Option<Instant>)>);
+
+impl Handled {
+    /// How long after the end USB may still tell of a reset.
+    const LATE: Duration = Duration::from_secs(3);
+
+    fn start(&mut self, phone: &str, now: Instant) {
+        self.0.push((phone.to_string(), now, None));
+        // Enough for news that waited for a look to be told from a plug.
+        if self.0.len() > 32 {
+            self.0.remove(0);
+        }
+    }
+
+    fn end(&mut self, phone: &str, now: Instant) {
+        for h in &mut self.0 {
+            if h.0 == phone {
+                h.2.get_or_insert(now);
+            }
+        }
+    }
+
+    /// Whether `phone` was being opened or let go of at `at`, or just had been.
+    fn at(&self, phone: &str, at: Instant) -> bool {
+        self.0.iter().any(|(p, start, end)| {
+            p == phone && *start <= at && end.is_none_or(|end| at <= end + Self::LATE)
+        })
+    }
+}
+
 /// How long after its `failures`th failure a device is tried again: 2 s, then twice as long each
 /// time, up to 2 minutes, so a phone left plugged in and locked isn't asked all the time.
 fn retry_after(failures: u32) -> Duration {
@@ -591,6 +703,8 @@ const RESTARTS: u8 = 5;
 
 enum Heard {
     Changed(Watcher),
+    /// A device came on USB: its serial number, and when.
+    Plugged(Option<String>, Instant),
     /// The watcher's thread ended (or it never started), as what it called was dropped.
     Stopped(Watcher),
 }
@@ -611,7 +725,16 @@ fn start(w: Watcher, tx: &futures::channel::mpsc::UnboundedSender<Heard>) -> boo
         let _ = stops.0.unbounded_send(Heard::Changed(stops.1));
     };
     match w {
-        Watcher::Usb => ferry_core::devices::usb::watch(changed),
+        Watcher::Usb => {
+            use ferry_core::devices::usb::Change;
+            let tx = tx.clone();
+            ferry_core::devices::usb::watch(move |change| {
+                if let Change::In { serial } = change {
+                    let _ = tx.unbounded_send(Heard::Plugged(serial, Instant::now()));
+                }
+                changed();
+            })
+        }
         Watcher::Adb => ferry_core::devices::adb::watch(changed),
         Watcher::Mounts => ferry_core::platform::watch_mounts(changed),
     }
@@ -628,6 +751,44 @@ mod tests {
         assert_eq!(retry_after(u32::MAX), Duration::from_secs(120));
         assert_eq!(wait_words(Duration::from_secs(8)), "8 seconds");
         assert_eq!(wait_words(Duration::from_secs(120)), "2 minutes");
+    }
+
+    #[test]
+    fn a_reset_by_ferry_isnt_taken_for_plugging_in() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut h = Handled::default();
+        assert!(!h.at("a", s(0)));
+        h.start("a", s(10));
+        assert!(!h.at("a", s(9)), "before it was opened");
+        assert!(h.at("a", s(15)), "still being opened");
+        assert!(!h.at("b", s(15)), "another phone");
+        h.end("a", s(20));
+        assert!(h.at("a", s(22)), "told of late");
+        assert!(!h.at("a", s(24)), "plugged in while waiting");
+        // Opened again before the news of the first time is looked at.
+        h.start("a", s(30));
+        assert!(h.at("a", s(21)));
+        assert!(!h.at("a", s(26)));
+    }
+
+    #[test]
+    fn a_phone_is_the_same_however_usb_names_it() {
+        let udid = "00008110-001A2B3C4D5E801E";
+        assert_eq!(
+            phone_id(Some(udid), "iphone:x"),
+            phone_id(Some("00008110001A2B3C4D5E801E"), "y")
+        );
+        assert_eq!(phone_id(None, "mtp:1-1"), "mtp:1-1");
+        // Its wait stays with it when a reset moves it.
+        assert_eq!(
+            retry_key("mtp", "1-5", Some("R5CT")),
+            retry_key("mtp", "1-7", Some("R5CT"))
+        );
+        assert_ne!(
+            retry_key("mtp", "1-5", None),
+            retry_key("mtp", "1-7", Some(""))
+        );
     }
 
     #[test]
@@ -660,6 +821,7 @@ mod tests {
             got.push(match ev {
                 Heard::Changed(w) => ("changed", w),
                 Heard::Stopped(w) => ("stopped", w),
+                Heard::Plugged(..) => unreachable!(),
             });
         }
         assert_eq!(

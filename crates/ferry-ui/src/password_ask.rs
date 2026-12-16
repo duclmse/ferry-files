@@ -38,7 +38,7 @@ struct Asking(Option<Showing>);
 impl gpui::Global for Asking {}
 
 fn place(dev: &Device) -> String {
-    format!("{}:{}", dev.kind(), dev.label())
+    dev.key()
 }
 
 /// Whether `message` (a read's error) wants the password of the archive; then `ask_for` it.

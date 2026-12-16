@@ -120,6 +120,8 @@ pub struct Mtp {
     streamed: Mutex<Vec<Streamed>>,
     storages: Vec<(String, u32)>,
     model: String,
+    /// Its serial number, else its model: what its copies are kept by.
+    ident: String,
     /// The link's stop flag, reachable while a copy holds `inner`.
     stop: Arc<AtomicBool>,
 }
@@ -172,8 +174,9 @@ impl Mtp {
         Ok(format!("{}:{}:{}", k.id, k.size, k.mtime))
     }
 
-    /// Opens the MTP device at `location` (from `detect`), or the first one found.
-    pub fn open(location: Option<&str>) -> Result<Mtp> {
+    /// Opens the MTP device whose USB serial number is `serial`, wherever it is on USB, else the one
+    /// at `location` (from `detect`), or the first one found.
+    pub fn open(location: Option<&str>, serial: Option<&str>) -> Result<Mtp> {
         let lib = lib()?;
         // Opening fails for a moment after the phone is plugged in, or switched to File transfer,
         // while macOS (ptpcamerad) looks at it; so it's tried a few times.
@@ -183,8 +186,12 @@ impl Mtp {
         let (dev, _lib) = loop {
             let lock = lib_lock();
             let raws = raw_devices(lib)?;
-            let seen: Vec<Seen> = raws.iter().map(|&r| Seen::of(r)).collect();
-            let Some(raw) = pick(&seen, location, tried).map(|i| raws[i]) else {
+            let usb = match serial {
+                Some(_) => crate::devices::usb::list(),
+                None => vec![],
+            };
+            let seen: Vec<Seen> = raws.iter().map(|&r| Seen::of(r, &usb)).collect();
+            let Some(raw) = pick(&seen, location, serial, tried).map(|i| raws[i]) else {
                 // Tried and gone: it may be on its way back from a reset.
                 tries += 1;
                 if tried.is_none() || tries >= 4 {
@@ -266,6 +273,7 @@ impl Mtp {
             })),
             streamed: Mutex::new(Vec::new()),
             storages,
+            ident: serial.map_or_else(|| model.clone(), String::from),
             model,
             stop,
         })
@@ -510,7 +518,7 @@ impl Transport for Mtp {
             path: path.to_string(),
             key: format!(
                 "mtp|{}|{}|{}",
-                self.model,
+                self.ident,
                 node.path,
                 Self::version_of(&node)
             ),

@@ -27,10 +27,18 @@ fn match_place(
     if place == "pc" {
         return Ok(Some("pc".into()));
     }
+    let kind = |p: &str| p.split(':').next().unwrap_or("").to_string();
     if let Some(ident) = ident {
         return Ok(devs
             .iter()
-            .find(|(_, p, i)| p == place && i.as_deref() == Some(ident))
+            .find(|(_, p, i)| {
+                // By its serial number, whatever it's called now.
+                let same = match kind(place) {
+                    k if ferry_core::device::lasting(&k, ident) => kind(p) == k,
+                    _ => p == place,
+                };
+                same && i.as_deref() == Some(ident)
+            })
             .map(|(id, ..)| id.clone()));
     }
     let mut found = devs.iter().filter(|(_, p, _)| p == place);
@@ -508,5 +516,11 @@ mod tests {
             Ok(Some("2".into()))
         );
         assert_eq!(match_place(&devs, "adb:Pixel 7", Some("ZZZ")), Ok(None));
+        // Renamed since: still that phone. Connected another way, its paths are others.
+        assert_eq!(
+            match_place(&devs, "adb:Old name", Some("BBB")),
+            Ok(Some("2".into()))
+        );
+        assert_eq!(match_place(&devs, "mtp:Pixel 7", Some("BBB")), Ok(None));
     }
 }
