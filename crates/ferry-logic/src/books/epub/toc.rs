@@ -867,6 +867,15 @@ impl Book {
     /// Entries there already stay as they are. A new one goes at the level of the chapters
     /// beside it, named by `chapter_name`.
     pub fn add_chapters_to_toc(&mut self) -> Result<TocAdded> {
+        let added = self.complete_toc()?;
+        if added.chapters == 0 && added.page.is_none() {
+            return Err("Every chapter is in the contents already.".into());
+        }
+        Ok(added)
+    }
+
+    /// `add_chapters_to_toc`, where contents with nothing to add aren't an error.
+    pub fn complete_toc(&mut self) -> Result<TocAdded> {
         self.all_or_none(|b| {
             if b.chapters()?.is_empty() {
                 return Err("This book has no chapters to list.".into());
@@ -880,9 +889,6 @@ impl Book {
             };
             let chapters = b.list_chapters(None)?;
             let page = b.put_in_order(&page)?.then_some(page);
-            if chapters == 0 && page.is_none() {
-                return Err("Every chapter is in the contents already.".into());
-            }
             Ok(TocAdded { chapters, page })
         })
     }

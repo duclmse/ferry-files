@@ -534,6 +534,11 @@ impl Book {
             .map(|(_, d)| d.as_slice())
     }
 
+    /// The files in the book, in the zip's order.
+    pub fn file_names(&self) -> Vec<String> {
+        self.files.iter().map(|(n, _)| n.clone()).collect()
+    }
+
     pub fn text(&self, path: &str) -> Result<String> {
         let data = self
             .file(path)

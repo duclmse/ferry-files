@@ -1169,3 +1169,201 @@ fn a_database_on_a_phone_is_changed_as_a_copy_that_goes_back() {
     assert!(e.contains("weren't written back"), "{e}");
     assert_eq!(std::fs::read(&native).unwrap(), b"not a database any more");
 }
+
+/// The sample book in `dir`, under a name of its own so its backups can be found.
+fn scratch_book(dir: &str, name: &str) -> String {
+    let path = device::join(dir, &format!("{name}-{}.epub", std::process::id()));
+    std::fs::write(
+        crate::platform::native(&path),
+        crate::books::epub::sample::sample_bytes(),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn scripts_edit_a_book_and_save_it_with_a_backup() {
+    let (_s, dir) = scratch("epub");
+    let path = scratch_book(&dir, "ferry-script-epub");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let code = r#"
+        local book = ferry.epub(ferry.items[1])
+        print(book:meta().title, #book:meta().creators, book:cover())
+        book:set_meta{title = "New", creators = {"Cat"}}
+        for i, c in ipairs(book:chapters()) do print(i, c.title, c.depth, book:text(c)) end
+        local hits, total = book:find("cat", {word = true})
+        print(#hits, total, hits[1].title, hits[1].matches[1])
+        print(book:replace("cat", "dog", {chapter = 2, word = true}))
+        print(book:replace("(h)at", "${1}ood", {regex = true}))
+        local at = book:add_chapter("Three", {after = 1, html = "<p>Body &amp; all</p>"})
+        print(at, book:text(at))
+        book:rename_chapter(at, "Third")
+        book:move_chapter(at, 3)
+        for i, c in ipairs(book:chapters()) do print(i, c.title, (book:text(c):gsub("\n", "/"))) end
+        print(book:fill_toc(), book:fill_toc())
+        book:add_bookmark(1, "Start")
+        book:indent_entry(2)
+        for _, e in ipairs(book:toc()) do print(e.depth, e.title) end
+        print(book:save(), book:save())
+        book:remove_chapter(at)
+        book:save_as(ferry.join(ferry.dir, "copy.epub"))
+        print(#ferry.epub(ferry.join(ferry.dir, "copy.epub")):chapters(), #book:check())
+    "#;
+    let r = run(
+        dev.clone(),
+        &dir,
+        std::slice::from_ref(&path),
+        "t",
+        code,
+        &NEVER,
+    );
+    let backups = drop_backups(&path);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(
+        r.output,
+        [
+            "Old & Tired\t2\tnil",
+            "1\tChapter One\t1\tThe cat & the hat.",
+            "2\tTwo\t1\tConcatenate the cat.",
+            "2\t2\tChapter One\tThe cat & the hat.",
+            "1",
+            "1",
+            "OEBPS/text/chapter-1.xhtml\tThree\nBody & all",
+            "1\tChapter One\tThe cat & the hood.",
+            "2\tTwo\tConcatenate the dog.",
+            "3\tThird\tThird/Body & all",
+            "0\t0",
+            "1\tStart",
+            "2\tChapter One",
+            "1\tTwo",
+            "1\tThird",
+            "true\tfalse",
+            // The contents page is among the chapters now.
+            "3\t2",
+        ]
+    );
+    assert_eq!(r.changed, 2);
+    assert_eq!(backups, 1);
+    let (data, _) = dev.read(&path).unwrap();
+    let b = crate::books::epub::Book::open(&data, String::new(), String::new()).unwrap();
+    let m = b.meta().unwrap();
+    assert_eq!((m.title.as_str(), m.creators), ("New", vec!["Cat".into()]));
+    assert_eq!(m.language, "en");
+}
+
+#[test]
+fn a_book_not_saved_or_only_tried_stays_as_it_was() {
+    let (_s, dir) = scratch("epub-trial");
+    let path = scratch_book(&dir, "ferry-script-epub-trial");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let before = dev.read(&path).unwrap().0;
+    let items = std::slice::from_ref(&path);
+    let name = device::basename(&path);
+    let edit = "local b = ferry.epub(ferry.items[1])\nb:replace('cat', 'dog')\n";
+    let r = run(dev.clone(), &dir, items, "t", edit, &NEVER);
+    assert_eq!(r.error, None);
+    assert_eq!(
+        r.output,
+        [format!(
+            "{name} was changed but not saved: book:save() writes it."
+        )]
+    );
+    let r = super::run(
+        dev.clone(),
+        &dir,
+        items,
+        "t",
+        &format!("{edit}b:save()"),
+        &NEVER,
+        true,
+        &|_| {},
+        quiet(),
+    );
+    assert_eq!(r.error, None);
+    assert_eq!(r.output, [format!("Would replace {name}")]);
+    assert_eq!(dev.read(&path).unwrap().0, before);
+    // Mistakes are said, and change nothing.
+    for (code, says) in [
+        ("b:replace('a', 'b', {regexp = true})", "no option “regexp”"),
+        ("b:text(9)", "no chapter 9: the book has 2"),
+        ("b.chapters()", "with a colon"),
+        ("b:set_source(1, '<p>')", "ch 1.xhtml"),
+        ("b:add_chapter('X', {html = '<p>'})", ""),
+        ("b:replace(' ', 'x')", "Say what to find"),
+        ("b:rename_entry(7, 'x')", "no contents entry 7"),
+    ] {
+        let code = format!("local b = ferry.epub(ferry.items[1])\n{code}");
+        let r = run(dev.clone(), &dir, items, "t", &code, &NEVER);
+        let e = r.error.unwrap_or_default();
+        assert!(
+            e.starts_with("t.lua:2: ") && e.contains(says),
+            "{code}: {e}"
+        );
+        assert_eq!(r.output, [""; 0], "{code}");
+    }
+    // Changed by something else meanwhile: not written over.
+    let code = format!("{edit}ferry.write(ferry.items[1], 'other')\nb:save()");
+    let r = run(dev.clone(), &dir, items, "t", &code, &NEVER);
+    drop_backups(&path);
+    assert!(r.error.is_some());
+    assert_eq!(dev.read(&path).unwrap().0, b"other");
+}
+
+#[test]
+fn the_example_replaces_in_the_books_agreed_to() {
+    let (_s, dir) = scratch("epub-example");
+    let path = scratch_book(&dir, "ferry-script-epub-example");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let asked = Arc::new(Mutex::new(vec![]));
+    let r = super::run(
+        dev.clone(),
+        &dir,
+        &[],
+        "t",
+        include_str!("../../../../docs/scripts/replace in books.lua"),
+        &NEVER,
+        false,
+        &|_| {},
+        answering(&[Some("cat"), Some("dog"), Some("")], asked.clone()),
+    );
+    drop_backups(&path);
+    let name = device::basename(&path);
+    assert_eq!(r.error, None, "{:?}", r.output);
+    assert_eq!(r.output.last(), Some(&format!("{name}: replaced 2")));
+    assert_eq!(asked.lock().unwrap().len(), 3);
+    let b =
+        crate::books::epub::Book::open(&dev.read(&path).unwrap().0, String::new(), String::new())
+            .unwrap();
+    assert_eq!(
+        b.plain_text("OEBPS/text/ch2.xhtml").unwrap(),
+        "Concatenate the dog."
+    );
+}
+
+#[test]
+fn the_guides_book_examples_run() {
+    let (_s, dir) = scratch("epub-guide");
+    let dev = Arc::new(Device::new(Box::new(crate::local::Local)));
+    let examples: Vec<&str> = GUIDE
+        .split("```lua\n")
+        .skip(1)
+        .filter_map(|b| b.split("```").next())
+        .filter(|b| b.contains("ferry.epub("))
+        .collect();
+    assert_eq!(examples.len(), 2);
+    for (code, out) in examples.into_iter().zip([1, 0]) {
+        let path = scratch_book(&dir, "ferry-script-epub-guide");
+        let r = run(
+            dev.clone(),
+            &dir,
+            std::slice::from_ref(&path),
+            "t",
+            code,
+            &NEVER,
+        );
+        drop_backups(&path);
+        assert_eq!((r.error, r.output.len()), (None, out), "{code}");
+    }
+    let named = device::join(&dir, "Ann - Old & Tired.epub");
+    assert!(dev.stat(&named).unwrap().is_some());
+}

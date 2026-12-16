@@ -360,6 +360,19 @@ impl Book {
             .collect()
     }
 
+    /// The words of the chapter at `path`, a line for each paragraph, heading and the like.
+    pub fn plain_text(&self, path: &str) -> Result<String> {
+        let text = self.text(path)?;
+        let toks = xml::tokenize(&text)?;
+        Self::body_range(&toks, path)?;
+        Ok(Self::runs(&text, &toks)
+            .iter()
+            .map(|r| collapsed(&r.plain))
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
     /// The matches of `q` in a chapter, each with the edits that would replace it (with a
     /// regular expression, `$1` in the replacement is what its first group matched).
     fn matches(
@@ -608,6 +621,16 @@ impl Book {
     /// `replace_all`, leaving the matches in `keep` as they are: (a chapter's path, the match's
     /// number there, from 0, as `find` lists them).
     pub fn replace_all_but(&mut self, q: &Query, keep: &[(String, usize)]) -> Result<usize> {
+        self.replace_where(q, |path, k| !keep.iter().any(|(p, j)| p == path && *j == k))
+    }
+
+    /// `replace_all` in the chapter at `path` alone.
+    pub fn replace_in_chapter(&mut self, q: &Query, path: &str) -> Result<usize> {
+        self.replace_where(q, |p, _| p == path)
+    }
+
+    /// Replaces the matches `pick` says to, by their chapter's path and number in it.
+    fn replace_where(&mut self, q: &Query, pick: impl Fn(&str, usize) -> bool) -> Result<usize> {
         if q.find.trim().is_empty() {
             return Ok(0);
         }
@@ -623,7 +646,7 @@ impl Book {
             let ms: Vec<_> = Self::matches(&text, &toks, q, re.as_ref())
                 .into_iter()
                 .enumerate()
-                .filter(|(k, _)| !keep.iter().any(|(p, j)| *p == ch.path && j == k))
+                .filter(|(k, _)| pick(&ch.path, *k))
                 .map(|(_, m)| m)
                 .collect();
             if !ms.is_empty() {

@@ -1353,3 +1353,35 @@ fn a_bookmark_is_set_at_a_paragraph() {
     assert_eq!(start.unwrap().fragment, None);
     assert!(b.add_bookmark_at(CH2, "Nowhere", (0, 1), "x").is_err());
 }
+
+#[test]
+fn text_and_files_are_read_and_replaced_whole() {
+    let mut b = Book::open(&sample_bytes(), String::new(), String::new()).unwrap();
+    let (one, two) = ("OEBPS/text/ch 1.xhtml", "OEBPS/text/ch2.xhtml");
+    assert_eq!(b.plain_text(one).unwrap(), "The cat & the hat.");
+    let q = Query {
+        find: "cat".into(),
+        replace: "dog".into(),
+        match_case: false,
+        whole_word: false,
+        regex: false,
+        preserve_case: false,
+    };
+    assert_eq!(b.replace_in_chapter(&q, two).unwrap(), 2);
+    assert_eq!(b.plain_text(two).unwrap(), "Condogenate the dog.");
+    assert_eq!(b.plain_text(one).unwrap(), "The cat & the hat.");
+    let rev = b.rev;
+    for (path, bad) in [
+        (one, "<p>"),
+        ("OEBPS/content.opf", "<p/>"),
+        ("META-INF/container.xml", "<container/>"),
+        ("mimetype", "x"),
+        ("none.css", "x"),
+    ] {
+        assert!(b.replace_file(path, bad.into()).is_err(), "{path}");
+    }
+    assert_eq!(b.rev, rev);
+    b.replace_file("OEBPS/images/pic.png", b"new".to_vec())
+        .unwrap();
+    assert_eq!(b.file("OEBPS/images/pic.png"), Some(&b"new"[..]));
+}

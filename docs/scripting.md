@@ -130,7 +130,7 @@ An item is a table:
 
 A ZIP (or CBZ, EPUB, APK, JAR…) can be read without unpacking it. Only the parts asked for are
 read, never the whole ZIP, so these are quick on a phone or a server too. Nothing in the ZIP is
-changed: to change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pack` (in
+changed (for an EPUB, see "Books", below): to change a ZIP, `ferry.read` it and `ferry.write` a new one. `ferry.pack` (in
 "Making a ZIP", below) makes a new ZIP from files and folders.
 
 A RAR, 7z or tar (`.rar`, `.cbr`, `.7z`, `.cb7`, `.tar`, `.cbt`, `.tar.gz`, `.tgz`, `.tar.bz2`,
@@ -217,6 +217,98 @@ aliases (`&a`, `*a`), tags (`!!str`) and `? ` keys aren't read: a file with them
 naming the line, as does a mistake in a file.
 
 An error says which line: `YAML line 4: the key "port" is there twice`.
+
+### Books (EPUB)
+
+`ferry.epub(path)` opens an EPUB to read and change, with the edits the book editor makes: what a
+change doesn't touch keeps its exact bytes. The book is changed in memory, and **nothing is written
+until `book:save()`**, so a script that stops halfway leaves the file as it was. A book changed and
+not saved is named in the output when the script ends. Books up to 512 MB.
+
+Where a function takes a `chapter`, give its number in the reading order (from 1), its `path` in
+the book, or its table from `book:chapters()`. Adding, moving or removing a chapter changes the
+numbers after it; the `path` stays the same.
+
+| Function                  | What it does |
+| ------------------------- | ------------ |
+| `book:save()`             | Writes the book over its file, which is backed up first. Fails if the file changed since it was opened. Gives `false`, writing nothing, when there was nothing to save. |
+| `book:save_as(path)`      | Writes the book as it is now to a new file; its own file isn't changed. Fails when something is already at `path`. |
+| `book.path`               | The file it was opened from. |
+| `book:check()`            | What's wrong with the book: a list of `{serious, text}`. `serious` is `true` for what readers may refuse. |
+
+**Chapters**
+
+| Function                               | What it does |
+| -------------------------------------- | ------------ |
+| `book:chapters()`                      | The chapters in reading order, each `{path, title, depth}`. |
+| `book:text(chapter)`                   | Its words, a line for each paragraph or heading. |
+| `book:source(chapter)`                 | Its XHTML. |
+| `book:set_source(chapter, xhtml)`      | Replaces its XHTML, checked first: an error names the line. |
+| `book:add_chapter(title, options)`     | Adds a chapter and gives its path. `after` is the chapter it goes after (the last one when left out); `html` is XHTML to put under its heading: `book:add_chapter("Notes", {after = 3, html = "<p>…</p>"})`. It's listed in the contents, and looks like the chapter before it. |
+| `book:rename_chapter(chapter, title)`  | Renames it in the contents, and its heading when that says the same. |
+| `book:move_chapter(chapter, to)`       | Moves it to place `to` in the reading order; its contents entries move with it. |
+| `book:remove_chapter(chapter)`         | Takes it out of the book and the contents. Links to it from other chapters stay, for `book:check()` to list. |
+
+**Find and replace**, in the chapters' words, never in their markup:
+
+| Function                             | What it does |
+| ------------------------------------ | ------------ |
+| `book:find(text, options)`           | The chapters with `text` in them, each `{path, title, count, matches}`, then how many there are in all. `matches` has the first few, with the words around them. |
+| `book:replace(text, with, options)`  | Replaces every match, and gives how many. |
+
+The options, all off when left out: `case` (capitals must match), `word` (whole words only),
+`regex` (`text` is a regular expression, and `${1}` in `with` is what its first group matched),
+`keep_case` (Cat becomes Dog, CAT becomes DOG) and `chapter` (look in that one only). An option
+that's misspelt is an error. A chapter whose XHTML is broken is left out; `book:check()` lists it.
+
+```lua
+-- Straightens "..." into … in every book picked.
+for _, path in ipairs(ferry.items) do
+  local book = ferry.epub(path)
+  local n = book:replace("\\.\\.\\.", "…", {regex = true})
+  if n > 0 then book:save() end
+  print(ferry.basename(path), n)
+end
+```
+
+**The table of contents**
+
+| Function                          | What it does |
+| --------------------------------- | ------------ |
+| `book:toc()`                      | Its entries in order, each `{title, path, id, depth}`. `id` is the place in the chapter, when it names one. |
+| `book:fill_toc()`                 | Adds the chapters that aren't in it, makes it when the book has none, and puts its page among the chapters. Gives how many chapters it added. |
+| `book:add_bookmark(chapter, title)` | Adds an entry for the chapter's start, beside the one it has. |
+| `book:rename_entry(n, title)`     | Renames entry `n` of `book:toc()` (from 1). |
+| `book:remove_entry(n)`            | Takes the entry out; the chapter stays. |
+| `book:indent_entry(n)`, `book:outdent_entry(n)` | Moves the entry, with those under it, a level in or out. |
+
+**Book info, cover and files**
+
+| Function                      | What it does |
+| ----------------------------- | ------------ |
+| `book:meta()`                 | `{title, creators, language, publisher, date, identifier, subjects, description}`; `creators` and `subjects` are lists. |
+| `book:set_meta(fields)`       | Changes the fields given and leaves the rest: `book:set_meta{title = "Emma", creators = {"Jane Austen"}}`. |
+| `book:cover()`                | The cover picture's name in the book, or `nil`. |
+| `book:set_cover(data, ext)`   | Makes `data` the cover: `book:set_cover(ferry.read(path), "jpg")`. JPEG, PNG, GIF, WebP or SVG. |
+| `book:remove_cover()`         | Takes the cover away. |
+| `book:files()`                | Every file in the book, each `{name, size, type}`. |
+| `book:file(name)`             | A file's contents: `book:file(book:cover())`. |
+| `book:set_file(name, data)`   | Replaces a file that's in the book, a style sheet say. XHTML and XML are checked first. |
+
+```lua
+-- Names each book picked "Author - Title.epub", from its info.
+for _, path in ipairs(ferry.items) do
+  local m = ferry.epub(path):meta()
+  local name = ((m.creators[1] or "Unknown") .. " - " .. m.title):gsub('[/\\:*?"<>|]', "_")
+  ferry.rename(path, name .. ".epub")
+end
+```
+
+`docs/scripts/replace in books.lua` in the app's source finds and replaces in many books at once,
+showing what it found and asking before it saves each.
+
+In a trial the edits are made in memory, so `book:find` and the rest answer as in the real run, and
+`book:save()` only says `Would replace book.epub`.
 
 ### Databases
 

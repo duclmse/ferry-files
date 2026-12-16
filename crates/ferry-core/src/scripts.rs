@@ -6,7 +6,8 @@
 //! A script sees only what `ferry` gives it: no `io`, `os` or `require`, so every change it makes
 //! goes through `Device::write`, `Device::remove` and the rest, and is checked and backed up like
 //! any other. A database it opens to change goes through the Databases view's session, backed up
-//! first (`scripts/db.rs`). It runs on a thread of its own, and Stop ends it at its next few instructions.
+//! first (`scripts/db.rs`). A book is changed in memory, and written when the script saves it
+//! (`scripts/epub.rs`). It runs on a thread of its own, and Stop ends it at its next few instructions.
 
 use crate::device::{self, Device, Entry};
 use mlua::{HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Table, Value, VmState};
@@ -18,6 +19,7 @@ use std::sync::{Arc, Mutex};
 mod api;
 mod config;
 mod db;
+mod epub;
 mod files;
 #[cfg(test)]
 mod tests;
@@ -425,6 +427,12 @@ fn lua_run(
             ask: ask.clone(),
             opened: db::Opened::default(),
         });
+        let books = Arc::new(epub::Ctx {
+            dev: dev.clone(),
+            changed: changed.clone(),
+            pretend: pretend.clone(),
+            opened: Mutex::default(),
+        });
         let ferry = api(
             &lua,
             dev,
@@ -435,6 +443,7 @@ fn lua_run(
             pretend,
             ask,
             dbs.clone(),
+            books.clone(),
         )?;
         let g = lua.globals();
         g.set("ferry", ferry)?;
@@ -448,6 +457,9 @@ fn lua_run(
         )?;
         // "@": named as a file, so errors say "name.lua:3:".
         let ran = lua.load(code).set_name(format!("@{name}.lua")).exec();
+        for line in epub::unsaved(&books) {
+            output.push(line);
+        }
         // Databases changed on a phone or server go back, whether or not the script finished:
         // what it changed is changed, as on the computer.
         match (ran, db::finish(&dbs)) {
