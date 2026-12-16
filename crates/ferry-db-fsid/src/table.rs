@@ -1,0 +1,420 @@
+//! The index as SQLite's virtual table `files`, a range of its unpacked copy at a time, and the connections
+//! that read it.
+
+use crate::index::{self, folder, Entry, Find, Index, Reader};
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::types::{Null, Value};
+use rusqlite::vtab::{
+    Context, CreateVTab, Filters, IndexConstraintOp, IndexInfo, Module, VTab, VTabConnection,
+    VTabCursor, VTabKind,
+};
+use rusqlite::{ffi, Connection, Error, Result};
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::ffi::{c_int, CStr};
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+/// `files`' columns and their types, in order: `FilesCursor::column` goes by it.
+pub const FILES: [(&str, &str); 14] = [
+    ("id", "INTEGER"),
+    ("path", "TEXT"),
+    ("name", "TEXT"),
+    ("folder", "TEXT"),
+    ("extension", "TEXT"),
+    ("kind", "TEXT"),
+    ("size", "INTEGER"),
+    ("modified", "TEXT"),
+    ("changed", "TEXT"),
+    ("hidden", "INTEGER"),
+    ("archive", "TEXT"),
+    ("attributes", "INTEGER"),
+    ("content_indexed", "INTEGER"),
+    ("generation", "INTEGER"),
+];
+pub const META: [(&str, &str); 2] = [("key", "TEXT"), ("value", "TEXT")];
+pub const HEADER: [(&str, &str); 2] = [("name", "TEXT"), ("value", "INTEGER")];
+pub const EXTENSIONS: [(&str, &str); 3] = [
+    ("extension", "TEXT"),
+    ("files", "INTEGER"),
+    ("bytes", "INTEGER"),
+];
+pub const EXTENSIONS_SQL: &str = "CREATE VIEW extensions AS
+SELECT extension, count(*) AS files, sum(size) AS bytes
+FROM files WHERE kind = 'file' GROUP BY extension ORDER BY files DESC";
+
+/// The statement that makes a table with these columns.
+pub fn create(name: &str, columns: &[(&str, &str)]) -> String {
+    let columns: Vec<String> = columns.iter().map(|(n, t)| format!("{n} {t}")).collect();
+    format!("CREATE TABLE {name}({})", columns.join(", "))
+}
+
+/// A connection of its own to the index: nothing in it can be changed, and it reaches no file.
+pub fn connect(index: &Arc<Index>) -> Result<Connection> {
+    const MODULE: Module<Files> = Module::read_only_module();
+    let mut c = Connection::open_in_memory()?;
+    c.create_module(c"fsid", &MODULE, Some(index.clone()))?;
+    c.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE files USING fsid; {EXTENSIONS_SQL}; {}; {};",
+        create("meta", &META),
+        create("header", &HEADER)
+    ))?;
+    for m in &index.meta {
+        c.execute("INSERT INTO meta VALUES (?1, ?2)", (&m.0, &m.1))?;
+    }
+    for h in &index.header {
+        c.execute("INSERT INTO header VALUES (?1, ?2)", (h.0, h.1))?;
+    }
+    c.authorizer(Some(may))?;
+    Ok(c)
+}
+
+/// What typed SQL may do: read. ATTACH and VACUUM INTO would write files elsewhere.
+fn may(c: AuthContext<'_>) -> Authorization {
+    let ok = match c.action {
+        AuthAction::Select | AuthAction::Read { .. } | AuthAction::Recursive => true,
+        AuthAction::Function { function_name } => {
+            !function_name.eq_ignore_ascii_case("load_extension")
+        }
+        AuthAction::Pragma { pragma_name, .. } => ["table_info", "table_xinfo", "table_list"]
+            .iter()
+            .any(|p| pragma_name.eq_ignore_ascii_case(p)),
+        _ => false,
+    };
+    if ok {
+        Authorization::Allow
+    } else {
+        Authorization::Deny
+    }
+}
+
+#[repr(C)]
+struct Files {
+    /// Base class. Must be first
+    base: ffi::sqlite3_vtab,
+    index: Arc<Index>,
+}
+
+// SAFETY: `repr(C)` with the `sqlite3_vtab` first, as the trait asks.
+unsafe impl<'vtab> VTab<'vtab> for Files {
+    type Aux = Arc<Index>;
+    type Cursor = FilesCursor<'vtab>;
+
+    fn connect(
+        _db: &mut VTabConnection,
+        aux: Option<&Arc<Index>>,
+        _module: &[u8],
+        _database: &[u8],
+        _table: &[u8],
+        _args: &[&[u8]],
+    ) -> Result<(Cow<'static, CStr>, Self)> {
+        let index = aux
+            .cloned()
+            .ok_or_else(|| rusqlite::Error::ModuleError("no index".into()))?;
+        let sql = std::ffi::CString::new(create("x", &FILES))?;
+        Ok((
+            Cow::Owned(sql),
+            Files {
+                base: ffi::sqlite3_vtab::default(),
+                index,
+            },
+        ))
+    }
+
+    /// By the condition that leaves the fewest entries to read, or all of them.
+    fn best_index(&self, info: &mut IndexInfo) -> Result<bool> {
+        let all = self.index.len() as f64;
+        let mut best = (By::All, 0, all);
+        for (i, c) in info.constraints().enumerate() {
+            let Some(by) = By::of(c.column(), c.operator()).filter(|_| c.is_usable()) else {
+                continue;
+            };
+            // Paths are compared as they are, so not for COLLATE NOCASE.
+            if matches!(by, By::Folder | By::Path) && info.collation(i)? != "BINARY" {
+                continue;
+            }
+            let rows = match by {
+                By::Id | By::Path => 1.,
+                By::Folder => 50.,
+                By::Like | By::Glob => all / 10.,
+                By::All => all,
+            };
+            if rows < best.2 {
+                best = (by, i, rows);
+            }
+        }
+        let (by, i, rows) = best;
+        if by != By::All {
+            info.constraint_usage(i).set_argv_index(1);
+        }
+        info.set_idx_num(by as c_int);
+        // Finding a path reads the folders on the way to it.
+        let way = if matches!(by, By::Id | By::All) {
+            0.
+        } else {
+            200.
+        };
+        info.set_estimated_cost(rows + way);
+        info.set_estimated_rows(rows as i64);
+        Ok(true)
+    }
+
+    fn open(&'vtab mut self) -> Result<FilesCursor<'vtab>> {
+        Ok(FilesCursor {
+            base: ffi::sqlite3_vtab_cursor::default(),
+            index: self.index.clone(),
+            reader: RefCell::new(Reader::new()),
+            rows: Rows::All(0..0),
+            row: None,
+            path: OnceCell::new(),
+            phantom: PhantomData,
+        })
+    }
+}
+
+impl<'vtab> CreateVTab<'vtab> for Files {
+    const KIND: VTabKind = VTabKind::Default;
+}
+
+/// How the rows of a query are found. SQLite checks each one again, so more may be found than it
+/// wants, and never fewer.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    All,
+    Id,
+    Folder,
+    Path,
+    Like,
+    Glob,
+}
+
+impl By {
+    const EACH: [By; 6] = [By::All, By::Id, By::Folder, By::Path, By::Like, By::Glob];
+
+    /// For a condition on column `column`; -1 is the rowid, which is the id.
+    fn of(column: c_int, op: IndexConstraintOp) -> Option<By> {
+        let name = match usize::try_from(column) {
+            Ok(i) => FILES.get(i)?.0,
+            Err(_) => "id",
+        };
+        Some(match (name, op) {
+            ("id", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Id,
+            ("folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Folder,
+            ("path", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ) => By::Path,
+            // A folder is the start of the path: what it starts with, the path does.
+            ("path" | "folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_LIKE) => By::Like,
+            ("path" | "folder", IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_GLOB) => By::Glob,
+            _ => return None,
+        })
+    }
+}
+
+enum Rows {
+    All(std::ops::Range<u32>),
+    Found(std::vec::IntoIter<u32>),
+}
+
+impl Iterator for Rows {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        match self {
+            Rows::All(r) => r.next(),
+            Rows::Found(r) => r.next(),
+        }
+    }
+}
+
+#[repr(C)]
+struct FilesCursor<'vtab> {
+    /// Base class. Must be first
+    base: ffi::sqlite3_vtab_cursor,
+    index: Arc<Index>,
+    reader: RefCell<Reader>,
+    /// Those after the row.
+    rows: Rows,
+    row: Option<(u32, Entry)>,
+    /// The row's path, once a column needed it.
+    path: OnceCell<String>,
+    phantom: PhantomData<&'vtab Files>,
+}
+
+impl FilesCursor<'_> {
+    fn path(&self, e: &Entry) -> Result<&str> {
+        if let Some(p) = self.path.get() {
+            return Ok(p);
+        }
+        let p = self
+            .index
+            .path(&mut self.reader.borrow_mut(), e)
+            .map_err(Error::ModuleError)?;
+        Ok(self.path.get_or_init(|| p))
+    }
+
+    fn find(&mut self, by: By, v: Value) -> Result<Rows> {
+        let count = self.index.len() as u32;
+        let all = Rows::All(0..count);
+        // Nothing equals NULL, nor is like it.
+        if v == Value::Null {
+            return Ok(Rows::All(0..0));
+        }
+        let (path, find) = match (by, &v) {
+            (By::Id, Value::Integer(i)) => {
+                return Ok(match u32::try_from(*i) {
+                    Ok(i) if i < count => Rows::All(i..i + 1),
+                    _ => Rows::All(0..0),
+                })
+            }
+            (By::Folder, Value::Text(s)) => (s.as_str(), Find::In),
+            (By::Path, Value::Text(s)) => (s.as_str(), Find::At),
+            // Up to the first wildcard.
+            (By::Like, Value::Text(s)) => (
+                s.split(['%', '_']).next().unwrap_or_default(),
+                Find::Start { nocase: true },
+            ),
+            (By::Glob, Value::Text(s)) => (
+                s.split(['*', '?', '[']).next().unwrap_or_default(),
+                Find::Start { nocase: false },
+            ),
+            _ => return Ok(all),
+        };
+        if path.is_empty() {
+            return Ok(all);
+        }
+        let found = self
+            .index
+            .find(self.reader.get_mut(), path, find)
+            .map_err(Error::ModuleError)?;
+        Ok(found.map_or(all, |f| Rows::Found(f.into_iter())))
+    }
+}
+
+// SAFETY: `repr(C)` with the `sqlite3_vtab_cursor` first, as the trait asks.
+unsafe impl VTabCursor for FilesCursor<'_> {
+    fn filter(&mut self, idx_num: c_int, _: Option<&str>, args: &Filters<'_>) -> Result<()> {
+        let by = By::EACH
+            .into_iter()
+            .find(|b| *b as c_int == idx_num)
+            .unwrap_or(By::All);
+        self.rows = if by == By::All {
+            Rows::All(0..self.index.len() as u32)
+        } else {
+            self.find(by, args.get(0)?)?
+        };
+        self.next()
+    }
+
+    /// Moves on to an entry that wasn't removed.
+    fn next(&mut self) -> Result<()> {
+        self.path = OnceCell::new();
+        self.row = None;
+        for i in self.rows.by_ref() {
+            let got = self
+                .index
+                .get(self.reader.get_mut(), i)
+                .map_err(Error::ModuleError)?;
+            if let Some(e) = got {
+                self.row = Some((i, e));
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn eof(&self) -> bool {
+        self.row.is_none()
+    }
+
+    fn column(&self, ctx: &mut Context, i: c_int) -> Result<()> {
+        let Some((at, e)) = &self.row else {
+            return ctx.set_result(Null);
+        };
+        let has = |flag: u8| e.flags & flag != 0;
+        match i {
+            0 => ctx.set_result(*at),
+            1 => ctx.set_result(self.path(e)?),
+            2 => {
+                let name = self.index.name(&mut self.reader.borrow_mut(), *at, e);
+                ctx.set_result(name.map_err(Error::ModuleError)?)
+            }
+            3 => ctx.set_result(folder(self.path(e)?)),
+            4 => ctx.set_result(self.index.extension(e)),
+            5 => ctx.set_result(if has(index::LINK) {
+                "link"
+            } else if has(index::DIR) {
+                "folder"
+            } else {
+                "file"
+            }),
+            6 => ctx.set_result(i64::try_from(e.size).ok()),
+            7 => ctx.set_result(known(e.mtime)),
+            8 => ctx.set_result(known(e.ctime)),
+            9 => ctx.set_result(has(index::HIDDEN)),
+            10 => ctx.set_result(self.index.archive(*at, e, self.path(e)?)),
+            11 => ctx.set_result(e.attrib),
+            12 => ctx.set_result(has(index::CONTENT)),
+            13 => ctx.set_result(e.generation),
+            _ => ctx.set_result(Null),
+        }
+    }
+
+    fn rowid(&self) -> Result<i64> {
+        Ok(self.row.as_ref().map_or(0, |(i, _)| i64::from(*i)))
+    }
+}
+
+/// A file's time, unless it's 0: fsd writes that for one it doesn't know.
+fn known(secs: i64) -> Option<String> {
+    (secs != 0).then(|| utc(secs)).flatten()
+}
+
+/// Unix seconds as SQLite's `datetime` writes them, which its date functions read back. None
+/// outside the years 0 to 9999, which they don't read.
+fn utc(secs: i64) -> Option<String> {
+    let (days, s) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    if !(-719_528..=2_932_896).contains(&days) {
+        return None;
+    }
+    // Howard Hinnant's civil_from_days: years start in March, in eras of 400 years.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    Some(format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_written_as_sqlite_does() {
+        let c = Connection::open_in_memory().unwrap();
+        for s in [
+            0,
+            -1,
+            951_782_400,
+            1_765_856_793,
+            4_107_542_399,
+            -62_167_219_200,
+            253_402_300_799,
+        ] {
+            let theirs: String = c
+                .query_row("SELECT datetime(?1, 'unixepoch')", [s], |r| r.get(0))
+                .unwrap();
+            assert_eq!(utc(s), Some(theirs));
+        }
+        assert_eq!(utc(253_402_300_800), None);
+        assert_eq!(utc(i64::MIN), None);
+    }
+}

@@ -142,7 +142,7 @@ More commands, and the rules for changing the code, are in
 | [`ferry-ui`](crates/ferry-ui/README.md) | The app's window (GPUI) |
 | [`ferry-core`](crates/ferry-core/README.md) | Everything else: devices, transfers, previews, search, databases |
 | [`ferry-ext-archive`](crates/ferry-ext-archive/README.md) | RAR, 7z and tar reading |
-| [`ferry-db-protocol`](crates/ferry-db-protocol/README.md), [`ferry-db-mysql`](crates/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/ferry-db-redis/README.md) | Database driver protocol and drivers |
+| [`ferry-db-protocol`](crates/ferry-db-protocol/README.md), [`ferry-db-mysql`](crates/ferry-db-mysql/README.md), [`ferry-db-redis`](crates/ferry-db-redis/README.md), [`ferry-db-fsid`](crates/ferry-db-fsid/README.md) | Database driver protocol and drivers |
 | [`fs-daemon`](crates/fs-daemon/README.md) | fsd, the search daemon |
 | [`fs-cli`](crates/fs-cli/README.md), [`fs-protocol`](crates/fs-protocol/README.md), [`fs-common`](crates/fs-common/README.md), [`fs-ext-sftpd`](crates/fs-ext-sftpd/README.md) | fsd's client, wire format, shared code and SFTP extension |
 

@@ -4,7 +4,7 @@ Databases open in a pane: a SQLite file from the list, or a connection (SQLite, 
 driver extensions that are on, optionally through an SSH server). Browse tables a page at a
 time, run SQL, see a table's structure and a diagram of its foreign keys, export, and, when a
 connection allows it, change data. A database's tree (tables, views, columns, SQL scripts) is in
-the Developer view's sidebar under its connection. MySQL and Redis drivers are in the repo.
+the Developer view's sidebar under its connection. MySQL, Redis and file index drivers are in the repo.
 
 The backend is `crates/ferry-core/src/db.rs` and `db/`; the view is `crates/ferry-ui/src/db.rs`
 and `db/`.
@@ -32,6 +32,7 @@ hides the rest. Each column carries its database type name.
 | PostgreSQL (`db/postgres.rs`, tokio-postgres + rustls) | Typed SQL streams through a portal; cancel uses the server's cancel token. TLS `auto` verifies the certificate, except on this computer, where TLS is used when the server offers it.                 |
 | MySQL, MariaDB (`crates/ferry-db-mysql`)               | Two connections: one keeps typed SQL's state (`USE`, variables, transactions), one browses and edits. Cancel is `KILL QUERY` from a third.                                                            |
 | Redis, Valkey (`crates/ferry-db-redis`)                | Each numbered database is a schema with one `keys` table; the filter is a SCAN pattern; the query box runs one redis-cli command. Edits are made under WATCH in one MULTI.                            |
+| File indexes (`crates/ferry-db-fsid`)                  | Unpacks fsd's `index.fsid` or an Everything `.efu` list once into a temporary file, and SQLite reads the ranges a query needs of it as a virtual table (`files`), so it takes SQLite's SQL; what's in a folder is found by walking down to it. Read-only always: an authorizer refuses all but reading.                       |
 
 A server can be reached through one of the SFTP connections: `db/tunnel.rs` runs the computer's
 `ssh -L` for the session's life.
@@ -77,11 +78,12 @@ A driver extension is an executable named `ferry-db-<name>` in Ferry's drivers f
   closing means shut down. Versions are compared first, and a mismatch says which side to
   update. The password is sent over stdin, never on the command line or in the environment.
 - **SDK:** implement the crate's `Driver` and `Session` and call `serve`; Ferry's side is
-  `Client`. The MySQL and Redis drivers are written this way, depend only on
-  `ferry-db-protocol`, and aren't bundled: build one, put it in the drivers folder, turn it on.
+  `Client`. The MySQL, Redis and file index drivers are written this way, depend on no
+  other Ferry crate than `ferry-db-protocol` (the file index one on `fs-protocol` too, for `.efu`), and aren't bundled: build one, put it in the drivers folder, turn it on.
 
-Tests: `cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-redis`; the server tests
-are ignored unless `FERRY_TEST_MYSQL` or `FERRY_TEST_REDIS` names a server (see `AGENTS.md`).
+Tests: `cargo test -p ferry-db-protocol -p ferry-db-fsid -p ferry-db-mysql -p ferry-db-redis`; the server tests
+are ignored unless `FERRY_TEST_MYSQL` or `FERRY_TEST_REDIS` names a server, and one on a real index
+unless `FERRY_TEST_FSID` names it (see `AGENTS.md`).
 
 ## SQL scripts
 

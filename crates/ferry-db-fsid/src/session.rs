@@ -1,0 +1,634 @@
+//! The session: each open result has a thread of its own, with its own SQLite connection and
+//! statement, all reading the one index.
+
+use crate::index::Index;
+use crate::table::{self, connect};
+use ferry_db_protocol::export::{Dialect, Format, Val, Writer};
+use ferry_db_protocol::{
+    Applied, Cell, Column, ColumnInfo, Edit, Full, Node, Opened, Page, Query, Result, Session,
+    Structure, TableRef,
+};
+use rusqlite::types::{Value, ValueRef};
+use rusqlite::{Connection, ErrorCode, InterruptHandle};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+const SCHEMA: &str = "main";
+
+type Columns = &'static [(&'static str, &'static str)];
+
+/// The tables, and the view: name, kind, columns.
+const TABLES: [(&str, &str, Columns); 4] = [
+    ("files", "table", &table::FILES),
+    ("extensions", "view", &table::EXTENSIONS),
+    ("meta", "table", &table::META),
+    ("header", "table", &table::HEADER),
+];
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn gone() -> String {
+    "These results were closed. Run the query again.".into()
+}
+
+fn find(t: &TableRef) -> Result<(&'static str, &'static str, Columns)> {
+    TABLES
+        .into_iter()
+        .find(|(name, _, _)| t.schema == SCHEMA && t.name == *name)
+        .ok_or_else(|| format!("There's no table called “{}”.", t.name))
+}
+
+/// SQLite's error in plain words, with the line of `sql` it's on.
+fn plain(e: rusqlite::Error, sql: &str) -> String {
+    match e.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => return "Stopped.".into(),
+        Some(ErrorCode::AuthorizationForStatementDenied) => {
+            return "A file index can only be read: use SELECT.".into()
+        }
+        _ => {}
+    }
+    match e {
+        rusqlite::Error::SqlInputError { msg, offset, .. } => match usize::try_from(offset) {
+            Ok(at) => {
+                let before = &sql.as_bytes()[..at.min(sql.len())];
+                let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+                format!("Line {line}: {msg}")
+            }
+            Err(_) => msg,
+        },
+        rusqlite::Error::MultipleStatement => {
+            "That's more than one statement. Run them one at a time, or with Run all.".into()
+        }
+        e => e.to_string(),
+    }
+}
+
+/// The SQL for a query, and the table's columns when it browses one.
+fn sql_of(q: Query) -> Result<(String, Option<Columns>)> {
+    let (t, sort, filter) = match q {
+        Query::Sql { sql, .. } => return Ok((sql, None)),
+        Query::Table {
+            table,
+            sort,
+            filter,
+        } => (table, sort, filter),
+    };
+    let (name, _, columns) = find(&t)?;
+    let mut sql = format!("SELECT * FROM {name}");
+    if let Some(f) = filter.filter(|f| !f.trim().is_empty()) {
+        // On lines of its own, so a comment in it ends there.
+        sql += &format!(" WHERE (\n{f}\n)");
+    }
+    if let Some(s) = sort {
+        let (c, _) = columns
+            .iter()
+            .find(|(c, _)| *c == s.column)
+            .ok_or_else(|| format!("There's no column called “{}”.", s.column))?;
+        sql += &format!(" ORDER BY {c}{}", if s.desc { " DESC" } else { "" });
+    }
+    Ok((sql, Some(columns)))
+}
+
+/// A connection's handle for `cancel`, there only while it runs something: SQLite would keep an
+/// interrupt for results that are open but waiting, and end them.
+#[derive(Clone, Default)]
+struct Running(Arc<Mutex<HashMap<u32, InterruptHandle>>>);
+
+impl Running {
+    fn during<T>(&self, id: u32, c: &Connection, f: impl FnOnce() -> T) -> T {
+        lock(&self.0).insert(id, c.get_interrupt_handle());
+        let r = f();
+        lock(&self.0).remove(&id);
+        r
+    }
+}
+
+enum Ask {
+    Fetch(usize, mpsc::Sender<Result<Page>>),
+    Cell(u64, usize, mpsc::Sender<Result<Full>>),
+}
+
+pub struct FsidSession {
+    index: Arc<Index>,
+    cursors: Mutex<HashMap<u32, mpsc::Sender<Ask>>>,
+    next: AtomicU32,
+    running: Running,
+}
+
+impl FsidSession {
+    pub fn new(index: Index) -> FsidSession {
+        FsidSession {
+            index: Arc::new(index),
+            cursors: Mutex::default(),
+            next: AtomicU32::new(1),
+            running: Running::default(),
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn ask<T>(&self, cursor: u32, f: impl FnOnce(mpsc::Sender<Result<T>>) -> Ask) -> Result<T> {
+        let to = lock(&self.cursors).get(&cursor).cloned().ok_or_else(gone)?;
+        let (tx, rx) = mpsc::channel();
+        to.send(f(tx)).map_err(|_| gone())?;
+        rx.recv().map_err(|_| gone())?
+    }
+}
+
+fn cell(v: ValueRef<'_>) -> Cell {
+    match v {
+        ValueRef::Null => Cell::Null,
+        ValueRef::Integer(i) => Cell::int(i),
+        ValueRef::Real(f) => Cell::float(f),
+        ValueRef::Text(t) => Cell::text(&String::from_utf8_lossy(t)),
+        ValueRef::Blob(b) => Cell::bytes(b),
+    }
+}
+
+type Started = (Vec<String>, Page);
+
+/// Runs `sql` and answers for its rows until its cursor is closed (`asks` ends).
+fn serve_rows(
+    index: &Arc<Index>,
+    sql: &str,
+    rows: usize,
+    (id, running): (u32, Running),
+    started: &mpsc::Sender<Result<Started>>,
+    asks: mpsc::Receiver<Ask>,
+) -> Result<()> {
+    let c = connect(index).map_err(|e| e.to_string())?;
+    let mut stmt = c.prepare(sql).map_err(|e| plain(e, sql))?;
+    let names: Vec<String> = stmt.column_names().map(String::from).collect();
+    if names.is_empty() {
+        return Err("Type a SELECT to run.".into());
+    }
+    let mut all = stmt.query([]).map_err(|e| plain(e, sql))?;
+    // Values the page shows only the start of, for `cell`.
+    let mut cut: HashMap<(u64, usize), Value> = HashMap::new();
+    let (mut sent, mut done) = (0u64, false);
+    let mut page = |n: usize, cut: &mut HashMap<(u64, usize), Value>| -> Result<Page> {
+        let mut out = vec![];
+        running.during(id, &c, || {
+            // Asked again after its end, SQLite would run it from the start.
+            while !done && out.len() < n {
+                let Some(r) = all.next().map_err(|e| plain(e, sql))? else {
+                    done = true;
+                    break;
+                };
+                let mut row = Vec::with_capacity(names.len());
+                for i in 0..names.len() {
+                    let v = r.get_ref(i).map_err(|e| e.to_string())?;
+                    let shown = cell(v);
+                    if shown.is_cut() {
+                        let whole = match v {
+                            ValueRef::Blob(b) => Value::Blob(b.to_vec()),
+                            ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into()),
+                            _ => Value::Null,
+                        };
+                        cut.insert((sent, i), whole);
+                    }
+                    row.push(shown);
+                }
+                out.push(row);
+                sent += 1;
+            }
+            Ok::<_, String>(())
+        })?;
+        Ok(Page { rows: out, done })
+    };
+    let first = page(rows, &mut cut)?;
+    if started.send(Ok((names.clone(), first))).is_err() {
+        return Ok(());
+    }
+    for ask in asks {
+        // Whoever asked may be gone: there's nobody to tell.
+        match ask {
+            Ask::Fetch(n, to) => drop(to.send(page(n, &mut cut))),
+            Ask::Cell(row, col, to) => drop(to.send(match cut.get(&(row, col)) {
+                Some(Value::Text(s)) => Ok(Full::text(s)),
+                Some(Value::Blob(b)) => Ok(Full::bytes(b)),
+                _ => Err("That value is already shown whole.".into()),
+            })),
+        }
+    }
+    Ok(())
+}
+
+impl Session for FsidSession {
+    fn tree(&self, at: &[String]) -> Result<Vec<Node>> {
+        Ok(match at {
+            [] => vec![Node::new(SCHEMA, "schema", "", false)],
+            [s] if s == SCHEMA => TABLES
+                .iter()
+                .map(|(name, kind, _)| Node::new(*name, kind, "", false))
+                .collect(),
+            [s, t] => {
+                let (_, _, columns) = find(&TableRef {
+                    schema: s.clone(),
+                    name: t.clone(),
+                })?;
+                columns
+                    .iter()
+                    .map(|(name, ty)| Node::new(*name, "column", *ty, true))
+                    .collect()
+            }
+            _ => vec![],
+        })
+    }
+
+    fn structure(&self, t: &TableRef) -> Result<Structure> {
+        let (name, kind, columns) = find(t)?;
+        Ok(Structure {
+            kind: kind.into(),
+            columns: columns
+                .iter()
+                .map(|(column, ty)| ColumnInfo {
+                    name: column.to_string(),
+                    decl: ty.to_string(),
+                    not_null: false,
+                    default: None,
+                    pk: u32::from(name == "files" && *column == "id"),
+                })
+                .collect(),
+            indexes: vec![],
+            foreign: vec![],
+            create: vec![if kind == "view" {
+                table::EXTENSIONS_SQL.into()
+            } else {
+                table::create(name, columns)
+            }],
+            rowid: false,
+        })
+    }
+
+    fn count(&self, t: &TableRef) -> Result<u64> {
+        let (name, _, _) = find(t)?;
+        if name == "files" {
+            return Ok(self.index.live);
+        }
+        let sql = format!("SELECT count(*) FROM {name}");
+        let c = connect(&self.index).map_err(|e| e.to_string())?;
+        self.running
+            .during(self.id(), &c, || {
+                c.query_row(&sql, [], |r| r.get::<_, i64>(0))
+            })
+            .map(|n| n as u64)
+            .map_err(|e| plain(e, &sql))
+    }
+
+    fn open(&self, query: Query, rows: usize) -> Result<Opened> {
+        let began = Instant::now();
+        let (sql, columns) = sql_of(query)?;
+        let id = self.id();
+        let (index, running) = (self.index.clone(), self.running.clone());
+        let (ask, asks) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Err(e) = serve_rows(&index, &sql, rows, (id, running), &tx, asks) {
+                let _ = tx.send(Err(e));
+            }
+        });
+        let (names, page) = rx
+            .recv()
+            .map_err(|_| "The query stopped unexpectedly.".to_string())??;
+        lock(&self.cursors).insert(id, ask);
+        Ok(Opened {
+            cursor: Some(id),
+            columns: names
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| Column {
+                    name,
+                    decl: columns.and_then(|c| c.get(i)).map(|(_, ty)| ty.to_string()),
+                })
+                .collect(),
+            page,
+            changed: None,
+            paging: columns.map(|_| "offset".into()),
+            ms: began.elapsed().as_millis() as u64,
+        })
+    }
+
+    fn fetch(&self, cursor: u32, rows: usize) -> Result<Page> {
+        self.ask(cursor, |to| Ask::Fetch(rows, to))
+    }
+
+    fn close_cursor(&self, cursor: u32) {
+        lock(&self.cursors).remove(&cursor);
+    }
+
+    fn cell(&self, cursor: u32, row: u64, col: usize) -> Result<Full> {
+        self.ask(cursor, |to| Ask::Cell(row, col, to))
+    }
+
+    fn cancel(&self) {
+        for h in lock(&self.running.0).values() {
+            h.interrupt();
+        }
+    }
+
+    fn apply(&self, _cursor: u32, _edits: Vec<Edit>, _dry_run: bool) -> Result<Applied> {
+        Err("A file index can only be read here.".into())
+    }
+
+    fn export(&self, query: Query, format: Format, to: &Path) -> Result<u64> {
+        let name = match &query {
+            Query::Table { table, .. } => table.name.clone(),
+            Query::Sql { .. } => "result".into(),
+        };
+        let (sql, _) = sql_of(query)?;
+        let c = connect(&self.index).map_err(|e| e.to_string())?;
+        let mut stmt = c.prepare(&sql).map_err(|e| plain(e, &sql))?;
+        let names: Vec<String> = stmt.column_names().map(String::from).collect();
+        if names.is_empty() {
+            return Err("Type a SELECT to export.".into());
+        }
+        let n = names.len();
+        let file = std::fs::File::create(to)
+            .map_err(|e| format!("Couldn't write {}: {e}", to.display()))?;
+        let mut w = Writer::new(
+            std::io::BufWriter::new(file),
+            format,
+            Dialect::Sqlite,
+            names,
+            &[name],
+        )?;
+        let mut rows = stmt.query([]).map_err(|e| plain(e, &sql))?;
+        self.running.during(self.id(), &c, || {
+            while let Some(r) = rows.next().map_err(|e| plain(e, &sql))? {
+                let vals = (0..n)
+                    .map(|i| {
+                        Ok(match r.get_ref(i).map_err(|e| e.to_string())? {
+                            ValueRef::Null => Val::Null,
+                            ValueRef::Integer(v) => Val::Num(v.to_string()),
+                            ValueRef::Real(v) => Val::Num(v.to_string()),
+                            ValueRef::Text(t) => Val::Text(String::from_utf8_lossy(t).into()),
+                            ValueRef::Blob(b) => Val::Bytes(b.to_vec()),
+                        })
+                    })
+                    .collect::<Result<Vec<Val>>>()?;
+                w.row(&vals)?;
+            }
+            Ok::<_, String>(())
+        })?;
+        w.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::tests::sample;
+    use ferry_db_protocol::Sort;
+
+    fn session() -> FsidSession {
+        FsidSession::new(sample())
+    }
+
+    fn files() -> TableRef {
+        TableRef {
+            schema: SCHEMA.into(),
+            name: "files".into(),
+        }
+    }
+
+    fn sql(s: &str) -> Query {
+        Query::Sql {
+            sql: s.into(),
+            confirmed: true,
+        }
+    }
+
+    /// Every row, as text.
+    fn run(s: &FsidSession, q: &str) -> Result<Vec<Vec<String>>> {
+        let o = s.open(sql(q), 1000)?;
+        s.close_cursor(o.cursor.unwrap());
+        Ok(o.page
+            .rows
+            .iter()
+            .map(|r| r.iter().map(show).collect())
+            .collect())
+    }
+
+    fn show(c: &Cell) -> String {
+        match c {
+            Cell::Null => "NULL".into(),
+            Cell::Int { v } | Cell::Float { v } | Cell::Text { v, .. } => v.clone(),
+            Cell::Bytes { len, .. } => format!("{len} bytes"),
+        }
+    }
+
+    #[test]
+    fn a_files_row_has_every_column() {
+        let s = session();
+        let rows = run(&s, "SELECT * FROM files WHERE id IN (3, 5) ORDER BY id").unwrap();
+        assert_eq!(
+            rows[0].join("|"),
+            "3|/data/gone/é.txt|é.txt|/data/gone|txt|file|30|1969-12-31 23:59:59|\
+             1969-12-31 23:59:59|1|NULL|0|0|3"
+        );
+        assert_eq!(
+            rows[1].join("|"),
+            "5|/data/b.zip!/in/c.txt|c.txt|/data/b.zip!/in|txt|file|7|NULL|NULL|0|/data/b.zip|0|0|3"
+        );
+        // A removed entry isn't there, nor is one past the end, nor a number that isn't whole.
+        for id in ["2", "99", "-1", "1.5", "NULL"] {
+            let q = format!("SELECT * FROM files WHERE id = {id}");
+            assert!(run(&s, &q).unwrap().is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_file_list_answers_as_an_index_does() {
+        let s = FsidSession::new(crate::index::list_sample());
+        let rows = run(&s, "SELECT * FROM files WHERE folder = 'D:\\Photos'").unwrap();
+        assert_eq!(
+            rows[0].join("|"),
+            "1|D:\\Photos\\beach, 2024.JPG|beach, 2024.JPG|D:\\Photos|jpg|file|2048|\
+             2023-09-24 03:33:20|NULL|0|NULL|1|0|0"
+        );
+        // A size the list doesn't give isn't 0.
+        assert_eq!(rows[1][6..9], ["NULL", "NULL", "NULL"]);
+        assert_eq!(s.count(&files()).unwrap(), 5);
+        assert_eq!(
+            run(&s, "SELECT * FROM extensions WHERE extension = 'jpg'").unwrap(),
+            [["jpg", "1", "2048"]]
+        );
+    }
+
+    #[test]
+    fn a_table_is_sorted_filtered_and_paged() {
+        let s = session();
+        assert_eq!(s.count(&files()).unwrap(), 6);
+        let o = s
+            .open(
+                Query::Table {
+                    table: files(),
+                    sort: Some(Sort {
+                        column: "size".into(),
+                        desc: true,
+                    }),
+                    filter: Some("kind = 'file' -- not folders".into()),
+                },
+                3,
+            )
+            .unwrap();
+        let names = |p: &Page| -> Vec<String> { p.rows.iter().map(|r| show(&r[2])).collect() };
+        assert_eq!(names(&o.page), ["b.zip", "é.txt", "a.txt"]);
+        assert!(!o.page.done);
+        assert_eq!(o.columns[6].decl.as_deref(), Some("INTEGER"));
+        let cursor = o.cursor.unwrap();
+        let p = s.fetch(cursor, 3).unwrap();
+        assert_eq!((names(&p), p.done), (vec!["c.txt".to_string()], true));
+        // Past the end, it stays at the end.
+        assert!(s.fetch(cursor, 3).unwrap().rows.is_empty());
+        s.close_cursor(cursor);
+        assert!(s.fetch(cursor, 3).is_err());
+    }
+
+    #[test]
+    fn the_other_tables_read_too() {
+        let s = session();
+        assert_eq!(
+            run(&s, "SELECT * FROM extensions").unwrap(),
+            [["txt", "3", "47"], ["zip", "1", "5000000000"]]
+        );
+        assert_eq!(
+            run(&s, "SELECT value FROM meta WHERE key = 'last_crawl_time'").unwrap(),
+            [["9"]]
+        );
+        assert_eq!(
+            run(&s, "SELECT value FROM header WHERE name = 'entries'").unwrap(),
+            [["6"]]
+        );
+        for node in s.tree(&[SCHEMA.into()]).unwrap() {
+            let t = TableRef {
+                schema: SCHEMA.into(),
+                name: node.name.clone(),
+            };
+            let o = s
+                .open(
+                    Query::Table {
+                        table: t.clone(),
+                        sort: None,
+                        filter: None,
+                    },
+                    100,
+                )
+                .unwrap();
+            let said: Vec<String> = s
+                .structure(&t)
+                .unwrap()
+                .columns
+                .into_iter()
+                .map(|c| c.name)
+                .collect();
+            let got: Vec<String> = o.columns.into_iter().map(|c| c.name).collect();
+            assert_eq!(said, got);
+            assert_eq!(s.count(&t).unwrap(), o.page.rows.len() as u64);
+        }
+    }
+
+    #[test]
+    fn nothing_but_reading_runs() {
+        let s = session();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.db");
+        let out = out.display();
+        for q in [
+            format!("ATTACH '{out}' AS x"),
+            format!("VACUUM INTO '{out}'"),
+            "VACUUM".into(),
+            "CREATE TABLE t(x)".into(),
+            "CREATE TEMP TABLE t(x)".into(),
+            "DROP TABLE files".into(),
+            "DELETE FROM files".into(),
+            "DELETE FROM meta".into(),
+            "INSERT INTO meta VALUES ('a', 'b')".into(),
+            "UPDATE files SET name = 'x'".into(),
+            "PRAGMA writable_schema = 1".into(),
+            "PRAGMA temp_store_directory = '/tmp'".into(),
+            "SELECT load_extension('x')".into(),
+            "BEGIN".into(),
+        ] {
+            assert!(run(&s, &q).is_err(), "{q}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert_eq!(run(&s, "PRAGMA table_info(files)").unwrap().len(), 14);
+        assert!(s.apply(1, vec![], true).is_err());
+    }
+
+    #[test]
+    fn mistakes_are_said_plainly() {
+        let s = session();
+        let why = |q: &str| run(&s, q).unwrap_err();
+        assert_eq!(
+            why("SELECT *\nFRM files"),
+            "Line 2: near \"FRM\": syntax error"
+        );
+        assert!(why("SELECT 1; SELECT 2").contains("more than one statement"));
+        assert!(why("  ").contains("SELECT"));
+        assert!(why("DELETE FROM meta").contains("only be read"));
+    }
+
+    #[test]
+    fn a_cut_value_is_read_whole() {
+        let s = session();
+        let o = s
+            .open(sql("SELECT 1, replace(hex(zeroblob(5000)), '00', 'é')"), 10)
+            .unwrap();
+        assert!(o.page.rows[0][1].is_cut());
+        let c = o.cursor.unwrap();
+        assert_eq!(s.cell(c, 0, 1).unwrap().text.unwrap(), "é".repeat(5000));
+        assert!(s.cell(c, 7, 0).is_err());
+    }
+
+    #[test]
+    fn cancel_stops_what_runs_and_not_what_waits() {
+        let s = session();
+        let waiting = s.open(sql("SELECT * FROM files"), 1).unwrap();
+        std::thread::scope(|scope| {
+            let long = scope.spawn(|| {
+                run(
+                    &s,
+                    "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)
+                     SELECT count(*) FROM n",
+                )
+            });
+            while !long.is_finished() {
+                s.cancel();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(long.join().unwrap().unwrap_err(), "Stopped.");
+        });
+        let rest = s.fetch(waiting.cursor.unwrap(), 100).unwrap();
+        assert_eq!(rest.rows.len(), 5);
+    }
+
+    #[test]
+    fn exports_every_row() {
+        let s = session();
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("out.csv");
+        let n = s
+            .export(
+                sql("SELECT name, size FROM files WHERE extension = 'txt'"),
+                Format::Csv,
+                &to,
+            )
+            .unwrap();
+        assert_eq!(n, 3);
+        let text = std::fs::read_to_string(&to).unwrap();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            ["name,size", "a.txt,10", "é.txt,30", "c.txt,7"]
+        );
+    }
+}

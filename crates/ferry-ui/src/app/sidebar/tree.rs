@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// A row's name with `badge` right after it, filling the row: a long name is cut short, the
+/// badge never is.
+pub(super) fn badged(name: gpui::Div, badge: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .child(name.min_w_0().truncate())
+        .child(badge)
+}
+
 impl Ferry {
     /// A row of the sidebar that opens its folder in the active pane (a phone or server's at
     /// `depth` 0: where that side was last in it). In a `tree`, an arrow before it shows the
@@ -18,10 +32,11 @@ impl Ferry {
         tree: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        self.side_item_with(id, i, name, src, path, depth, tree, None, cx)
+        self.side_item_with(id, i, name, src, path, depth, tree, None, None, cx)
     }
 
-    /// The same, with `fold` in the twisty's place: a phone's arrow folding its folders away.
+    /// The same, with `fold` in the twisty's place: a phone's arrow folding its folders away,
+    /// and `badge` right after the name.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn side_item_with(
         &self,
@@ -33,6 +48,7 @@ impl Ferry {
         depth: usize,
         tree: bool,
         fold: Option<gpui::AnyElement>,
+        mut badge: Option<gpui::AnyElement>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
@@ -94,8 +110,13 @@ impl Ferry {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(f)
                     .into_any_element(),
-                None => div().flex_1().truncate().child(name).into_any_element(),
+                None => match badge.take() {
+                    Some(b) => badged(div().child(name), b).into_any_element(),
+                    None => div().flex_1().truncate().child(name).into_any_element(),
+                },
             })
+            // Being renamed, the field fills the row up to it.
+            .children(badge)
             .on_mouse_down(gpui::MouseButton::Right, {
                 let (row, src, path) = (id.clone(), src.clone(), path.clone());
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {

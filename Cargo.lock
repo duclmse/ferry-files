@@ -2168,6 +2168,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferry-db-fsid"
+version = "0.1.0"
+dependencies = [
+ "ferry-db-protocol",
+ "fs-protocol",
+ "rusqlite",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "ferry-db-mysql"
 version = "0.1.0"
 dependencies = [

@@ -1,5 +1,6 @@
 //! The sidebar's devices: phones and cameras, and how they're connecting.
 
+use super::tree::badged;
 use super::*;
 
 /// How a phone is connected, as its badge says it, and in full for the badge's tooltip.
@@ -75,19 +76,18 @@ impl Ferry {
                 )
                 .into_any_element()
             });
-            let row = self
-                .side_item_with(
-                    format!("dev-{}", c.id).into(),
-                    Icon::Phone,
-                    c.label.clone(),
-                    c.id.clone(),
-                    c.default_dir.clone(),
-                    0,
-                    false,
-                    fold_button,
-                    cx,
-                )
-                .child(badge(format!("how-{}", c.id), c.transport, true, t));
+            let row = self.side_item_with(
+                format!("dev-{}", c.id).into(),
+                Icon::Phone,
+                c.label.clone(),
+                c.id.clone(),
+                c.default_dir.clone(),
+                0,
+                false,
+                fold_button,
+                Some(badge(format!("how-{}", c.id), c.transport, true, t).into_any_element()),
+                cx,
+            );
             devs = devs.child(super::row_buttons(
                 row,
                 format!("dev-row-{}", c.id),
@@ -134,15 +134,10 @@ impl Ferry {
                     .pr_2()
                     .h(px(30.))
                     .child(icon(Icon::Phone, t.line))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(t.muted)
-                            .child(f.name.clone()),
-                    )
-                    .child(badge(format!("how-{}", f.usb), f.transport, true, t))
+                    .child(badged(
+                        div().text_color(t.muted).child(f.name.clone()),
+                        badge(format!("how-{}", f.usb), f.transport, true, t),
+                    ))
                     .child(if busy {
                         div()
                             .flex_none()
@@ -195,15 +190,10 @@ impl Ferry {
                     .h(px(30.))
                     .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
                     .child(icon(Icon::Phone, t.danger))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(t.danger)
-                            .child(k.name.clone()),
-                    )
-                    .child(badge(format!("how-{}", k.key), &k.transport, false, t))
+                    .child(badged(
+                        div().text_color(t.danger).child(k.name.clone()),
+                        badge(format!("how-{}", k.key), &k.transport, false, t),
+                    ))
                     .child(super::on_hover(
                         group,
                         icon_button(

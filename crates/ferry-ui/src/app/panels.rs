@@ -435,7 +435,7 @@ impl Ferry {
                 SettingsEvent::ShowFolder(path) => {
                     this.close_settings(window, cx);
                     let pane = this.active_pane();
-                    pane.update(cx, |p, cx| p.show_folder("pc", path.clone(), cx));
+                    pane.update(cx, |p, cx| p.show_from_settings(path.clone(), cx));
                     pane.read(cx).focus(window);
                 }
             },

@@ -16,12 +16,13 @@ what the app does and how the code is laid out.
 cargo test -p ferry-core                      # the backend
 cargo test -p ferry-core --features fsd       # and its fsd client
 cargo test -p ferry-core --features fsd fsd::tests::with_a_real_fsd -- --ignored   # Ferry against the workspace's fsd, on a scratch folder
-cargo test -p ferry-db-protocol -p ferry-db-mysql -p ferry-db-redis   # the database drivers
+cargo test -p ferry-db-protocol -p ferry-db-fsid -p ferry-db-mysql -p ferry-db-redis   # the database drivers
 cargo test -p ferry-ext-archive               # RAR, 7z and tar
 cargo test -p ferry-core --features archive   # and ferry-core reading them as it reads a ZIP
 cargo test -p ferry-core --features libav     # ffmpeg's libraries in the app, against the ffmpeg program (needs libs/ffmpeg)
 FERRY_TEST_MYSQL=127.0.0.1:3306 FERRY_TEST_MYSQL_PASSWORD=… cargo test -p ferry-db-mysql -- --ignored   # against a server
 FERRY_TEST_REDIS=127.0.0.1:6379 cargo test -p ferry-db-redis -- --ignored
+FERRY_TEST_FSID=/path/to/index.fsid cargo test -p ferry-db-fsid --test real_index -- --ignored   # on an index fsd wrote, or an .efu list (only read)
 cd crates/ferry-ui && cargo test && cargo clippy --all-targets   # the app, in its own folder
 scripts/ferry.sh run [--web]                  # the app with an fsd (and its web page), building what's stale
 scripts/ferry.sh run --rebuild-fsd            # the app with a debug fsd built from here, on its own index and pipe, beside the installed service

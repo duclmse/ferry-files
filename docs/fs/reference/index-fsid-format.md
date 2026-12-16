@@ -1,12 +1,14 @@
 # `index.fsid` file format
 
-`index.fsid` is the on-disk snapshot of the memory store, fsd's file index. It lives at `<data_dir>/index.fsid`.
-This document describes **version 5**, the only version `fsd` reads and
-writes: a header, then the body compressed as one zstd frame. A file of any
-other version is refused, and fsd crawls again.
+`index.fsid` is the on-disk snapshot of the memory store, fsd's file index. It
+lives at `<data_dir>/index.fsid`. This document describes **version 5**, the
+only version `fsd` reads and writes: a header, then the body compressed as one
+zstd frame. A file of any other version is refused, and fsd crawls again.
 
 Source of truth: `crates/fs-daemon/src/store/memory_store/` (`crud.rs` for the
-header, `snapshot.rs` for the body, `state.rs` for entries).
+header, `snapshot.rs` for the body, `state.rs` for entries). Ferry's database
+driver `crates/ferry-db-fsid` (`src/index.rs`) reads this format too: change it
+with them.
 
 ## Layout
 
@@ -177,7 +179,7 @@ Readers must keep keys they do not recognise.
 {
   "event_id": 748574341,
   "roots": [["/data/watch", "96633AD9-2030-4FB7-9335-CDC24FE7821E"]],
-  "usn": [{ "...": "Windows only, omitted when empty" }]
+  "usn": [{"...": "Windows only, omitted when empty"}]
 }
 ```
 
@@ -236,8 +238,8 @@ another version is crawled again.
 
 ## Example
 
-The first bytes of a real 771-byte body with a 288-byte arena, as the zstd
-frame decompresses to them:
+The first bytes of a real 771-byte body with a 288-byte arena, as the zstd frame
+decompresses to them:
 
 ```
 a0 02                     arena_len 288 (varint)

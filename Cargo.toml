@@ -4,6 +4,7 @@ members = [
     "crates/ferry-core",
     "crates/ferry-logic",
     "crates/ferry-wasm",
+    "crates/ferry-db-fsid",
     "crates/ferry-db-mysql",
     "crates/ferry-db-protocol",
     "crates/ferry-db-redis",

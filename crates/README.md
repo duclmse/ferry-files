@@ -10,6 +10,7 @@ Each crate has a README saying what it is and how to build and test it.
 | [ferry-db-protocol](ferry-db-protocol/README.md) | `ferry-db-csv` (example) | Database drivers' types, protocol and SDK                                   |
 | [ferry-db-mysql](ferry-db-mysql/README.md)       | `ferry-db-mysql`         | Driver extension: MySQL and MariaDB                                         |
 | [ferry-db-redis](ferry-db-redis/README.md)       | `ferry-db-redis`         | Driver extension: Redis and Valkey                                          |
+| [ferry-db-fsid](ferry-db-fsid/README.md)         | `ferry-db-fsid`          | Driver extension: fsd's index (`index.fsid`) and `.efu` file lists          |
 | [fs-daemon](fs-daemon/README.md)                 | `fsd`                    | The file-search daemon                                                      |
 | [fs-cli](fs-cli/README.md)                       | `fs`                     | fsd's command line and TUI, over IPC                                        |
 | [fs-protocol](fs-protocol/README.md)             |                          | fsd's IPC wire format and client; the only fs crate Ferry uses              |

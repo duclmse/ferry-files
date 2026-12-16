@@ -56,6 +56,23 @@ pub fn app_folder(which: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The "ferry-files" folder that `path` (an app path) is, or is in, when it's one of those the
+/// app keeps its own folders in: its data's, or its cache's.
+pub fn own_folder(path: &str) -> Option<String> {
+    FOLDERS
+        .iter()
+        .map(|(which, _, _)| *which)
+        .chain(["fsd"])
+        .filter_map(|which| app_folder(which).ok()?.parent().map(Path::to_path_buf))
+        // Any other "ferry-files" isn't the app's, nor is the folder around one kept elsewhere.
+        .filter(|dir| dir.file_name().is_some_and(|n| n == "ferry-files"))
+        .map(|dir| crate::platform::app_path(&dir))
+        .find(|dir| {
+            path.strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+}
+
 #[cfg(target_os = "macos")]
 mod bulk;
 
@@ -163,6 +180,30 @@ pub fn clear_cache(which: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_apps_folders_are_in_its_own() {
+        let own = |p: &str| super::own_folder(p);
+        let scripts = crate::platform::app_path(&crate::platform::scripts_dir());
+        let dir = scripts.strip_suffix("/scripts").unwrap().to_string();
+        assert!(dir.ends_with("/ferry-files"));
+        for p in [
+            dir.clone(),
+            scripts.clone(),
+            format!("{scripts}/a/b.lua"),
+            format!("{dir}/fsd/logs"),
+        ] {
+            assert_eq!(own(&p), Some(dir.clone()), "{p}");
+        }
+        // Beside it, above it, or another folder of that name.
+        for p in [
+            format!("{dir}-old/backups"),
+            dir.strip_suffix("/ferry-files").unwrap().to_string(),
+            "/projects/ferry-files/scripts".to_string(),
+        ] {
+            assert_eq!(own(&p), None, "{p}");
+        }
+    }
+
     #[test]
     fn a_folder_size_counts_files_at_every_depth() {
         let dir = tempfile::tempdir().unwrap();

@@ -960,6 +960,20 @@ impl Pane {
         self.go(src, path, cx);
     }
 
+    /// Shows the computer's folder `path`, asked for in Settings: as `show_folder`, but for one of
+    /// Ferry's own, whose columns start at the "ferry-files" folder it's in.
+    pub fn show_from_settings(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(root) = ferry_core::settings::own_folder(&path) else {
+            return self.show_folder("pc", path, cx);
+        };
+        self.col_root = Some(("pc".to_string(), root));
+        if self.src == "pc" && self.path == path {
+            self.load(cx);
+        } else {
+            self.go("pc", path, cx);
+        }
+    }
+
     /// Where the column view starts for `dir`, shown from elsewhere: the first column stays when
     /// `dir` is in it, else it's the home folder when `dir` is in that, else the top, so the
     /// folders on the way are there to go back up through (`next_root` would start at `dir`).
