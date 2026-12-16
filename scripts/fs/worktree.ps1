@@ -222,7 +222,7 @@ switch ($Command) {
             Write-Host "no conflicted files in $path"
             return
         }
-        Write-Host "conflicted files in $path:"
+        Write-Host "conflicted files in ${path}:"
         foreach ($f in $files) {
             $full = Join-Path $path $f
             $n = 0
