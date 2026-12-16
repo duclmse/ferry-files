@@ -3,7 +3,21 @@
 //! changes are allowed (a cell, a new row, deleting one).
 
 use super::*;
+use crate::split::{self, From, Part};
 use ferry_core::db::{export::Format, Diagram, Edit, Structure};
+
+/// The Structure tab's Name and Type columns.
+const NAME: Part = column("db-structure-name");
+const TYPE: Part = column("db-structure-type");
+
+const fn column(key: &'static str) -> Part {
+    Part {
+        key,
+        from: From::Column { max: COL_MAX },
+        min: COL_MIN,
+        rest: 0.,
+    }
+}
 
 /// What the view shows of the database.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -309,14 +323,41 @@ impl DbView {
             .flex()
             .flex_col()
             .gap_1()
+            .on_drop(split::done)
             .child(head("Columns"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(split::heading(NAME, 200., t.line, "Name", cx))
+                    .child(split::heading(TYPE, 140., t.line, "Type", cx))
+                    .child("Details"),
+            )
             .children(s.columns.iter().map(|c| {
                 div()
                     .flex()
                     .flex_row()
                     .gap_3()
-                    .child(div().w(px(200.)).truncate().child(c.name.clone()))
-                    .child(div().w(px(140.)).text_color(t.muted).child(c.decl.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(split::size(NAME.key, 200., cx)))
+                            .truncate()
+                            .child(c.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(split::size(TYPE.key, 140., cx)))
+                            .truncate()
+                            .text_color(t.muted)
+                            .child(c.decl.clone()),
+                    )
                     .child(
                         div().text_xs().text_color(t.muted).child(
                             [

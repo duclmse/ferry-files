@@ -4,6 +4,7 @@
 
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
+use crate::split::{self, From, Part};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
 use crate::widgets::{field_box, icon, icon_button, search_box, toggle_button, word_button};
@@ -16,6 +17,17 @@ use gpui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// The room between a name and its new one, for the arrow.
+const ARROW_W: f32 = 28.;
+
+/// The names as they are, beside the new ones: their share of the width.
+const NOW: Part = Part {
+    key: "batch-now",
+    from: From::Share,
+    min: 120.,
+    rest: 0.,
+};
 
 pub enum BatchEvent {
     Close,
@@ -414,11 +426,46 @@ impl Render for BatchView {
                     ),
             )
             .child(
+                div()
+                    .flex_none()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(24.))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(gpui::relative(split::size(NOW.key, 0.5, cx)))
+                                    .truncate()
+                                    .child("Name now"),
+                            )
+                            .child(
+                                split::edge(&NOW)
+                                    .w(px(ARROW_W))
+                                    .flex()
+                                    .justify_center()
+                                    .child(div().w(px(1.)).h_full().bg(t.line)),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child("New name"))
+                            .on_drag_move(split::follow(NOW))
+                            .on_drop(split::done),
+                    ),
+            )
+            .child(
                 uniform_list(
                     "batch-rows",
                     n,
                     cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
                         let t = theme(cx);
+                        let now = split::size(NOW.key, 0.5, cx);
                         range
                             .map(|i| {
                                 let r = &rows[i];
@@ -430,18 +477,24 @@ impl Render for BatchView {
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap_2()
                                     .border_b_1()
                                     .border_color(t.line)
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
+                                            .flex_none()
+                                            .w(gpui::relative(now))
                                             .truncate()
                                             .text_color(t.muted)
                                             .child(SharedString::from(r.entry.name.clone())),
                                     )
-                                    .child("→")
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(ARROW_W))
+                                            .flex()
+                                            .justify_center()
+                                            .child("→"),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
@@ -451,7 +504,9 @@ impl Render for BatchView {
                                             .child(SharedString::from(r.new.clone())),
                                     )
                                     .when_some(r.problem.clone(), |d, p| {
-                                        d.child(div().text_xs().text_color(t.danger).child(p))
+                                        d.child(
+                                            div().ml_2().text_xs().text_color(t.danger).child(p),
+                                        )
                                     })
                             })
                             .collect::<Vec<_>>()

@@ -384,6 +384,14 @@ pub const COMMANDS: &[Command] = &[
         "secondary-s",
     ),
     ce(
+        "run_sql",
+        "Run the SQL selected, or all of it",
+        "db::RunSql",
+        crate::db::KEYS_CONTEXT,
+        "ctrl-enter",
+        crate::db::RUN_KEYS,
+    ),
+    ce(
         "browse_back",
         "Browse dialog: Back",
         "browse::Back",
@@ -477,6 +485,7 @@ pub fn bind_all(p: &crate::settings::Prefs, cx: &mut App) {
     crate::terminal::bind_keys(cx);
     crate::player::bind_keys(cx);
     crate::browse::bind_keys(cx);
+    crate::db::bind_keys(cx);
     let mut extra = vec![];
     for (cmd, keys) in changes(p) {
         // Its own keys do nothing where each was bound now.

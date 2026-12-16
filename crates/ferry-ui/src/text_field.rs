@@ -231,6 +231,13 @@ impl TextField {
     }
 
     /// Puts `text` in it, with the caret at its end.
+    /// The part of the text selected, if any.
+    pub fn selected_text(&self) -> Option<&str> {
+        self.content
+            .get(self.selected.clone())
+            .filter(|s| !s.is_empty())
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.content = text.to_string();
         self.selected = text.len()..text.len();

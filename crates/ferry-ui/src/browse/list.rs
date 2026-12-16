@@ -2,6 +2,7 @@
 
 use super::Browse;
 use crate::icons::Icon;
+use crate::split::{self, From, Part};
 use crate::theme::{theme, Theme};
 use crate::widgets::icon;
 use ferry_core::device::Entry;
@@ -76,6 +77,20 @@ pub(super) fn starting_with(es: &[Entry], typed: &str) -> Option<usize> {
 const SIZE_W: f32 = 80.;
 const DATE_W: f32 = 120.;
 
+/// The Size and Modified columns, whose left edges are dragged.
+const SIZE: Part = Part {
+    key: "browse-size",
+    from: From::ColumnEnd { max: 180. },
+    min: 56.,
+    rest: 0.,
+};
+const DATE: Part = Part {
+    key: "browse-date",
+    from: From::ColumnEnd { max: 240. },
+    min: 64.,
+    rest: 0.,
+};
+
 impl Browse {
     /// The list with its heading, in its box.
     pub(super) fn list_box(&self, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -139,25 +154,30 @@ impl Browse {
             .border_b_1()
             .border_color(t.line)
             .text_xs()
-            .child(
+            .child(div().flex_1().min_w_0().pl(px(24.)).child(cell(
+                "browse-by-name",
+                "Name",
+                Sort::Name,
+            )))
+            .child(split::heading(
+                SIZE,
+                SIZE_W,
+                t.line,
                 div()
-                    .flex_1()
-                    .pl(px(24.))
-                    .child(cell("browse-by-name", "Name", Sort::Name)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(SIZE_W))
                     .flex()
                     .justify_end()
                     .child(cell("browse-by-size", "Size", Sort::Size)),
-            )
-            .child(div().flex_none().w(px(DATE_W)).child(cell(
-                "browse-by-date",
-                "Modified",
-                Sort::Date,
-            )))
+                cx,
+            ))
+            .child(split::heading(
+                DATE,
+                DATE_W,
+                t.line,
+                div()
+                    .flex()
+                    .child(cell("browse-by-date", "Modified", Sort::Date)),
+                cx,
+            ))
     }
 
     fn rows(&self, t: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -182,6 +202,8 @@ impl Browse {
             self.entries.len(),
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 let t = theme(cx);
+                let size_w = split::size(SIZE.key, SIZE_W, cx);
+                let date_w = split::size(DATE.key, DATE_W, cx);
                 range
                     .filter_map(|i| this.entries.get(i).map(|e| (i, e.clone())))
                     .map(|(i, e)| {
@@ -211,7 +233,7 @@ impl Browse {
                             .child(
                                 div()
                                     .flex_none()
-                                    .w(px(SIZE_W))
+                                    .w(px(size_w))
                                     .flex()
                                     .justify_end()
                                     .text_xs()
@@ -225,7 +247,8 @@ impl Browse {
                             .child(
                                 div()
                                     .flex_none()
-                                    .w(px(DATE_W))
+                                    .w(px(date_w))
+                                    .truncate()
                                     .text_xs()
                                     .text_color(quiet)
                                     .child(crate::folder::date(e.mtime)),

@@ -942,6 +942,8 @@ impl Render for Browse {
             .on_drop(
                 cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.dropped(paths, cx)),
             )
+            // A column's edge let go.
+            .on_drop(crate::split::done)
             // The corner dragged: the dialog, kept in the middle, grows on both sides.
             .on_drag_move(cx.listener(|_, e: &DragMoveEvent<Corner>, window, cx| {
                 let mid = e.bounds.center();

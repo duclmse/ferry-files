@@ -1182,18 +1182,19 @@ impl BookView {
     }
 
     /// Rename ▸, as Copy is in a pane's menu: a click renames the row in its place, and beside
-    /// it are the names in Title Case and in UPPERCASE, for every row picked.
+    /// it, from its chevron, are the names in Title Case and in UPPERCASE, for every row picked.
     fn rename_menu(&self, rows: &[ContentsRow], cx: &mut Context<Self>) -> gpui::AnyElement {
         /// As wide as the submenu is likely to be, to tell whether it fits on the right.
         const SUB_W: f32 = 240.;
         let t = theme(cx);
         let room = self.toc_sub_room.clone();
+        let me = cx.entity().downgrade();
         let one = rows.len() == 1;
         let trigger = menu_item(
             "toc-rename",
             Icon::Rename,
             if one { "Rename" } else { "Rename all" },
-            "›",
+            "",
             true,
             t,
             |_, _, _| {},
@@ -1210,12 +1211,19 @@ impl BookView {
             .size_full(),
         )
         .when(self.toc_sub, |d| d.bg(t.hover_strong))
-        .on_hover(cx.listener(|this, on: &bool, _, cx| {
-            if *on && !this.toc_sub {
-                this.toc_sub = true;
-                cx.notify();
-            }
-        }))
+        .child(crate::widgets::submenu_button(
+            "toc-rename-more",
+            self.toc_sub,
+            t,
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if !this.toc_sub {
+                        this.toc_sub = true;
+                        cx.notify();
+                    }
+                });
+            },
+        ))
         .on_click(cx.listener(move |this, _, window, cx| {
             // Several rows have no one name to type over: the submenu is all there is.
             if one {

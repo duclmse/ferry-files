@@ -19,11 +19,39 @@ use std::sync::Arc;
 
 pub mod connect;
 mod more;
+#[cfg(test)]
+mod run_tests;
 mod scripts;
 mod tree;
 
 use ferry_core::db::export::Format;
 use more::Tab;
+
+gpui::actions!(db, [RunSql]);
+
+/// Where the database view's own keys work: wherever the keyboard is in it.
+pub const KEYS_CONTEXT: &str = "Database";
+/// Run's other key: ⌘↩ beside ⌃↩ on a Mac; elsewhere both are Ctrl+Enter.
+#[cfg(target_os = "macos")]
+pub const RUN_KEYS: &[(&str, &str)] = &[("cmd-enter", KEYS_CONTEXT)];
+#[cfg(not(target_os = "macos"))]
+pub const RUN_KEYS: &[(&str, &str)] = &[];
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys(
+        std::iter::once("ctrl-enter")
+            .chain(RUN_KEYS.iter().map(|(k, _)| *k))
+            .map(|k| gpui::KeyBinding::new(k, RunSql, Some(KEYS_CONTEXT))),
+    );
+}
+
+/// The rows a script gave, under it: their height, as their top edge was dragged.
+const RESULTS: crate::split::Part = crate::split::Part {
+    key: "db-results",
+    from: crate::split::From::Bottom,
+    min: 80.,
+    rest: 100.,
+};
 
 /// The file kinds opened as SQLite databases.
 pub const DB_EXTS: &[&str] = &["sqlite", "sqlite3", "db", "db3"];
@@ -445,6 +473,20 @@ impl DbView {
         self.open_query(Query::Sql { sql, confirmed }, cx);
     }
 
+    /// Runs the SQL of the tab shown: what's selected of it, else all of it.
+    fn run_shown(&mut self, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Script => self.run_script(cx),
+            // Not while a cell is being changed: that would take its row away.
+            Tab::Rows if self.editing.is_none() => {
+                let f = self.sql.read(cx);
+                let sql = f.selected_text().unwrap_or(f.text()).trim().to_string();
+                self.run_sql(sql, false, cx)
+            }
+            _ => {}
+        }
+    }
+
     fn more(&mut self, cx: &mut Context<Self>) {
         let (Some(s), Some(c)) = (self.session.clone(), self.cursor) else {
             return;
@@ -516,6 +558,8 @@ impl Render for DbView {
                     .flex_none()
                     .flex()
                     .items_center()
+                    .border_r_1()
+                    .border_color(t.line)
                     .child(
                         div()
                             .flex_1()
@@ -598,13 +642,13 @@ impl Render for DbView {
             .child(icon_button(
                 "db-run",
                 Icon::Play,
-                "Run",
+                format!(
+                    "Run, or just the part selected ({})",
+                    crate::keys::shown("ctrl-enter")
+                ),
                 true,
                 t,
-                cx.listener(|this, _, _, cx| {
-                    let s = this.sql.read(cx).text().trim().to_string();
-                    this.run_sql(s, false, cx)
-                }),
+                cx.listener(|this, _, _, cx| this.run_shown(cx)),
             ));
         let top = div()
             .flex_none()
@@ -614,6 +658,8 @@ impl Render for DbView {
             // The SQL to run gives rows, so it's over them only.
             .when(self.tab == Tab::Rows, |d| d.child(sql_row));
         div()
+            .key_context(KEYS_CONTEXT)
+            .on_action(cx.listener(|this, _: &RunSql, _, cx| this.run_shown(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -747,13 +793,23 @@ impl DbView {
                     )
                     .child(
                         div()
-                            .h(gpui::relative(0.4))
+                            .debug_selector(|| RESULTS.key.into())
+                            .relative()
+                            .map(|d| match crate::split::dragged(RESULTS.key, cx) {
+                                Some(h) => d.h(px(h)),
+                                None => d.h(gpui::relative(0.4)),
+                            })
+                            // The window may be lower than when it was dragged.
+                            .max_h(gpui::relative(0.85))
                             .flex_none()
                             .flex()
                             .border_t_1()
                             .border_color(t.line)
-                            .child(grid),
-                    ),
+                            .child(grid)
+                            .child(crate::split::edge(&RESULTS)),
+                    )
+                    .on_drag_move(crate::split::follow(RESULTS))
+                    .on_drop(crate::split::done),
             ),
             // Connected with nothing opened yet: nothing is queried until a table is picked.
             _ if self.table.is_none() && self.columns.is_empty() && self.session.is_some() => d
@@ -881,7 +937,10 @@ impl DbView {
                         .child(icon_button(
                             "db-script-run",
                             Icon::Play,
-                            "Run the script, or the part selected",
+                            format!(
+                                "Run the script, or the part selected ({})",
+                                crate::keys::shown("ctrl-enter")
+                            ),
                             true,
                             t,
                             cx.listener(|this, _, _, cx| this.run_script(cx)),

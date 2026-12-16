@@ -694,7 +694,8 @@ fn menu_item_in(
     } else {
         (t.disabled, t.disabled)
     };
-    // "›" at the end of its keys: it opens a submenu, shown with a chevron.
+    // "›" at the end of its keys: a chevron, for an item whose submenu can't open now (one that
+    // can has a `submenu_button`).
     let (keys, opens) = match keys.strip_suffix('›') {
         Some(k) => (k.trim_end(), true),
         None => (keys, false),
@@ -729,6 +730,48 @@ fn menu_item_in(
             d.hover(|s| s.bg(t.hover_strong))
                 .active(|s| s.bg(t.line_strong))
                 .on_click(on_click)
+        })
+}
+
+/// The chevron at the end of a menu item that has a submenu, to add as the item's last child: the
+/// submenu opens (`on_open`) with the pointer on it, not on the rest of the item, or with a click,
+/// which isn't the item's. `open`: it's open now.
+pub fn submenu_button(
+    id: impl Into<ElementId>,
+    open: bool,
+    t: Theme,
+    on_open: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let on_hover = on_open.clone();
+    div()
+        .id(id)
+        // To the item's edge, over its padding: the submenu is right beside it.
+        .mr(px(-8.))
+        .w(px(30.))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .rounded(size::r8())
+        .when(open, |d| d.bg(t.line_strong))
+        .hover(|s| s.bg(t.line_strong))
+        .child(div().w(px(1.)).h(px(14.)).bg(t.line))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .child(sized_icon(Icon::Right, 12., t.subtle)),
+        )
+        .on_hover(move |on, window, cx| {
+            if *on {
+                on_hover(window, cx)
+            }
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_open(window, cx)
         })
 }
 
@@ -895,4 +938,59 @@ fn boxed_field(
         .rounded(size::r8())
         .children(lead.map(|i| icon(i, t.muted)))
         .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+#[cfg(test)]
+mod submenu_tests {
+    use super::*;
+    use gpui::{point, Modifiers, TestAppContext};
+
+    /// An item with a submenu: whether that's open, and the clicks the item had.
+    struct Host(bool, usize);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = theme(cx);
+            let me = cx.entity().downgrade();
+            let click = cx.listener(|this, _, _, _| this.1 += 1);
+            div().w(px(200.)).child(
+                menu_item("item", Icon::Copy, "Copy", "", true, t, click).child(submenu_button(
+                    "more",
+                    self.0,
+                    t,
+                    move |_, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.0 = true;
+                            cx.notify();
+                        });
+                    },
+                )),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_submenu_opens_from_its_chevron_alone(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::new(
+                gpui::WindowAppearance::Light,
+                Default::default(),
+            ))
+        });
+        let (host, cx) = cx.add_window_view(|_, _| Host(false, 0));
+        let (item, chevron) = (point(px(100.), px(15.)), point(px(185.), px(15.)));
+        let mut state = |at, click: bool| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            if click {
+                cx.simulate_click(at, Modifiers::none());
+            }
+            cx.run_until_parked();
+            host.read_with(cx, |h, _| (h.0, h.1))
+        };
+        assert_eq!(state(item, false), (false, 0));
+        assert_eq!(state(item, true), (false, 1));
+        assert_eq!(state(chevron, false), (true, 1));
+        // Its click isn't the item's.
+        assert_eq!(state(chevron, true), (true, 1));
+    }
 }

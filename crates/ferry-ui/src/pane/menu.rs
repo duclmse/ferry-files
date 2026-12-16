@@ -139,7 +139,34 @@ impl Pane {
         cx.notify();
     }
 
-    /// A menu item with a chevron that opens `which` beside it, on hover or click.
+    /// The chevron of the item `which` opens from: with the pointer on it, `which` opens.
+    fn sub_button(&self, which: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        crate::widgets::submenu_button(
+            gpui::SharedString::from(format!("m-sub-{which}")),
+            self.sub == Some(which),
+            theme(cx),
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.sub != Some(which) {
+                        this.sub = Some(which);
+                        cx.notify();
+                    }
+                });
+            },
+        )
+    }
+
+    /// The pointer on the item `which` opens from: another's submenu closes. Its own stays, as
+    /// the way to one that opened on the left is over the item.
+    fn keep_sub(&mut self, which: &'static str, on: bool, cx: &mut Context<Self>) {
+        if on && self.sub.is_some_and(|s| s != which) {
+            self.sub = None;
+            cx.notify();
+        }
+    }
+
+    /// A menu item that only opens `which` beside it: with the pointer on its chevron, or a click.
     fn sub_trigger(
         &self,
         id: &'static str,
@@ -149,16 +176,12 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let t = theme(cx);
-        menu_item(id, i, label, "›", true, t, |_, _, _| {})
+        menu_item(id, i, label, "", true, t, |_, _, _| {})
             .relative()
             .child(self.sub_place(which))
+            .child(self.sub_button(which, cx))
             .when(self.sub == Some(which), |d| d.bg(t.hover_strong))
-            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                if *on && this.sub != Some(which) {
-                    this.sub = Some(which);
-                    cx.notify();
-                }
-            }))
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| this.keep_sub(which, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.sub = Some(which);
                 cx.notify();
@@ -264,7 +287,7 @@ impl Pane {
             "m-copy",
             Icon::Copy,
             label,
-            keys("⌘C  ›", "Ctrl+C  ›"),
+            keys("⌘C", "Ctrl+C"),
             true,
             Box::new(Copy),
             t,
@@ -272,13 +295,9 @@ impl Pane {
         )
         .relative()
         .child(self.sub_place("copy"))
+        .child(self.sub_button("copy", cx))
         .when(self.sub == Some("copy"), |d| d.bg(t.hover_strong))
-        .on_hover(cx.listener(|this, on: &bool, _, cx| {
-            if *on && this.sub != Some("copy") {
-                this.sub = Some("copy");
-                cx.notify();
-            }
-        }));
+        .on_hover(cx.listener(|this, on: &bool, _, cx| this.keep_sub("copy", *on, cx)));
         if self.sub != Some("copy") {
             return trigger.into_any_element();
         }
@@ -420,7 +439,7 @@ impl Pane {
 
     /// Run script ▸: the scripts, each run on what's picked with a click or tried (changing
     /// nothing) with the eye at its end, then Scripts… for the panel. The scripts open to the side
-    /// on hover. With `at`, they run in that folder (a folder right-clicked alone) rather than on
+    /// from its chevron. With `at`, they run in that folder (a folder right-clicked alone) rather than on
     /// what's picked.
     fn script_menu(
         &self,

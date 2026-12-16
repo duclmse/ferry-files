@@ -22,6 +22,11 @@ pub enum From {
     Bottom,
     /// The first of two parts side by side: its share of the width, 0 to 1.
     Share,
+    /// A table's column whose right edge is dragged: its width, up to `max`. The listener goes on
+    /// the column's own cell in the heading.
+    Column { max: f32 },
+    /// The same for a column along the table's right side, whose left edge is dragged.
+    ColumnEnd { max: f32 },
 }
 
 /// A part that can be resized: its key in `Prefs::sizes`, its side, the least it can be and
@@ -52,6 +57,8 @@ pub fn measure(part: &Part, bounds: Bounds<Pixels>, at: Point<Pixels>) -> f32 {
     match part.from {
         From::Left => fit(f32::from(at.x - bounds.left()), w),
         From::Bottom => fit(f32::from(bounds.bottom() - at.y), h),
+        From::Column { max } => f32::from(at.x - bounds.left()).clamp(part.min, max),
+        From::ColumnEnd { max } => f32::from(bounds.right() - at.x).clamp(part.min, max),
         From::Share => {
             if w <= 0. {
                 return 0.5;
@@ -107,6 +114,21 @@ pub fn edge(part: &Part) -> Stateful<gpui::Div> {
             .h_full()
             .w(px(crate::theme::size::inset()))
             .cursor_col_resize(),
+        From::Column { .. } => d
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(6.))
+            .cursor(gpui::CursorStyle::ResizeColumn),
+        // In the gap before the column.
+        From::ColumnEnd { .. } => d
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-7.))
+            .w(px(6.))
+            .cursor(gpui::CursorStyle::ResizeColumn),
     };
     with_tip(d)
         .on_drag(Edge(key), |_, _, _, cx| cx.new(|_| gpui::Empty))
@@ -144,6 +166,37 @@ pub fn column(part: &Part, default: f32, content: impl IntoElement, cx: &App) ->
         .w(px(size(part.key, default, cx)))
         .child(content)
         .child(edge(part))
+}
+
+/// A table's heading cell over the column `part` (`From::Column` or `From::ColumnEnd`), at its
+/// width, with its edge to drag. The rows' cells take the same `size`.
+pub fn heading(
+    part: Part,
+    default: f32,
+    line: gpui::Rgba,
+    content: impl IntoElement,
+    cx: &App,
+) -> gpui::Div {
+    div()
+        .debug_selector(move || part.key.into())
+        .relative()
+        .flex_none()
+        .w(px(size(part.key, default, cx)))
+        .map(|d| match part.from {
+            From::ColumnEnd { .. } => d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-5.))
+                    .w(px(1.))
+                    .bg(line),
+            ),
+            _ => d.border_r_1().border_color(line),
+        })
+        .child(content)
+        .child(edge(&part))
+        .on_drag_move(follow(part))
 }
 
 /// A number for the element id, from the key.
@@ -185,6 +238,27 @@ mod tests {
         assert_eq!(measure(&p, b(), point(px(0.), px(400.))), 200.);
         assert_eq!(measure(&p, b(), point(px(0.), px(590.))), 80.);
         assert_eq!(measure(&p, b(), point(px(0.), px(10.))), 480.);
+    }
+
+    #[test]
+    fn a_tables_column_is_measured_in_its_own_cell() {
+        let p = |from| Part {
+            key: "c",
+            from,
+            min: 50.,
+            rest: 0.,
+        };
+        // The cell is from 100 to 1100.
+        let (l, r) = (
+            p(From::Column { max: 400. }),
+            p(From::ColumnEnd { max: 400. }),
+        );
+        assert_eq!(measure(&l, b(), point(px(300.), px(0.))), 200.);
+        assert_eq!(measure(&l, b(), point(px(0.), px(0.))), 50.);
+        assert_eq!(measure(&l, b(), point(px(900.), px(0.))), 400.);
+        assert_eq!(measure(&r, b(), point(px(1000.), px(0.))), 100.);
+        assert_eq!(measure(&r, b(), point(px(1200.), px(0.))), 50.);
+        assert_eq!(measure(&r, b(), point(px(200.), px(0.))), 400.);
     }
 
     #[test]

@@ -96,6 +96,8 @@ checked and backed up.
   was read is refused, and the tab offers Reload or Save as….
 - A script open on two connections gets a tab for each; a save reloads the others that have no
   unsaved changes.
+- Ctrl+Enter (⌘Enter too on a Mac; `db::RunSql`, changed in Settings > Keyboard) runs the part
+  selected, or all of it. The rows it gives are under the script; their top edge is dragged.
 - Format (⇧⌥F) lays out the selection or all the SQL with `sqlformat`, as one undoable edit.
 - The UI says "SQL scripts", as "scripts" means the Lua scripts.
 
