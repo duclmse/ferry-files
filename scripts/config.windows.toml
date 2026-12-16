@@ -228,7 +228,7 @@ event_batch_size = 100
 # or "usn" (the NTFS change journal, as Everything reads it;
 # needs administrator rights, so the service; other roots use "native").
 # Whenever changes are lost, a timestamp scan finds them.
-# scripts/fs/bench-live.py compares them.
+# scripts/bench-live.py compares them.
 backend = "native"
 # Changes are collected this long and applied together.
 debounce_ms = 500

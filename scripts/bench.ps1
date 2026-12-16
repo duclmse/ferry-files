@@ -1,12 +1,12 @@
 #Requires -Version 5.1
 # fsd's benchmarks, one subcommand each:
 #
-#   scripts\fs\bench.ps1 crawl [-TargetDir <path>] ...   crawl throughput (the default)
-#   scripts\fs\bench.ps1 query <DataDir> [Iterations]   query latency on a kept index
-#   scripts\fs\bench.ps1 windows [-TargetDir <path>] ... the Windows end-to-end benchmark
-#   scripts\fs\bench.ps1 drives [-Roots C:\,D:\] ...     indexing whole drives
-#   scripts\fs\bench.ps1 everything [-OutDir <path>] ... bench windows' measurements of voidtools Everything
-#   scripts\fs\bench.ps1 live [--backends ...]           live-change latency per watcher backend
+#   scripts\bench.ps1 crawl [-TargetDir <path>] ...   crawl throughput (the default)
+#   scripts\bench.ps1 query <DataDir> [Iterations]   query latency on a kept index
+#   scripts\bench.ps1 windows [-TargetDir <path>] ... the Windows end-to-end benchmark
+#   scripts\bench.ps1 drives [-Roots C:\,D:\] ...     indexing whole drives
+#   scripts\bench.ps1 everything [-OutDir <path>] ... bench windows' measurements of voidtools Everything
+#   scripts\bench.ps1 live [--backends ...]           live-change latency per watcher backend
 #                                                        (bench-live.py, with Python)
 #
 # Each subcommand's options are described above its function below. With no subcommand, or
@@ -62,8 +62,8 @@ param(
 # missing), in an isolated scratch config.
 #
 # Usage:
-#   scripts\fs\bench.ps1 crawl [-TargetDir <path>] [-WithContent] [-KeepDb] [-DataDir <path>]
-#   scripts\fs\bench.ps1 query <DataDir> [Iterations]
+#   scripts\bench.ps1 crawl [-TargetDir <path>] [-WithContent] [-KeepDb] [-DataDir <path>]
+#   scripts\bench.ps1 query <DataDir> [Iterations]
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
 # initial full crawl via GET /stats, and reports throughput. -TargetDir
@@ -242,7 +242,7 @@ $contentToml
         Write-Host "Throughput:         $filesPerSec files/sec, $entriesPerSec entries/sec"
         if ($KeepDb) {
             Write-Host "Data dir kept at:   $workDir"
-            Write-Host "  Query it with:    scripts\fs\bench.ps1 query $workDir"
+            Write-Host "  Query it with:    scripts\bench.ps1 query $workDir"
         }
         Write-Host "=============================================================="
     }
@@ -261,7 +261,7 @@ function Invoke-Query {
     $DataDir = (Resolve-Path $DataDir).Path
     $config  = Join-Path $DataDir "config.toml"
     if (-not (Test-Path $config)) {
-        Write-Error "no config.toml found in $DataDir (run scripts\fs\bench.ps1 -KeepDb first)"
+        Write-Error "no config.toml found in $DataDir (run scripts\bench.ps1 -KeepDb first)"
         exit 1
     }
 
@@ -360,7 +360,7 @@ function Invoke-Query {
 
 if ($Mode -eq "query") {
     if (-not $DataDir) {
-        Write-Error "usage: scripts\fs\bench.ps1 query <DataDir> [Iterations]"
+        Write-Error "usage: scripts\bench.ps1 query <DataDir> [Iterations]"
         exit 1
     }
     Invoke-Query
@@ -377,7 +377,7 @@ if ($Mode -eq "query") {
 # while sampling the daemon's CPU time, working set and private bytes.
 #
 # Usage:
-#   scripts\fs\bench.ps1 windows [-TargetDir <path>]
+#   scripts\bench.ps1 windows [-TargetDir <path>]
 #       [-DataDir <path>] [-OutDir <path>] [-RootStyle forward|backslash]
 #       [-Clients 8] [-LoadSeconds 20] [-IdleSeconds 15] [-Iterations 5]
 #       [-CrawlTimeout 3600] [-UseMft] [-NoContent]
@@ -1152,11 +1152,11 @@ exit $exitCode
 # set and private bytes are sampled throughout.
 #
 # Usage (from PowerShell or Windows Terminal, not Git Bash: see the note on Ctrl+C below):
-#   scripts\fs\bench.ps1 drives                 # every fixed drive
-#   scripts\fs\bench.ps1 drives -Roots C:\,D:\       # only these drives (or any folders)
-#   scripts\fs\bench.ps1 drives -Enumeration walk    # never read the NTFS file table
-#   scripts\fs\bench.ps1 drives -Content             # also index text files' contents
-#   scripts\fs\bench.ps1 drives -OneDiskAtATime      # every root in turn (indexer.disks_at_once = false)
+#   scripts\bench.ps1 drives                 # every fixed drive
+#   scripts\bench.ps1 drives -Roots C:\,D:\       # only these drives (or any folders)
+#   scripts\bench.ps1 drives -Enumeration walk    # never read the NTFS file table
+#   scripts\bench.ps1 drives -Content             # also index text files' contents
+#   scripts\bench.ps1 drives -OneDiskAtATime      # every root in turn (indexer.disks_at_once = false)
 #
 # Run it from an elevated prompt to let fsd read each NTFS drive's file table (the default,
 # -Enumeration auto, reads it for a root that is a whole volume): over all of C: that took 33 s
@@ -1526,7 +1526,7 @@ finally {
 # while sampling Everything's working set and private bytes.
 #
 # Usage:
-#   scripts\fs\bench.ps1 everything [-OutDir <path>] [-Iterations 3]
+#   scripts\bench.ps1 everything [-OutDir <path>] [-Iterations 3]
 #       [-IndexTimeout 1800] [-EverythingVersion 1.4.1.1032] [-EsVersion 1.1.0.38]
 #
 # Everything reads the file table of every fixed NTFS volume, which needs an

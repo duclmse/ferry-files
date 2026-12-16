@@ -1,7 +1,7 @@
 """Live-change benchmark: how fast and how completely each watcher backend
 gets changes made while fsd runs into the index.
 
-usage: python scripts/fs/bench-live.py <fsd binary> [--backends notify,native,usn]
+usage: python scripts/bench-live.py <fsd binary> [--backends notify,native,usn]
                                     [--dirs 40] [--files 1000] [--es es.exe]
 
 Each backend gets a fresh daemon (memory store) watching a fresh folder under

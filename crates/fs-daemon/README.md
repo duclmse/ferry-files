@@ -12,11 +12,8 @@ fs --config config.toml search "*.rs size:>1kb"
 ```
 
 - Settings: [config.toml](config.toml) documents every one (Linux paths);
-  `scripts/fs/config.windows.toml` and `config.macos.toml` are the same for
-  those systems.
-- Using it (services, APIs, tokens, ZIPs, file lists, extensions, tuning,
-  troubleshooting): [docs/fs/USAGE.md](../../docs/fs/USAGE.md).
-- How it's built:
-  [docs/fs/reference/fs-daemon-modules.md](../../docs/fs/reference/fs-daemon-modules.md).
-- Building, testing and benchmarking:
-  [docs/fs/DEVELOPMENT.md](../../docs/fs/DEVELOPMENT.md).
+  `scripts/config.windows.toml` and `config.macos.toml` are the same for those systems.
+- Using it (services, APIs, tokens, ZIPs, file lists, extensions, tuning, troubleshooting):
+  [docs/fs/USAGE.md](../../docs/fs/USAGE.md).
+- How it's built: [docs/fs/reference/fs-daemon-modules.md](../../docs/fs/reference/fs-daemon-modules.md).
+- Building, testing and benchmarking: [docs/fs/DEVELOPMENT.md](../../docs/fs/DEVELOPMENT.md).

@@ -17,7 +17,7 @@ warm file cache.
 
 ## Summary
 
-`scripts\fs\bench.ps1 windows -TargetDir C:\Windows` (defaults: 8 clients, 20 s
+`scripts\bench.ps1 windows -TargetDir C:\Windows` (defaults: 8 clients, 20 s
 load, 15 s idle, 5 iterations); C:\Windows is 348,615 entries.
 
 |                                        |                          Memory store |                      SQLite store |
@@ -55,7 +55,7 @@ watcher no longer running (on `16968e5` with `notify`: 168 / 140 req/s).
 
 ## Live changes per watcher backend
 
-`python -I scripts/fs/bench-live.py target/release/fsd.exe --backends notify,native,usn --es es.exe`
+`python -I scripts/bench-live.py target/release/fsd.exe --backends notify,native,usn --es es.exe`
 from an elevated console, on `d7f961b`. Memory store, a fresh temp folder per
 backend; Everything 1.5 (the installed one, which reads the USN journal) is
 polled through `es.exe`, which adds about 36 ms per poll. Times are until a
@@ -267,7 +267,7 @@ about 0.2 ms for 100 serialized hits.
 
 ## End-to-end query latency, `C:\Windows`
 
-`scripts/fs/bench.ps1 windows`, 5 iterations of 100 results each, client-side
+`scripts/bench.ps1 windows`, 5 iterations of 100 results each, client-side
 median in ms (first run; the post-restart run is within noise of it).
 
 | Query                  | Memory |    SQLite |
@@ -290,7 +290,7 @@ median in ms (first run; the post-restart run is within noise of it).
 SQLite `*.rs` and `*.toml` cost ~45 ms whenever fewer matches exist than
 were asked for, because every name without an extension (each of the 167k
 folders) is checked. With 50 results asked and 52 `.rs` files present it
-stops early: `scripts\fs\bench.ps1 query` measures 1–2 ms for `*.rs` (three runs,
+stops early: `scripts\bench.ps1 query` measures 1–2 ms for `*.rs` (three runs,
 20 iterations each, max 12–14 ms) and 44 ms for `*.toml`.
 
 ## Process profile, `C:\Windows`

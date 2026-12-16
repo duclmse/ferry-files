@@ -3,9 +3,9 @@
 # missing), in an isolated scratch config.
 #
 # Usage:
-#   scripts/fs/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
-#   scripts/fs/bench.sh query DATA_DIR [ITERATIONS]
-#   scripts/fs/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
+#   scripts/bench.sh [crawl] [TARGET_DIR] [--with-content] [--keep-db] [--data-dir DIR]
+#   scripts/bench.sh query DATA_DIR [ITERATIONS]
+#   scripts/bench.sh live [--backends notify,native] [--dirs 40] [--files 1000] ...
 #
 # crawl (the default) runs the daemon against a real directory tree, times the
 # initial full crawl via GET /stats, and reports throughput. TARGET_DIR
@@ -28,7 +28,7 @@
 #
 # live runs bench-live.py with Python 3: how fast and how completely each
 # watcher backend gets changes made while fsd runs into the index. Its options
-# are in that file. On Windows, scripts/fs/bench.ps1 also has the windows,
+# are in that file. On Windows, scripts/bench.ps1 also has the windows,
 # drives and everything benchmarks.
 set -euo pipefail
 
@@ -37,7 +37,7 @@ REPO_ROOT="$(pwd)"
 
 if [ ! -x "target/release/fsd" ]; then
     echo "==> Building release binary first"
-    scripts/fs/setup.sh build
+    scripts/setup.sh build
 fi
 BIN="$REPO_ROOT/target/release/fsd"
 
@@ -221,19 +221,19 @@ EOF
     echo "Throughput:         ${FILES_PER_SEC} files/sec, ${ENTRIES_PER_SEC} entries/sec"
     if [ "$KEEP_DB" -eq 1 ]; then
         echo "Data dir kept at:   $WORKDIR"
-        echo "Query it with:      scripts/fs/bench.sh query $WORKDIR"
+        echo "Query it with:      scripts/bench.sh query $WORKDIR"
     fi
     echo "=============================================================="
 }
 
 bench_query() {
-    DATA_DIR="${1:?usage: scripts/fs/bench.sh query DATA_DIR [ITERATIONS]}"
+    DATA_DIR="${1:?usage: scripts/bench.sh query DATA_DIR [ITERATIONS]}"
     ITERATIONS="${2:-20}"
     DATA_DIR="$(cd "$DATA_DIR" && pwd)"
     CONFIG="$DATA_DIR/config.toml"
 
     if [ ! -f "$CONFIG" ]; then
-        echo "no config.toml found in $DATA_DIR (run scripts/fs/bench.sh --keep-db first)" >&2
+        echo "no config.toml found in $DATA_DIR (run scripts/bench.sh --keep-db first)" >&2
         exit 1
     fi
 
@@ -348,7 +348,7 @@ case "${1:-}" in
         ;;
     live)
         shift
-        exec python3 -I scripts/fs/bench-live.py "$BIN" "$@"
+        exec python3 -I scripts/bench-live.py "$BIN" "$@"
         ;;
     *) bench_crawl "$@" ;;
 esac

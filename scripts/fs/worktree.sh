@@ -3,7 +3,7 @@
 # helpers for the rebase/merge conflicts that come with juggling several of
 # them. Worktrees live as siblings of the repo, under
 # ../<repo-name>-worktrees/<branch-sanitized>, so they never pollute the
-# main checkout or get walked by scripts/fs/bench.sh et al.
+# main checkout or get walked by scripts/bench.sh et al.
 #
 # Usage:
 #   scripts/fs/worktree.sh add <branch> [base]        create/checkout a worktree

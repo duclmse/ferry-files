@@ -2,16 +2,16 @@
 # Run, start or stop fsd.
 #
 # Usage:
-#   scripts\fs\fsd.ps1 run       # in the foreground (direct mode, not via the Windows Service)
-#   scripts\fs\fsd.ps1 start     # unless it is already running (see below)
-#   scripts\fs\fsd.ps1 stop      # cleanly, wherever it runs (see below)
-#   scripts\fs\fsd.ps1 restart   # stop, then start
+#   scripts\fsd.ps1 run       # in the foreground (direct mode, not via the Windows Service)
+#   scripts\fsd.ps1 start     # unless it is already running (see below)
+#   scripts\fsd.ps1 stop      # cleanly, wherever it runs (see below)
+#   scripts\fsd.ps1 restart   # stop, then start
 #
 # start:
 #   - Installed as the FsDaemon service: starts the service if it is stopped.
 #   - Otherwise: starts `fsd daemon` in the background, with no window, and
 #     waits until it answers over IPC. With neither $env:FS_CONFIG nor a
-#     config.toml, it uses scripts\fs\config.default.toml.
+#     config.toml, it uses scripts\config.default.toml.
 # stop:
 #   - The FsDaemon service: stops the service (needs an elevated PowerShell).
 #   - A background fsd (from start): runs `fsd --config <its config> stop` for
@@ -48,7 +48,7 @@ function Find-Bin {
         }
     }
     if (-not $bin) {
-        Write-Error "fsd.exe not found. Run scripts\fs\setup.ps1 build or scripts\fs\setup.ps1 install first."
+        Write-Error "fsd.exe not found. Run scripts\setup.ps1 build or scripts\setup.ps1 install first."
         exit 1
     }
     return (Resolve-Path $bin).Path
@@ -66,7 +66,7 @@ function Find-Config {
         }
     }
     if (-not $config) {
-        Write-Error "No config found. Run scripts\fs\setup.ps1 install, or set `$env:FS_CONFIG."
+        Write-Error "No config found. Run scripts\setup.ps1 install, or set `$env:FS_CONFIG."
         exit 1
     }
     return (Resolve-Path $config).Path
@@ -219,7 +219,7 @@ switch ($Command) {
         Invoke-Start (Get-Wait 30)
     }
     default {
-        Write-Host "Usage: scripts\fs\fsd.ps1 run|start|stop|restart [-WaitSeconds N] [-ProcessId ID,...] [-Force]"
+        Write-Host "Usage: scripts\fsd.ps1 run|start|stop|restart [-WaitSeconds N] [-ProcessId ID,...] [-Force]"
         exit 2
     }
 }

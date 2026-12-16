@@ -1661,10 +1661,10 @@ mod tests {
             assert!(missing.is_empty(), "{file} lacks {missing:?}");
         };
         let usual = USUAL_SKIP;
-        check("scripts/fs/config.macos.toml", usual);
-        check("scripts/fs/config.windows.toml", usual);
+        check("scripts/config.macos.toml", usual);
+        check("scripts/config.windows.toml", usual);
         check("crates/fs-daemon/config.toml", usual);
         #[cfg(target_os = "macos")]
-        check("scripts/fs/config.macos.toml", MAC_SKIP);
+        check("scripts/config.macos.toml", MAC_SKIP);
     }
 }

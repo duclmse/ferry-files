@@ -2,16 +2,16 @@
 # Run, start or stop fsd.
 #
 # Usage:
-#   scripts/fs/fsd.sh run       # in the foreground (direct mode, not via systemd/launchd)
-#   scripts/fs/fsd.sh start     # unless it is already running (see below)
-#   scripts/fs/fsd.sh stop      # cleanly, wherever it runs (see below)
-#   scripts/fs/fsd.sh restart   # stop, then start
+#   scripts/fsd.sh run       # in the foreground (direct mode, not via systemd/launchd)
+#   scripts/fsd.sh start     # unless it is already running (see below)
+#   scripts/fsd.sh stop      # cleanly, wherever it runs (see below)
+#   scripts/fsd.sh restart   # stop, then start
 #
 # start:
 #   - Installed as a service (systemd unit, launchd job): starts it if stopped.
 #   - Otherwise: starts `fsd daemon` in the background and waits until it
 #     answers over IPC. With neither FS_CONFIG nor a config.toml, it uses
-#     scripts/fs/config.default.toml.
+#     scripts/config.default.toml.
 # stop:
 #   - Installed as a service (systemd unit, launchd job): stops it.
 #   - A background fsd (from start): sends it SIGTERM, which lets it save its
@@ -32,7 +32,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/../.."
 
 usage() {
-    echo "usage: scripts/fs/fsd.sh run|start|stop|restart" >&2
+    echo "usage: scripts/fsd.sh run|start|stop|restart" >&2
 }
 
 # Sets BIN to fsd: FS_BIN, the release build, or the one on PATH.
@@ -44,7 +44,7 @@ find_bin() {
         elif command -v fsd >/dev/null 2>&1; then
             BIN="$(command -v fsd)"
         else
-            echo "fsd not found. Run scripts/fs/setup.sh build or scripts/fs/setup.sh install first." >&2
+            echo "fsd not found. Run scripts/setup.sh build or scripts/setup.sh install first." >&2
             exit 1
         fi
     fi
@@ -62,7 +62,7 @@ find_config() {
         done
     fi
     if [ -z "$CONFIG" ]; then
-        echo "No config.toml found. Run scripts/fs/setup.sh install, or set FS_CONFIG=<path>." >&2
+        echo "No config.toml found. Run scripts/setup.sh install, or set FS_CONFIG=<path>." >&2
         exit 1
     fi
 }
@@ -87,7 +87,7 @@ cmd_run() {
 cmd_start() {
     local wait="${FS_WAIT:-30}"
     # `fsd install-service` names the unit fsd and the launchd job fs.fsd;
-    # scripts/fs/setup.sh install names them fs and com.fs.daemon.
+    # scripts/setup.sh install names them fs and com.fs.daemon.
     if command -v systemctl >/dev/null 2>&1; then
         for unit in fsd fs; do
             for scope in --user --system; do

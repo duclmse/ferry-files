@@ -34,7 +34,7 @@ never depend on each other, and the client never depends on the daemon.
 ```sh
 cargo check --workspace                      # fastest feedback
 cargo build                                  # debug, whole workspace
-cargo build --release -p fs-daemon -p fs-cli # or scripts/fs/setup.sh build / setup.ps1 build
+cargo build --release -p fs-daemon -p fs-cli # or scripts/setup.sh build / setup.ps1 build
 cargo build --release --workspace            # also the extension
 ```
 
@@ -45,12 +45,12 @@ Release binaries land in `target/release/` (`fsd`, `fs`, `fs-ext-sftpd`, plus
 
 1. Copy `crates/fs-daemon/config.toml` somewhere and set `watch_paths`,
    `data_dir` and `log_dir`. Use a small tree while developing.
-   `scripts/fs/config.default.toml` lists every field with its default.
+   `scripts/config.default.toml` lists every field with its default.
 2. Validate, then run in the foreground:
 
    ```sh
    target/release/fsd --config my.toml validate-config
-   target/release/fsd --config my.toml daemon     # or scripts/fs/fsd.sh run
+   target/release/fsd --config my.toml daemon     # or scripts/fsd.sh run
    ```
 
 3. Talk to it:
@@ -115,7 +115,7 @@ cargo test --workspace
 cargo build --release --workspace
 ```
 
-The Windows job additionally runs `scripts/fs/bench.ps1 windows` against
+The Windows job additionally runs `scripts/bench.ps1 windows` against
 `C:\Windows\System32` with and without `-UseMft`, and installs, queries and
 removes the Windows Service. `unix-service` does the same with a systemd system
 unit (Ubuntu) and a LaunchDaemon (macOS), searching as the runner's unprivileged
@@ -160,13 +160,13 @@ Reports go to `target/criterion/`. Compare against a baseline with
 ### End-to-end (real daemon, real tree)
 
 ```sh
-scripts/fs/bench.sh [DIR] [--with-content]          # crawl throughput only
-scripts/fs/bench.sh query <kept-data-dir>            # query latency on a kept index
-scripts/fs/bench.sh live [--backends notify,native]  # live-change latency (Python 3)
+scripts/bench.sh [DIR] [--with-content]          # crawl throughput only
+scripts/bench.sh query <kept-data-dir>            # query latency on a kept index
+scripts/bench.sh live [--backends notify,native]  # live-change latency (Python 3)
 ```
 
-On Windows, `scripts\fs\bench.ps1 -KeepDb` and
-`scripts\fs\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1`
+On Windows, `scripts\bench.ps1 -KeepDb` and
+`scripts\bench.ps1 query <kept-data-dir>` do the same. `bench.ps1`
 hard-kills the daemon, so a kept index holds only what its last
 `snapshot_interval_secs` save wrote.
 
@@ -174,8 +174,8 @@ hard-kills the daemon, so a kept index holds only what its last
 # Crawl, idle, query latency, 8-client load, clean stop, offline changes,
 # restart catch-up, all while sampling CPU, working set and private bytes;
 # ends with the size of every file in the data dir (index.fsid, tantivy).
-.\scripts\fs\bench.ps1 windows -TargetDir C:\Windows\System32
-.\scripts\fs\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
+.\scripts\bench.ps1 windows -TargetDir C:\Windows\System32
+.\scripts\bench.ps1 windows -TargetDir C:\ -UseMft -NoContent   # elevated
 ```
 
 Indexing whole drives: a cold crawl of every fixed drive (or `-Roots`), sampling CPU, working set and private bytes, then the idle memory and the
@@ -184,8 +184,8 @@ fsd up. Elevated, NTFS drives are read from their file table
 (`-Enumeration auto`, the default); `-Enumeration walk` compares the walk.
 
 ```powershell
-.\scripts\fs\bench.ps1 drives                                # every fixed drive
-.\scripts\fs\bench.ps1 drives -Roots C:\,D:\
+.\scripts\bench.ps1 drives                                # every fixed drive
+.\scripts\bench.ps1 drives -Roots C:\,D:\
 ```
 
 Results go to `target\bench-drives\<timestamp>\` (`summary.txt`, `samples.csv`,
@@ -195,7 +195,7 @@ Live changes, per watcher backend (each gets a fresh daemon on a temp folder;
 `usn` needs an elevated prompt, `--es` also polls a running Everything):
 
 ```powershell
-scripts\fs\bench.ps1 live --backends notify,native,usn   # bench-live.py on target\release\fsd.exe
+scripts\bench.ps1 live --backends notify,native,usn   # bench-live.py on target\release\fsd.exe
 ```
 
 Results go to `target\bench-windows\<timestamp>\` (`summary.txt`, `samples.csv`,
@@ -208,7 +208,7 @@ kill and the memory store never writes `index.fsid`. Latest numbers are in
 
 ## 9. Helper scripts
 
-In `scripts/fs/`, each as `.sh` and `.ps1`:
+In `scripts/`, each as `.sh` and `.ps1`:
 
 | Command                               | Does                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------ |
@@ -216,8 +216,10 @@ In `scripts/fs/`, each as `.sh` and `.ps1`:
 | `setup install`                       | the binaries, a config and a systemd, launchd or Windows service         |
 | `setup clean`                         | dev-machine disk cleanup (not repo-specific; read it before running)     |
 | `fsd run`, `start`, `stop`, `restart` | fsd in the foreground, or started and stopped (its service if installed) |
-| `worktree`                            | sibling git worktrees under `../<repo>-worktrees/`                       |
 | `bench`                               | see section 8                                                            |
+
+`worktree`, in `scripts/fs/` rather than `scripts/` (it isn't specific to this
+project - any repo's sibling git worktrees under `../<repo>-worktrees/`).
 
 ## 10. Docs
 

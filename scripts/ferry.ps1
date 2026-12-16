@@ -45,7 +45,7 @@ fsd changed, it's stopped, given the new one and started again (Windows asks for
     'build fs' = @'
 usage: scripts\ferry.ps1 build fs [-NoRestart] [-Zip]
 
-Builds fsd, fs and sftpd (release, via scripts\fs\setup.ps1 build) and bundles them with
+Builds fsd, fs and sftpd (release, via scripts\setup.ps1 build) and bundles them with
 setup.ps1, a sample config and USAGE.md in target\release\bundle\fs.
   -NoRestart   leave a running target\release fsd stopped after the build
   -Zip         also zip the folder

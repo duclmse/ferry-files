@@ -39,7 +39,7 @@ the usual tests. CI runs the ferry-core tests, ferry-ui's tests and
 
 `scripts/ferry.sh` is every build and run script in one (`scripts/ferry.sh
 COMMAND --help`); `scripts/ferry.ps1` is the same on Windows, with the same
-commands and `-Name` options: change the two together. `scripts/fs/setup.sh`
+commands and `-Name` options: change the two together. `scripts/setup.sh`
 and `.ps1` (fs's install), `fmt-stdin.sh`, `free-mtp.sh` and
 `copy-lua-scripts.py` stay on their own.
 

@@ -53,26 +53,26 @@ section.
 
 ```sh
 # Windows (PowerShell)
-scripts\fs\setup.ps1 build                # fsd, fs and the sftpd extension, release mode
-scripts\fs\setup.ps1 install              # copies fsd.exe and fs.exe, writes a config that
+scripts\setup.ps1 build                # fsd, fs and the sftpd extension, release mode
+scripts\setup.ps1 install              # copies fsd.exe and fs.exe, writes a config that
                                           # indexes every drive inside the PC (not USB ones)
-scripts\fs\setup.ps1 install -Service     # the same, and registers the Windows service (admin)
+scripts\setup.ps1 install -Service     # the same, and registers the Windows service (admin)
 scripts\ferry.ps1 build fs [-Zip]        # setup.ps1 build, then a folder (and zip) to install
                                           # on another PC: target\release\bundle\fs, with
                                           # setup.ps1 (run setup.ps1 install there)
 
 # Linux / macOS
-scripts/fs/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
-scripts/fs/setup.sh install               # user install (~/.local/bin), config, user service
-sudo scripts/fs/setup.sh install --system # system-wide, with a system service
+scripts/setup.sh build                 # fsd and fs; add -p fs-ext-sftpd for the extension
+scripts/setup.sh install               # user install (~/.local/bin), config, user service
+sudo scripts/setup.sh install --system # system-wide, with a system service
 scripts/ferry.sh build fs [--zip]         # setup.sh build with sftpd, then a folder (and
                                           # tarball) to install on another computer:
                                           # target/release/bundle/fs, with setup.sh
                                           # (run setup.sh install there)
 ```
 
-**Starting it by hand.** `scripts/fs/fsd.ps1 start` and
-`scripts/fs/fsd.sh start` start fsd only if it isn't already running. If fsd is
+**Starting it by hand.** `scripts/fsd.ps1 start` and
+`scripts/fsd.sh start` start fsd only if it isn't already running. If fsd is
 installed as a service and stopped, they start the service. Otherwise they start
 `fsd daemon` in the background and wait for it to answer over IPC.
 
@@ -81,7 +81,7 @@ They look for a config in this order:
 1. `$FS_CONFIG`;
 2. `./config.toml`;
 3. the installed config;
-4. `scripts/fs/config.default.toml`.
+4. `scripts/config.default.toml`.
 
 The last one watches nothing until you add a watch path (see section 4).
 
@@ -96,7 +96,7 @@ while fsd was stopped (section 12).
 
 ## 3. Configuration
 
-[`scripts/fs/config.default.toml`](../../scripts/fs/config.default.toml) lists
+[`scripts/config.default.toml`](../../scripts/config.default.toml) lists
 every field with its default and a line on what it does. `config.windows.toml`,
 `config.macos.toml` and `crates/fs-daemon/config.toml` (Linux) are commented
 examples for each platform.
@@ -870,7 +870,7 @@ Each script has a PowerShell (`.ps1`) and a shell (`.sh`) version unless noted.
 
 | Symptom                                                  | Look at                                                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `fs`: cannot connect                                     | Is fsd running (`scripts/fs/fsd.sh start`)? Does `fs` read the same config, so the same `api.ipc_path`?      |
+| `fs`: cannot connect                                     | Is fsd running (`scripts/fsd.sh start`)? Does `fs` read the same config, so the same `api.ipc_path`?      |
 | `fs`: unsupported version                                | `fs` and `fsd` come from different builds; rebuild both                                                      |
 | A config edit has no effect                              | fsd reads the file only at startup: run `fs config reload`, which says what is wrong with it, or restart fsd |
 | Search finds nothing yet                                 | `fs stats`: the first crawl may still be running (`last_crawl_secs` is 0 until it ends)                      |

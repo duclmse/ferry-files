@@ -40,7 +40,7 @@ usage_build_fs() {
   cat <<'EOF'
 usage: scripts/ferry.sh build fs [--no-restart] [--zip]
 
-Builds fsd, fs and sftpd (release, via scripts/fs/setup.sh build) and bundles them with
+Builds fsd, fs and sftpd (release, via scripts/setup.sh build) and bundles them with
 setup.sh, a sample config and USAGE.md in target/release/bundle/fs.
   --no-restart   leave a running target/release fsd stopped after the build
   --zip          also pack the folder as a .tar.gz
@@ -459,9 +459,9 @@ for a in "$@"; do
 done
 
 if [ "$no_restart" = 1 ]; then
-  FS_NO_RESTART=1 "$root/scripts/fs/setup.sh" build -p fs-ext-sftpd
+  FS_NO_RESTART=1 "$root/scripts/setup.sh" build -p fs-ext-sftpd
 else
-  "$root/scripts/fs/setup.sh" build -p fs-ext-sftpd
+  "$root/scripts/setup.sh" build -p fs-ext-sftpd
 fi
 
 version="$(sed -nE 's/^version = "(.*)"/\1/p' "$root/crates/fs-daemon/Cargo.toml" | head -1)"
@@ -471,8 +471,8 @@ rm -rf "$dir"
 mkdir -p "$dir/extensions/sftpd"
 cp "$release/fsd" "$release/fs" "$dir/"
 cp "$release/fs-ext-sftpd" "$root/crates/fs-ext-sftpd/extension.toml" "$dir/extensions/sftpd/"
-cp "$root/scripts/fs/setup.sh" "$dir/"
-cp "$root/scripts/fs/config.default.toml" "$dir/config.example.toml"
+cp "$root/scripts/setup.sh" "$dir/"
+cp "$root/scripts/config.default.toml" "$dir/config.example.toml"
 cp "$root/docs/fs/USAGE.md" "$dir/"
 echo "==> fs $version: $dir"
 
