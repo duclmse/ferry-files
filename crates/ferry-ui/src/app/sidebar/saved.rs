@@ -31,49 +31,45 @@ impl Ferry {
             .into();
             let gone = w.name.clone();
             let name: SharedString = w.name.clone().into();
+            let row = div()
+                .id(("ws", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                // Its icon under the section's name.
+                .pl(side_icon_pl(0))
+                .pr_2()
+                .h(px(26.))
+                .rounded(crate::theme::size::r8())
+                .hover(|s| s.bg(t.hover))
+                .child(icon(Icon::Columns, t.muted))
+                .child(div().flex_1().truncate().child(name.clone()))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(w) = this.workspaces.get(i).cloned() {
+                        this.apply(w, window, cx);
+                    }
+                }));
+            let row = super::row_buttons(
+                row,
+                format!("ws-{i}"),
+                icon_button(
+                    ("ws-remove", i),
+                    Icon::Close,
+                    "Remove this workspace",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.workspaces.retain(|x| x.name != gone);
+                        this.remember(cx);
+                        cx.notify();
+                    }),
+                ),
+                t,
+            );
             ws = ws.child(super::reorderable(
-                div()
-                    .id(("ws-row", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .id(("ws", i))
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            // The box around the row (`reorderable`) gives its left margin.
-                            .mr(px(SIDE_MX))
-                            .pl(side_icon_pl(1))
-                            .pr_2()
-                            .h(px(26.))
-                            .rounded(crate::theme::size::r6())
-                            .hover(|s| s.bg(t.hover))
-                            .child(icon(Icon::Columns, t.muted))
-                            .child(div().flex_1().truncate().child(w.name.clone()))
-                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(w) = this.workspaces.get(i).cloned() {
-                                    this.apply(w, window, cx);
-                                }
-                            })),
-                    )
-                    .child(icon_button(
-                        ("ws-remove", i),
-                        Icon::Close,
-                        "Remove this workspace",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.workspaces.retain(|x| x.name != gone);
-                            this.remember(cx);
-                            cx.notify();
-                        }),
-                    )),
+                row,
                 crate::app::SideList::Workspaces,
                 i,
                 name,
