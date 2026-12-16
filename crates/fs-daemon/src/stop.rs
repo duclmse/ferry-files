@@ -4,7 +4,9 @@
 //!
 //! Unix sends SIGTERM to the PID in `data_dir/fs.pid`, and only while a lock
 //! shows that a daemon runs: a crash leaves the file behind, and its number
-//! may since have gone to another program. Windows has no such
+//! may since have gone to another program. Only the lock's holder writes the
+//! file, so it names the right process; where it doesn't (an fsd from before
+//! `fs.lock`), the system is asked which process has the lock open. Windows has no such
 //! signal for a process without a console window of its own, so the daemon
 //! waits on a named event beside its instance mutex and `stop` sets it. The
 //! event gets the creator's default security: a service's can be set only by
@@ -26,12 +28,15 @@ pub enum Outcome {
 
 /// Asks the daemon using `data_dir` to stop, and waits up to `wait` for it.
 pub fn stop(data_dir: &Path, wait: Duration) -> Result<Outcome, AppError> {
+    let asked = holder(data_dir);
     if !imp::request(data_dir)? {
         return Ok(Outcome::NotRunning);
     }
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
-        if !imp::running(data_dir) {
+        // A service manager may start another one the moment this one is gone.
+        let next = asked.is_some() && holder(data_dir).is_some_and(|p| Some(p) != asked);
+        if next || !imp::running(data_dir) {
             return Ok(Outcome::Stopped);
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -42,6 +47,20 @@ pub fn stop(data_dir: &Path, wait: Duration) -> Result<Outcome, AppError> {
 /// Whether a daemon is running with `data_dir`.
 pub fn is_running(data_dir: &Path) -> bool {
     imp::running(data_dir)
+}
+
+/// The process id of the daemon running with `data_dir`. None when there is
+/// none, or it can't be told (always on Windows).
+pub fn holder(data_dir: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        imp::holder(data_dir).and_then(|p| u32::try_from(p.as_raw()).ok())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = data_dir;
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -180,6 +199,76 @@ mod imp {
             .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
     }
 
+    /// The processes, this one aside, that have `path` open.
+    fn having_open(path: &Path) -> Vec<Pid> {
+        let me = std::process::id().to_string();
+        #[cfg(target_os = "linux")]
+        let pids: Vec<String> = {
+            let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            let has = |proc: &Path| {
+                std::fs::read_dir(proc.join("fd")).is_ok_and(|fds| {
+                    fds.flatten()
+                        .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == path))
+                })
+            };
+            std::fs::read_dir("/proc")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|p| has(&p.path()))
+                .map(|p| p.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let pids: Vec<String> = {
+            // By its full path: a service's PATH may leave /usr/sbin out.
+            let lsof = if cfg!(target_os = "macos") {
+                "/usr/sbin/lsof"
+            } else {
+                "lsof"
+            };
+            std::process::Command::new(lsof)
+                .args(["-t", "-n", "-P", "--"])
+                .arg(path)
+                .output()
+                .map(|out| {
+                    String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .map(|l| l.trim().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        pids.iter()
+            .filter(|p| **p != me)
+            .filter_map(|p| p.parse().ok())
+            .filter(|p| *p > 0)
+            .map(Pid::from_raw)
+            .collect()
+    }
+
+    /// The daemon running with `data_dir`, where it can be told for sure.
+    pub fn holder(data_dir: &Path) -> Option<Pid> {
+        let named = || pid(data_dir).filter(|p| kill(*p, None) != Err(Errno::ESRCH));
+        let only = |pids: Vec<Pid>| match pids[..] {
+            [one] => Some(one),
+            _ => None,
+        };
+        if held(&lock_path(data_dir)) {
+            return named().or_else(|| only(having_open(&lock_path(data_dir))));
+        }
+        let index_lock = index_lock_path(data_dir);
+        if !held(&index_lock) {
+            return None;
+        }
+        // Older fsds overwrote each other's PID file, so it comes second.
+        match having_open(&index_lock) {
+            // Another user's process is not shown.
+            none if none.is_empty() => named(),
+            pids => only(pids),
+        }
+    }
+
     /// Daemon side: the one daemon on a data folder, until this is dropped.
     /// The system lets go of the lock when the process ends, however it ends.
     pub struct InstanceGuard {
@@ -200,7 +289,16 @@ mod imp {
             .truncate(false)
             .open(lock_path(data_dir))
             .map_err(AppError::Io)?;
-        let taken = match lock.try_lock() {
+        // `held` takes the lock for a moment to look at it, so one refusal is not yet an answer.
+        let mut got = lock.try_lock();
+        for _ in 0..5 {
+            if !matches!(got, Err(TryLockError::WouldBlock)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            got = lock.try_lock();
+        }
+        let taken = match got {
             Ok(()) => held(&index_lock_path(data_dir)),
             Err(TryLockError::WouldBlock) => true,
             // Some network file systems have no locks; Tantivy's own check is left there.
@@ -210,8 +308,7 @@ mod imp {
             }
         };
         if taken {
-            let who = pid(data_dir)
-                .filter(|p| kill(*p, None).is_ok())
+            let who = holder(data_dir)
                 .map(|p| format!(" (PID {p})"))
                 .unwrap_or_default();
             return Err(AppError::Config(format!(
@@ -235,11 +332,17 @@ mod imp {
         }
         let unnamed = || {
             AppError::Config(format!(
-                "an fsd is using {}, but its fs.pid doesn't say which: stop it by its process id",
+                "an fsd is using {}, but its process can't be told: stop it where it was started",
                 data_dir.display()
             ))
         };
-        let pid = pid(data_dir).ok_or_else(unnamed)?;
+        let Some(pid) = holder(data_dir) else {
+            return if running(data_dir) {
+                Err(unnamed())
+            } else {
+                Ok(false)
+            };
+        };
         match kill(pid, Signal::SIGTERM) {
             Ok(()) => Ok(true),
             // It may have finished stopping since `running` looked.
@@ -301,6 +404,50 @@ mod tests {
         assert!(stop(dir.path(), Duration::ZERO).is_err(), "no PID to stop");
         drop(index);
         acquire(dir.path()).unwrap();
+    }
+
+    /// Runs the test below in a process of its own, as an fsd whose PID file
+    /// is no use.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_system_names_a_daemon_its_pid_file_does_not() {
+        for lock in ["fs.lock", "tantivy/.tantivy-writer.lock"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("tantivy")).unwrap();
+            let file = dir.path().join(lock);
+            std::fs::write(&file, "").unwrap();
+            let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "stop::tests::hold_a_lock"])
+                .env("FSD_TEST_HOLD", &file)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while !is_running(dir.path()) && start.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let found = holder(dir.path());
+            let asked = imp::request(dir.path());
+            if !matches!(asked, Ok(true)) {
+                let _ = other.kill();
+            }
+            other.wait().unwrap();
+            assert_eq!(found, Some(other.id()), "{lock}");
+            assert!(asked.unwrap(), "{lock}");
+            assert!(!is_running(dir.path()), "{lock}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "a process the test above runs"]
+    fn hold_a_lock() {
+        let Some(path) = std::env::var_os("FSD_TEST_HOLD") else {
+            return;
+        };
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.lock().unwrap();
+        std::thread::sleep(Duration::from_secs(60));
     }
 
     #[cfg(unix)]

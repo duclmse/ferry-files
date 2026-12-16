@@ -187,31 +187,6 @@ fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// Asks a program to end, as Ctrl+C would, and waits up to `wait` for it to. False where there's
-/// no such thing (Windows), when it isn't this user's, or when it's still running.
-pub fn end_process(pid: u32, wait: std::time::Duration) -> bool {
-    if cfg!(windows) || i32::try_from(pid).map_or(true, |p| p <= 1) {
-        return false;
-    }
-    let signal = |name: &str| {
-        command("kill")
-            .args([name, &pid.to_string()])
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    if !signal("-TERM") {
-        return false;
-    }
-    let start = std::time::Instant::now();
-    while signal("-0") {
-        if start.elapsed() >= wait {
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    true
-}
-
 /// Runs a program that changes the system's services, and gives what it wrote to stderr when it
 /// fails. On Windows services belong to the whole PC, so it runs with an administrator's
 /// permission (Windows asks); elsewhere it runs as the user.

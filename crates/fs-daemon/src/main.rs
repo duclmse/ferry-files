@@ -310,7 +310,12 @@ async fn main() {
             }
         },
         Command::RestartService { scope } => match service::restart(scope.scope()) {
-            Ok(()) => println!("Service '{}' restarted.", service::SERVICE_NAME),
+            Ok(notes) => {
+                for n in notes {
+                    println!("{n}");
+                }
+                println!("Service '{}' restarted.", service::SERVICE_NAME);
+            }
             Err(e) => {
                 eprintln!("restart-service: {e}");
                 std::process::exit(1);

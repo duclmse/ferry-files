@@ -57,16 +57,123 @@ pub struct Installed {
     pub notes: Vec<String>,
 }
 
+/// How long an fsd may take to save its index as it makes room for the service.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Stops the fsd that uses `config`'s index, if one does: the service would
+/// refuse to start beside it. Returns a line about it for the user, unless it
+/// was the service itself.
+fn make_room(config: &Path, scope: Scope) -> Result<Option<String>> {
+    use crate::stop::{holder, is_running, stop, Outcome};
+    let data_dir = crate::config::load(config)?.data_dir;
+    // The service reads a relative path from the config's folder.
+    let data_dir = work_dir(config).join(data_dir);
+    if !is_running(&data_dir) {
+        return Ok(None);
+    }
+    let pid = holder(&data_dir);
+    let who = pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
+    let is_service = status(scope).is_ok_and(|st| {
+        let fact = |label: &str| st.facts.iter().find(|f| f.0 == label).map(|f| &f.1);
+        match pid {
+            Some(p) => fact("pid") == Some(&p.to_string()),
+            None => fact("state").is_some_and(|s| s.starts_with("running")),
+        }
+    });
+    match stop(&data_dir, STOP_WAIT) {
+        Ok(Outcome::Stopped) if !is_service => Ok(Some(format!(
+            "Stopped the fsd that was using this index{who}."
+        ))),
+        Ok(Outcome::Stopped | Outcome::NotRunning) => Ok(None),
+        Ok(Outcome::Stopping) => Err(AppError::Service(format!(
+            "the fsd using this index{who} is still saving it after {}s: try again once it has stopped",
+            STOP_WAIT.as_secs()
+        ))),
+        Err(e) => Err(AppError::Service(format!(
+            "another fsd{who} is using this index and could not be stopped: {e}"
+        ))),
+    }
+}
+
+/// The config file the installed service starts fsd with.
+fn installed_config(scope: Scope) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let args = {
+        let _ = scope;
+        windows::command_line()?
+    };
+    #[cfg(target_os = "macos")]
+    let args = launchd::arguments(&std::fs::read_to_string(launchd::plist_path(scope).ok()?).ok()?);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let args = systemd::arguments(&std::fs::read_to_string(systemd::unit_path(scope).ok()?).ok()?);
+    #[cfg(not(any(windows, unix)))]
+    let args: Vec<String> = {
+        let _ = scope;
+        vec![]
+    };
+    config_arg(&args)
+}
+
+/// What follows `--config` in a command line.
+fn config_arg(args: &[String]) -> Option<PathBuf> {
+    let at = args.iter().position(|a| a == "--config" || a == "-c")?;
+    args.get(at + 1).map(PathBuf::from)
+}
+
+/// Splits a command line into words: double quotes group, and a backslash
+/// keeps a quote (and with `escapes`, itself) as it is.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn words(line: &str, escapes: bool) -> Vec<String> {
+    let mut out = vec![];
+    let mut word = String::new();
+    let (mut quoted, mut started) = (false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars
+                .peek()
+                .is_some_and(|n| *n == '"' || (escapes && *n == '\\')) =>
+            {
+                word.extend(chars.next());
+                started = true;
+            }
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if std::mem::take(&mut started) {
+                    out.push(std::mem::take(&mut word));
+                }
+            }
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(word);
+    }
+    out
+}
+
 /// Registers fsd with the service manager and starts it. Installing again
-/// replaces the earlier registration.
+/// replaces the earlier registration. Another fsd using the config's index is
+/// stopped first; when it can't be, nothing changes.
 pub fn install(exe: &Path, config: &Path, scope: Scope) -> Result<Installed> {
     #[cfg(windows)]
+    windows_only(scope)?;
+    let stopped = make_room(config, scope)?;
+    let mut installed = register(exe, config, scope)?;
+    installed.notes.splice(0..0, stopped);
+    Ok(installed)
+}
+
+fn register(exe: &Path, config: &Path, scope: Scope) -> Result<Installed> {
+    #[cfg(windows)]
     {
-        if scope == Scope::User {
-            return Err(AppError::Service(
-                "Windows services run for the whole computer; leave out --user".into(),
-            ));
-        }
+        let _ = scope;
         windows::install(exe, config)?;
         Ok(Installed {
             file: None,
@@ -166,11 +273,23 @@ pub fn status(scope: Scope) -> Result<Status> {
 
 /// Stops the service and starts it again from its installed file, so a
 /// service manager still holding an older or another registration under the
-/// same name runs the installed one afterwards.
-pub fn restart(scope: Scope) -> Result<()> {
+/// same name runs the installed one afterwards. Another fsd using its index is
+/// stopped first, as `install` does. Returns lines for the user.
+pub fn restart(scope: Scope) -> Result<Vec<String>> {
+    #[cfg(windows)]
+    windows_only(scope)?;
+    let stopped = match installed_config(scope) {
+        Some(config) => make_room(&config, scope)?,
+        None => None,
+    };
+    start_again(scope)?;
+    Ok(stopped.into_iter().collect())
+}
+
+fn start_again(scope: Scope) -> Result<()> {
     #[cfg(windows)]
     {
-        windows_only(scope)?;
+        let _ = scope;
         windows::restart()
     }
     #[cfg(target_os = "macos")]
@@ -302,6 +421,17 @@ mod systemd {
         }
         out.push('"');
         out
+    }
+
+    /// The words of a unit file's `ExecStart=`: `quote` undone.
+    pub(super) fn arguments(unit: &str) -> Vec<String> {
+        unit.lines()
+            .find_map(|l| l.strip_prefix("ExecStart="))
+            .map(|line| words(line, true))
+            .unwrap_or_default()
+            .iter()
+            .map(|w| w.replace("%%", "%").replace("$$", "$"))
+            .collect()
     }
 
     pub(super) fn unit(exe: &Path, config: &Path, scope: Scope) -> String {
@@ -492,6 +622,26 @@ mod launchd {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
+    }
+
+    /// A plist's `ProgramArguments`, as `plist` writes them.
+    pub(super) fn arguments(plist: &str) -> Vec<String> {
+        let array = plist
+            .split_once("<key>ProgramArguments</key>")
+            .and_then(|(_, rest)| rest.split_once("</array>"))
+            .map_or("", |(array, _)| array);
+        array
+            .split("<string>")
+            .skip(1)
+            .filter_map(|s| s.split_once("</string>"))
+            .map(|(s, _)| {
+                s.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+                    .replace("&amp;", "&")
+            })
+            .collect()
     }
 
     pub(super) fn plist(exe: &Path, config: &Path, scope: Scope, log: &Path) -> String {
@@ -919,6 +1069,20 @@ pub mod windows {
         Ok(st)
     }
 
+    /// The words of the command the installed service runs.
+    pub fn command_line() -> Option<Vec<String>> {
+        let manager =
+            ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).ok()?;
+        let svc = manager
+            .open_service(SERVICE_NAME, ServiceAccess::QUERY_CONFIG)
+            .ok()?;
+        let config = svc.query_config().ok()?;
+        Some(super::words(
+            &config.executable_path.to_string_lossy(),
+            false,
+        ))
+    }
+
     pub fn restart() -> Result<()> {
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .map_err(|e| err("open service manager (run as administrator)", e))?;
@@ -1042,6 +1206,62 @@ mod tests {
         );
         assert!(system.contains("\"daemon\" \"--service\"\n"));
         assert!(system.contains("WantedBy=multi-user.target\n"));
+    }
+
+    #[test]
+    fn the_installed_config_is_read_back() {
+        let exe = Path::new("/opt/A & B/fsd");
+        for config in [r#"/home/me/50% "fs" $x/c\d.toml"#, "/etc/fs/config.toml"] {
+            let unit = systemd::unit(exe, Path::new(config), Scope::User);
+            let plist = launchd::plist(exe, Path::new(config), Scope::User, Path::new("/l"));
+            for args in [systemd::arguments(&unit), launchd::arguments(&plist)] {
+                assert_eq!(args[0], "/opt/A & B/fsd");
+                assert_eq!(config_arg(&args), Some(PathBuf::from(config)));
+            }
+        }
+        // As the SCM gives it.
+        let line = r#""C:\Program Files\fs\fsd.exe" --config C:\ProgramData\fs\c.toml daemon"#;
+        assert_eq!(
+            config_arg(&words(line, false)),
+            Some(PathBuf::from(r"C:\ProgramData\fs\c.toml"))
+        );
+        assert_eq!(config_arg(&systemd::arguments("[Unit]\n")), None);
+        assert_eq!(config_arg(&launchd::arguments("<dict/>")), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn another_fsd_makes_room_for_the_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        // A relative data folder is the config folder's, as it is to the service.
+        std::fs::write(
+            &config,
+            "watch_paths = []\ndata_dir = \"index\"\nlog_dir = \"logs\"\n",
+        )
+        .unwrap();
+        let data = dir.path().join("index");
+        std::fs::create_dir(&data).unwrap();
+        let lock = data.join("fs.lock");
+        std::fs::write(&lock, "").unwrap();
+        assert_eq!(make_room(&config, Scope::User).unwrap(), None);
+
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "stop::tests::hold_a_lock"])
+            .env("FSD_TEST_HOLD", &lock)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while !crate::stop::is_running(&data) && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let said = make_room(&config, Scope::User);
+        let _ = other.kill();
+        other.wait().unwrap();
+        let said = said.unwrap().unwrap();
+        assert!(said.contains(&format!("(PID {})", other.id())), "{said}");
+        assert!(!crate::stop::is_running(&data));
     }
 
     #[test]

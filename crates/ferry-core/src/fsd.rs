@@ -983,20 +983,16 @@ mod tests {
         assert!(said.contains("already running"), "{said}");
         assert_eq!(names("ferry-real-fsd-new").len(), 1);
 
-        // Ferry stops it before its service starts, even when its PID file doesn't name it.
+        // `fsd stop` finds it even when its PID file doesn't name it.
         #[cfg(unix)]
         std::fs::write(scratch.path().join("index/fs.pid"), "").unwrap();
-        let stopping = {
-            let (exe, config) = (exe.clone(), config.clone());
-            std::thread::spawn(move || crate::fsd_service::stop_running(&exe, &config))
-        };
-        // Reaped as it ends: it's this test's child, and would count as running until then.
-        wait("stop", &|| {
-            stopping.is_finished() || about().is_ok_and(|i| i.is_none())
-        });
+        let stopped = Command::new(&exe)
+            .arg("-c")
+            .arg(&config)
+            .args(["stop", "--wait", "20"])
+            .status()
+            .unwrap();
+        assert!(stopped.success());
         assert!(fsd.0.wait().unwrap().success());
-        stopping.join().unwrap().unwrap();
-        // With none running there's nothing to stop.
-        crate::fsd_service::stop_running(&exe, &config).unwrap();
     }
 }
