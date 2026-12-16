@@ -1,64 +1,7 @@
-//! The EPUB tests that need ferry-core: shrinking pictures and changing books in bulk
-//! (`books::batch`), and reading a book from an archive a piece at a time.
+//! The EPUB test that needs ferry-core: reading a book from an archive a piece at a time.
 
 use ferry_logic::books::epub::sample::sample_bytes;
 use ferry_logic::books::epub::{Book, Query};
-
-#[test]
-fn shrinks_and_changes_books() {
-    let mut b = Book::open(&sample_bytes(), "/sdcard/b.epub".into(), "v1".into()).unwrap();
-    // A large photo, to be scaled down.
-    let img = image::RgbImage::from_fn(2400, 1200, |x, y| {
-        image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
-    });
-    let mut jpg = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 98)
-        .encode_image(&img)
-        .unwrap();
-    b.put_file("OEBPS/images/photo.jpg", jpg);
-    let bytes = b.to_bytes().unwrap();
-    assert!(crate::books::batch::check(&bytes, "b.epub")
-        .iter()
-        .all(|i| !i.text.contains("mimetype")));
-    let (small, s) = crate::books::batch::shrink(&bytes, "b.epub", 1200, 75).unwrap();
-    assert_eq!(s.images, 1);
-    assert!(s.after < s.before / 2, "{s:?}");
-    let sb = Book::open(&small, "x".into(), "".into()).unwrap();
-    let photo = image::load_from_memory(sb.file("OEBPS/images/photo.jpg").unwrap()).unwrap();
-    assert_eq!((photo.width(), photo.height()), (1200, 600));
-    assert_eq!(
-        sb.file("OEBPS/images/pic.png").unwrap(),
-        b"PNG",
-        "not an image: left alone"
-    );
-    // Changing info in bulk: only the given fields.
-    let c = crate::books::batch::Change {
-        language: Some("fr".into()),
-        add_subjects: vec!["Poetry".into()],
-        ..Default::default()
-    };
-    let changed = crate::books::batch::change(&small, "x", &c)
-        .unwrap()
-        .unwrap();
-    let m = Book::open(&changed, "x".into(), "".into())
-        .unwrap()
-        .meta()
-        .unwrap();
-    assert_eq!(
-        (m.language.as_str(), m.subjects.as_slice(), m.creators.len()),
-        ("fr", &["Poetry".to_string()][..], 2)
-    );
-    assert!(
-        crate::books::batch::change(&changed, "x", &c)
-            .unwrap()
-            .is_none(),
-        "nothing left to change"
-    );
-    assert_eq!(
-        crate::books::batch::smaller_name("A.b.epub"),
-        "A.b (smaller).epub"
-    );
-}
 
 #[test]
 fn lists_chapters_from_a_few_files() {

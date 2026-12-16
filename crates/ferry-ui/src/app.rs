@@ -86,7 +86,6 @@ actions!(
         OpenWifi,
         LookAgain,
         SaveWorkspace,
-        OpenLibrary,
         OpenDatabases,
         OpenDeveloper
     ]
@@ -1008,7 +1007,6 @@ impl Render for Ferry {
             }))
             .on_action(cx.listener(|this, _: &OpenWifi, _, cx| this.open_wifi(cx)))
             .on_action(cx.listener(|this, _: &LookAgain, _, cx| this.look_again(cx)))
-            .on_action(cx.listener(|this, _: &OpenLibrary, _, cx| this.open_library(cx)))
             .on_action(cx.listener(|this, _: &OpenDatabases, _, cx| this.open_databases(None, cx)))
             .on_action(cx.listener(|this, _: &OpenDeveloper, _, cx| this.open_developer(cx)))
             .on_action(cx.listener(|this, a: &ConnectDb, _, cx| {

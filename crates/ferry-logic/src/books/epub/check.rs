@@ -11,16 +11,6 @@ pub struct Issue {
 }
 
 impl Book {
-    /// Every file in the book: (path inside the zip, bytes).
-    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        self.files.iter().map(|(n, d)| (n.as_str(), d.as_slice()))
-    }
-
-    /// Replaces a file's bytes (the caller keeps its type the same).
-    pub fn put_file(&mut self, path: &str, data: Vec<u8>) {
-        self.set_file(path, data);
-    }
-
     /// Looks for what makes readers refuse or misshow a book: missing files and metadata, broken
     /// chapters, links to files that aren't there.
     pub fn check(&self) -> Vec<Issue> {

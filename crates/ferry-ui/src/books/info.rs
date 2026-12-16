@@ -137,7 +137,7 @@ impl BookView {
                 .get(i)
                 .map_or(String::new(), |f| f.1.read(cx).text().trim().to_string())
         };
-        // As in Library: an author's name may hold a comma ("Smith, Ann"), so authors are split at
+        // An author's name may hold a comma ("Smith, Ann"), so authors are split at
         // semicolons; subjects at either.
         let list = |s: String, commas: bool| -> Vec<String> {
             s.split(|c| c == ';' || (commas && c == ','))

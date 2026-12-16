@@ -1020,15 +1020,6 @@ impl Pane {
                     ))
                 })
                 .child(item(
-                    "m-library",
-                    Icon::Book,
-                    "Books here (library)…",
-                    "",
-                    true,
-                    Box::new(crate::app::OpenLibrary),
-                    cx,
-                ))
-                .child(item(
                     "m-import",
                     Icon::ArrowDown,
                     "Import photos from here…",

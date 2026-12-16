@@ -8,7 +8,6 @@
 //! A row's chevron folds the rows under it away (⌥-click: under every row); the bar over them
 //! expands or collapses every row, and finds and replaces in the names.
 
-use super::library::plural;
 use super::{BookView, Mode};
 use crate::icons::Icon;
 use crate::scrollbar::Scrollbars;
@@ -18,6 +17,10 @@ use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::books::case;
 use ferry_core::books::epub::{contents_rows, match_ranges, replace_in, Book, ContentsRow, Query};
 use gpui::{div, prelude::*, px, Context, Focusable, Window};
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
 
 /// Find and replace in the names of the rows picked (Rename ▸ Find and Replace…): the words to
 /// find, what goes in their place, and the rows.

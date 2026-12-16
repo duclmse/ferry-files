@@ -72,7 +72,7 @@ large files 1.16 s (`cp -R`: 1.75 s).
   extensions; browse, run SQL and, when allowed, change data
   ([docs/databases.md](docs/databases.md)).
 - **Terminal** on this computer, an adb phone or an SFTP server.
-- **Books**: list, check, edit and shrink EPUBs; the editor changes only what
+- **Books**: read, check and edit EPUBs; the editor changes only what
   you edit and keeps every other byte.
 - **Scripts**: Lua 5.4 on the files picked, writing only through the app
   ([docs/scripting.md](docs/scripting.md)).

@@ -1,4 +1,4 @@
-//! Finding files by name, by walking a folder (the books library, a device's search).
+//! Finding files by name, by walking a folder (a device's search).
 
 use crate::device::{Device, Entry};
 use serde::Serialize;
@@ -12,7 +12,7 @@ pub struct Matches {
 
 pub use ferry_logic::find::glob;
 
-/// What `find_in` looks for in names.
+/// What a search looks for in names.
 pub enum Query {
     /// Contained in the name, any case.
     Has(String),
@@ -124,19 +124,8 @@ pub fn narrowed_to(e: &Entry, (k, s, t): (usize, usize, usize), now: i64) -> boo
         && (days >= 0 || e.mtime < now + days * day)
 }
 
-pub fn find_in(
-    dev: &Device,
-    dir: &str,
-    query: &Query,
-    hidden: bool,
-    max: usize,
-    time: std::time::Duration,
-) -> Matches {
-    find_where(dev, dir, |e| query.fits(&e.name), hidden, max, time)
-}
-
-/// As `find_in`, for the items `keep` takes: a name and a kind, size or date together, say, so
-/// the first `max` found all fit every one of them.
+/// The items under `dir` that `keep` takes, the nearest first: a name and a kind, size or date
+/// together, say, so the first `max` found all fit every one of them. Slow: it walks the folder.
 pub fn find_where(
     dev: &Device,
     dir: &str,

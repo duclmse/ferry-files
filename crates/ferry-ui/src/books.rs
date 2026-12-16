@@ -1,5 +1,4 @@
-//! Books: the Library panel, every EPUB under the pane's folder with its title and authors, Check
-//! and Make smaller; and a book opened in a pane, its chapters to read (as text: GPUI can't show a
+//! Books: a book opened in a pane, its chapters to read (as text: GPUI can't show a
 //! book's HTML), each one's XHTML to edit, its info, Check, Find and replace in the whole book, and
 //! Save. The books are ferry-core's (`books`); edits splice the original text, and Save backs up
 //! the old file.
@@ -8,17 +7,14 @@ use crate::editor::{Editor, EditorEvent};
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon, icon_button, toggle_button, word_button};
-use ferry_core::books::batch::Info;
+use crate::widgets::{icon_button, toggle_button, word_button};
 use ferry_core::books::epub::{
     media_guess, Book, ChapterRef, ContentsRow, Issue, Meta, Query, Stats, TocEntry,
 };
-use ferry_core::books::library as lib;
-use ferry_core::device::{Device, Entry};
+use ferry_core::device::Device;
 use ferry_core::find::FindOpts;
 use gpui::{
-    div, prelude::*, px, uniform_list, App, Context, Entity, EventEmitter, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, App, Context, Entity, EventEmitter, SharedString, Subscription, Window,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,7 +26,6 @@ mod find;
 #[cfg(test)]
 mod find_tests;
 mod info;
-mod library;
 mod panels;
 pub(crate) mod place;
 mod prose;
@@ -39,7 +34,6 @@ mod save;
 mod select;
 mod text;
 mod typing;
-pub use library::{LibraryEvent, LibraryView};
 pub use prose::{prose, runs_in, starts as glyph_starts, wrap_indented, ProseLayout};
 pub use reading::bind_keys;
 pub use text::{

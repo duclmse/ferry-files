@@ -62,7 +62,7 @@ Things to know:
   it; Connect in its menu shows the view already open for it, and connects again
   only when that session no longer answers.
 - **Notices are at the bottom**, over the status bar: the pane's notice line,
-  and the notes of the database view, books, the Library, Search, Duplicates,
+  and the notes of the database view, books, Search, Duplicates,
   Backups and Settings. Form messages stay beside their buttons.
 - **Lists are kept in `ferry.settings.json`** with the app's data (favourites, panes and
   tabs, workspaces, sync pairs, Wi-Fi addresses, settings), and servers in
@@ -274,7 +274,7 @@ Logic belongs in ferry-core, not in the view: a function with plain arguments
 and a `Result`, events becoming callbacks (`impl Fn(Progress)`,
 `impl FnMut(u32, &[u8])`), run off the UI thread by the caller. Modules made
 that way: `dupes`, `import`, `undo`, `rename`, `terminal`, `scripts`,
-`fsd_service`, `books::library`, `devices::wifi`.
+`fsd_service`, `devices::wifi`.
 
 ## GPUI as used here
 
