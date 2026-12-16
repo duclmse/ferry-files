@@ -569,11 +569,6 @@ impl Editor {
         next.is_some()
     }
 
-    /// The text as it is now, edits included.
-    pub fn current_text(&self) -> String {
-        self.text()
-    }
-
     pub(super) fn next_hit(&mut self, cx: &mut Context<Self>) {
         if self.wait_for_hits(true, cx) {
             return;

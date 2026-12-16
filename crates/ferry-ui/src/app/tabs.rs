@@ -35,6 +35,14 @@ impl Ferry {
         self.panes.push(pane);
     }
 
+    /// The two sides' shown tabs change places. `activate` follows, as the sides show others.
+    pub(super) fn exchange_tabs(&mut self) {
+        if let ([a, b], [i, j]) = (self.tabs.as_mut_slice(), self.tab_on.as_slice()) {
+            std::mem::swap(&mut a[*i], &mut b[*j]);
+            self.panes.swap(0, 1);
+        }
+    }
+
     /// Every pane, shown or in a tab behind.
     pub(super) fn every(&self) -> Vec<Entity<Pane>> {
         self.tabs.iter().flatten().cloned().collect()
@@ -310,6 +318,7 @@ impl Ferry {
         // A closed tab's database goes with it, so its connection ends: the tab itself may be
         // held a while longer.
         if gone {
+            self.check_sync(cx);
             self.let_db_go(&closing, cx);
         }
     }

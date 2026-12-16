@@ -370,9 +370,9 @@ impl SettingsView {
                 return;
             }
         }
-        let b = cx.new(|cx| Editor::text_box(text, cx));
+        let b = cx.new(|cx| Editor::text_box(text, None, cx));
         let sub = cx.subscribe(&b, |this, b, ev: &EditorEvent, cx| {
-            if let EditorEvent::Saved = ev {
+            if let EditorEvent::Save = ev {
                 let lines: Vec<String> = b
                     .read(cx)
                     .all_text()
@@ -1011,8 +1011,8 @@ impl SettingsView {
                                                 "Save",
                                                 true,
                                                 t,
-                                                move |_, window, cx| {
-                                                    saver.update(cx, |e, cx| e.keep(window, cx))
+                                                move |_, _, cx| {
+                                                    saver.update(cx, |_, cx| cx.emit(EditorEvent::Save))
                                                 },
                                             ))
                                         }),

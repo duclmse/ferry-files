@@ -256,7 +256,7 @@ impl BookView {
             return;
         };
         let found = match self.query(cx) {
-            Some((q, _)) => Book::match_places(&q, &ed.read(cx).current_text()).unwrap_or_default(),
+            Some((q, _)) => Book::match_places(&q, &ed.read(cx).all_text()).unwrap_or_default(),
             None => vec![],
         };
         ed.update(cx, |ed, cx| ed.mark_places(found, go, cx));
@@ -273,7 +273,7 @@ impl BookView {
         }
         // Marked again from the text as it is, as an edit drops the marks.
         let found = match self.query(cx) {
-            Some((q, _)) => Book::match_places(&q, &ed.read(cx).current_text()).unwrap_or_default(),
+            Some((q, _)) => Book::match_places(&q, &ed.read(cx).all_text()).unwrap_or_default(),
             None => return,
         };
         let n = found.len();

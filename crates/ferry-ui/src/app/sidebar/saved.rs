@@ -88,7 +88,7 @@ impl Ferry {
         let t = theme(cx);
         let mut pairs = div().flex().flex_col();
         for (i, pair) in self.pairs.iter().enumerate() {
-            let (p1, p2) = (pair.clone(), pair.clone());
+            let (p1, p2, p3) = (pair.clone(), pair.clone(), pair.clone());
             let how = crate::sync::MODES
                 .iter()
                 .find(|m| m.0 == pair.mode)
@@ -105,51 +105,53 @@ impl Ferry {
                 ferry_core::device::basename(&pair.to_dir)
             )
             .into();
+            let row = div()
+                .id(("pair", i))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                // Its icon under the section's name.
+                .pl(side_icon_pl(0))
+                .pr_2()
+                .h(px(26.))
+                .rounded(crate::theme::size::r8())
+                .hover(|s| s.bg(t.hover))
+                .child(icon(Icon::Copy, t.muted))
+                .child(div().flex_1().truncate().child(name.clone()))
+                .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open_pair(p1.clone(), window, cx)),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.side_menu = None;
+                        this.place_menu = None;
+                        this.pair_menu = Some((ev.position, p3.clone()));
+                        cx.notify();
+                    }),
+                );
+            let row = super::row_buttons(
+                row,
+                format!("pair-{i}"),
+                icon_button(
+                    ("unpair", i),
+                    Icon::Close,
+                    "Remove this sync pair",
+                    true,
+                    t,
+                    cx.listener(move |this, _, _, cx| {
+                        this.pairs.retain(|x| *x != p2);
+                        this.remember(cx);
+                        cx.notify();
+                    }),
+                ),
+                t,
+            );
             pairs = pairs.child(super::reorderable(
-                div()
-                    .id(("pair-row", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .id(("pair", i))
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            // The box around the row (`reorderable`) gives its left margin.
-                            .mr(px(SIDE_MX))
-                            .pl(side_icon_pl(1))
-                            .pr_2()
-                            .h(px(26.))
-                            .rounded(crate::theme::size::r6())
-                            .hover(|s| s.bg(t.hover))
-                            .child(icon(Icon::Copy, t.muted))
-                            .child(div().flex_1().truncate().child(format!(
-                                "{} → {}",
-                                ferry_core::device::basename(&pair.from_dir),
-                                ferry_core::device::basename(&pair.to_dir)
-                            )))
-                            .tooltip(move |_, cx| crate::widgets::Tip::view(tip.clone(), cx))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_pair(p1.clone(), window, cx)
-                            })),
-                    )
-                    .child(icon_button(
-                        ("unpair", i),
-                        Icon::Close,
-                        "Remove this sync pair",
-                        true,
-                        t,
-                        cx.listener(move |this, _, _, cx| {
-                            this.pairs.retain(|x| *x != p2);
-                            this.remember(cx);
-                            cx.notify();
-                        }),
-                    )),
+                row,
                 crate::app::SideList::Pairs,
                 i,
                 name,
@@ -157,5 +159,74 @@ impl Ferry {
             ));
         }
         pairs
+    }
+
+    /// A sync pair's menu: each way to sync it, the other way round, and Remove. The ways open
+    /// the pair as a click does, ready to run: what it would do is seen first.
+    pub(in crate::app) fn pair_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, pair) = self.pair_menu.clone()?;
+        let t = theme(cx);
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.pair_menu = None;
+            cx.notify();
+        };
+        let mut m = crate::widgets::menu_box(t);
+        for (i, (mode, name, _)) in crate::sync::MODES.iter().enumerate() {
+            let p = Pair {
+                mode: mode.to_string(),
+                ..pair.clone()
+            };
+            m = m.child(crate::widgets::menu_item(
+                ("pair-mode", i),
+                crate::sync::MODE_ICONS[i],
+                format!("{name}…"),
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.open_pair(p.clone(), window, cx);
+                }),
+            ));
+        }
+        let back = pair.clone().swapped();
+        m = m
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "pair-swap",
+                Icon::Swap,
+                "Sync the other way…",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, window, cx| {
+                    close(this, cx);
+                    this.open_pair(back.clone(), window, cx);
+                }),
+            ))
+            .child(crate::widgets::separator(t))
+            .child(crate::widgets::menu_item(
+                "pair-remove",
+                Icon::Close,
+                "Remove this sync pair",
+                "",
+                true,
+                t,
+                cx.listener(move |this, _, _, cx| {
+                    close(this, cx);
+                    this.pairs.retain(|x| *x != pair);
+                    this.remember(cx);
+                }),
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored().position(at).snap_to_window().child(
+                    m.id("pair-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx))),
+                ),
+            )
+            .with_priority(1),
+        )
     }
 }

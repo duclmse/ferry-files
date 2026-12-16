@@ -3,7 +3,7 @@
 //! folder's `Device`, on a background thread; the window (`app::Ferry`) is told what needs it
 //! (`PaneEvent`): which pane is in use, copies, and changes other panes may show.
 
-use crate::editor::{Editor, EditorEvent};
+use crate::file_editor::{FileEditor, FileEvent};
 use crate::folder::{self, Entry, Group, Row, Sort, SortKey};
 use crate::icons::Icon;
 use crate::preview::{is_epub, Preview};
@@ -206,7 +206,7 @@ pub enum PaneEvent {
 struct PreviewEdge;
 enum Doc {
     Text {
-        ed: Entity<Editor>,
+        ed: Entity<FileEditor>,
         _sub: Subscription,
     },
     /// A file that isn't text, kept open from the preview tab: shown as the preview shows it.
@@ -381,7 +381,7 @@ pub struct Pane {
     peek_on: bool,
     /// The text file in the Editor's preview tab, as in VS Code: a file opened from the tree or
     /// the list takes its place, until it's changed or kept open (double-clicked).
-    loose: Option<Entity<Editor>>,
+    loose: Option<Entity<FileEditor>>,
     /// The Editor's tabs closed, the last last, for ⌥⇧⌘T to open again.
     closed_docs: Vec<code::ClosedDoc>,
     code_open: HashMap<String, Option<Vec<Entry>>>,
@@ -513,8 +513,8 @@ pub struct Pane {
     cmp_content: bool,
     /// While comparing, the items that are the same aren't shown.
     diff_only: bool,
-    /// The marks are for a sync: its toolbar, over both panes, is there in the bar's place.
-    syncing: bool,
+    /// This pane's part of a sync, in the compare bar's place.
+    sync_bar: Option<Entity<crate::sync::SyncSide>>,
     edit: Option<(Edit, Subscription)>,
     menu: Option<(Point<Pixels>, bool)>,
     /// What the menu's Paste says, worked out when it opens.
@@ -708,7 +708,7 @@ impl Pane {
             cmp: None,
             cmp_content: false,
             diff_only: false,
-            syncing: false,
+            sync_bar: None,
             edit: None,
             menu: None,
             paste_label: "Paste".into(),
@@ -1049,7 +1049,7 @@ impl Pane {
 
     /// What in this pane has changes not saved, if anything: a file being edited or a book.
     pub fn unsaved(&self, cx: &App) -> Option<&'static str> {
-        if self.editors().any(|e| e.read(cx).is_dirty()) {
+        if self.editors().any(|e| e.read(cx).is_dirty(cx)) {
             Some("The file being edited")
         } else if self
             .book
@@ -1171,7 +1171,7 @@ impl Render for Pane {
             // Tabs left open in the Editor aren't shown in the other views.
             let doc = self.doc().filter(|_| self.view == View::Code);
             match (doc, &self.player) {
-                (Some(ed), _) => ed.read(cx).focus(window),
+                (Some(ed), _) => ed.read(cx).focus(window, cx),
                 (None, Some((p, _))) if self.book.is_none() => window.focus(&p.read(cx).focus),
                 _ => window.focus(&self.focus),
             }
@@ -1243,6 +1243,7 @@ impl Render for Pane {
                 .bg(t.bg)
                 .text_color(t.text)
                 .child(self.toolbar(window, cx))
+                .children(self.sync_bar.clone())
                 .children(self.compare_bar(cx))
                 .child(
                     div()
@@ -1379,6 +1380,7 @@ impl Render for Pane {
             .text_color(t.text)
             .child(self.toolbar(window, cx))
             .children(self.filter_line(window, cx))
+            .children(self.sync_bar.clone())
             .children(self.compare_bar(cx))
             .child(
                 div()

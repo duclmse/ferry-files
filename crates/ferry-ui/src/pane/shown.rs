@@ -256,7 +256,7 @@ impl Pane {
         if let Some(i) = self
             .docs
             .iter()
-            .position(|d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path))
+            .position(|d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path() == path))
         {
             if keep {
                 self.keep_doc(i, cx);
@@ -274,7 +274,7 @@ impl Pane {
             let p = path.clone();
             let read = cx
                 .background_executor()
-                .spawn(async move { Editor::read(&d, &p) })
+                .spawn(async move { FileEditor::read(&d, &p) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match read {
@@ -282,7 +282,7 @@ impl Pane {
                         this.notice = None;
                         // Opened twice before the first read was done: its tab is shown.
                         if let Some(i) = this.docs.iter().position(
-                            |d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path == path),
+                            |d| matches!(d, Doc::Text { ed: e, .. } if e.read(cx).path() == path),
                         ) {
                             if keep {
                                 this.keep_doc(i, cx);
@@ -294,13 +294,13 @@ impl Pane {
                         }
                         let trailer = Self::editor_trailer(cx);
                         let ed = cx.new(|cx| {
-                            let mut ed = Editor::new(dev, path, text, version, cx);
-                            ed.trailer = Some(trailer);
+                            let ed = FileEditor::new(dev, path, text, version, cx);
+                            ed.text.update(cx, |e, _| e.trailer = Some(trailer));
                             ed
                         });
-                        let sub = cx.subscribe(&ed, |this, ed, ev: &EditorEvent, cx| match ev {
-                            EditorEvent::Closed => this.drop_doc(&ed, cx),
-                            EditorEvent::Saved => {
+                        let sub = cx.subscribe(&ed, |this, ed, ev: &FileEvent, cx| match ev {
+                            FileEvent::Closed => this.drop_doc(&ed, cx),
+                            FileEvent::Saved => {
                                 this.timeline.stale();
                                 this.changed(cx)
                             }

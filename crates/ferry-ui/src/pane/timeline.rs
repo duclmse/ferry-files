@@ -57,7 +57,7 @@ fn ago(secs: i64) -> String {
 impl Pane {
     /// The file shown in the editor, as its local history knows it.
     fn timeline_file(&self, cx: &App) -> Option<Resource> {
-        self.doc().and_then(|ed| ed.read(cx).history_of())
+        self.doc().map(|ed| ed.read(cx).history_of())
     }
 
     /// Lists the saves of the file shown, when it isn't the one listed.
@@ -103,7 +103,7 @@ impl Pane {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // Still the file it was asked for.
-                if ed.read(cx).history_of().as_ref() != Some(&r) {
+                if ed.read(cx).history_of() != r {
                     return;
                 }
                 match read {
@@ -124,7 +124,7 @@ impl Pane {
         let (Some(r), Some(ed)) = (self.timeline.of.clone(), self.doc().cloned()) else {
             return;
         };
-        let now = ed.read(cx).text_now();
+        let now = ed.read(cx).text.read(cx).all_text();
         let asked = self.timeline.compare.as_ref().map_or(0, |c| c.asked) + 1;
         self.timeline.compare = Some(Compare {
             of: r.clone(),

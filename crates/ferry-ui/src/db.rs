@@ -535,7 +535,7 @@ impl Render for DbView {
         self.teller.hand_on(id, &mut self.note, &place, cx);
         if std::mem::take(&mut self.focus_script) {
             if let Some(s) = &self.script {
-                s.ed.read(cx).focus(window);
+                s.ed.read(cx).focus(window, cx);
             }
         }
         let t = theme(cx);
@@ -923,7 +923,7 @@ impl DbView {
                 let name = format!(
                     "{}{}",
                     ferry_core::device::basename(&s.path),
-                    if ed.is_dirty() { " •" } else { "" }
+                    if ed.is_dirty(cx) { " •" } else { "" }
                 );
                 d.child(
                     div()
@@ -969,7 +969,7 @@ impl DbView {
                                         let dirty = this
                                             .script
                                             .as_ref()
-                                            .is_some_and(|s| s.ed.read(cx).is_dirty());
+                                            .is_some_and(|s| s.ed.read(cx).is_dirty(cx));
                                         if dirty {
                                             this.note = Some((
                                                 "The script has changes not saved: ⌘S saves them."

@@ -4,19 +4,12 @@ use super::*;
 
 impl BookView {
     /// Puts the chapter being edited into the book, saves the book, and closes it once saved.
-    pub(super) fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) {
-            ed.update(cx, |ed, cx| {
-                if ed.is_dirty() {
-                    ed.keep(window, cx)
-                }
-            });
-            if ed.read(cx).is_dirty() {
-                // The chapter didn't go into the book (its note says why).
-                self.leaving = false;
-                cx.notify();
-                return;
-            }
+    pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
+        if !self.commit_chapter(cx) {
+            // The chapter didn't go into the book (the note says why).
+            self.leaving = false;
+            cx.notify();
+            return;
         }
         self.leaving = false;
         if self.book.as_ref().is_some_and(|b| b.borrow().dirty) {

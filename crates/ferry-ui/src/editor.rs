@@ -1,13 +1,13 @@
-//! The text editor: a text file on any device, edited in a pane, with code in colour (ferry-core's
-//! `preview::highlight`), line numbers, find and replace, undo, and Save, which writes through
-//! `Device::write` with the version the file was opened at, so a file changed meanwhile on the
-//! device isn't written over, and the old one is backed up.
+//! The text editor: text in a view of its own, with code in colour (ferry-core's
+//! `preview::highlight`), line numbers, find and replace, and undo. It knows nothing of where the
+//! text is kept: `Editor::new` is a whole view with a status bar, `text_box` a box in a form,
+//! `log_box` one to read; Save asks its owner to keep the text (`EditorEvent::Save`), which then
+//! calls `mark_saved`. A file on a device is edited with `file_editor.rs`, which has this inside.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{icon_button, word_button};
-use ferry_core::device::{DevError, Device};
+use crate::widgets::icon_button;
 use ferry_core::find::FindOpts;
 use ferry_core::preview::highlight;
 use gpui::{
@@ -19,21 +19,22 @@ use gpui::{
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 mod draw;
 mod edits;
-mod file;
 mod find;
 mod history;
 mod input;
 mod mouse;
 mod moves;
 mod text;
+mod whole;
 mod wrap;
 
 use self::history::{bytes_of, History};
-use self::text::{byte_at_column, column, piece_end, selection_counts, shown, visible, Eol, PIECE};
+use self::text::{
+    byte_at_column, column, piece_end, selection_counts, shown, visible, without_bom, Eol, PIECE,
+};
 pub use self::text::{language, to_lf};
 
 actions!(
@@ -106,8 +107,6 @@ const ROOM_END: f32 = 200.0;
 /// its edges; under 0, it draws a few more than show.
 const PAD: f32 = -10.0;
 const GUTTER: f32 = 56.0;
-/// Text files bigger than this open as downloads instead.
-pub const TEXT_MAX: u64 = 5 * 1024 * 1024;
 /// Code is coloured up to this size; bigger files are plain.
 const COLOUR_MAX: usize = 1024 * 1024;
 /// A tab is shown this many spaces wide.
@@ -200,14 +199,12 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub enum EditorEvent {
-    /// Done with: the pane shows its folder again.
+    /// Save was asked for: the owner keeps the text (`saved_text`), then says so with
+    /// `mark_saved`.
+    Save,
+    /// Done with: the owner shows something else.
     Closed,
-    /// Saved: the folder it's in changed.
-    Saved,
 }
-
-/// Where Save puts the text instead of the file.
-type SaveTo = Box<dyn Fn(&str) -> Result<(), String>>;
 
 /// A place in the text: a line, and a byte in it.
 type Pos = (usize, usize);
@@ -216,15 +213,12 @@ type Picked = (Pos, Pos, u64, (usize, usize));
 
 pub struct Editor {
     focus: FocusHandle,
-    dev: Arc<Device>,
-    pub path: String,
-    pub name: String,
-    /// What the file was when opened (or last saved), so a change made elsewhere is noticed.
-    version: String,
-    /// How lines end in the file (they're LF here); it had more than one kind of ending.
+    /// What the text is called (a file's name): its notes say it, and it names the language.
+    name: String,
+    /// How lines end in the text as saved (they're LF here); it had more than one kind of ending.
     eol: Eol,
     mixed: bool,
-    /// The file starts with a byte order mark: it's kept out of the lines and put back on save.
+    /// The text as saved starts with a byte order mark: it's kept out of the lines and put back on save.
     bom: bool,
     lines: Vec<String>,
     cursor: Pos,
@@ -237,8 +231,6 @@ pub struct Editor {
     history: History,
     /// The column Up and Down keep to while going through shorter lines.
     goal: Option<usize>,
-    /// Save was refused because the file changed on the device: Overwrite or Reload are offered.
-    conflict: bool,
     /// The caret's column as the status bar shows it, for the place and edit count it was for.
     caret_col: Cell<Option<(Pos, u64, usize)>>,
     /// Counts finds started, so a result for older text or words is dropped.
@@ -308,10 +300,8 @@ pub struct Editor {
     note: Option<(String, bool)>,
     /// Hands the note to the window's notifications as it's drawn (`told.rs`).
     teller: crate::told::Teller,
-    saving: bool,
-    /// Where Save puts the text instead of the file: a book's chapter, kept in the book until
-    /// the book is saved.
-    save_to: Option<SaveTo>,
+    /// Drawn in the status bar after what happened last: what to do about it.
+    pub actions: Option<Trailer>,
     /// Drawn at the end of the status bar: the pane's view buttons, in the Editor view.
     pub trailer: Option<Trailer>,
     /// A text box in a form: no status bar.
@@ -324,7 +314,7 @@ pub struct Editor {
     lang_menu: Option<gpui::Point<gpui::Pixels>>,
 }
 
-/// Something the editor's owner puts at the end of its status bar.
+/// Something the editor's owner puts in its status bar.
 pub type Trailer = Rc<dyn Fn(&mut App) -> gpui::AnyElement>;
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -336,49 +326,24 @@ impl Focusable for Editor {
 }
 
 impl Editor {
-    /// Opens `path` on `dev` (slow: on a background thread): its text and version.
-    pub fn read(dev: &Device, path: &str) -> Result<(String, String), String> {
-        let st = dev
-            .stat(path)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("No such file: {path}"))?;
-        if st.dir {
-            return Err(format!("{path} is a folder."));
-        }
-        if st.size > TEXT_MAX {
-            return Err(format!(
-                "{} is too big to edit here ({} MB).",
-                st.name,
-                st.size / 1024 / 1024
-            ));
-        }
-        let (data, version) = dev.read(path).map_err(|e| e.to_string())?;
-        let text = String::from_utf8(data)
-            .map_err(|_| format!("{} isn't UTF-8 text, so it can't be edited here.", st.name))?;
-        Ok((text, version))
+    /// `text`, called `name`, in a view of its own with a status bar.
+    pub fn new(name: String, text: String, cx: &mut Context<Self>) -> Self {
+        Self::make(name, None, text, cx)
     }
 
-    pub fn new(
-        dev: Arc<Device>,
-        path: String,
+    fn make(
+        name: String,
+        lang: Option<&'static str>,
         text: String,
-        version: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = ferry_core::device::basename(&path).to_string();
-        let (text, bom) = match text.strip_prefix('\u{feff}') {
-            Some(t) => (t.to_string(), true),
-            None => (text, false),
-        };
+        let (text, bom) = without_bom(text);
         let (text, eol, mixed) = to_lf(text);
         let lines: Vec<String> = text.split('\n').map(|l| l.to_string()).collect();
         let size = bytes_of(&lines);
         let mut this = Editor {
             focus: cx.focus_handle(),
-            dev,
-            path,
             name,
-            version,
             eol,
             mixed,
             bom,
@@ -389,7 +354,6 @@ impl Editor {
             saved_at: 0,
             history: History::default(),
             goal: None,
-            conflict: false,
             caret_col: Cell::new(None),
             find_gen: 0,
             find_stale: false,
@@ -425,12 +389,11 @@ impl Editor {
             find_err: None,
             note: None,
             teller: Default::default(),
-            saving: false,
-            save_to: None,
+            actions: None,
             trailer: None,
             bare: false,
             read_only: false,
-            lang: None,
+            lang,
             lang_menu: None,
         };
         this.recolour(cx);
@@ -441,63 +404,22 @@ impl Editor {
         window.focus(&self.focus);
     }
 
-    /// Whether there are changes not saved.
-    pub fn is_dirty(&self) -> bool {
-        self.dirty()
-    }
-
-    /// The text isn't the one saved last (undoing back to it makes it so again).
-    fn dirty(&self) -> bool {
-        self.history.state() != self.saved_at
-    }
-
-    /// The text as it is now is the one saved; typing on is a new undo step, so undoing it comes
-    /// back to this.
-    fn mark_saved(&mut self) {
-        self.history.seal();
-        self.saved_at = self.history.state();
-    }
-
-    /// Saves as ⌘S does: into the book, for a chapter (`save_to`).
-    pub fn keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save(&Save, window, cx);
-    }
-
-    /// Puts changes not saved where `save_to` keeps them (a chapter into its book), quietly:
-    /// before the chapter shown changes. Err says why they couldn't be.
-    pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(f) = self.save_to.as_ref().filter(|_| self.dirty()) else {
-            return Ok(());
-        };
-        f(&self.saved_text())?;
-        self.mark_saved();
-        cx.notify();
-        Ok(())
-    }
-
-    /// Save gives the text to `f` instead of writing the file.
-    pub fn save_to(&mut self, f: impl Fn(&str) -> Result<(), String> + 'static) {
-        self.save_to = Some(Box::new(f));
-    }
-
     fn text(&self) -> String {
         self.lines.join("\n")
     }
 
-    /// A text box in a form: no status bar, and Save (⌘S) only says so (`EditorEvent::Saved`):
-    /// the owner reads `all_text`.
-    pub fn text_box(text: String, cx: &mut Context<Self>) -> Self {
-        let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
-        let mut e = Editor::new(dev, "text.txt".into(), text, String::new(), cx);
+    /// A text box in a form, coloured as `lang` (its extension in `highlight::LANGUAGES`), if
+    /// it's code: no status bar.
+    pub fn text_box(text: String, lang: Option<&'static str>, cx: &mut Context<Self>) -> Self {
+        let mut e = Self::make(String::new(), lang, text, cx);
         e.bare = true;
-        e.save_to(|_| Ok(()));
         e
     }
 
     /// A box of text to read, select and copy (⌘C), which nothing typed changes: a log, its
     /// lines added with `append_lines`.
     pub fn log_box(cx: &mut Context<Self>) -> Self {
-        let mut e = Self::text_box(String::new(), cx);
+        let mut e = Self::text_box(String::new(), None, cx);
         e.read_only = true;
         e
     }
@@ -573,16 +495,6 @@ impl Editor {
         self.reveal();
         cx.notify();
         true
-    }
-
-    /// The text as it's saved: with the file's line endings, and its byte order mark if it had one.
-    fn saved_text(&self) -> String {
-        let text = self.lines.join(self.eol.as_str());
-        if self.bom {
-            format!("\u{feff}{text}")
-        } else {
-            text
-        }
     }
 
     fn selection(&self) -> Option<(Pos, Pos)> {
@@ -824,11 +736,8 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (id, place) = (
-            cx.entity_id(),
-            ferry_core::device::basename(&self.path).to_string(),
-        );
-        self.teller.hand_on(id, &mut self.note, &place, cx);
+        let id = cx.entity_id();
+        self.teller.hand_on(id, &mut self.note, &self.name, cx);
         let t = theme(cx);
         // The font is monospaced: one character's width places the caret and the selection.
         let font_size = px(13.);
@@ -1015,7 +924,7 @@ impl Render for Editor {
         // The editing actions are on the text alone (above); these work from the find widget too.
         div()
             .when(!self.read_only, |d| {
-                d.on_action(cx.listener(Self::save))
+                d.on_action(cx.listener(|_, _: &Save, _, cx| cx.emit(EditorEvent::Save)))
                     .on_action(cx.listener(Self::open_replace))
                     .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace_all(cx)))
             })
@@ -1260,10 +1169,7 @@ mod tests {
             });
         });
         let text = vec!["line"; 100].join("\n");
-        let (ed, cx) = cx.add_window_view(|_, cx| {
-            let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
-            Editor::new(dev, "/a.txt".into(), text, String::new(), cx)
-        });
+        let (ed, cx) = cx.add_window_view(|_, cx| Editor::new("a.txt".into(), text, cx));
         cx.simulate_resize(gpui::size(px(800.), px(611.)));
         let draw = |cx: &mut gpui::VisualTestContext| {
             for _ in 0..3 {
@@ -1372,7 +1278,46 @@ mod tests {
     /// A text box in a form has no room around its text.
     #[gpui::test]
     fn a_text_box_has_no_room(cx: &mut gpui::TestAppContext) {
-        let e = cx.update(|cx| cx.new(|cx| Editor::text_box("a".into(), cx)));
+        let e = cx.update(|cx| cx.new(|cx| Editor::text_box("a".into(), None, cx)));
         assert_eq!(e.read_with(cx, |e, _| e.room()), (0, 0));
+    }
+
+    /// A box is coloured as the language its owner gives it, and has no name to ask about.
+    #[gpui::test]
+    fn a_text_box_is_coloured_as_its_language(cx: &mut gpui::TestAppContext) {
+        let sql = "SELECT 1 FROM t";
+        let coloured = |lang, cx: &mut gpui::TestAppContext| {
+            let e = cx.update(|cx| cx.new(|cx| Editor::text_box(sql.into(), lang, cx)));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            e.read_with(cx, |e, _| e.colours.iter().any(|l| !l.is_empty()))
+        };
+        assert!(coloured(Some("sql"), cx));
+        assert!(!coloured(None, cx));
+    }
+
+    /// Text put in place of all of it is a change to save; text loaded is as it's saved, with
+    /// its own line endings. Both are undone.
+    #[gpui::test]
+    fn all_of_the_text_is_replaced(cx: &mut gpui::TestAppContext) {
+        let e = cx.update(|cx| cx.new(|cx| Editor::new("a".into(), "a\r\nb".into(), cx)));
+        e.update(cx, |e, cx| {
+            e.put_text("\u{feff}c\nd".into(), cx);
+            assert_eq!((e.saved_text(), e.is_dirty()), ("c\r\nd".into(), true));
+            let state = e.seal();
+            e.mark_saved(state, cx);
+            assert!(!e.is_dirty());
+            e.load_text("\u{feff}e\nf".into(), cx);
+            assert_eq!(
+                (e.saved_text(), e.is_dirty()),
+                ("\u{feff}e\nf".into(), false)
+            );
+            for want in ["c\nd", "a\nb"] {
+                e.history.undo(&mut e.lines);
+                assert_eq!(e.all_text(), want);
+                assert!(e.is_dirty());
+            }
+        });
     }
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::editor::Editor;
+use crate::file_editor::{FileEditor, FileEvent};
 use gpui::{point, size, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 
 /// A view with `sql` open as its script, the keyboard in it.
@@ -20,22 +21,25 @@ fn view<'a>(
         bind_keys(cx);
     });
     let mac = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
-    let (view, cx) =
-        cx.add_window_view(|_, cx| DbView::blank(mac.clone(), mac, "/t.db".into(), None, cx));
+    let (view, cx) = cx
+        .add_window_view(|_, cx| DbView::blank(mac.clone(), mac.clone(), "/t.db".into(), None, cx));
     cx.simulate_resize(size(px(800.), px(600.)));
-    let ed = cx.update(|_, cx| cx.new(|cx| Editor::text_box(sql.into(), cx)));
+    let ed = cx.update(|_, cx| {
+        cx.new(|cx| FileEditor::new(mac, "/t.sql".into(), sql.into(), String::new(), cx))
+    });
+    let text = ed.read_with(cx, |e, _| e.text.clone());
     view.update(cx, |v, cx| {
         v.script = Some(scripts::Script {
             path: "/t.sql".into(),
             ed: ed.clone(),
-            _sub: cx.subscribe(&ed, |_, _, _: &crate::editor::EditorEvent, _| {}),
+            _sub: cx.subscribe(&ed, |_, _, _: &FileEvent, _| {}),
         });
         v.tab = Tab::Script;
         v.focus_script = true;
         cx.notify();
     });
     cx.run_until_parked();
-    (view, ed, cx)
+    (view, text, cx)
 }
 
 fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {

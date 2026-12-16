@@ -5,7 +5,7 @@
 
 use super::tree::{note_row, tree_row};
 use super::*;
-use crate::editor::{Editor, EditorEvent};
+use crate::file_editor::{FileEditor, FileEvent};
 use crate::widgets::{menu_box, menu_item, separator};
 use ferry_core::db::script;
 use ferry_core::device::{basename, dirname, Entry};
@@ -30,7 +30,7 @@ type MenuAction = Box<dyn Fn(&mut DbView, &mut Window, &mut Context<DbView>)>;
 /// The script open in the view's Script tab.
 pub(super) struct Script {
     pub path: String,
-    pub ed: Entity<Editor>,
+    pub ed: Entity<FileEditor>,
     pub _sub: Subscription,
 }
 
@@ -132,7 +132,7 @@ impl DbView {
         // A script open with changes not saved isn't moved from under them.
         if let Naming::Rename(path, _) = &naming {
             if let Some(s) = self.script.as_ref().filter(|s| within(&s.path, path)) {
-                if s.ed.read(cx).is_dirty() {
+                if s.ed.read(cx).is_dirty(cx) {
                     self.note = Some((format!("Save or close {} first.", basename(&s.path)), true));
                     cx.notify();
                     return;
@@ -223,7 +223,7 @@ impl DbView {
 
     fn delete_script_now(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(s) = self.script.as_ref().filter(|s| within(&s.path, &path)) {
-            if s.ed.read(cx).is_dirty() {
+            if s.ed.read(cx).is_dirty(cx) {
                 self.note = Some((format!("Save or close {} first.", basename(&s.path)), true));
                 cx.notify();
                 return;
@@ -256,7 +256,7 @@ impl DbView {
                 self.set_tab(Tab::Script, cx);
                 return;
             }
-            if s.ed.read(cx).is_dirty() {
+            if s.ed.read(cx).is_dirty(cx) {
                 self.note = Some((format!("Save or close {} first.", basename(&s.path)), true));
                 cx.notify();
                 return;
@@ -267,15 +267,15 @@ impl DbView {
             let (m, p) = (mac.clone(), path.clone());
             let got = cx
                 .background_executor()
-                .spawn(async move { Editor::read(&m, &p) })
+                .spawn(async move { FileEditor::read(&m, &p) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match got {
                     Ok((text, version)) => {
-                        let ed = cx.new(|cx| Editor::new(mac, path.clone(), text, version, cx));
-                        let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
-                            EditorEvent::Closed => this.close_script(cx),
-                            EditorEvent::Saved => this.relist_scripts(cx),
+                        let ed = cx.new(|cx| FileEditor::new(mac, path.clone(), text, version, cx));
+                        let sub = cx.subscribe(&ed, |this, _, ev: &FileEvent, cx| match ev {
+                            FileEvent::Closed => this.close_script(cx),
+                            FileEvent::Saved => this.relist_scripts(cx),
                         });
                         this.script = Some(Script {
                             path,
@@ -298,7 +298,7 @@ impl DbView {
     pub fn unsaved(&self, cx: &gpui::App) -> bool {
         self.script
             .as_ref()
-            .is_some_and(|s| s.ed.read(cx).is_dirty())
+            .is_some_and(|s| s.ed.read(cx).is_dirty(cx))
     }
 
     /// Shows the script, when it has changes not saved.
@@ -322,7 +322,7 @@ impl DbView {
         let Some(s) = &self.script else {
             return;
         };
-        let sql = s.ed.read(cx).run_text().trim().to_string();
+        let sql = s.ed.read(cx).text.read(cx).run_text().trim().to_string();
         if sql.is_empty() {
             self.note = Some(("The script is empty.".into(), true));
             cx.notify();
@@ -338,7 +338,8 @@ impl DbView {
             return;
         };
         let driver = self.driver.clone();
-        let changed = s.ed.update(cx, |ed, cx| {
+        let text = s.ed.read(cx).text.clone();
+        let changed = text.update(cx, |ed, cx| {
             ed.rewrite_run_text(|sql| script::format(sql, &driver), cx)
         });
         if !changed {

@@ -112,6 +112,14 @@ impl Eol {
     }
 }
 
+/// `t` without the byte order mark it may start with, and whether it had one.
+pub fn without_bom(t: String) -> (String, bool) {
+    match t.strip_prefix('\u{feff}') {
+        Some(rest) => (rest.to_string(), true),
+        None => (t, false),
+    }
+}
+
 /// The text with every line ending as LF, the more common ending (LF when they tie), and whether
 /// the text had more than one kind. Saving puts the more common one back on every line.
 pub fn to_lf(t: String) -> (String, Eol, bool) {

@@ -12,7 +12,7 @@ impl Editor {
     }
 
     /// Colours it as the language with extension `lang` (`None`: as its name says).
-    fn set_language(&mut self, lang: Option<&'static str>, cx: &mut Context<Self>) {
+    pub fn set_language(&mut self, lang: Option<&'static str>, cx: &mut Context<Self>) {
         self.lang = lang;
         self.colours.clear();
         self.states.clear();
@@ -463,10 +463,11 @@ impl Editor {
     /// caret is, the line endings, the encoding and the language.
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let actions = self.actions.clone().map(|f| f(cx));
         let trailer = self.trailer.clone().map(|f| f(cx));
         let (words, bad) = match &self.note {
             Some((w, bad)) => (w.clone(), *bad),
-            None if self.dirty() => ("Unsaved changes".to_string(), false),
+            None if self.is_dirty() => ("Unsaved changes".to_string(), false),
             None => ("Saved".to_string(), false),
         };
         let (l, b) = self.cursor;
@@ -521,24 +522,7 @@ impl Editor {
                     .text_color(if bad { t.danger } else { t.muted })
                     .child(words),
             )
-            .when(self.conflict, |d| {
-                d.child(word_button(
-                    "ed-overwrite",
-                    None,
-                    "Overwrite",
-                    false,
-                    t,
-                    cx.listener(|this, _, _, cx| this.write(false, cx)),
-                ))
-                .child(icon_button(
-                    "ed-reload",
-                    Icon::Refresh,
-                    "Load it again as it is now (Undo brings your changes back)",
-                    true,
-                    t,
-                    cx.listener(|this, _, _, cx| this.reload(cx)),
-                ))
-            })
+            .children(actions)
             .when(self.size > COLOUR_MAX, |d| {
                 d.child(seg(
                     "Plain: big file".into(),

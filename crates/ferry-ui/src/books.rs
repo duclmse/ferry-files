@@ -159,6 +159,8 @@ pub struct BookView {
     /// And from this place, found again (`place.rs`): where the preview or Raw content was.
     to_place: Option<place::Place>,
     editor: Option<(Entity<Editor>, Subscription)>,
+    /// The path of the chapter `editor` has.
+    editing: String,
     meta: Vec<(&'static str, Entity<TextField>)>,
     /// Info's cover picture and the package's counts.
     cover: Option<Picture>,
@@ -306,6 +308,7 @@ impl BookView {
             land: Land::Top,
             to_place: None,
             editor: None,
+            editing: String::new(),
             meta: vec![],
             cover: None,
             has_cover: false,
@@ -375,17 +378,25 @@ impl BookView {
     /// Keeps the chapter's XHTML being edited in the book, before something else is shown. False
     /// (and why, in the note) when it isn't valid.
     fn commit_chapter(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(ed) = self.editor.as_ref().map(|e| e.0.clone()) else {
+        let (Some(ed), Some(book)) = (self.editor.as_ref().map(|e| e.0.clone()), &self.book) else {
             return true;
         };
-        match ed.update(cx, |ed, cx| ed.commit(cx)) {
-            Ok(()) => true,
-            Err(e) => {
-                self.note = Some((e, true));
-                cx.notify();
-                false
-            }
+        if !ed.read(cx).is_dirty() {
+            return true;
         }
+        let put = book
+            .borrow_mut()
+            .set_source(&self.editing, &ed.read(cx).saved_text());
+        if let Err(e) = put {
+            self.note = Some((e.to_string(), true));
+            cx.notify();
+            return false;
+        }
+        ed.update(cx, |ed, cx| {
+            let state = ed.seal();
+            ed.mark_saved(state, cx);
+        });
+        true
     }
 
     /// The chapter `by` away from the one shown.
@@ -530,20 +541,14 @@ impl BookView {
         };
         // Edited as XHTML, the chapter's typing can't be taken back on the page.
         self.typing_state.forget(Some(&ch.path));
-        let dev = self.dev.clone();
-        let path = ch.path.clone();
-        let ed = cx.new(|cx| {
-            let mut ed = Editor::new(dev, path.clone(), source, String::new(), cx);
-            let b = book.clone();
-            ed.save_to(move |text| {
-                b.borrow_mut()
-                    .set_source(&path, text)
-                    .map_err(|e| e.to_string())
-            });
-            ed
-        });
+        let name = ferry_core::device::basename(&ch.path).to_string();
+        self.editing = ch.path;
+        let ed = cx.new(|cx| Editor::new(name, source, cx));
         let sub = cx.subscribe(&ed, |this, _, ev: &EditorEvent, cx| match ev {
-            EditorEvent::Saved => {
+            EditorEvent::Save => {
+                if !this.commit_chapter(cx) {
+                    return;
+                }
                 let place = this.place(cx);
                 let at = this.at;
                 this.mode = Mode::Read;
@@ -554,6 +559,7 @@ impl BookView {
                 if let Some(p) = &place {
                     this.source_at(p, cx);
                 }
+                this.note = Some(("Kept in the book. Save the book to write it.".into(), false));
             }
             EditorEvent::Closed => {
                 this.editor = None;
@@ -959,7 +965,7 @@ impl Render for BookView {
                             "Save and close",
                             true,
                             t,
-                            cx.listener(|this, _, window, cx| this.save_and_close(window, cx)),
+                            cx.listener(|this, _, _, cx| this.save_and_close(cx)),
                         )),
                 )
             })

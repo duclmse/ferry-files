@@ -13,7 +13,7 @@ use crate::scripts::{ScriptsEvent, ScriptsView};
 use crate::servers::{FormEvent, ServerForm};
 use crate::settings::{prefs, Look, Prefs, ServerRow, SettingsEvent, SettingsView};
 use crate::store::{Saved, SavedPane, Workspace};
-use crate::sync::{Pair, SyncBar, SyncEvent};
+use crate::sync::{Pair, SyncBar, SyncEvent, SyncSide};
 use crate::theme::{theme, Theme};
 use crate::widgets::{icon, icon_button, word_button};
 use crate::wifi::{WifiEvent, WifiView};
@@ -477,7 +477,7 @@ pub struct Ferry {
     undos: Vec<(String, Undo)>,
     /// Comparing the panes by the files' content too.
     cmp_content: bool,
-    /// The sync's toolbar over the two panes, while there's one, and whether its marks are being
+    /// The sync between the two panes, while there's one, and whether its marks are being
     /// worked out.
     sync: Option<(Entity<SyncBar>, Subscription)>,
     sync_marking: bool,
@@ -511,6 +511,8 @@ pub struct Ferry {
     ws_name: Option<(Entity<crate::text_field::TextField>, Subscription)>,
     /// The sidebar headings' menu, for choosing the sections, where it was opened.
     side_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// A sync pair's menu: where it was opened, and the pair.
+    pair_menu: Option<(gpui::Point<gpui::Pixels>, Pair)>,
     /// A tab's menu: where it was opened, and the tab (side, index).
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize, usize)>,
     /// The sidebar's folders opened, by (device, path), and the folders in each: None while
@@ -792,6 +794,7 @@ impl Ferry {
             workspaces: saved.workspaces.clone(),
             ws_name: None,
             side_menu: None,
+            pair_menu: None,
             tab_menu: None,
             side_open: HashMap::new(),
             place_menu: None,
@@ -1192,12 +1195,7 @@ impl Render for Ferry {
                             }
                             row.push(side);
                         }
-                        // A sync's toolbar, over both of its folders; as tall as it needs, where the
-                        // sheet's own `flex_1` would make it nothing.
-                        d.when_some(self.sync.as_ref(), |d, (bar, _)| {
-                            d.child(paper(false).flex_none().flex_basis(gpui::Length::Auto).child(bar.clone()))
-                        })
-                        .child(
+                        d.child(
                             div()
                                 .flex_1()
                                 .min_h_0()

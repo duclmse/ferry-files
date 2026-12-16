@@ -37,8 +37,8 @@ and finds any file on the computer as you type.
 - **Moves are careful**: a move to another disk reads each copy back before
   deleting the original; a move to another device backs the original up first.
 - **Sync** a folder to the other pane: copy what's missing, update what differs,
-  or mirror, from a toolbar over the two panes that says what will happen first.
-  Pairs can be saved.
+  or mirror, from the bars under the two panes' paths, which say what will happen
+  first. Pairs can be saved.
 - **Duplicates**: files with the same contents across folders, on any devices,
   in groups to pick the extra copies from.
 - **Rename many** (F2 with several picked): find and replace, regular

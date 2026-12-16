@@ -166,7 +166,7 @@ fn tree_order(es: &[Entry]) -> Vec<Entry> {
 
 impl Pane {
     /// The text file shown in the Editor view, if that's what's shown.
-    pub(super) fn doc(&self) -> Option<&Entity<Editor>> {
+    pub(super) fn doc(&self) -> Option<&Entity<FileEditor>> {
         match self.docs.get(self.doc_at) {
             Some(Doc::Text { ed: e, .. }) if !self.peek_on => Some(e),
             _ => None,
@@ -174,7 +174,7 @@ impl Pane {
     }
 
     /// The text files open in the Editor view.
-    pub(super) fn editors(&self) -> impl Iterator<Item = &Entity<Editor>> {
+    pub(super) fn editors(&self) -> impl Iterator<Item = &Entity<FileEditor>> {
         self.docs.iter().filter_map(|d| match d {
             Doc::Text { ed: e, .. } => Some(e),
             Doc::File(..) => None,
@@ -184,7 +184,7 @@ impl Pane {
     /// The path of the file in tab `d`.
     fn doc_path(d: &Doc, cx: &App) -> String {
         match d {
-            Doc::Text { ed: e, .. } => e.read(cx).path.clone(),
+            Doc::Text { ed: e, .. } => e.read(cx).path().to_string(),
             Doc::File(e, _) => e.path.clone(),
         }
     }
@@ -216,7 +216,7 @@ impl Pane {
             .iter()
             .position(|d| matches!(d, Doc::Text { ed: e, .. } if *e == ed))?;
         // Its changes would be lost: `leave` asks, and a preview never does.
-        if ed.read(cx).is_dirty() {
+        if ed.read(cx).is_dirty(cx) {
             return None;
         }
         drop(self.docs.remove(i));
@@ -227,21 +227,21 @@ impl Pane {
     }
 
     /// Closes tab `i`: with changes not saved, it's shown and closes once asked
-    /// (`Editor::leave`).
+    /// (`FileEditor::leave`).
     fn close_doc(&mut self, i: usize, cx: &mut Context<Self>) {
         let ed = match self.docs.get(i) {
             Some(Doc::Text { ed: e, .. }) => e.clone(),
             Some(Doc::File(..)) => return self.drop_doc_at(i, cx),
             None => return,
         };
-        if ed.read(cx).is_dirty() {
+        if ed.read(cx).is_dirty(cx) {
             self.show_doc(i, cx);
         }
         ed.update(cx, |e, cx| e.leave(cx));
     }
 
     /// Takes a closed file's tab away; with none left, the view it was opened from comes back.
-    pub(super) fn drop_doc(&mut self, ed: &Entity<Editor>, cx: &mut Context<Self>) {
+    pub(super) fn drop_doc(&mut self, ed: &Entity<FileEditor>, cx: &mut Context<Self>) {
         if let Some(i) = self
             .docs
             .iter()
@@ -253,7 +253,7 @@ impl Pane {
 
     fn drop_doc_at(&mut self, i: usize, cx: &mut Context<Self>) {
         let file = match self.docs.get(i) {
-            Some(Doc::Text { ed, .. }) => ClosedFile::Text(ed.read(cx).path.clone()),
+            Some(Doc::Text { ed, .. }) => ClosedFile::Text(ed.read(cx).path().to_string()),
             Some(Doc::File(e, _)) => ClosedFile::Shown {
                 e: e.clone(),
                 kept: true,
@@ -304,7 +304,7 @@ impl Pane {
         let dirty = self
             .docs
             .iter()
-            .position(|d| matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty()));
+            .position(|d| matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty(cx)));
         if let Some(i) = dirty {
             if self.view != View::Code {
                 self.show_editor(cx);
@@ -376,7 +376,7 @@ impl Pane {
         if src != self.src {
             return;
         }
-        if Self::edits_as_text(&e.name) && e.size <= crate::editor::TEXT_MAX {
+        if Self::edits_as_text(&e.name) && e.size <= crate::file_editor::TEXT_MAX {
             self.open_editor(e.path, cx);
         } else if self.view == View::Code {
             self.peek_doc(e, cx);
@@ -452,7 +452,7 @@ impl Pane {
         let keep = self.tab_file(then, cx);
         let mut kept = 0;
         for i in (0..self.docs.len()).rev().filter(|&i| close(Some(i))) {
-            if matches!(&self.docs[i], Doc::Text { ed, .. } if ed.read(cx).is_dirty()) {
+            if matches!(&self.docs[i], Doc::Text { ed, .. } if ed.read(cx).is_dirty(cx)) {
                 kept += 1;
             } else {
                 self.drop_doc_at(i, cx);
@@ -810,12 +810,11 @@ impl Pane {
         let mut histories = vec![];
         for ed in self.editors() {
             ed.update(cx, |e, cx| {
-                if let Some(p) = moved(&e.path) {
+                if let Some(p) = moved(e.path()) {
                     let from = e.history_of();
-                    e.path = p;
+                    e.set_path(p, cx);
                     // Its local history goes with it.
-                    histories.extend(from.zip(e.history_of()));
-                    cx.notify();
+                    histories.push((from, e.history_of()));
                 }
             });
         }
@@ -1244,7 +1243,7 @@ impl Pane {
         let t = theme(cx);
         self.follow_timeline(cx);
         // The preview tab's file, once changed, is kept: saved, it isn't replaced either.
-        if self.loose.as_ref().is_some_and(|e| e.read(cx).is_dirty()) {
+        if self.loose.as_ref().is_some_and(|e| e.read(cx).is_dirty(cx)) {
             self.loose = None;
         }
         let shown = match &self.peek {
@@ -1491,7 +1490,7 @@ impl Pane {
                 // Its folder's name, when another tab's file has the same name.
                 let clash = names.iter().filter(|p| basename(p) == name).count() > 1;
                 let where_ = clash.then(|| basename(&dirname(path)).to_string());
-                let dirty = matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty());
+                let dirty = matches!(d, Doc::Text { ed, .. } if ed.read(cx).is_dirty(cx));
                 let on = i == self.doc_at && !self.peek_on;
                 let loose = matches!(d, Doc::Text { ed, .. } if Some(ed) == self.loose.as_ref());
                 let tip: SharedString = if loose {

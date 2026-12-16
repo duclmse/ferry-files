@@ -284,3 +284,46 @@ fn a_cover_is_removed_in_info(cx: &mut TestAppContext) {
     assert!(on_disk.cover_path().is_some());
     let _ = std::fs::remove_file(&file);
 }
+
+/// Save in Raw content puts the chapter in the book, which is still to be saved; a chapter that
+/// isn't well formed is refused, and stays open with its changes.
+#[gpui::test]
+fn raw_content_is_kept_in_the_book(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("ferry-raw-{}.epub", std::process::id()));
+    std::fs::write(&file, book()).unwrap();
+    let path = ferry_core::platform::app_path(&file);
+    let dev = Arc::new(Device::new(Box::new(ferry_core::local::Local)));
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::new(
+            gpui::WindowAppearance::Light,
+            Default::default(),
+        ));
+        bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| BookView::new(dev, path, cx))));
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    let view = host.read_with(cx, |h, _| h.0.clone());
+    settle(cx);
+    view.update(cx, |v, cx| v.set_mode(Mode::Source, cx));
+    settle(cx);
+    let save = |text: &str, cx: &mut gpui::VisualTestContext| {
+        let ed = view.read_with(cx, |v, _| v.editor.as_ref().unwrap().0.clone());
+        ed.update(cx, |e, cx| {
+            e.put_text(text.into(), cx);
+            cx.emit(EditorEvent::Save);
+        });
+        settle(cx);
+        view.read_with(cx, |v, cx| {
+            let b = v.book.as_ref().unwrap().borrow();
+            let dirty = v.editor.as_ref().unwrap().0.read(cx).is_dirty();
+            (b.text(&v.chapters[v.at].path).unwrap(), b.dirty, dirty)
+        })
+    };
+    let (before, dirty, unsaved) = save("<html><body><p>open</body></html>", cx);
+    assert!(!dirty && unsaved && !before.contains("open"));
+    let good = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>new words</p></body></html>"#;
+    assert_eq!(save(good, cx), (good.to_string(), true, false));
+    // The file itself isn't written yet.
+    assert_eq!(std::fs::read(&file).unwrap(), book());
+    let _ = std::fs::remove_file(&file);
+}

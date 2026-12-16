@@ -85,7 +85,7 @@ impl BookView {
         let chapter = &self.chapters.get(self.at)?.path;
         if self.mode == Mode::Source {
             let ed = self.editor.as_ref()?.0.read(cx);
-            let text = ed.current_text();
+            let text = ed.all_text();
             let start: usize = text
                 .split('\n')
                 .take(ed.top_line())
@@ -130,7 +130,7 @@ impl BookView {
             return;
         };
         ed.update(cx, |ed, cx| {
-            let text = ed.current_text();
+            let text = ed.all_text();
             let words = xhtml_words(&text);
             if let Some(i) = word_of(&words, place) {
                 let line = text[..words[i].0].matches('\n').count();

@@ -1,13 +1,15 @@
 //! Syncing one folder into another: what it would do, from ferry-core's `transfer::compare_report`,
 //! in one of three ways (copy what's missing, update what differs too, or mirror: remove what's
 //! only in the target too), then Sync, which the window runs as a transfer (`transfer::run_sync`),
-//! or Save, which keeps the pair in the sidebar to run again. It's a toolbar over the two panes,
-//! which show the folders with their marks; the window (`app/compare.rs`) does what it asks.
+//! or Save, which keeps the pair in the sidebar to run again. The two panes show the folders with
+//! their marks, each with its part of the sync under its address bar (`SyncSide`): over the folder
+//! synced, what to do; over the one it's synced into, what that changes there. The window
+//! (`app/compare.rs`) does what they ask.
 
 use crate::icons::Icon;
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme::theme;
-use crate::widgets::{check_box, icon, icon_button, word_button, word_toggle, Tip};
+use crate::widgets::{icon, icon_button, icon_toggle, strong_icon_button, Tip};
 use ferry_core::device::basename;
 use ferry_core::transfer::{CompareReport, SyncMode};
 use gpui::{div, prelude::*, px, Context, Entity, EventEmitter, Subscription, Window};
@@ -19,6 +21,8 @@ pub const MODES: [(&str, &str, &str); 3] = [
     ("update", "Update", "Also replace files that differ"),
     ("mirror", "Mirror", "Also remove what's only in the target"),
 ];
+/// Their icons.
+pub const MODE_ICONS: [Icon; 3] = [Icon::Copy, Icon::Replace, Icon::Mirror];
 /// A mirror removing more than this many items needs "remove" typed to run.
 const MIRROR_TYPE_OVER: usize = 10;
 /// A row of what a mirror removes, and how many rows show before they scroll.
@@ -48,6 +52,17 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// The pair synced the other way, in the same way otherwise.
+    pub fn swapped(self) -> Pair {
+        Pair {
+            from: self.to,
+            from_dir: self.to_dir,
+            to: self.from,
+            to_dir: self.from_dir,
+            mode: self.mode,
+        }
+    }
+
     /// Keeps the pair's devices by their keys (serial numbers) when it's of these folders and has
     /// them by name. Each side is (name, key, folder).
     pub fn by_serial(&mut self, from: (&str, &str, &str), to: (&str, &str, &str)) {
@@ -65,6 +80,10 @@ pub enum SyncEvent {
     Close,
     /// Compare again, with both folders shown.
     Again,
+    /// Sync the other way: the folder synced into is the one synced.
+    Swap {
+        mode: &'static str,
+    },
     /// Hide the items that are the same in the panes, or show them.
     DiffOnly(bool),
     Run {
@@ -78,7 +97,7 @@ pub enum SyncEvent {
     },
 }
 
-/// The toolbar over the two panes while one's folder is synced into the other's.
+/// A sync of one pane's folder into the other's: what both panes' parts of it (`SyncSide`) show.
 pub struct SyncBar {
     from: Place,
     to: Place,
@@ -192,6 +211,11 @@ impl SyncBar {
 
     pub fn diff_only(&self) -> bool {
         self.diff_only
+    }
+
+    pub fn set_diff_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.diff_only = on;
+        cx.notify();
     }
 
     pub fn busy(&self) -> bool {
@@ -342,20 +366,42 @@ impl SyncBar {
     }
 }
 
-impl Render for SyncBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl SyncBar {
+    fn bar() -> gpui::Div {
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+    }
+
+    /// Close, in both panes: either closes the sync.
+    fn close_button(id: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        icon_button(
+            id,
+            Icon::Close,
+            "Stop syncing these folders",
+            true,
+            theme(cx),
+            cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)),
+        )
+        .into_any_element()
+    }
+
+    /// Over the folder synced: into which, the way to do it, Sync, the other way round, and
+    /// Save pair.
+    fn source_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = theme(cx);
-        let label = match self.mode() {
-            "update" => "Update",
-            "mirror" => "Mirror",
-            _ => "Copy",
-        };
+        let (_, way, what) = MODES[self.mode];
         let place = |id: &'static str, p: &Place| {
             let full: gpui::SharedString = format!("{} on {}", p.1, p.2).into();
             div()
                 .id(id)
                 .min_w_0()
-                .max_w(px(220.))
+                .max_w(px(160.))
                 .truncate()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(match basename(&p.1) {
@@ -364,6 +410,77 @@ impl Render for SyncBar {
                 })
                 .tooltip(move |_, cx| Tip::view(full.clone(), cx))
         };
+        Self::bar()
+            .child(icon(Icon::Compare, t.muted))
+            .child("Sync")
+            .child(place("sync-from", &self.from))
+            .child(div().text_color(t.muted).child("into"))
+            .child(place("sync-to", &self.to))
+            .children(MODES.iter().enumerate().map(|(i, (_, name, what))| {
+                div()
+                    .debug_selector(|| format!("sync-mode-{i}"))
+                    .child(icon_toggle(
+                        ("sync-mode", i),
+                        MODE_ICONS[i],
+                        format!("{name}. {what}."),
+                        self.mode == i,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
+                            this.mode = i;
+                            cx.notify();
+                        }),
+                    ))
+            }))
+            .child(div().flex_1())
+            // Beside the button it frees; what's removed is listed in the other pane.
+            .when(!self.busy && self.must_type(), |d| {
+                d.child(format!(
+                    "To remove {} items, type remove:",
+                    self.removes().len()
+                ))
+                .child(div().w(px(140.)).child(self.typed.clone()))
+            })
+            .child(
+                div()
+                    .debug_selector(|| "sync-run".into())
+                    .child(strong_icon_button(
+                        "sync-run",
+                        Icon::Play,
+                        format!("Sync now. {way}: {}.", what.to_lowercase()),
+                        self.ready(),
+                        t,
+                        cx.listener(|this, _, _, cx| this.run(cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "sync-swap".into())
+                    .child(icon_button(
+                        "sync-swap",
+                        Icon::Swap,
+                        "Swap: sync the other way",
+                        !self.busy,
+                        t,
+                        cx.listener(|this, _, _, cx| {
+                            cx.emit(SyncEvent::Swap { mode: this.mode() })
+                        }),
+                    )),
+            )
+            .child(icon_button(
+                "sync-save",
+                Icon::Star,
+                "Save this pair in the sidebar",
+                true,
+                t,
+                cx.listener(|this, _, _, cx| cx.emit(SyncEvent::Save { mode: this.mode() })),
+            ))
+            .child(Self::close_button("sync-close-from", cx))
+            .into_any_element()
+    }
+
+    /// Over the folder synced into: what changes in it, and what a mirror removes from it.
+    fn target_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = theme(cx);
         let says: gpui::SharedString = match &self.report {
             _ if self.busy => "Syncing…".into(),
             None => "Comparing the two folders…".into(),
@@ -383,62 +500,29 @@ impl Render for SyncBar {
         };
         let removes = if self.busy { 0 } else { self.removes().len() };
         div()
-            .w_full()
             .flex()
             .flex_col()
-            .text_sm()
-            .text_color(t.text)
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .child(icon(Icon::Compare, t.muted))
-                    .child("Sync")
-                    .child(place("sync-from", &self.from))
-                    .child(div().text_color(t.muted).child("into"))
-                    .child(place("sync-to", &self.to))
-                    .children(MODES.iter().enumerate().map(|(i, (_, name, what))| {
-                        div()
-                            .id(("sync-mode", i))
-                            .debug_selector(|| format!("sync-mode-{i}"))
-                            .child(word_toggle(
-                                ("sync-mode-button", i),
-                                *name,
-                                self.mode == i,
-                                t,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.mode = i;
-                                    cx.notify();
-                                }),
-                            ))
-                            .tooltip(move |_, cx| Tip::view((*what).into(), cx))
-                    }))
-                    .child(div().flex_1())
+                Self::bar()
                     .child(
                         div()
-                            .debug_selector(|| "sync-run".into())
-                            .child(word_button(
-                                "sync-run",
-                                Some(Icon::Copy),
-                                label,
-                                self.ready(),
-                                t,
-                                cx.listener(|this, _, _, cx| this.run(cx)),
-                            )),
+                            .id("sync-says")
+                            .min_w_0()
+                            .text_color(t.muted)
+                            .child(says)
+                            .tooltip(move |_, cx| Tip::view(tip.clone(), cx)),
                     )
-                    .child(word_button(
-                        "sync-save",
-                        Some(Icon::Star),
-                        "Save pair",
-                        false,
+                    .child(div().flex_1())
+                    .child(icon_toggle(
+                        "sync-diff",
+                        Icon::Filter,
+                        "Differences only: hide the items that are the same on both sides",
+                        self.diff_only,
                         t,
                         cx.listener(|this, _, _, cx| {
-                            cx.emit(SyncEvent::Save { mode: this.mode() })
+                            this.diff_only = !this.diff_only;
+                            cx.emit(SyncEvent::DiffOnly(this.diff_only));
+                            cx.notify();
                         }),
                     ))
                     .child(icon_button(
@@ -449,62 +533,12 @@ impl Render for SyncBar {
                         t,
                         cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Again)),
                     ))
-                    .child(icon_button(
-                        "sync-close",
-                        Icon::Close,
-                        "Close the sync toolbar",
-                        true,
-                        t,
-                        cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .pb_1()
-                    .child(
-                        div()
-                            .id("sync-says")
-                            .text_color(t.muted)
-                            .child(says)
-                            .tooltip(move |_, cx| Tip::view(tip.clone(), cx)),
-                    )
-                    .child(
-                        div()
-                            .id("sync-diff")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(check_box(self.diff_only, t))
-                            .child("Differences only")
-                            .tooltip(|_, cx| {
-                                Tip::view(
-                                    "Hide the items that are the same on both sides".into(),
-                                    cx,
-                                )
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.diff_only = !this.diff_only;
-                                cx.emit(SyncEvent::DiffOnly(this.diff_only));
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Self::close_button("sync-close-to", cx)),
             )
             // What a mirror removes, all of it, as the panes don't show what's in folders.
             .when(removes > 0, |d| {
                 d.child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
                         .px_2()
                         .py_1()
                         .border_t_1()
@@ -512,12 +546,7 @@ impl Render for SyncBar {
                         .child(format!(
                             "Removed from {} (files are backed up first):",
                             basename(&self.to.1)
-                        ))
-                        .when(self.must_type(), |d| {
-                            d.child(div().flex_1())
-                                .child(format!("To remove {removes} items, type remove:"))
-                                .child(div().w(px(140.)).child(self.typed.clone()))
-                        }),
+                        )),
                 )
                 .child(
                     div()
@@ -545,6 +574,42 @@ impl Render for SyncBar {
                         )),
                 )
             })
+            .into_any_element()
+    }
+}
+
+/// One pane's part of a sync, under its address bar.
+pub struct SyncSide {
+    bar: Entity<SyncBar>,
+    /// The pane with the folder synced, not the one it's synced into.
+    source: bool,
+}
+
+impl SyncSide {
+    pub fn new(bar: Entity<SyncBar>, source: bool, cx: &mut Context<Self>) -> Self {
+        cx.observe(&bar, |_, _, cx| cx.notify()).detach();
+        SyncSide { bar, source }
+    }
+}
+
+impl Render for SyncSide {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let source = self.source;
+        div()
+            .flex_none()
+            .w_full()
+            .border_b_1()
+            .border_color(t.line)
+            .text_sm()
+            .text_color(t.text)
+            .child(self.bar.update(cx, |bar, cx| {
+                if source {
+                    bar.source_bar(cx)
+                } else {
+                    bar.target_bar(cx)
+                }
+            }))
     }
 }
 
@@ -619,6 +684,19 @@ mod tests {
         assert_eq!(summary(&none, "mirror"), "Nothing to do");
     }
 
+    /// The two panes' parts, side by side.
+    struct Both([Entity<SyncSide>; 2]);
+
+    impl Render for Both {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let side = |s: &Entity<SyncSide>| div().w(px(500.)).child(s.clone());
+            div()
+                .flex()
+                .flex_row()
+                .children(self.0.each_ref().map(side))
+        }
+    }
+
     /// A mirror that removes a lot runs only once "remove" is typed, for the list shown then.
     #[gpui::test]
     fn a_big_mirror_asks_for_remove_typed(cx: &mut gpui::TestAppContext) {
@@ -629,8 +707,11 @@ mod tests {
             ))
         });
         let at = |d: &str| ("pc".to_string(), d.to_string(), "This Mac".to_string());
-        let (bar, cx) =
-            cx.add_window_view(|_, cx| SyncBar::new(at("/from"), at("/to"), "copy", cx));
+        let (both, cx) = cx.add_window_view(|_, cx| {
+            let bar = cx.new(|cx| SyncBar::new(at("/from"), at("/to"), "copy", cx));
+            Both([true, false].map(|source| cx.new(|cx| SyncSide::new(bar.clone(), source, cx))))
+        });
+        let bar = both.read_with(cx, |b, cx| b.0[0].read(cx).bar.clone());
         let ran = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
         let told = ran.clone();
         cx.update(|_, cx| {
@@ -659,7 +740,10 @@ mod tests {
         let typed = bar.read_with(cx, |b, _| b.typed.clone());
         let write = |cx: &mut gpui::VisualTestContext| {
             typed.update(cx, |f, cx| f.set_text("remove", cx));
-            bar.update(cx, |b, _| b.typed_text = "remove".into());
+            bar.update(cx, |b, cx| {
+                b.typed_text = "remove".into();
+                cx.notify();
+            });
         };
         write(cx);
         // Another list came: typed again for that one.

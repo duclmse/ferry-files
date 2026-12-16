@@ -126,6 +126,36 @@ pub fn icon_toggle(
         .child(icon_button_in(id, i, label, true, fg, t, on_click))
 }
 
+/// [`icon_button`] for what a bar is there to do: filled in the accent colour while it can be
+/// pressed.
+pub fn strong_icon_button(
+    id: impl Into<ElementId>,
+    i: Icon,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    t: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    let fg = if enabled { t.on_accent } else { t.disabled };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size::CTL_SM))
+        .rounded(size::r8())
+        .child(icon(i, fg))
+        .tooltip(move |_, cx| Tip::view(label.clone(), cx))
+        .when(enabled, |d| {
+            d.bg(t.accent)
+                .hover(|s| s.bg(t.accent_hover))
+                .active(|s| s.bg(t.accent_pressed))
+                .on_click(on_click)
+        })
+}
+
 /// [`icon_button`] for something that can't be taken back (deleting, losing changes): red.
 pub fn danger_icon_button(
     id: impl Into<ElementId>,

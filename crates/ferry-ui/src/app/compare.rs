@@ -169,7 +169,7 @@ impl Ferry {
         self.open_sync(from, to, "copy", window, cx);
     }
 
-    /// Opens a saved pair: its folders in the two panes, with the sync's toolbar over them.
+    /// Opens a saved pair: its folders in the two panes, to sync one into the other.
     pub(super) fn open_pair(&mut self, pair: Pair, window: &mut Window, cx: &mut Context<Self>) {
         match (self.src_for(&pair.from), self.src_for(&pair.to)) {
             (Some((a, al)), Some((b, bl))) => self.open_sync(
@@ -192,8 +192,8 @@ impl Ferry {
         }
     }
 
-    /// Shows `from` and `to` in the two panes, marked against each other, and the toolbar that
-    /// says what syncing would do and does it.
+    /// Shows `from` and `to` in the two panes, marked against each other, each with its part of
+    /// the sync, which says what syncing would do and does it.
     fn open_sync(
         &mut self,
         from: Folder,
@@ -214,6 +214,7 @@ impl Ferry {
         let v = cx.new(|cx| SyncBar::new(from, to, mode, cx));
         let sub = cx.subscribe_in(&v, window, Self::sync_event);
         self.sync = Some((v, sub));
+        self.place_sync_bars(cx);
         self.refresh_sync(cx);
         cx.notify();
     }
@@ -230,8 +231,8 @@ impl Ferry {
         transfer::refuse_nested(from.0 == to.0, &from.1, &to.1)
     }
 
-    /// Shows the two folders of a sync side by side, `from` on the left unless they're the other
-    /// way round already, with the keyboard in `from`.
+    /// Shows the two folders of a sync side by side, `from` on the left, with the keyboard in it.
+    /// Shown the other way round, their tabs change places.
     fn show_sides(
         &mut self,
         from: &Folder,
@@ -244,11 +245,47 @@ impl Ferry {
                 .get(side)
                 .is_some_and(|p| Self::shows(p, &at.0, &at.1, cx))
         };
-        let other_way = on(1, from) || on(0, to);
-        let (a, b) = if other_way { (to, from) } else { (from, to) };
-        self.show_folder(0, (&a.0, &a.1), window, cx);
-        self.show_folder(1, (&b.0, &b.1), window, cx);
-        self.activate(usize::from(other_way), window, cx);
+        if (on(1, from) || on(0, to)) && !on(0, from) && !on(1, to) {
+            self.exchange_tabs();
+        }
+        self.show_folder(0, (&from.0, &from.1), window, cx);
+        self.show_folder(1, (&to.0, &to.1), window, cx);
+        self.activate(0, window, cx);
+    }
+
+    /// Gives the two panes their parts of the sync, once `show_sides` has the folder synced in
+    /// the active one. They stay with those tabs.
+    fn place_sync_bars(&mut self, cx: &mut Context<Self>) {
+        self.clear_sync_bars(cx);
+        let Some(bar) = self.sync.as_ref().map(|(v, _)| v.clone()) else {
+            return;
+        };
+        for (i, p) in self.panes.iter().enumerate() {
+            let source = i == self.active;
+            let side = cx.new(|cx| SyncSide::new(bar.clone(), source, cx));
+            p.update(cx, |p, cx| p.set_sync_bar(Some(side), cx));
+        }
+    }
+
+    fn clear_sync_bars(&self, cx: &mut Context<Self>) {
+        for p in self.every() {
+            p.update(cx, |p, cx| {
+                if p.has_sync_bar() {
+                    p.set_sync_bar(None, cx)
+                }
+            });
+        }
+    }
+
+    /// Ends the sync when one of its two tabs was closed.
+    pub(super) fn check_sync(&mut self, cx: &mut Context<Self>) {
+        let left = self
+            .every()
+            .into_iter()
+            .filter(|p| p.read(cx).has_sync_bar());
+        if self.sync.is_some() && left.count() < 2 {
+            self.stop_sync(cx);
+        }
     }
 
     /// Whether both panes show the folders of the sync there is.
@@ -263,7 +300,7 @@ impl Ferry {
 
     /// Marks the two folders of a sync again when they're both shown without marks.
     pub(super) fn mark_sync(&mut self, cx: &mut Context<Self>) {
-        // Until the toolbar has its own comparison, which marks them as it comes.
+        // Until the sync has its own comparison, which marks them as it comes.
         let known = self
             .sync
             .as_ref()
@@ -277,9 +314,10 @@ impl Ferry {
         }
     }
 
-    /// Puts the sync's toolbar and marks away. One that's running goes on.
+    /// Ends the sync: the panes' parts of it and the marks go. One that's running goes on.
     pub(super) fn stop_sync(&mut self, cx: &mut Context<Self>) {
         if self.sync.take().is_some() {
+            self.clear_sync_bars(cx);
             self.stop_compare(cx);
             cx.notify();
         }
@@ -336,7 +374,7 @@ impl Ferry {
         .detach();
     }
 
-    /// What was pressed in the sync's toolbar.
+    /// What was pressed in the panes' parts of the sync.
     fn sync_event(
         &mut self,
         v: &Entity<SyncBar>,
@@ -349,7 +387,16 @@ impl Ferry {
             SyncEvent::Close => self.stop_sync(cx),
             SyncEvent::Again => {
                 self.show_sides(&from, &to, window, cx);
+                self.place_sync_bars(cx);
                 self.refresh_sync(cx);
+            }
+            SyncEvent::Swap { mode } => {
+                let diff_only = v.read(cx).diff_only();
+                self.open_sync(to, from, mode, window, cx);
+                // Kept as it was, if it could be swapped.
+                if let Some((v, _)) = &self.sync {
+                    v.update(cx, |v, cx| v.set_diff_only(diff_only, cx));
+                }
             }
             SyncEvent::DiffOnly(on) => {
                 if self.sync_shown(cx) {

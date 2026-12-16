@@ -16,6 +16,7 @@ mod diff_view;
 mod dupes;
 mod editor;
 mod epub_peek;
+mod file_editor;
 mod fitted;
 mod folder;
 mod hex;
